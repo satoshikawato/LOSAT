@@ -2018,7 +2018,7 @@ impl Document {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:582-596
     /// Makes each held report's query the Bioseq that the document's one scope `scope` gives its
-    /// Seq-id, or its `-subject` location, at the flush ([`QueryScope::held_query`]), with that
+    /// Seq-id, or its `-subject` location, at the flush ([`QueryScope::answer`]), with that
     /// Bioseq's identity and length: NCBI makes the report's query there, by one lookup (cell
     /// `H8_15` of WKFL3-17c13 of line RG-F3 item WKF-L3: object 4's prefetch bound
     /// `lcl|Query_3`, which objects 2 and 3 hold, to object 2's Bioseq, which both held
@@ -2039,30 +2039,42 @@ impl Document {
             let Some(id) = report.query.lookup_id() else {
                 continue;
             };
-            let query = match (scope.held_query(id, location.is_some()), &report.set) {
-                (None, _) => continue,
-                (Some(FlushedQuery::Query(at)), HeldSet::Kept { query, .. })
-                    if location.is_none() && matches!(query, HeldQuery::Earlier(p) if *p == at) =>
-                {
-                    continue
+            // The place among the data sources, and the `-subject` Bioseq of a location alone:
+            // a pick by address is refused with the report's place (`HeldPlace::of`).
+            let (of_queries, at) = match scope.answer(id) {
+                Some(FlushedQuery::Query(SourceFinds::One(pick))) => (true, pick.reported()),
+                Some(FlushedQuery::Query(SourceFinds::Conflict { first, .. })) => {
+                    (true, Some(first))
                 }
-                (Some(FlushedQuery::Subject(Some(at))), HeldSet::Kept { query, .. }) if matches!(query, HeldQuery::Subject { taken, .. } if *taken == at) => {
-                    continue
+                Some(FlushedQuery::Subject(at)) if location.is_some() => {
+                    if at.is_none() {
+                        return Err(refused(&format!(
+                            "a query location whose id names several -subject Bioseqs, {}",
+                            crate::seqid::relation::PICKED_BY_ADDRESS
+                        )));
+                    }
+                    (false, at)
                 }
-                (Some(query), _) => query,
+                Some(FlushedQuery::Subject(_)) | None => continue,
             };
-            let (bioseq, location) = match query {
-                FlushedQuery::Query(at) => {
-                    let bioseq = earlier.get(at).or_else(|| own?.get(at));
-                    (bioseq, None)
-                }
-                FlushedQuery::Subject(Some(at)) => (subjects.get(at).copied(), location),
-                FlushedQuery::Subject(None) => {
-                    return Err(refused(&format!(
-                        "a query location whose id names several -subject Bioseqs, {}",
-                        crate::seqid::relation::PICKED_BY_ADDRESS
-                    )))
-                }
+            let Some(at) = at else {
+                continue;
+            };
+            let stays = match &report.set {
+                HeldSet::Kept { query, .. } => match query {
+                    HeldQuery::Earlier(held) => of_queries && location.is_none() && *held == at,
+                    HeldQuery::Subject { taken, .. } => !of_queries && *taken == at,
+                    HeldQuery::None => false,
+                },
+                HeldSet::Empty | HeldSet::Object(_) => false,
+            };
+            if stays {
+                continue;
+            }
+            let (bioseq, location) = if of_queries {
+                (earlier.get(at).or_else(|| own?.get(at)), None)
+            } else {
+                (subjects.get(at).copied(), location)
             };
             let Some(bioseq) = bioseq else {
                 continue;
@@ -2078,12 +2090,10 @@ impl Document {
             let stale = StaleQuery::new(identity, len, result_id, location, whole);
             report.query = Cow::Owned(stale);
             if let HeldSet::Kept { query: kept, .. } = &mut report.set {
-                match (query, kept) {
-                    (FlushedQuery::Query(at), kept) => *kept = HeldQuery::Earlier(at),
-                    (FlushedQuery::Subject(Some(at)), HeldQuery::Subject { taken, .. }) => {
-                        *taken = at;
-                    }
-                    (FlushedQuery::Subject(_), _) => {}
+                match kept {
+                    HeldQuery::Subject { taken, .. } if !of_queries => *taken = at,
+                    kept if of_queries => *kept = HeldQuery::Earlier(at),
+                    _ => {}
                 }
             }
         }
@@ -2588,11 +2598,11 @@ impl QueryLookup {
     }
 }
 
-/// The Bioseq that the query of a held report is at its flush ([`QueryScope::held_query`]).
+/// What the scope gives a report's lookup of its query ([`QueryScope::answer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FlushedQuery {
-    /// The query Bioseq at this position in the [`EarlierStore`].
-    Query(usize),
+    /// The finds of the query data sources, or the query Bioseq bound to the handle.
+    Query(SourceFinds),
     /// The `-subject` Bioseq at this position; `None`: one of several by memory addresses.
     Subject(Option<usize>),
 }
@@ -2677,57 +2687,41 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         let Some(id) = location.or(query_id) else {
             return found(false, false);
         };
-        let tied = QueryPick::ByAddress { alike: None };
-        if let Some(key) = ScopeHandle::of(id).filter(|key| self.bound.contains(key)) {
-            return found(false, self.bound.query(&key) == Some(tied));
-        }
-        if self.sources.is_some() {
-            let own = OwnKeys::of(id);
-            if location.is_some() && self.obj1_finds(&own, id).is_some() {
-                return found(false, false);
+        match self.answer(id) {
+            Some(FlushedQuery::Query(SourceFinds::Conflict { by_address, .. })) => {
+                found(true, by_address)
             }
-            if let Some(finds) = self.later_finds(&own, id) {
-                let (conflicted, by_address) = match finds {
-                    SourceFinds::Conflict { by_address, .. } => (true, by_address),
-                    SourceFinds::One(pick) => (false, pick == tied),
-                };
-                let later = (conflicted || by_address) && !self.in_obj1(&own, id);
-                return found(conflicted && later, by_address && later);
+            Some(FlushedQuery::Query(SourceFinds::One(pick))) => {
+                found(false, pick == QueryPick::ByAddress { alike: None })
             }
+            Some(FlushedQuery::Subject(_)) => found(false, false),
+            None => found(location.is_some() && self.readded, false),
         }
-        found(location.is_some() && self.readded, false)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:582-596
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
-    /// The Bioseq that the lookup of the query `id` of a held report gives at its flush, in the
-    /// order of [`Self::query_lookup`], where that may be another than its own object's scope
-    /// gave: the query Bioseq that the handle is bound to; of a location (`located`) object 1's
-    /// query Bioseq, or the `-subject` Bioseq that the handle is bound to; the first of a
-    /// conflict of the query data sources, whose length the `catch` shows. `None` for any other:
-    /// two copies of the `-subject` Bioseqs (`HeldReport::flushed_len`), or a pick by address
-    /// that the report's place refuses ([`HeldPlace::of`]).
-    fn held_query(&self, id: &ParsedSeqId, located: bool) -> Option<FlushedQuery> {
+    /// What the scope gives a report's lookup of its query's Seq-id `id`, before the copies of the
+    /// `-subject` Bioseqs: what the handle is bound to, else object 1's query Bioseq, else what
+    /// the query data sources of the objects 2..N find. `None` where none of them answers, and
+    /// for a handle that object 1's query locations resolved. The one owner of the order for the
+    /// report's place ([`Self::query_lookup`]) and its query (`Document::rebind_held`).
+    fn answer(&self, id: &ParsedSeqId) -> Option<FlushedQuery> {
         if let Some(key) = ScopeHandle::of(id).filter(|key| self.bound.contains(key)) {
-            return match self.bound.query(&key) {
-                Some(pick) => pick.reported().map(FlushedQuery::Query),
-                None if located => Some(FlushedQuery::Subject(self.bound.subject(&key))),
-                None => None,
-            };
+            return Some(match self.bound.query(&key) {
+                Some(pick) => FlushedQuery::Query(SourceFinds::One(pick)),
+                None => FlushedQuery::Subject(self.bound.subject(&key)),
+            });
         }
         self.sources?;
         let own = OwnKeys::of(id);
-        if located {
-            if let Some(at) = self.obj1_finds(&own, id) {
-                return Some(FlushedQuery::Query(at));
-            }
+        if let Some(at) = self.obj1_finds(&own, id) {
+            return Some(FlushedQuery::Query(SourceFinds::One(QueryPick::One(at))));
         }
-        match self.later_finds(&own, id)? {
-            SourceFinds::Conflict { first, .. } if !self.in_obj1(&own, id) => {
-                Some(FlushedQuery::Query(first))
-            }
-            _ => None,
+        if self.located_in_obj1(id) {
+            return None;
         }
+        self.later_finds(&own, id).map(FlushedQuery::Query)
     }
 
     /// Whether object 1 answers the lookup of `id` (own keys `own`): a query Bioseq of it

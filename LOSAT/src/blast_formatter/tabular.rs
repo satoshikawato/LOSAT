@@ -80,8 +80,9 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, found_by_name_alone, loaded_find, weak_match_choice_in, AddedHandles,
-    HandleRanks, LoadedFind, NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
+    asks_name_blockers, found_by_name_alone, index_keys, loaded_find, weak_keys,
+    weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
+    PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -2712,13 +2713,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             if scope.index.held_by_any_key(&own, id, blockers) != Some(Finds::Several) {
                 return Vec::new();
             }
+            let mut keys = own.keys().to_vec();
+            weak_keys(id, &mut keys);
             let holds = |&at: &usize| {
-                let mut alone = ScopeIndex::default();
+                let mut holds = false;
                 for held in self.subjects[at].ids() {
-                    alone.add(0, held);
+                    index_keys(held, |key| holds |= keys.contains(&key));
                 }
-                alone.settle();
-                alone.held_by_any_key(&own, id, blockers).is_some()
+                holds
             };
             (0..self.subjects.len()).filter(holds).collect()
         })

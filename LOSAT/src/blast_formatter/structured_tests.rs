@@ -765,16 +765,15 @@ fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
     let scope = QueryScope::new(Some(&sources), &ids, &unbound, true);
     assert!(!scope.query_lookup(None, Some(id_x)).conflicted);
     assert!(scope.query_lookup(None, Some(id_y)).conflicted);
-    assert_eq!(scope.held_query(id_y, true), None);
+    assert_eq!(scope.answer(id_y), None);
     let binds = bindings.single_binds([id_x, id_y], &scope);
     bindings.bind(binds);
     let key = ScopeHandle::of(id_y).unwrap();
     bindings.answers.keep(&key, &Ok(Some(Finds::One(1))));
     let scope = QueryScope::new(Some(&sources), &ids, &bindings.answers, true);
-    let held = |id| scope.held_query(id, true);
-    assert_eq!(held(id_x), Some(FlushedQuery::Query(0)));
-    assert_eq!(held(id_y), Some(FlushedQuery::Subject(Some(1))));
-    assert_eq!(scope.held_query(id_y, false), None);
+    let bound = FlushedQuery::Query(SourceFinds::One(QueryPick::One(0)));
+    assert_eq!(scope.answer(id_x), Some(bound));
+    assert_eq!(scope.answer(id_y), Some(FlushedQuery::Subject(Some(1))));
     assert!(!scope.query_lookup(None, Some(id_y)).conflicted);
 }
 

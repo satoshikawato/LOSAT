@@ -2700,6 +2700,30 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.subject_scope.as_deref()
     }
 
+    /// The `-subject` Bioseqs (positions) that hold `id`, by its own handle or a weak match, where
+    /// several do; none where at most one does, which a look at the index tells: a later object's
+    /// scope may take another of them for a query location (`structured::HeldQuery::Subject`).
+    pub(super) fn subject_holders(&self, id: &ParsedSeqId) -> Vec<usize> {
+        let Some(scope) = self.subject_scope() else {
+            return Vec::new();
+        };
+        let own = self.own_keys(id);
+        self.with_blockers(|blockers| {
+            if scope.index.held_by_any_key(&own, id, blockers) != Some(Finds::Several) {
+                return Vec::new();
+            }
+            let holds = |&at: &usize| {
+                let mut alone = ScopeIndex::default();
+                for held in self.subjects[at].ids() {
+                    alone.add(0, held);
+                }
+                alone.settle();
+                alone.held_by_any_key(&own, id, blockers).is_some()
+            };
+            (0..self.subjects.len()).filter(holds).collect()
+        })
+    }
+
     /// Gives the scope what XML2/JSON's one scope binds its query data sources' Seq-ids to
     /// ([`QueryBinds`]), before its replay ([`Self::replay_subjects`]) and its readers: a bound
     /// handle finds the bound Bioseq's query (`bioseqs_holding`); a conflict finds none
@@ -2759,15 +2783,23 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The `-subject` Bioseq (position) whose length the data source gives a whole query
     /// location of the Seq-id `id` in an XML2/JSON object 2..N, where the `-subject` Bioseqs'
-    /// answer for it is a [`SubjectMiss::Conflict`] (two copies hold it; the queries that took
-    /// it do not count: they are those copies' Bioseqs), with whether NCBI picks that length by
+    /// answer for it is a [`SubjectMiss::Conflict`] (two copies hold it; the query locations that
+    /// took it do not count: they are those copies' Bioseqs; a query Bioseq that holds it answers
+    /// first, as their data sources come first), with whether NCBI picks that length by
     /// memory addresses (`by_address`); `None` for any other answer. A held report's `query_len`
     /// is that length at its flush (`HeldReport::flushed_len`).
     pub(super) fn location_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         if !self.readded() {
             return None;
         }
-        match self.subjects_holding(&self.id_entry(id), id) {
+        let entry = self.id_entry(id);
+        let of_queries = self
+            .with_blockers(|blockers| self.query_bioseqs_holding(&entry.own, id, blockers))
+            .is_some();
+        if of_queries {
+            return None;
+        }
+        match self.subjects_holding(&entry, id) {
             Err(SubjectMiss::Conflict { source, by_address }) => Some((source, by_address)),
             _ => None,
         }

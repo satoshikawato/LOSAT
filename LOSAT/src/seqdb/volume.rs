@@ -1104,16 +1104,23 @@ impl Volume {
         buffer: BlockBuffer<'_>,
         stop_at_negative: bool,
     ) -> SeqBlockResult {
-        self.read_nucleotide_stage_block_in(
-            first,
-            end,
+        let (seq_offsets, amb_offsets, contiguous) = self.x_nucleotide_offsets(first, end)?;
+        if contiguous {
+            return self.read_checked_block_with_offsets(
+                first_ordinal,
+                first_oid,
+                seq_offsets,
+                amb_offsets,
+                buffer,
+            );
+        }
+        self.read_nucleotide_irregular_block(
             first_ordinal,
             first_oid,
-            buffer,
+            &seq_offsets,
+            &amb_offsets,
             stop_at_negative,
-            None,
         )
-        .map(|stage| stage.block)
     }
 
     /// No NCBI counterpart (only where the bytes are kept): [`Self::read_nucleotide_search_block_mt`]
@@ -1122,7 +1129,7 @@ impl Volume {
     /// data, and without its stored bytes too where these pass `whole` bytes (it is deferred,
     /// `XStageBlock`), if the function given with `whole`, called for a block with such a sequence
     /// only, returns true; `None`: the whole block. Into `kept` (`x_read_range_into`) or a new
-    /// buffer.
+    /// buffer. The checks and their order are those of `read_nucleotide_search_block_in`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn x_read_nucleotide_stage_block_mt(
         &self,
@@ -1138,31 +1145,6 @@ impl Volume {
             Some(kept) => BlockBuffer::Given(kept),
             None => BlockBuffer::New,
         };
-        self.read_nucleotide_stage_block_in(
-            first,
-            end,
-            first_ordinal,
-            first_oid,
-            buffer,
-            stop_at_negative,
-            whole,
-        )
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1839
-    /// `read_nucleotide_search_block_in`, with `whole` (`x_read_nucleotide_stage_block_mt`) or the
-    /// whole block (`None`). The checks and their order are the same for both.
-    #[allow(clippy::too_many_arguments)]
-    fn read_nucleotide_stage_block_in(
-        &self,
-        first: u32,
-        end: u32,
-        first_ordinal: u32,
-        first_oid: u32,
-        buffer: BlockBuffer<'_>,
-        stop_at_negative: bool,
-        whole: Option<(u64, fn() -> bool)>,
-    ) -> Result<XStageBlock, SeqDbError> {
         let (seq_offsets, amb_offsets, contiguous) = self.x_nucleotide_offsets(first, end)?;
         if contiguous {
             return self.read_checked_stage_block(
@@ -1189,7 +1171,9 @@ impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1839
     /// The sequence offsets of the nucleotides `first..end` (one more than sequences), their
     /// ambiguity offsets, and whether one read of the file gives them all (`contiguous_offsets`):
-    /// the checks before every read of nucleotides for a search or its traceback.
+    /// the checks before every read of nucleotides for a search or its traceback. Inlined, so that
+    /// a read of a block does not copy the three through memory.
+    #[inline(always)]
     fn x_nucleotide_offsets(
         &self,
         first: u32,
@@ -1434,15 +1418,47 @@ impl Volume {
         amb_offsets: Vec<u32>,
         buffer: BlockBuffer<'_>,
     ) -> Result<SequenceBlock, SeqDbError> {
-        self.read_checked_stage_block(
+        let data_start = self.block_start(u64::from(seq_offsets[0]));
+        let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
+        let file = self.seq_file()?;
+        let data = buffer.read(file, data_start, data_end)?;
+        Ok(self.block_of_data(
+            file,
             first_ordinal,
             first_oid,
+            data,
+            data_start,
             seq_offsets,
             amb_offsets,
-            buffer,
-            None,
-        )
-        .map(|stage| stage.block)
+        ))
+    }
+
+    /// The block of `data`, the bytes of the sequence file `file` from `data_start` on. Inlined, so
+    /// that a read of a block writes it once.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn block_of_data(
+        &self,
+        file: &DbFile,
+        first_ordinal: u32,
+        first_oid: u32,
+        data: Vec<u8>,
+        data_start: u64,
+        seq_offsets: Vec<u32>,
+        amb_offsets: Vec<u32>,
+    ) -> SequenceBlock {
+        SequenceBlock {
+            seqtype: self.index.seqtype,
+            first_ordinal,
+            first_oid,
+            path: file.path().to_path_buf(),
+            data,
+            data_start,
+            seq_offsets,
+            amb_offsets,
+            stopped_at_negative: false,
+            amb_error: None,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
@@ -1461,7 +1477,6 @@ impl Volume {
         buffer: BlockBuffer<'_>,
         whole: Option<(u64, fn() -> bool)>,
     ) -> Result<XStageBlock, SeqDbError> {
-        let seqtype = self.index.seqtype;
         let data_start = self.block_start(u64::from(seq_offsets[0]));
         let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
         let file = self.seq_file()?;
@@ -1486,13 +1501,12 @@ impl Volume {
             // The whole range's checks, with the errors of a read of it (`read_range`).
             file.x_check_range(data_start, data_end)?;
         }
-        let data = match buffer {
+        let data = if read_end == data_start {
             // The block of one deferred sequence: a worker's buffer stays as it is
             // (`XStageBlock::x_into_kept`).
-            _ if read_end == data_start => Vec::new(),
-            BlockBuffer::New => file.read_range(data_start, read_end)?,
-            BlockBuffer::Mapped => file.x_read_range_mapped(data_start, read_end)?,
-            BlockBuffer::Given(kept) => file.x_read_range_into(data_start, read_end, kept)?,
+            Vec::new()
+        } else {
+            buffer.read(file, data_start, read_end)?
         };
         let deferred = match last {
             Some((start, amb, true)) => {
@@ -1506,18 +1520,15 @@ impl Volume {
             }
             _ => None,
         };
-        let block = SequenceBlock {
-            seqtype,
+        let block = self.block_of_data(
+            file,
             first_ordinal,
             first_oid,
-            path: file.path().to_path_buf(),
             data,
             data_start,
             seq_offsets,
             amb_offsets,
-            stopped_at_negative: false,
-            amb_error: None,
-        };
+        );
         Ok(XStageBlock { block, deferred })
     }
 
@@ -2816,6 +2827,18 @@ enum BlockBuffer<'a> {
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
     Given(&'a mut Vec<u8>),
+}
+
+impl BlockBuffer<'_> {
+    /// The bytes `start..end` of `file` in this buffer.
+    #[inline(always)]
+    fn read(self, file: &DbFile, start: u64, end: u64) -> Result<Vec<u8>, SeqDbError> {
+        match self {
+            Self::New => file.read_range(start, end),
+            Self::Mapped => file.x_read_range_mapped(start, end),
+            Self::Given(kept) => file.x_read_range_into(start, end, kept),
+        }
+    }
 }
 
 /// What the index says of the nucleotides of a block that a search reads

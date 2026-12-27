@@ -901,7 +901,7 @@ impl ReportedSubjects {
         pairwise: bool,
         structured: bool,
         taxids: bool,
-        joined: bool,
+        (joined, sorted_pairwise): (bool, Option<std::num::NonZeroU8>),
         taxonomy: bool,
         words: crate::report::tabular::PrintedIds,
         prefetched: bool,
@@ -941,11 +941,11 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        // Where the pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that
-        // order as its writer reads them (`pairwise_read_order`; `refuse_joined_hits`).
-        let sorted_reading = after
-            .1
-            .filter(|reading| pairwise && reading.sort.sorts_hits());
+        // Where a description table sorts the hits (`-sorthits` 1 to 4, `shared::joined_order`),
+        // each query's hits in that order as its writer reads them (`pairwise_read_order`;
+        // `refuse_joined_hits`).
+        let sorted_reading =
+            sorted_pairwise.map(crate::report::pairwise::PairwiseReading::of_hit_order);
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {

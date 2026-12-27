@@ -1535,7 +1535,7 @@ fn parsed_shown(
             )
         }),
         pairwise,
-        sorted_pairwise: pairwise && sort.sorts_hits(),
+        sorted_pairwise: shared::joined_order(pairwise, sort),
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
@@ -1645,10 +1645,14 @@ impl RunPrefetch {
     }
 
     /// The same prefetch of a run that also hands over the values of the description table where
-    /// `handed` (`shared::ParsedShown::with_subject_scores`).
-    pub(super) fn with_subject_scores(self, handed: bool) -> Self {
+    /// `handed`, its hits sorted by `sort` (`shared::ParsedShown::with_subject_scores`).
+    pub(super) fn with_subject_scores(
+        self,
+        handed: bool,
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
         Self {
-            shown: self.shown.with_subject_scores(handed),
+            shown: self.shown.with_subject_scores(handed, sort),
             ..self
         }
     }
@@ -2024,18 +2028,17 @@ pub(super) fn reported_subjects(
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
             };
-            // A pairwise report that sorts the hits reads them in the order of its sort
+            // A description table that sorts the hits reads them in the order of its sort
             // (`pairwise_read_order`, by rank).
             let sorted = || {
-                reading
-                    .pairwise
-                    .filter(|_| shown.sorted_pairwise)
-                    .map(|pairwise| {
+                shown
+                    .sorted_pairwise
+                    .map(|order| {
                         pairwise_read_order(
                             lists(),
                             |rank| Ok(lengths[rank]),
                             |rank| parsed.get(rank).and_then(Option::as_deref),
-                            pairwise,
+                            crate::report::pairwise::PairwiseReading::of_hit_order(order),
                         )
                     })
                     .transpose()

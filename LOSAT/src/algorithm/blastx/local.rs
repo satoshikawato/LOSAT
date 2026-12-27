@@ -990,8 +990,12 @@ fn write_run(
     let mut first_hsp = 0;
     // A call that hands over the description table's values joins as outfmt 0 does
     // (`common::database::joins_hits`).
-    let asks =
-        ReportedAsks::of_all(resolved, other_outfmts).with_subject_scores(run_scores.is_some());
+    let asks = ReportedAsks::of_all(resolved, other_outfmts).with_subject_scores(
+        run_scores.is_some(),
+        resolved
+            .first()
+            .map_or_else(Default::default, |options| options.report_sort()),
+    );
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
     // as its command line alone (`native::reported_batch`, `native::check_subject_finds`).
     let found_formats: Vec<_> = resolved

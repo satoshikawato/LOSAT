@@ -1333,7 +1333,7 @@ pub(crate) fn parsed_shown(
         ),
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
-        sorted_pairwise: pairwise && sort.sorts_hits(),
+        sorted_pairwise: shared::joined_order(pairwise, sort),
         structured: formats.iter().any(|format| format.is_structured_xml()),
         joined: pairwise
             || formats
@@ -1740,14 +1740,14 @@ pub(crate) fn reported_subjects(
                 .map(|hsp| hsp.hit.s_idx)
                 .collect();
             ranks.dedup();
-            // A pairwise report that sorts the hits reads them in the order of its sort
+            // A description table that sorts the hits reads them in the order of its sort
             // (`pairwise_read_order`, by rank).
             let sorted = || -> Result<_> {
-                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                Ok(shown.sorted_pairwise.map(|order| {
                     pairwise_read_order(
                         &ordered[start..end],
                         |rank| parsed.get(rank).and_then(Option::as_deref),
-                        reading,
+                        crate::report::pairwise::PairwiseReading::of_hit_order(order),
                     )
                 }))
             };

@@ -1095,9 +1095,10 @@ impl<'a> Inputs<'a> {
     /// and their `_written` forms); `run` and `run_to_file`, which hand over none, ignore it. Where
     /// `ask` is false, as without this call, the search makes none. Where two database sequences
     /// that follow each other in a query's hits have Seq-align ids that NCBI BLAST+ takes for one
-    /// sequence but are not copies of one record (NCBI's table shows them in one row), a search
-    /// that asks for them is refused with the error of outfmt 0 (`Error::Search`), whatever the
-    /// formats.
+    /// sequence but are not copies of one record (NCBI's table shows them in one row), or
+    /// `-sorthits` 1 to 4 puts two such next to each other of which NCBI finds no sequence for one,
+    /// a search that asks for them is refused with the error of outfmt 0 (`Error::Search`),
+    /// whatever the formats.
     pub fn subject_rows(self, ask: bool) -> Self {
         Self {
             subject_rows: ask,

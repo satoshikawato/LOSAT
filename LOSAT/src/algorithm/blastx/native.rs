@@ -1168,6 +1168,8 @@ pub(super) struct ReportedAsks {
     structured: bool,
     taxids: bool,
     joined: bool,
+    /// The `-sorthits` in whose order the hits are joined (`common::database::joined_order`).
+    sorted_pairwise: Option<std::num::NonZeroU8>,
     taxonomy: bool,
     words: crate::report::tabular::PrintedIds,
     /// Whether the batches' prefetch reads the subjects where it is on: a subject whose lookup
@@ -1218,6 +1220,10 @@ impl ReportedAsks {
                 || options
                     .tabular
                     .is_some_and(|spec| spec.needs().joins_subjects()),
+            sorted_pairwise: crate::algorithm::common::database::joined_order(
+                options.pairwise_view().is_some(),
+                options.report_sort(),
+            ),
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             words: if tabular {
@@ -1324,10 +1330,17 @@ impl ReportedAsks {
     }
 
     /// What the reports ask of a call that also hands over the values of the description table
-    /// where `handed` (`common::database::joins_hits`).
-    pub(super) fn with_subject_scores(self, handed: bool) -> Self {
+    /// where `handed` (`common::database::joins_hits`), its hits sorted by `sort`.
+    pub(super) fn with_subject_scores(
+        self,
+        handed: bool,
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
         Self {
             joined: crate::algorithm::common::database::joins_hits(self.joined, handed),
+            sorted_pairwise: self.sorted_pairwise.or(
+                crate::algorithm::common::database::joined_order(handed, sort),
+            ),
             ..self
         }
     }
@@ -1341,6 +1354,7 @@ impl ReportedAsks {
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
             joined: self.joined || other.joined,
+            sorted_pairwise: self.sorted_pairwise.or(other.sorted_pairwise),
             taxonomy: self.taxonomy || other.taxonomy,
             words: self.words.or(other.words),
             prefetched: self.prefetched || other.prefetched,
@@ -1912,7 +1926,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         asks.pairwise,
         asks.structured,
         asks.taxids,
-        asks.joined,
+        (asks.joined, asks.sorted_pairwise),
         asks.taxonomy,
         asks.words,
         asks.prefetched && !unfetched,

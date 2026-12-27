@@ -2206,7 +2206,7 @@ pub(super) fn parsed_shown(
             .iter()
             .any(|format| format.tabular_reads_subject()),
         pairwise,
-        sorted_pairwise: pairwise && sort.sorts_hits(),
+        sorted_pairwise: shared::joined_order(pairwise, sort),
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
@@ -3122,15 +3122,15 @@ pub(super) fn reported_subjects(
             let Some(hit_list) = listed else {
                 continue;
             };
-            // Where a pairwise report sorts the hits, their order as its writer reads them (the
-            // loads' `pairwise_read_order`, as `hit_loads` above takes it).
+            // Where a description table's hits are sorted, their order as its writer reads them
+            // (the loads' `pairwise_read_order`).
             let sorted = || -> Result<_> {
-                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                Ok(shown.sorted_pairwise.map(|order| {
                     pairwise_read_order(
                         std::slice::from_ref(listed),
                         |_| placements.offset(query),
                         !gapped,
-                        reading,
+                        crate::report::pairwise::PairwiseReading::of_hit_order(order),
                         |rank| parsed.get(rank as usize).and_then(Option::as_deref),
                     )
                 }))

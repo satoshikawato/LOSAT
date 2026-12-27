@@ -3925,10 +3925,15 @@ fn check_answer_reports(
         prep.outputs.hits.is_some(),
         prep.outputs.observer.as_deref(),
     );
-    // Where a pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that order
-    // as its writer reads them (the loads' `pairwise_read_order`).
+    // Where a description table sorts the hits (`-sorthits` 1 to 4: a pairwise report's, or the
+    // one whose values the call hands over), each query's hits in that order as its writer reads
+    // them (the loads' `pairwise_read_order`).
+    let pairwise = format_plans
+        .iter()
+        .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_)));
     let sorted_reading =
-        first_pairwise_reading(args, format_plans).filter(|reading| reading.sort.sorts_hits());
+        crate::algorithm::common::database::joined_order(pairwise || handed, args.sort)
+            .map(crate::report::pairwise::PairwiseReading::of_hit_order);
     let found_before = prep
         .psi_found_before
         .as_ref()

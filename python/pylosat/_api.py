@@ -288,7 +288,8 @@ class SubjectHits:
     list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
     tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
     bit score the row shows. Copies of one record that the table shows in one row each have that
-    row's values. With `sorthits` 1 to 4, copies of one record that only the sort puts next to
+    row's values. With `sorthits` 1 to 4, database sequences whose Seq-align ids match (copies
+    of one record, or two that NCBI takes for one sequence) and that only the sort puts next to
     each other keep a row each, where NCBI joins them, so their Total Score and Query Cover are
     not NCBI's (`sorthits` 0 and the default order are equal). psiblast's table has no such
     columns, and its report sorts nothing (`sorthits` and `sorthsps` change no order): a subject
@@ -599,10 +600,12 @@ class Search:
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
         description table (`SubjectHits.row`); without it the search makes none. Where two
-        database sequences that follow each other in a query's hits have Seq-align ids that
-        NCBI BLAST+ takes for one sequence but are not copies of one record (the table shows them
-        in one row), the search that asks raises the `SearchError` of `outfmt="0"`, whatever
-        `outfmt` is. The GIL is released. Without reports, Ctrl-C stops the search between two
+        database sequences that follow each other in a query's hits have Seq-align ids that NCBI
+        BLAST+ takes for one sequence but are not copies of one record (the table shows them in
+        one row), or the sort of `sorthits` 1 to 4 puts two such next to each other of which
+        NCBI finds no sequence for one, the search that asks raises the `SearchError` of
+        `outfmt="0"`, whatever `outfmt` is. The GIL is released. Without reports, Ctrl-C stops
+        the search between two
         query batches; its `KeyboardInterrupt` carries nothing. With reports the engine runs in
         one call, and Ctrl-C takes effect when it returns. A failure raises `LosatError` with what
         the call wrote before it: `diagnostics_bytes`, and with reports `reports`, the bytes of

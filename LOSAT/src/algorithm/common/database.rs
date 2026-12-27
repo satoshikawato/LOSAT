@@ -6012,7 +6012,8 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
 /// first row (`N/A` on the other), which LOSAT does only for copies. Where a pairwise report
-/// sorts the hits (`sorted`: `-sorthits` 1 to 4 with outfmt 0 to 4, `ParsedShown::sorted_pairwise`,
+/// sorts the hits (`sorted`: `-sorthits` 1 to 4 with outfmt 0 to 4, or with the values of the
+/// description table handed over, `ParsedShown::sorted_pairwise`,
 /// gives the query's hits in the order of that sort as the writer reads them,
 /// `report::x_pairwise_par::QueryGroup::read_order`, or `None`), also of an empty Bioseq handle
 /// that the sort puts next to a hit whose Seq-align id matches it ([`sorted_empty_handle_join`]):
@@ -6460,9 +6461,10 @@ pub(crate) struct ParsedShown {
     pub(crate) tabular: bool,
     /// Outfmt 0 (`check_shown_parsed_subject`).
     pub(crate) pairwise: bool,
-    /// A pairwise report (outfmt 0 to 4) that sorts each query's hits (`-sorthits` 1 to 4,
-    /// `report::hit_sort::ReportSort::sorts_hits`; `refuse_joined_hits`).
-    pub(crate) sorted_pairwise: bool,
+    /// The `-sorthits` (1 to 4) by which a pairwise report (outfmt 0 to 4), or the description
+    /// table whose values the run hands over, sorts each query's hits ([`joined_order`];
+    /// `refuse_joined_hits`); `None` where none does.
+    pub(crate) sorted_pairwise: Option<std::num::NonZeroU8>,
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
@@ -6622,10 +6624,16 @@ impl ParsedShown {
     }
 
     /// What the reports show where the run also hands over the values of the description table
-    /// (`handed`, [`joins_hits`]): `joined` too.
-    pub(crate) fn with_subject_scores(self, handed: bool) -> Self {
+    /// (`handed`, [`joins_hits`]), whose hits the run's `sort` orders: `joined` and
+    /// `sorted_pairwise` too.
+    pub(crate) fn with_subject_scores(
+        self,
+        handed: bool,
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
         Self {
             joined: joins_hits(self.joined, handed),
+            sorted_pairwise: self.sorted_pairwise.or(joined_order(handed, sort)),
             ..self
         }
     }
@@ -6640,6 +6648,20 @@ impl ParsedShown {
 /// that row its values. The command line hands none over, so its formats alone decide.
 pub(crate) fn joins_hits(formats: bool, handed: bool) -> bool {
     formats || handed
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
+/// The `-sorthits` (1 to 4) in whose order a run joins the hits a second time
+/// ([`sorted_empty_handle_join`]), the one rule of every program: that of its `sort` where it
+/// makes a description table (`table`: a pairwise report, outfmt 0 to 4, or the table's values
+/// handed over, as in [`joins_hits`]).
+pub(crate) fn joined_order(
+    table: bool,
+    sort: crate::report::hit_sort::ReportSort,
+) -> Option<std::num::NonZeroU8> {
+    sort.hits
+        .filter(|_| table)
+        .and_then(std::num::NonZeroU8::new)
 }
 
 /// LOSAT's refusals of the reported database sequence `ordinal` with parsed Seq-ids `subject` in

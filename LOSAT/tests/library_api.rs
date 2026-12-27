@@ -7082,6 +7082,94 @@ fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0(
     );
 }
 
+/// The rows of the description table of a database sequence for whose Seq-align id NCBI finds no
+/// Bioseq (`pdb|1ABC|` of tests/db_search/kb12i `pv4` and `nv4`, whose lookup gives `pdb|1ABC|A`
+/// first), where `-sorthits` puts it next to that other hit, whose id matches its own: NCBI's
+/// table shows the two in one row, and a call that asks for the rows is refused with the refusal
+/// of outfmt 0 (the `losat-rejection` rows `db.kb12i.<program>.[np]v4.f0s2` of
+/// tests/db_search_manifest) beside a table that reads nothing of the subject, which a call that
+/// does not ask writes. Where the sort keeps them apart (`-sorthits 1`), the three rows are those
+/// of NCBI's table (row `db.kb12i.blastp.pv4.f0s1`).
+#[test]
+fn the_rows_of_an_empty_handle_that_the_sort_joins_are_refused_as_outfmt_0() {
+    let (nucleotides, proteins) = ("db_search/kb12i/nv4", "db_search/kb12i/pv4");
+    let (query, coding) = ("db_search/kb12i/pq.faa", "db_search/kb12i/pq.fna");
+    let table = "6 qseqid evalue";
+    for (program, query, db) in [
+        (Program::Blastp, query, proteins),
+        (Program::Blastx, coding, proteins),
+        (Program::Blastn, coding, nucleotides),
+        (Program::Tblastn, query, nucleotides),
+        (Program::Tblastx, coding, nucleotides),
+    ] {
+        let case = DatabaseCase {
+            program,
+            query,
+            db,
+            options: &["-sorthits", "2"],
+        };
+        let context = format!("{} {}", case.program, case.db);
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let call = |formats: &[&str], asked: bool| {
+            run_collect(
+                &search,
+                Inputs::database(&records, &db).subject_rows(asked),
+                formats,
+            )
+        };
+        let refusal = call(&["0"], false).expect_err(&context);
+        let error = call(&[table], true).expect_err(&context);
+        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}"
+        );
+        assert!(
+            String::from_utf8_lossy(error.message()).contains("the -sorthits order of NCBI BLAST+"),
+            "{context}: {error}"
+        );
+        let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert!(
+            outcome.queries().any(|query| query.subjects().count() == 3),
+            "{context}"
+        );
+    }
+    let case = DatabaseCase {
+        program: Program::Blastp,
+        query,
+        db: proteins,
+        options: &["-sorthits", "1"],
+    };
+    let (_, records, search) = case.read();
+    let db = engine_tests(case.db);
+    let outcome = run_collect(
+        &search,
+        Inputs::database(&records, &db).subject_rows(true),
+        &[table],
+    )
+    .unwrap();
+    let mut rows: Vec<(String, String)> = outcome
+        .queries()
+        .flat_map(|query| query.subjects().collect::<Vec<_>>())
+        .map(|subject| {
+            let row = outcome.subject_row(&subject).unwrap().text();
+            (row.total_score, row.query_cover)
+        })
+        .collect();
+    rows.sort();
+    let cells = |total: &str, cover: &str| (total.to_string(), cover.to_string());
+    assert_eq!(
+        rows,
+        [
+            cells("267", "47%"),
+            cells("267", "47%"),
+            cells("372", "61%")
+        ]
+    );
+}
+
 /// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
 /// `-parse_deflines` in the query-anchored formats, and in the pairwise format (`-outfmt 0`) of the
 /// first gap row (`tests/db_search_manifest`:

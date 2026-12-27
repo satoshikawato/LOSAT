@@ -12339,6 +12339,7 @@ fn write_reports_untimed(
                             outputs.hits.is_some(),
                             outputs.observer.as_deref(),
                         ),
+                        args.formatting.report_sort(),
                     ),
                     database::prefetch_format(output_formats),
                     &found_writers(output_formats, false),

@@ -2661,6 +2661,7 @@ fn run_prefetch(
             outputs.hits.is_some(),
             outputs.observer.as_deref(),
         ),
+        sort,
     )
 }
 

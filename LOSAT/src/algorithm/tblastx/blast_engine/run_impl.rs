@@ -6310,6 +6310,7 @@ impl BatchReports<'_> {
                         outputs.hits.is_some(),
                         outputs.observer.as_deref(),
                     ),
+                    self.args.formatting.report_sort(),
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
                 // prefetch decides the subjects that only the prefetch reads; the hits' engine

@@ -414,6 +414,24 @@ pub struct PairwiseReading {
     pub shown: crate::report::db_subject::Shown,
 }
 
+impl PairwiseReading {
+    /// The reading of the hits alone in the order of `-sorthits` `hits`, for the join of the hits
+    /// that the sort makes neighbours (`PairwiseReads::hits`): `-sorthsps` and what the report
+    /// shows do not move them (`hit_sort::sort_query_hits`).
+    pub(crate) fn of_hit_order(hits: std::num::NonZeroU8) -> Self {
+        Self {
+            sort: super::hit_sort::ReportSort {
+                hits: Some(hits.get()),
+                hsps: None,
+            },
+            shown: crate::report::db_subject::Shown {
+                descriptions: 0,
+                alignments: 0,
+            },
+        }
+    }
+}
+
 impl PairwiseConfig {
     /// The run's `-html` data of the report's prolog (`write_prolog`), `None` for the plain report.
     pub(crate) fn html_links(&self) -> Option<&super::html_ids::HtmlLinks> {

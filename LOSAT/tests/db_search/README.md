@@ -939,7 +939,8 @@ The queries of its reviews put x001 in one query batch and a query that does not
 `lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
-`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
+`lcl|qa` of `thr_qr` does not report it). `thr_nqzy.fna` puts `lcl|qz` (a filler's codons, no hit) before `thr_nqy.fna`'s
+queries (`db.thr.tblastx.nqzy.*`, `BATCH_SIZE=1`): `lcl|qb`'s rows show no sequence, x001's the query's. TBLASTN refuses a subject that a batch of its call finds as its query
 (`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
 run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
 (but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).

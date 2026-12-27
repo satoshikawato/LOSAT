@@ -4291,3 +4291,15 @@ Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     for d in a b c d e f; do makeblastdb -in ../db_search/sh1_ids/$d.faa -dbtype prot -parse_seqids -title $d \
         -out ../db_search/sh1_ids/$d; done
+
+`g` holds `b`'s two ids as `gi|11|gb|AAA00001.1| line one` and `gi|12|gb|AAA00001.2| line two`; `h` holds one protein
+under `gb|AAA00001.1| one`, `gb|AAA00001.2| two` and `gb|DDD00001.1| ddd`, a second under `gb|AAA00001.3| three` and
+`gb|EEE00001.1| eee`, then `gb|BBB00002.1| another`; `i` holds the two proteins of `g` in the other order; `j` holds one
+protein under `gi|11|gb|AAA00001.1| one` and `gi|12|gb|AAA00001.2|NAMEA two`, then `gb|BBB00002.1| another`. `q3.faa`
+is the query of their archives, `sh1_ids_{weak,weak3,order,held}.asn` (databases `g`, `h`, `i`, `j`). `k` holds three
+proteins of other letters, `gb|AAA00001.1|`, `gb|AAA00001.2|` and the unversioned `gb|AAA00001|`, for the search row
+`db.sh1ids.blastp.np` (`tests/db_search_manifest/blastp.sh1ids.tsv`, query `q3.faa`). Made with NCBI BLAST+ 2.17.0 from
+`LOSAT/tests/blast_formatter`:
+
+    for d in g h i j k; do makeblastdb -in ../db_search/sh1_ids/$d.faa -dbtype prot -parse_seqids -title $d \
+        -out ../db_search/sh1_ids/$d; done

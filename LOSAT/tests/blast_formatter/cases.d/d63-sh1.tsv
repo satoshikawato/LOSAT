@@ -179,3 +179,16 @@ sh1_ids_mix_nau	-archive in/sh1_ids_mix_nau.asn -outfmt 0
 sh1_ids_mix_nua	-archive in/sh1_ids_mix_nua.asn -outfmt 0
 sh1_ids_mix_nun_sh1	-archive in/sh1_ids_mix_nun.asn -outfmt 0 -sorthits 1
 sh1_ids_mix_una	-archive in/sh1_ids_mix_una.asn -outfmt 0
+# Rows sh1_ids_weak*, sh1_ids_order*, sh1_ids_held* (#2271, review r7 H1, H2, M1, ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0, local (two runs identical, unshare -cn); databases g to j of ../db_search/sh1_ids, archives by web-qa-20261119/wqa116/rows/mk.sh. All without the prefetch. weak (database g: AAA00001.1 and AAA00001.2 of other letters; Seq-aligns .1, .2, no version) and weak3 (database h; .1, .3, .2, BBB00002.1, no version): of several loaded Bioseqs that an id matches weakly NCBI takes the one of the highest version, not the one loaded first (scope_info.cpp:865-882, IsBetterVersion). order (database i: gi 12 AAA00001.2 'line two', gi 11 AAA00001.1 'line one'; Seq-aligns gi 11, then AAA00001): under -sorthits 1 NCBI looks the ids up in the sorted order. held (database j: one sequence gi 11 AAA00001.1 'one', gi 12 AAA00001.2 NAMEA 'two'; Seq-aligns AAA00001.2 NAMEA, the name NAMEA alone, BBB00002.1): an id that only a loaded Bioseq answers.
+sh1_ids_weak_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 0
+sh1_ids_weak_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 3
+sh1_ids_weak_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 5
+sh1_ids_weak_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 6
+sh1_ids_weak3_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak3.asn -outfmt 0
+sh1_ids_order_npsh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_order.asn -outfmt 0 -sorthits 1
+sh1_ids_held_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 0
+sh1_ids_held_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 3
+sh1_ids_held_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 5
+sh1_ids_held_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 6
+sh1_ids_held_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 15
+sh1_ids_held_np16	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 16

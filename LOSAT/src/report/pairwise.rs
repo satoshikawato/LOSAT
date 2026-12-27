@@ -4498,12 +4498,6 @@ fn section_hsps_of(
     } else {
         found.parsed_of(parsed, q_idx)
     };
-    let rows = HitRows {
-        group,
-        aligned,
-        parsed,
-        loads: loads.map(|loads| (loads, q_idx)),
-    };
     // The row of the query row's subject (blast_formatter's query of a subject's Bioseq), kept
     // for the HSPs after it.
     let mut query_row: Option<(u32, u32)> = None;
@@ -4516,6 +4510,14 @@ fn section_hsps_of(
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
     let found_ids = |s_idx: u32| found.record(q_idx, s_idx)?.record_bioseq_ids();
+    let is_found = |s_idx: u32| found_ids(s_idx).is_some();
+    let rows = HitRows {
+        group,
+        aligned,
+        parsed,
+        loads: loads.map(|loads| (loads, q_idx)),
+        found: &is_found,
+    };
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(&shown, s_idx) {
@@ -4538,9 +4540,8 @@ fn section_hsps_of(
         if is_query(s_idx) {
             hsps.set_query_bioseq(row);
         }
-        // The subject of the hit that NCBI's scope loads first: the hit's own, or, where the scope
-        // finds that one as a query and loads nothing for it, the first other one that it loads.
-        let mut loaded = found_ids(s_idx).is_none().then_some(s_idx);
+        // The subject of the hit that NCBI's scope loads first, kept for the HSPs after it.
+        let mut loaded: Option<u32> = None;
         // The row of the HSPs of another subject shown in this hit, kept for its next HSPs.
         let mut shown_row: Option<(u32, u32)> = None;
         for (hit, &hsp) in group.subject_hits[&s_idx]
@@ -4572,7 +4573,7 @@ fn section_hsps_of(
                     let own_row = match found_ids(own) {
                         Some(ids) => *found_rows.entry(ids).or_insert(own),
                         None => {
-                            let head = *loaded.get_or_insert(own);
+                            let head = *loaded.get_or_insert_with(|| rows.first_loaded(s_idx));
                             match rows.bioseq(head, own) {
                                 of_own if head == s_idx && of_own == bioseq => row,
                                 of_own => rows.row(of_own),
@@ -4612,6 +4613,9 @@ struct HitRows<'g, 'h> {
     /// The loads of the writer's call with the section's query (`HitLoads::anchored_row_in` in
     /// the scope of that query's batch, line DBID hlb).
     loads: Option<(&'g crate::report::db_subject::HitLoads, usize)>,
+    /// Whether the scope finds the subject as a query (`section_hsps_of`'s `found_rows`: that
+    /// query's Bioseq, whatever row the loads note for the subject).
+    found: &'g dyn Fn(u32) -> bool,
 }
 
 impl HitRows<'_, '_> {
@@ -4634,26 +4638,42 @@ impl HitRows<'_, '_> {
         u32::try_from(loads.anchored_bioseq_in(query, head as usize, own as usize)).unwrap_or(own)
     }
 
+    /// The subject of the hit of `head` that NCBI's scope loads first: the hit's own, or, where the
+    /// scope finds that one as a query and loads nothing for it, the first other one that it loads
+    /// (`head` where it finds them all).
+    fn first_loaded(&self, head: u32) -> u32 {
+        if !(self.found)(head) {
+            return head;
+        }
+        self.group.subject_hits[&head]
+            .iter()
+            .map(|shown| shown.hit.s_idx)
+            .find(|&own| !(self.found)(own))
+            .unwrap_or(head)
+    }
+
     /// The subject whose row holds the HSPs of the Bioseq `bioseq` (`HitRows::bioseq`) in the
     /// section: `bioseq` where it is one of its hits, else the row of the first HSP that the
     /// section shows of `bioseq` itself, else of the first of that Bioseq (the section does not
     /// show `bioseq`: a `-num_alignments` cut, or another query's or batch's row), where an
     /// HSP's row is its hit's where its Bioseq is that of the hit's own subject, else its own
-    /// subject.
+    /// subject. A subject that the scope finds as a query (`found`) is that query's Bioseq and
+    /// has none of these rows, also where the loads note one for it.
     fn row(&self, bioseq: u32) -> u32 {
-        if self.aligned.contains(&bioseq) {
+        if self.aligned.contains(&bioseq) && !(self.found)(bioseq) {
             return bioseq;
         }
         let first = |of: &dyn Fn(u32, u32) -> bool| {
-            self.aligned.iter().find_map(|&head| {
-                let hit = self.bioseq(head, head);
-                self.group.subject_hits[&head]
+            self.aligned.iter().find_map(|&hit| {
+                let head = self.first_loaded(hit);
+                self.group.subject_hits[&hit]
                     .iter()
                     .map(|shown| shown.hit.s_idx)
-                    .find(|&own| of(head, own))
+                    .find(|&own| !(self.found)(own) && of(head, own))
                     .map(|own| {
-                        if own == head || self.bioseq(head, own) == hit {
-                            head
+                        // The hit's own row is not the found query's.
+                        if head == hit && self.bioseq(head, own) == self.bioseq(head, head) {
+                            hit
                         } else {
                             own
                         }

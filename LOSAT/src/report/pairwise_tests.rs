@@ -2853,6 +2853,7 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         aligned,
         parsed: &[],
         loads: Some((&loads, 0)),
+        found: &|_| false,
     };
     let row = |s_idx| rows.row(rows.bioseq(s_idx, s_idx));
     assert_eq!((row(6), row(3), row(4)), (6, 6, 4));
@@ -2904,6 +2905,7 @@ fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
         aligned,
         parsed: &[],
         loads: Some((&held, 0)),
+        found: &|_| false,
     };
     assert_eq!(rows.bioseq(0, 0), 0);
     assert_eq!(rows.bioseq(0, 1), 1);
@@ -2956,6 +2958,7 @@ fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
         aligned,
         parsed: &[],
         loads: Some((&none, 0)),
+        found: &|_| false,
     };
     assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 0));
     assert_eq!(rows.row(rows.bioseq(0, 1)), 0);
@@ -3010,6 +3013,7 @@ fn a_subject_shown_in_a_hit_whose_prefetched_loads_give_it_no_row_has_its_own_ro
         aligned,
         parsed: &[],
         loads: Some((&none, 0)),
+        found: &|_| false,
     };
     assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 1));
     assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
@@ -3062,6 +3066,7 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
             aligned,
             parsed: &[],
             loads: Some((&loads, report)),
+            found: &|_| false,
         };
         [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx)))
     };
@@ -4086,4 +4091,14 @@ fn a_hit_of_a_found_and_an_unfound_subject_has_two_rows() {
         assert_eq!(keys(0, &[0, 1, 2], loads), (vec![0, 1, 1], Some(0)));
         assert_eq!(keys(2, &[0, 1, 2], loads), (vec![0, 0, 2], Some(2)));
     }
+    // Review 12 B1 (`PRE_FETCH_SEQS_LIMIT=1 blastx -db h1.pd -outfmt 1`): BLASTX's walk does not
+    // leave the found subjects out, so its loads note a row for one, that of the other subject.
+    // The scope loads nothing for it: neither the other one's HSPs nor a third's are in its row.
+    let noted = HitLoads::with_held_rows(&[(0, 1)]);
+    assert_eq!(keys(0, &[0, 1], Some(&noted)), (vec![0, 1], Some(0)));
+    assert_eq!(keys(1, &[0, 1], Some(&noted)), (vec![0, 1], Some(1)));
+    assert_eq!(keys(0, &[0, 1, 2], Some(&noted)), (vec![0, 1, 1], Some(0)));
+    // The other way round: a row noted for the other subject that is the found one's.
+    let noted = HitLoads::with_held_rows(&[(1, 0)]);
+    assert_eq!(keys(0, &[0, 1], Some(&noted)), (vec![0, 1], Some(0)));
 }

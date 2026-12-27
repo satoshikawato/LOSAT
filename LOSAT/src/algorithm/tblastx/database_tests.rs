@@ -305,7 +305,10 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     crate::report::x_pairwise_par::writer_reads(&rows, in_hit, reading, true, None),
                     "{reading:?}"
                 );
-                assert!(joined.hits.contains(&vec![0, 1]), "{reading:?}");
+                assert!(
+                    joined.hits.contains(&vec![0, 1]) || joined.hits.contains(&vec![1, 0]),
+                    "{reading:?}"
+                );
             }
         }
     }

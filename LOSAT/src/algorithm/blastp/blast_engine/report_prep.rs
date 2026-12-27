@@ -836,8 +836,8 @@ pub(super) fn phi_result_warnings(
 /// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
 /// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
-/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
-/// it, `db_subject::rank_joins_in_hit`; psiblast's later round's two-part table, `found_before`):
+/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as NCBI joins it,
+/// `db_subject::rank_read_join`; psiblast's later round's two-part table, `found_before`):
 /// one result but PHI-BLAST's, whose report shows the description lines of each pattern
 /// occurrence's result in turn, then the alignments of each in turn (`PhiCall::lookup_results`,
 /// `report::phi_round`), each result's lines and alignments counted apart (`-num_descriptions`,
@@ -855,11 +855,7 @@ pub(super) fn pairwise_read_order(
             pairwise_hits(std::slice::from_ref(result), query, engine_counts),
             pairwise_scores,
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
+                crate::report::db_subject::rank_read_join(parsed, previous as usize, s_idx as usize)
             },
             reading,
             false,
@@ -4969,6 +4965,7 @@ impl HeldLetters {
     /// batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with the call's queries
     /// of a scope, `HitLoads::scope_reports`) join the found queries' by the pair of each query of
     /// those batches and the subject's rank, with their letters (`batch_pairs`, line DBID hlb).
+    /// `anchored`: whether a report of the call is query-anchored (`list_read_end`).
     #[allow(clippy::type_complexity)]
     pub(super) fn recounted<'f, F>(
         (shown_records, scoped, found, described): (
@@ -4988,10 +4985,11 @@ impl HeldLetters {
         ),
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
-        (query_records, args, subjects): (
+        (query_records, args, subjects, anchored): (
             &[crate::blastinput::fasta_reader::FastaRecord],
             &ResolvedBlastpArgs,
             ShownSubjects<'_>,
+            bool,
         ),
     ) -> Result<Self>
     where
@@ -5014,8 +5012,8 @@ impl HeldLetters {
         let database = database
             .filter(|_| !shown_records.is_empty() || !ordinals.is_empty() || !scoped.0.is_empty());
         if let (false, Some(database)) = (scoped.0.is_empty(), database) {
-            let pairs = Self::batch_pairs(hit_lists, scoped, |rank, ordinal, end| {
-                Self::read_holder((database, domain, next), (rank, ordinal, end), program)
+            let pairs = Self::batch_pairs(hit_lists, scoped, anchored, |rank, ordinal, ends| {
+                Self::read_holder((database, domain, next), (rank, ordinal, ends), program)
             })?;
             Self::join_batch_pairs((&mut found, &mut found_records), pairs);
         }
@@ -5044,7 +5042,7 @@ impl HeldLetters {
         let held = Self::holders(
             database.map(|database| (database, domain, next)),
             &shown,
-            lists,
+            (lists, anchored),
             program,
         )?;
         let held = Self {
@@ -5070,12 +5068,12 @@ impl HeldLetters {
 
     /// The holders' letters of the subjects `shown` (rank, ordinal; read from `database`, or the
     /// domain database's records' from their own, `DomainRecords::database_of`), by rank,
-    /// ascending: each holder's residues between two sentinels up to the end of the subject's
-    /// positions that the rows and the recounts read in `lists` (the call's lists and
-    /// PHI-BLAST's occurrence lists, `subject_read_end`), with the gap residue past the holder's
-    /// end up to there (as `shown_residues` gives them), and the holder's length, in a buffer of
-    /// exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the reports
-    /// keep for the subjects they show, no copy, and no letter past that end).
+    /// ascending: each holder's residues between two sentinels up to the end of the positions that
+    /// the rows and the recounts read in `lists` (the call's lists and PHI-BLAST's occurrence
+    /// lists; `holder_ends`, with `anchored`), with the gap residue past the holder's end up to the
+    /// end of the subject's own HSPs (as `shown_residues` gives them), and the holder's length, in
+    /// a buffer of exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the
+    /// reports keep for the subjects they show, no copy, and no letter past that end).
     fn holders<'l>(
         database: Option<(
             &database::BlastpDatabase,
@@ -5083,58 +5081,95 @@ impl HeldLetters {
             Option<&database::BlastpDatabase>,
         )>,
         shown: &[(usize, u32)],
-        lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
+        (lists, anchored): (impl Iterator<Item = &'l [Option<BlastpHitList>]>, bool),
         program: &str,
     ) -> Result<Vec<(u32, EncodedProtein)>> {
         let Some((database, domain, next)) = database else {
             return Ok(Vec::new());
         };
-        let mut ends: Vec<(u32, usize)> = shown.iter().map(|&(rank, _)| (rank as u32, 0)).collect();
-        ends.sort_unstable_by_key(|&(rank, _)| rank);
-        for hit_list in lists.flatten().flatten() {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp in hit_list.hsplist_array[..count]
-                .iter()
-                .flat_map(|list| &list.hsps)
-            {
-                if let Ok(index) = ends.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
-                    ends[index].1 = ends[index].1.max(subject_read_end(hsp));
-                }
-            }
-        }
+        let ends = Self::holder_ends(shown.iter().map(|&(rank, _)| rank as u32), lists, anchored);
         let mut held = Vec::with_capacity(shown.len());
         for &(rank, ordinal) in shown {
-            let end = ends
+            let ends = ends
                 .binary_search_by_key(&(rank as u32), |&(rank, _)| rank)
-                .map_or(0, |index| ends[index].1);
+                .map_or((0, 0), |index| ends[index].1);
             held.push((
                 rank as u32,
-                Self::read_holder((database, domain, next), (rank, ordinal, end), program)?,
+                Self::read_holder((database, domain, next), (rank, ordinal, ends), program)?,
             ));
         }
         held.sort_unstable_by_key(|&(rank, _)| rank);
         Ok(held)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    /// The end of the positions that a row of a query-anchored section of the query of `hit_list`
+    /// can read (`anchored`; 0 without such a report): that of the HSPs of every subject
+    /// (`subject_read_end`), as a Bioseq's row holds its HSPs of whichever subjects are that
+    /// Bioseq for the scope (`pairwise::HitRows`), and one subject's letters show them all.
+    fn list_read_end(hit_list: &BlastpHitList, anchored: bool) -> usize {
+        if !anchored {
+            return 0;
+        }
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        hit_list.hsplist_array[..count]
+            .iter()
+            .flat_map(|list| &list.hsps)
+            .map(subject_read_end)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The ends that the letters shown for the subjects of the ranks `ranks` are read up to in
+    /// `lists`, by rank, ascending: that of the subject's own HSPs (`subject_read_end`), and that
+    /// of the rows of the sections that show it (`list_read_end`).
+    pub(super) fn holder_ends<'l>(
+        ranks: impl Iterator<Item = u32>,
+        lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
+        anchored: bool,
+    ) -> Vec<(u32, (usize, usize))> {
+        let mut ends: Vec<(u32, (usize, usize))> = ranks.map(|rank| (rank, (0, 0))).collect();
+        ends.sort_unstable_by_key(|&(rank, _)| rank);
+        for hit_list in lists.flatten().flatten() {
+            // Asked where the list has a subject of `ranks`.
+            let mut row_end = None;
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp in hit_list.hsplist_array[..count]
+                .iter()
+                .flat_map(|list| &list.hsps)
+            {
+                if let Ok(index) = ends.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
+                    let (own, row) = &mut ends[index].1;
+                    *own = (*own).max(subject_read_end(hsp));
+                    *row = (*row).max(
+                        *row_end.get_or_insert_with(|| Self::list_read_end(hit_list, anchored)),
+                    );
+                }
+            }
+        }
+        ends
+    }
+
     /// The residues of the holder `ordinal` of the subject of rank `rank` (read from `database`,
     /// or a domain sequence's from its own, `DomainRecords::database_of`) between two sentinels
-    /// up to `end` (`holders`), and its length.
+    /// up to the further of the ends `own` and `row` (`holder_ends`), with the gap residue past
+    /// the holder's end up to `own`, and its length.
     fn read_holder(
         (database, domain, next): (
             &database::BlastpDatabase,
             Option<&DomainRecords>,
             Option<&database::BlastpDatabase>,
         ),
-        (rank, ordinal, end): (usize, u32, usize),
+        (rank, ordinal, (own, row)): (usize, u32, (usize, usize)),
         program: &str,
     ) -> Result<EncodedProtein> {
         let (mut aa_seq, aa_len) = DomainRecords::database_of(domain, rank, (database, next))
             .seqdb()
-            .x_read_protein_head(ordinal, end, (super::STORED_GAP, end))
+            .x_read_protein_head(ordinal, own.max(row), (super::STORED_GAP, own))
             .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
-        // The gap residue past the holder's end up to `end`, then the closing sentinel: both are
+        // The gap residue past the holder's end up to `own`, then the closing sentinel: both are
         // `STORED_GAP`, the sentinel byte the read gave.
-        aa_seq.resize(end + 2, super::STORED_GAP);
+        aa_seq.resize(aa_seq.len().max(own + 2), super::STORED_GAP);
         Ok(EncodedProtein { aa_seq, aa_len })
     }
 
@@ -5145,9 +5180,10 @@ impl HeldLetters {
     /// each query of those batches whose list reports the subject and its rank, ascending: NCBI's
     /// formatter empties its scope after each query batch, so the batches that load the holder
     /// for the subject's Seq-align id write its Bioseq (line DBID hlb). The letters are read by
-    /// `read` (the rank, the holder's ordinal and the end of the positions that the rows read of
-    /// the pair's HSPs, `subject_read_end`), as `holders` reads them; the record is the one that
-    /// `ListedTitles::show_holders` puts in a subject's place for every batch.
+    /// `read` (the rank, the holder's ordinal and the ends of the positions that the rows read of
+    /// the pair's HSPs and of its list's, `subject_read_end` and `list_read_end`, with `anchored`),
+    /// as `holders` reads them; the record is the one that `ListedTitles::show_holders` puts in a
+    /// subject's place for every batch.
     #[allow(clippy::type_complexity)]
     pub(super) fn batch_pairs(
         hit_lists: &[Option<BlastpHitList>],
@@ -5155,7 +5191,8 @@ impl HeldLetters {
             &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
             &dyn Fn(u32) -> std::ops::Range<usize>,
         ),
-        mut read: impl FnMut(usize, u32, usize) -> Result<EncodedProtein>,
+        anchored: bool,
+        mut read: impl FnMut(usize, u32, (usize, usize)) -> Result<EncodedProtein>,
     ) -> Result<(
         Vec<((u32, u32), EncodedProtein)>,
         Vec<crate::report::pairwise::FoundRecord>,
@@ -5183,7 +5220,11 @@ impl HeldLetters {
                     .unwrap_or(0);
                 pairs.push((
                     (query as u32, *rank as u32),
-                    read(*rank, bioseq.ordinal(), end)?,
+                    read(
+                        *rank,
+                        bioseq.ordinal(),
+                        (end, Self::list_read_end(hit_list, anchored)),
+                    )?,
                     std::sync::Arc::clone(&bioseq.record),
                 ));
             }

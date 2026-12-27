@@ -56,3 +56,17 @@
   shown in the hits, and with the coverage, of NCBI BLAST+: all three in one hit where the ID
   without a chain comes first, chain `BB` in a hit of its own where chain `AA` does. Before, it was
   the other way round in BLASTN, BLASTP, BLASTX, TBLASTN, TBLASTX and PSIBLAST.
+- `-subject` or `-db` with `-parse_deflines` and `-sorthsps`, `-outfmt` 0: where a hit shows the
+  alignments of two sequences whose IDs match (such as `pdb|1ABC|AA` and `pdb|1ABC|`), its
+  description line and its heading now have the name of the sequence whose alignment the sort puts
+  first, as in NCBI BLAST+. Before, they had the name of the sequence that the search found first.
+- A hit that shows a database sequence whose ID NCBI BLAST+ finds as a query (`-parse_deflines`)
+  together with another sequence whose ID matches it: in the query-anchored reports (`-outfmt` 1 to
+  4) the other sequence now has its own letters, as in NCBI BLAST+, and a report on which NCBI
+  BLAST+ crashes is refused before anything is written.
+- With the prefetch of the sequences off (`PRE_FETCH_SEQS_LIMIT`), a database ID that matches two
+  sequences read before it (such as `gb|X00001|` after `gb|X00001.1|` and `gb|X00001.2|`) now shows
+  the one with the higher version in every format, as NCBI BLAST+ does; LOSAT took the one read
+  first. Where no version decides, so that NCBI BLAST+'s own choice changes from run to run or with
+  the format, LOSAT refuses the search with a message that names the sequence. The pairwise reports
+  with `-sorthits` or `-sorthsps` now read the sequences in the order of the sorted hits.

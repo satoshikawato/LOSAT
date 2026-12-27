@@ -47,7 +47,9 @@ use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubject};
+use crate::report::db_subject::{
+    rank_joins_in_hit, rank_read_join, HitLoad, HitLoads, ParsedSubject,
+};
 use crate::report::defline::SourceTaxname;
 use crate::report::hit_sort::ReportSort;
 use crate::report::ostream::{ReportWrite, Site};
@@ -4348,7 +4350,7 @@ fn pairwise_reads(
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
-        |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+        |previous, s_idx| rank_read_join(&parsed, previous as usize, s_idx as usize),
         reading,
         tblastx,
         None,

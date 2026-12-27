@@ -3833,7 +3833,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            |_, _| false,
+            |_, _| ReadJoin::Apart,
             reading,
             false,
             None,
@@ -12926,7 +12926,13 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    joins,
+                    |previous, s_idx| {
+                        if joins(previous, s_idx) {
+                            ReadJoin::Shared
+                        } else {
+                            ReadJoin::Apart
+                        }
+                    },
                     reading,
                     false,
                     None,

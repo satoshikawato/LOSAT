@@ -646,12 +646,13 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            joins,
+            |previous, s_idx| shared(joins(previous, s_idx)),
             reading,
             false,
             None,
         );
-        assert_eq!(model.hits, [vec![9], vec![3, 4]], "{hits:?}");
+        let copies = if shown == 3 { [3, 4] } else { [4, 3] };
+        assert_eq!(model.hits, [vec![9], copies.to_vec()], "{hits:?}");
         assert_eq!(model, writer_reads(&rows, joins, reading, false, None));
     }
     // The `seq_` scores that an archive gives of the rows (`GivenScores`, by row) are what the
@@ -813,6 +814,97 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
     assert_eq!(described(2, Some(&new), 7, none), [1, 5]);
 }
 
+/// The model's join of subjects that the writer shows in one hit (`joined`).
+fn shared(joined: bool) -> crate::report::db_subject::ReadJoin {
+    use crate::report::db_subject::ReadJoin;
+    if joined {
+        ReadJoin::Shared
+    } else {
+        ReadJoin::Apart
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1095-1124
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1975
+// Line WPUB (review 12 of #2167, B2): two sequences whose ids match but that are no copies are
+// one hit of NCBI's, loaded by its first Seq-align after the sort, then alignment by alignment.
+// Subject 0 is `gb|X|`, 1 `gb|X.1|`, 2 `gb|X.2|` (1 and 2 do not match).
+#[test]
+fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
+    use super::super::hit_sort::{HspScores, ReportSort};
+    use crate::report::db_subject::{PairwiseReads, ReadJoin, Shown};
+    // The reads of the HSPs `values` (subject, bit score, query start, query end) in that order.
+    let reads = |values: &[(u32, f64, usize, usize)], hits, hsps, (descriptions, alignments)| {
+        let rows: Vec<PairwiseHit> = values
+            .iter()
+            .map(|&(s_idx, bits, from, to)| {
+                let mut row = hit(0, s_idx, 100);
+                row.hit.bit_score = bits;
+                (row.hit.q_start, row.hit.q_end) = (from, to);
+                row
+            })
+            .collect();
+        QueryGroup::read_order(
+            rows.iter().map(|row| (row.hit.s_idx, row)),
+            |row| HspScores::of(row),
+            |previous, s_idx| match (previous, s_idx) {
+                (0, 1 | 2) | (1 | 2, 0) => ReadJoin::Matching,
+                _ => ReadJoin::Apart,
+            },
+            crate::report::pairwise::PairwiseReading {
+                sort: ReportSort { hits, hsps },
+                joining_sorts: [None; 2],
+                shown: Shown {
+                    descriptions,
+                    alignments,
+                },
+            },
+            false,
+            None,
+        )
+    };
+    let of = |hits: &[usize], described: &[usize], aligned| PairwiseReads {
+        hits: hits.iter().map(|&s_idx| vec![s_idx]).collect(),
+        described: described.to_vec(),
+        aligned,
+    };
+    // The search finds `.1` first; by query start (`-sorthsps 2`) the bare id's HSP is first.
+    let by_start = [(1, 128.0, 46, 105), (0, 98.2, 1, 45)];
+    assert_eq!(
+        reads(&by_start, None, None, (500, 250)),
+        of(&[1, 0], &[0], 2)
+    );
+    assert_eq!(
+        reads(&by_start, None, Some(2), (500, 250)),
+        of(&[0, 1], &[0], 2)
+    );
+    // The two are one hit before `-sorthits` too: `.1`, the higher total of its own, stays second.
+    let by_total = [(0, 171.0, 1, 80), (1, 121.0, 79, 145), (1, 116.0, 201, 255)];
+    for hits in [None, Some(1), Some(2), Some(3), Some(4)] {
+        assert_eq!(
+            reads(&by_total, hits, None, (500, 250)),
+            of(&[0, 1], &[0], 2),
+            "{hits:?}"
+        );
+    }
+    // Without alignments the line's hit reads its other sequence last; without a line, nothing.
+    assert_eq!(
+        reads(&by_total, None, None, (500, 0)),
+        of(&[0, 1], &[0, 1], 0)
+    );
+    assert_eq!(reads(&by_total, None, None, (0, 250)), of(&[0, 1], &[], 2));
+    // The sort can part a hit of three: `.1` and `.2` follow each other and do not match.
+    let three = [(1, 90.0, 1, 40), (0, 80.0, 90, 120), (2, 70.0, 50, 80)];
+    assert_eq!(
+        reads(&three, None, None, (500, 250)),
+        of(&[1, 0, 2], &[0], 3)
+    );
+    assert_eq!(
+        reads(&three, None, Some(2), (500, 1)),
+        of(&[1, 2, 0], &[0, 1, 2], 1)
+    );
+}
+
 // Review 2 of line DBID pfoff-3, L5: the model of what a pairwise report reads, made before
 // the rows exist (`QueryGroup::read_order`, which each program's `pairwise_read_order` feeds
 // with its HSPs), is the writer's own answer on its rows (`writer_reads`: the group, each hit's
@@ -846,7 +938,8 @@ fn the_model_of_the_reads_is_the_writers_group() {
         })
         .collect();
     // 6 is a copy of 2 after the rows of others, which the sorts by score put next to 2.
-    let joins = |previous: u32, s_idx: u32| matches!((previous, s_idx), (3, 4) | (2, 6) | (6, 2));
+    let joins =
+        |previous: u32, s_idx: u32| matches!((previous, s_idx), (3, 4) | (4, 3) | (2, 6) | (6, 2));
     let mut found = [false; 8];
     found[7] = true;
     found[4] = true;
@@ -866,7 +959,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                         let model = QueryGroup::read_order(
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
-                            joins,
+                            |previous, s_idx| shared(joins(previous, s_idx)),
                             reading,
                             tblastx,
                             found_before,

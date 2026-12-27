@@ -1720,7 +1720,7 @@ pub(super) fn after_throw(
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
 /// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
-/// a key, which joins the hit before as the writer joins it, `db_subject::joins_in_hit`): the one
+/// a key, which joins the hit before as NCBI joins it, `db_subject::read_join`): the one
 /// model of those reads, for the loads of a database's subjects and the reads of the `-subject`
 /// records (`tblastn_app::refuse_parsed_records`).
 pub(super) fn pairwise_read_order<'l, 'p>(
@@ -1733,8 +1733,8 @@ pub(super) fn pairwise_read_order<'l, 'p>(
         pairwise_hits(lists, length)?,
         |scores| *scores,
         |previous, key| match (parsed(previous as usize), parsed(key as usize)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
+            (Some(earlier), Some(later)) => crate::report::db_subject::read_join(earlier, later),
+            _ => crate::report::db_subject::ReadJoin::Apart,
         },
         reading,
         false,

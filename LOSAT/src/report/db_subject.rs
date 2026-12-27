@@ -7907,6 +7907,52 @@ pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
         || joins_as_copy(earlier, later)
 }
 
+/// How the model of a pairwise report's reads (`x_pairwise_par::QueryGroup::read_order`) takes a
+/// subject whose alignments follow another's, before the loads tell which sequence each shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadJoin {
+    /// Two hits.
+    Apart,
+    /// One hit of NCBI's, since the ids match, of sequences that are not known to be one: each is
+    /// looked up by its own Seq-align id.
+    Matching,
+    /// One hit, read with the subject before it (`joins_in_hit`).
+    Shared,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757 (cited
+// at `joined_in_reports`)
+/// The [`ReadJoin`] of `later`, which follows `earlier`, by the subjects' own records: NCBI joins
+/// the two where their Seq-align ids match (`joined_in_reports`), whatever sequences its scope
+/// finds for them; two subjects of blast_formatter's hits where the hits are one.
+pub fn read_join(earlier: &ParsedSubject, later: &ParsedSubject) -> ReadJoin {
+    if joins_in_hit(earlier, later) {
+        ReadJoin::Shared
+    } else if !(earlier.hit.is_some() && later.hit.is_some())
+        && joined_in_reports(&earlier.alignment_id, &later.alignment_id)
+    {
+        ReadJoin::Matching
+    } else {
+        ReadJoin::Apart
+    }
+}
+
+/// `read_join` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
+/// (the subjects with parsed Seq-ids): `Apart` where either has none.
+pub fn rank_read_join(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    earlier: usize,
+    later: usize,
+) -> ReadJoin {
+    match (
+        parsed.get(earlier).and_then(Option::as_deref),
+        parsed.get(later).and_then(Option::as_deref),
+    ) {
+        (Some(earlier), Some(later)) => read_join(earlier, later),
+        _ => ReadJoin::Apart,
+    }
+}
+
 /// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
 /// (the subjects with parsed Seq-ids): false where either has none.
 pub fn rank_joins_in_hit(
@@ -9431,11 +9477,13 @@ pub struct Shown {
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
 /// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for [`HitLoads::of_call`] and
-/// the texts of its reads): its hits in its order, each the subjects that it shows (its own
-/// first, then those of the copies of its record shown in it, each once), the hits whose
-/// description lines it shows (indices of `hits`, in the order of the lines:
-/// `x_pairwise_par::described_subjects`), and the number of its first hits whose alignments it
-/// shows (`QueryGroup::aligned`). Where its lines or alignments end the run is the run's answer
+/// the texts of its reads): its hits in its order, each the subjects that are read with its first
+/// Seq-align's (that one first, then those of the copies of its record shown in it, each once; a
+/// hit of NCBI's that shows sequences whose ids match but that are no copies is one of `hits` for
+/// each of them, in the order of its Seq-aligns, [`ReadJoin::Matching`]), the hits whose
+/// description lines it shows (indices of `hits`, in the order of the lines, then those of a hit
+/// with a line that neither the line nor an alignment reads), and the number of its first hits
+/// whose alignments it shows. Where its lines or alignments end the run is the run's answer
 /// ([`AfterThrow::description_end`] with `-html`, [`AfterThrow::alignment_end`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PairwiseReads {

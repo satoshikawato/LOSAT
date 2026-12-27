@@ -103,16 +103,9 @@ pub struct ParsedSubject {
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
     /// title (`with_source`).
     source: SourceTaxname,
-    /// Whether this is a `-subject` record (`of_record`): a Bioseq of the request, its one line
-    /// its own ids and title.
-    record: bool,
-    /// Whether it is a record that the reports show as a record without `-parse_deflines`
-    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
-    local_record: bool,
-    /// Whether the record's Bioseq holds binary definition lines (`set_binary_lines`), which
-    /// `CSeqDB::ExtractBlastDefline` returns for its handle: its heading is that of a Bioseq with
-    /// Blast-def-lines (`heading_of_bioseq`).
-    binary_lines: bool,
+    /// What a `-subject` record (`of_record`) is: a Bioseq of the request, its one line its own
+    /// ids and title; `None` for a sequence of a database.
+    record: Option<RequestRecord>,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
     /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -151,6 +144,18 @@ const _: () = assert!(
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 704);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
+
+/// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
+#[derive(Clone, Copy, Debug)]
+struct RequestRecord {
+    /// Whether the reports show it as a record without `-parse_deflines`
+    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
+    local: bool,
+    /// Whether its Bioseq holds binary definition lines (`set_binary_lines`), which
+    /// `CSeqDB::ExtractBlastDefline` returns for its handle: its heading is that of a Bioseq with
+    /// Blast-def-lines (`heading_of_bioseq`).
+    binary_lines: bool,
+}
 
 /// Whose "use this seqid" list a subject has, and which parts of a pairwise report read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -5436,9 +5441,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
-            binary_lines: false,
+            record: None,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5487,9 +5490,7 @@ impl ParsedSubject {
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
-            record: false,
-            local_record: false,
-            binary_lines: false,
+            record: None,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
@@ -5663,9 +5664,10 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: true,
-            local_record: ids.subject_local(),
-            binary_lines: false,
+            record: Some(RequestRecord {
+                local: ids.subject_local(),
+                binary_lines: false,
+            }),
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5719,9 +5721,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
-            binary_lines: false,
+            record: None,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5738,13 +5738,15 @@ impl ParsedSubject {
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
-        self.local_record
+        self.record.is_some_and(|record| record.local)
     }
 
     /// Marks whether this record's Bioseq holds binary definition lines (`holds`;
     /// `Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`).
     pub fn set_binary_lines(&mut self, holds: bool) {
-        self.binary_lines = holds;
+        if let Some(record) = &mut self.record {
+            record.binary_lines = holds;
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
@@ -5756,7 +5758,7 @@ impl ParsedSubject {
     /// Blast-def-lines, as a database sequence's does (`heading`). LOSAT's line of such a record
     /// is still the Bioseq's own ids and title, not those of its binary lines.
     pub fn heading_of_bioseq(&self) -> bool {
-        self.record && !self.binary_lines
+        self.record.is_some_and(|record| !record.binary_lines)
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -7310,7 +7312,7 @@ impl ParsedSubject {
             );
         let all =
             printed.all
-                && !self.record
+                && self.record.is_none()
                 && self.set.deflines.iter().any(|defline| {
                     shows_word(&defline.ids, &[TabularId::Full, TabularId::Accession])
                 });
@@ -7422,7 +7424,7 @@ impl ParsedSubject {
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
-        let replaced = !self.record && self.has_replaced_id();
+        let replaced = self.record.is_none() && self.has_replaced_id();
         let word = if replaced {
             self.generated_title_word(protein)?
         } else {
@@ -7945,7 +7947,7 @@ impl ParsedSubject {
     /// both found. `None` for a database sequence's record (also a
     /// holder's and one that only writes a query's title, `set_described_as`).
     pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
-        if !self.record {
+        if self.record.is_none() {
             return None;
         }
         self.set
@@ -8129,7 +8131,7 @@ impl ParsedSubject {
             // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
             title_of(self.bioseq_title(protein, false), protein)
         };
-        if self.record {
+        if self.record.is_some() {
             return vec![TaxDefline {
                 label: label_of(find_best(&self.target().ids, text_score)),
                 title: generated(),
@@ -8176,7 +8178,7 @@ impl ParsedSubject {
     /// the subject shown (`previousId`), so NCBI reads the subject again at its next HSP
     /// (`tax_report::organism_report`). A `-subject` record has no definition lines to walk.
     pub fn tax_walk_meets_lineless_line(&self) -> bool {
-        !self.record && self.has_lineless_line()
+        self.record.is_none() && self.has_lineless_line()
     }
 
     /// The FASTA form of the Seq-align id (`CSeq_id::AsFastaString`): the id of the `HitDescr`
@@ -8412,8 +8414,8 @@ pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
     }
-    (earlier.record
-        && later.record
+    (earlier.record.is_some()
+        && later.record.is_some()
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }
@@ -8570,7 +8572,7 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
     parsed
         .get(index)
         .and_then(Option::as_deref)
-        .is_some_and(|subject| subject.record)
+        .is_some_and(|subject| subject.record.is_some())
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which

@@ -461,7 +461,9 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        // A subject that the scope finds as a query is read as the others: the reports write the
+        // found query only where that read writes no text (`SeenRun::loads_found` of
+        // `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
@@ -742,10 +744,9 @@ impl<'a> CallReads<'a> {
     /// them as the messages of its last batch's archive, which the archive alone does not: line
     /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
     /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
-    pub(super) fn fail_titles(&self, failed: Option<usize>) {
-        let Some(first) = failed else {
-            return;
-        };
+    /// Returns `failed`.
+    pub(super) fn fail_titles(&self, failed: Option<usize>) -> Option<usize> {
+        let first = failed?;
         let mut titled = self
             .titled
             .lock()
@@ -757,6 +758,7 @@ impl<'a> CallReads<'a> {
                 .lock()
                 .expect("the title posts are not poisoned") = Some((first, posts));
         }
+        failed
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its

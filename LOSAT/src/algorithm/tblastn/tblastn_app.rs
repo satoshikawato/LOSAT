@@ -1915,6 +1915,8 @@ impl SubjectFound {
                 can_show: !ranged,
                 known: known.clone(),
                 record: &record,
+                // None needed: this program's reports write no found title for a `-subject`
+                // record (`FoundWriters::pairwise_reads_subject_finds`: such a find is refused).
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: true,
                 writers: Some(writers),
@@ -2016,6 +2018,8 @@ struct FoundCheck<'a> {
     ranged: bool,
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
+    /// Which of `input_records` the range skips (`seq_range::QueryInput::skipped`).
+    skipped: &'a [bool],
     titles: &'a super::database::DatabaseTitles,
 }
 
@@ -2067,6 +2071,28 @@ impl FoundCheck<'_> {
                 .with_source(source),
             )
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+        // The batch's input records that the range skips, in the scope of the span that starts
+        // at the batch (`SeenRun::skipped`, as BLASTN's and BLASTP's).
+        let skipped = |first: usize| {
+            if !self.ranged || self.pssm.is_some() {
+                return crate::report::query_bioseq::no_skipped(first);
+            }
+            let batch = (first == range.start).then(|| {
+                batch_input
+                    .clone()
+                    .zip(&self.skipped[batch_input.clone()])
+                    .zip(&self.input_records[batch_input.clone()])
+                    .map(|((number, &skip), record)| (number, skip, record))
+            });
+            crate::report::query_bioseq::span_skipped(
+                Some(self.skipped),
+                batch,
+                range.len(),
+                crate::report::query_bioseq::QueryRecordRef::of,
+            )
+        };
         let found_formats =
             super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
         let writers = super::stage_e_report::found_writers(&found_formats);
@@ -2100,12 +2126,13 @@ impl FoundCheck<'_> {
                 can_show: !self.ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &crate::report::query_bioseq::no_skipped,
+                skipped: &skipped,
                 protein: true,
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence (X7-4).
+                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
+                // stays where that load writes a text (`check`, line RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
@@ -3237,6 +3264,7 @@ fn search(
                     ranged: resolved.query_range.is_some(),
                     pssm: pssm.as_deref(),
                     input_records,
+                    skipped: &query_input.skipped,
                     titles: &titles,
                 };
                 let batch = (range.clone(), batch_input.clone(), &mut outputs.formats[..]);
@@ -3912,9 +3940,8 @@ fn search(
         let walk = reported
             .as_ref()
             .map_or(&no_walk, |reported| &reported.loads);
-        let ended = failed.as_ref().map(|(range, _)| range.start);
+        let ended = reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
         let batch_reached = |first: usize| walk.reaches_batch(first, ended);
-        reads.fail_titles(ended);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

@@ -321,4 +321,33 @@ test.describe('ColumnPicker', () => {
     await expect.poll(() => shown(page)).toEqual(['std', 'qcovs']);
     await step(page, 'std', 'Space', ['std'], 'column-add', 'output-delimiter');
   });
+
+  // dev's red privacy-search.spec.ts in WebKit (2026-12-23, 2026-12-27): the text was gone as the page was drawn again
+  // before the box was left.
+  test('the Delimiter box keeps what is typed as the page is drawn again, and takes it as it is left', async ({ page }) => {
+    await columns(page);
+    const delimiter = page.getByTestId('output-delimiter');
+    const command = page.getByTestId('result-command');
+    await delimiter.click();
+    await page.keyboard.type(',');
+    // Download without its focus: the output is made, and the page drawn again, as the box is typed in.
+    const download = page.waitForEvent('download');
+    await page.getByTestId('export-output').dispatchEvent('click');
+    await download;
+    await expect(page.getByTestId('format-progress')).toHaveCount(0);
+    await expect(delimiter).toBeFocused();
+    await expect(delimiter).toHaveValue(',');
+    await expect(command).not.toContainText('delim=');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(',');
+    await expect(command).toContainText('delim=,');
+    // A text that is no delimiter of its own: the box shows the format's once it is left.
+    await delimiter.fill('  ;  ');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(';');
+    await expect(command).toContainText('delim=;');
+    // Another format has its own.
+    await page.getByTestId('output-format').selectOption('7');
+    await expect(delimiter).toHaveValue('');
+  });
 });

@@ -2471,6 +2471,14 @@ impl QueryIndex {
         self.shown.first_holder(key)
     }
 
+    /// Whether several queries have one own key of the ids `ids` ([`Held`]).
+    pub(crate) fn several_hold(&self, ids: &[ParsedSeqId]) -> bool {
+        ids.iter().any(|id| {
+            let own = OwnKeys::of(id);
+            (own.keys().iter()).any(|&key| self.shown.get(key).is_some_and(|held| held & 1 == 1))
+        })
+    }
+
     /// Settles the ids added since the last call ([`ScopeIndex::settle`]).
     pub(crate) fn settle(&mut self) {
         self.shown.settle();

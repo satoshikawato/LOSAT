@@ -1793,6 +1793,7 @@ impl ReportedSubjects {
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: false,
+                            own_rows: &|| super::report::shows_minus_frame(list, gapped),
                         },
                         queries,
                         run,

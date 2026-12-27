@@ -311,8 +311,14 @@ impl RecordSource {
         }
     }
 
-    /// Notes that a repeated query's own record has the earlier record's title and letters
+    /// Whether a repeated query's own record has the earlier record's title and letters
     /// (`UncutSource::own_alike`).
+    pub(crate) fn own_alike(&self) -> bool {
+        self.uncut.as_deref().is_some_and(|uncut| uncut.own_alike)
+    }
+
+    /// Notes that a repeated query's own record has the earlier record's title and letters
+    /// (`own_alike`).
     #[cold]
     #[inline(never)]
     pub fn note_own_alike(&mut self) {
@@ -388,11 +394,7 @@ impl FastaRecord {
     /// it: `believed`, but for a repeated query with the title and letters of its earlier record
     /// (`UncutSource::own_alike`) its own ids.
     pub(crate) fn own_bioseq_ids(&self) -> Option<&believed::BelievedIds> {
-        let uncut = self
-            .source
-            .as_deref()
-            .and_then(|source| source.uncut.as_deref());
-        match uncut.is_some_and(|uncut| uncut.own_alike) {
+        match self.source.as_deref()?.own_alike() {
             true => self.seq_loc_believed(),
             false => self.believed(),
         }

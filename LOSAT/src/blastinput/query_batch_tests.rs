@@ -2995,7 +2995,7 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
         b">lcl|other b\nMK\n",
         b">gi|77|gb|KCW91010.1| c\nMK\n",
         b">gb|KCW91010.1| d\nMK\n",
-        b">lcl|valid e\nMKVLA\n>emb|KCW91010.1| f\nMKVLA\n",
+        b">lcl|valid e\nMKVLA\n>gb|KCW91010.1| f\nMKVLA\n",
     ];
     let records = batches.map(parsed_records);
     let id = &records[3][0].believed().expect("a parsed id").best;
@@ -3171,6 +3171,10 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     let told = run.record_find_to_keep(id, 0).expect("told again");
     assert_eq!(told, expected[0]);
     assert!(!run.record_find_untold(subject, &[(told.clone(), 1)], &best));
+    // The later query is not at hand where its batch is not searched (review RVPPOJ N4).
+    let searched = |item: usize| best(item).filter(|_| item == 0);
+    assert!(!run.record_find_untold(subject, &[(told.clone(), 1)], &searched));
+    assert!(run.record_find_untold(subject, &[], &searched));
     // Told by no report, or by one of the later query's own batch.
     assert!(run.record_find_untold(subject, &[], &best));
     assert!(run.record_find_untold(subject, &[(told, 2)], &best));
@@ -3312,6 +3316,96 @@ fn a_run_whose_batches_the_accessions_would_cut_elsewhere_is_read_by_handles_alo
         assert_eq!(refusal(EMBL).is_some(), refuses, "{letters}");
         assert_eq!(refusal(GENBANK), None, "{letters}");
     }
+    // Review RVPPOJ K2: of the queries of the batches before, one holds every key of the last query
+    // here, and a later one a part of them, which the keys' batch may hold alone.
+    for (between, refuses) in [("gb|KCW91020.1|", true), ("gb|KCW91021.1|", false)] {
+        let pair = b">gb|KCW91010.1|KCNA a\nMK\n>gb|KCW91010.1| b\nMKVL\n";
+        let whole = format!(
+            ">gi|5|gb|KCW91020.1|K1 c\nMKVL\n>{between} d\nMKVL\n>gi|5|gb|KCW91020.1| e\nMKVL\n"
+        );
+        let batches = [&pair[..], whole.as_bytes(), EMBL];
+        let refusal = refusal_of_run("BLASTP", super::QueryScopeSpan::Batch, b"", &batches);
+        assert_eq!(refusal.is_some(), refuses, "{between}: {refusal:?}");
+    }
+}
+
+/// The refusal that a run of `program` meets in the records of `fasta`, read as the search reads
+/// them in batches of `size` letters.
+fn refusal_of_cut_run(
+    program: &'static str,
+    span: super::QueryScopeSpan,
+    size: u32,
+    fasta: &str,
+) -> Option<String> {
+    let records = parsed_records(fasta.as_bytes());
+    let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
+    let skipped = vec![false; records.len()];
+    let mut scopes = super::QueryScopes::new(span, program);
+    let mut count = super::BatchCount::of(Some(&scopes)).unwrap();
+    let mut start = 0;
+    while start < records.len() {
+        let (end, _) = super::BatchCount::next_batch(
+            Some(&mut count),
+            &|record| records[record].believed_shared(),
+            &lengths,
+            &skipped,
+            start,
+            size,
+            Some(&scopes),
+        );
+        let counted = Some(count.take_counted());
+        let batch = start..end;
+        let added =
+            scopes.add_counted_batch(&records[batch.clone()], &skipped[batch], start, counted);
+        if let Err(error) = added {
+            return Some(error.to_string());
+        }
+        start = end;
+    }
+    None
+}
+
+// Review RVPPOJ N6: while no batch of the count or of the own keys has ended since they counted a
+// query otherwise, both read one batch, and a query longer than the one that its keys find is what
+// they read (a warning, as before the handles): the run is not refused for it.
+#[test]
+fn a_run_of_one_batch_by_either_count_is_read_as_before_the_handles() {
+    use super::QueryScopeSpan::{Batch, Run};
+    // The later query of the pair has more letters than the first (the keys count 2 for it), or
+    // fewer (4); the last query repeats the second.
+    let run = |pair: [&str; 2], last: &str| {
+        let [first, later] = pair;
+        format!(
+            ">gb|KCW91011.1| a\nMKVLAMKVLA\n>emb|KCW91012.1| b\nMK\n>gb|KCW91010.1| c\n{first}\n\
+             >gb|KCW91010.1|YY d\n{later}\n>lcl|o e\nMK\n>emb|KCW91012.1| f\n{last}\n"
+        )
+    };
+    let (more, fewer) = (["MK", "MKVL"], ["MKVL", "MK"]);
+    for span in [Batch, Run] {
+        for pair in [more, fewer] {
+            let fasta = run(pair, "MKVLAMK");
+            assert_eq!(refusal_of_cut_run("BLASTP", span, 100, &fasta), None);
+            // The count's batch ends at `e` (20 letters).
+            assert!(refusal_of_cut_run("BLASTP", span, 20, &fasta).is_some());
+            let shorter = run(pair, "MK");
+            assert_eq!(refusal_of_cut_run("BLASTP", span, 20, &shorter), None);
+        }
+    }
+    // The keys' batch ends at `e` too (22 letters), or alone.
+    let fasta = run(fewer, "MKVLAMK");
+    for (size, refuses) in [(20, true), (21, true), (23, false)] {
+        let refusal = refusal_of_cut_run("BLASTP", Batch, size, &fasta);
+        assert_eq!(refusal.is_some(), refuses, "{size}: {refusal:?}");
+    }
+    // A batch of the keys within the count's whose set-up fails: `c` past its earlier record's end
+    // and `d` shorter than a codon, which they count by 30 letters.
+    let codons = "ACG".repeat(10);
+    let fasta = format!(
+        ">gb|KCW91010.1| a\nACG\n>gb|KCW91012.1| b\n{codons}\n>gb|KCW91010.1|YY c\nACGACG\n\
+         >emb|KCW91012.1|YY d\nAC\n>dbj|KCW91013.1| e\n{codons}\n"
+    );
+    assert!(refusal_of_cut_run("BLASTX", Run, 30, &fasta).is_some());
+    assert_eq!(refusal_of_cut_run("BLASTX", Run, 1000, &fasta), None);
 }
 
 // Review RVPPOG K3: DUST makes the info of a query's id with a name too.

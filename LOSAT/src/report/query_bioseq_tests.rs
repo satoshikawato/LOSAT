@@ -845,6 +845,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let mut seen = FoundShown::default();
@@ -2878,6 +2879,7 @@ fn the_check_of_a_generated_find() {
         num_ident: 5,
         ranges: &ranges,
         minus: false,
+        own_rows: &|| false,
     };
     let check_with = |queries: &BatchQueries<'_>, finds, aligned: bool| {
         let writers = FoundWriters {
@@ -2988,6 +2990,7 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
         num_ident: 5,
         ranges: &ranges,
         minus: false,
+        own_rows: &|| false,
     };
     let check_with = |writer: FoundWriter<'static>| {
         let queries = BatchQueries::Generated(
@@ -3084,6 +3087,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
     let check_with = |writer: Option<FoundWriter<'static>>| {
@@ -3175,6 +3179,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
         num_ident: 5,
         ranges: &generated_ranges,
         minus: false,
+        own_rows: &|| false,
     };
     // By the own id (`an_own_id_find_of_an_untitled_pssm_query_is_refused_only_...`).
     let input = {
@@ -3204,6 +3209,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let compare = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
         length: true,
@@ -3582,6 +3588,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     // The query's own id; NCBI's load would read the header of sequence 3 with its warning.
@@ -3660,6 +3667,7 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let throws = |ids| {
@@ -3877,6 +3885,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let mut seen = FoundShown::default();
     let refusal = check(
@@ -4121,6 +4130,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let make = || index_of_generated_ids(["Query_1", "Query_2", "Query_3", "Query_4"]);
@@ -4277,6 +4287,7 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let split = |search_reads| FoundWriters {
@@ -4411,6 +4422,7 @@ fn a_split_walk_refuses_where_a_later_batchs_own_id_query_takes_the_first_lookup
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let checked = |search_reads| {
@@ -4490,6 +4502,7 @@ fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let checked = |query: usize, search_reads| {
@@ -4577,6 +4590,7 @@ fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_it
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(1);
     let writers = FoundWriters {
@@ -4663,6 +4677,7 @@ fn check_notes_the_find_by_which_ncbi_reads_a_later_batchs_query_of_the_sequence
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let writers = blastp_writers(vec![FoundWriter::Xml]);
     let scopes = |follows: bool, finds| {
@@ -4769,6 +4784,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     for (first, second) in [(two, one), (one, two)] {
         let (first, second) = (read(first), read(second));
@@ -4989,6 +5005,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let make = || {
@@ -6959,6 +6976,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
@@ -7065,6 +7083,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let check_of = |seen: &mut FoundShown, subject: &ParsedSubject, named, ordinal| {
@@ -7544,6 +7563,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
             num_ident: 1,
             ranges: &Vec::new,
             minus: false,
+            own_rows: &|| false,
         },
         &BatchQueries::Shown(&scopes),
         &run,
@@ -8198,6 +8218,7 @@ mod each_format_alone {
             num_ident: 1,
             ranges: &Vec::new,
             minus: false,
+            own_rows: &|| false,
         };
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
         // TBLASTN's `[Annots, Structured]` fails as a set (its BLAST XML writes no own-id find,
@@ -8283,6 +8304,7 @@ mod each_format_alone {
             num_ident: 1,
             ranges: &Vec::new,
             minus: false,
+            own_rows: &|| false,
         };
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
         let checked = |id: &str, writers: &FoundWriters<'_>| {
@@ -8974,6 +8996,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     // The first batch's records alone, as the callers of every program but psiblast give them.
@@ -9146,6 +9169,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let checked = |id: &str, query: usize| {
@@ -9217,6 +9241,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(2);
     // The callers give the reporting batch's queries alone (`query < end`).
@@ -9378,6 +9403,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                 num_ident: 1,
                 ranges: &Vec::new,
                 minus: false,
+                own_rows: &|| false,
             },
             &BatchQueries::Shown(&scopes),
             &SeenRun {
@@ -9482,6 +9508,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     // The callers give the queries up to the reporting batch's end.
@@ -9684,6 +9711,7 @@ fn check_of_subject_record(
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     check(
         &mut FoundShown::default().with_hit_records(hits),
@@ -9724,6 +9752,15 @@ fn a_record_of_several_queries_is_refused_where_an_info_has_two_types() {
     let refusal = check_of_subject_record(("emb|KCW99999.1|", alike), table(), false).unwrap_err();
     assert!(refusal.contains("gb|KCW99999.1|"), "{refusal}");
     assert!(refusal.contains("types gb, emb and dbj"), "{refusal}");
+    // A record of one query's other id, which a later query has too by the own keys alone, that
+    // read it as the first: refused in such a run, as before the handles.
+    let id = "ref|NP_000777.1|";
+    for (later, refuses) in [("dbj|KCW99999.1|", true), ("dbj|KCW99997.1|", false)] {
+        let queries =
+            format!(">{id}|gb|KCW99999.1|KCNB t\nACGT\n>{later} u\nACG\n>gb|KCW99998.1| v\nACGT\n");
+        let checked = check_of_subject_record((id, queries.as_bytes()), table(), false);
+        assert_eq!(checked.is_err(), refuses, "{later}: {checked:?}");
+    }
 }
 
 // Review RVPPOG K1: such a record in the reports that look none up (outfmt 8, 9 and 12), where the
@@ -9789,7 +9826,6 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
 // A find of another query, and of another version of the query's id, is not.
 #[test]
 fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
-    use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     let read = |fasta: &[u8]| {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -9799,8 +9835,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
     };
     // What the outfmt 1 to 4 report of the searched query `query` finds for the sequence `id`: the
     // found record's length and whether it is the query's own. The first record is skipped where
-    // `skip`.
-    let checked = |program, fasta: &[u8], skip: bool, id: &str, query: usize| {
+    // `skip`; `own_rows`: `ReportedHsps::own_rows`.
+    let checked = |own_rows: bool, fasta: &[u8], skip: bool, id: &str, query: usize| {
         let input = read(fasta);
         let skipped: Vec<bool> = (0..input.len()).map(|at| skip && at == 0).collect();
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
@@ -9816,10 +9852,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
             covers: usize::MAX,
         };
         let skipped: &SkippedOf<'_, '_> = if skip { &skipped } else { &no_skipped };
-        let writers = FoundWriters {
-            program,
-            ..blastp_writers(vec![FoundWriter::Anchored])
-        };
+        let writers = blastp_writers(vec![FoundWriter::Anchored]);
         let mut seen = FoundShown::default();
         check(
             &mut seen,
@@ -9830,6 +9863,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
                 num_ident: 1,
                 ranges: &Vec::new,
                 minus: false,
+                own_rows: &|| own_rows,
             },
             &BatchQueries::Shown(&scopes),
             &SeenRun {
@@ -9853,7 +9887,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
         Ok::<_, String>(found.map(|(bioseq, own)| (bioseq.length(), own)))
     };
     let found = |fasta: &[u8], skip: bool, id: &str, query: usize| {
-        checked(Program::Blastp, fasta, skip, id, query).unwrap()
+        checked(false, fasta, skip, id, query).unwrap()
     };
     let repeated = b">gb|AAQ00001.1| one\nMKVLA\n>gb|AAQ00001.1| repeat\nMKV\n\
         >gb|AAQ00002.1| other\nMKVL\n";
@@ -9890,12 +9924,16 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
         );
     }
     // Two names: NCBI finds either record, by the addresses of its handles. The first is written
-    // where no report tells them apart, which TBLASTX's rows of the query's own Bioseq do.
-    let names = b">gi|77|gb|AAQ00001.1|NMA one\nMKVLA\n>gi|77|gb|AAQ00001.1|NMB one\nMKVLA\n";
+    // where no report tells them apart, which the rows of either query's section do where they are
+    // others for the query's own Bioseq; a third query's never do (review RVPPOJ N1, N3).
+    let names = b">gi|77|gb|AAQ00001.1|NMA one\nMKVLA\n>gi|77|gb|AAQ00001.1|NMB one\nMKVLA\n\
+        >lcl|third one\nMKVLA\n";
     for query in [0, 1] {
         assert_eq!(found(names, false, id, query), Some((5, true)), "{query}");
-        for program in [Program::Blastx, Program::Tblastx] {
-            assert!(checked(program, names, false, id, query).is_err());
-        }
+        assert!(checked(true, names, false, id, query).is_err());
     }
+    assert_eq!(checked(true, names, false, id, 2), Ok(Some((5, false))));
+    // The find of one query is no choice of several.
+    assert_eq!(checked(true, renamed, false, id, 1), Ok(Some((5, false))));
+    assert_eq!(checked(true, repeated, false, id, 1), Ok(Some((5, true))));
 }

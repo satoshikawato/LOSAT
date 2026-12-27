@@ -162,7 +162,10 @@ pub(crate) struct BatchCutter<'r> {
 }
 
 impl<'r> BatchCutter<'r> {
-    pub(crate) fn new(settings: CutSettings<'r>) -> Self {
+    pub(crate) fn new(mut settings: CutSettings<'r>) -> Self {
+        if let Some(count) = settings.count.as_mut() {
+            count.sized(settings.batch_size);
+        }
         Self {
             settings,
             batch: Vec::new(),

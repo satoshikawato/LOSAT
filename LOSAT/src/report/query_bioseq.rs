@@ -77,10 +77,13 @@ pub struct ReadSource<'r> {
 struct JoinedQueries {
     /// Each such query with its earlier one, by their numbers in the run, ascending.
     queries: Vec<(usize, usize)>,
-    /// Whether a report tells the queries of one accession apart: it shows more of a found query's
-    /// Seq-ids than its accession, or the rows of its query-anchored section are others where the
-    /// found query is the reporting query's own Bioseq ([`FoundWriters::shows_own_bioseq`]).
-    told_apart: bool,
+    /// Whether a report shows more of a found query's Seq-ids than its accession, which tells the
+    /// queries of one accession apart.
+    ids_shown: bool,
+    /// The query whose record the reporting query's own Seq-id finds, where the reports tell it from
+    /// the others: the rows of the query-anchored section are others where the sequence is found as
+    /// it ([`ReportedHsps::own_rows`]).
+    own: Option<usize>,
     /// Whether a report shows a found query's title, letters or length.
     record_shown: bool,
 }
@@ -965,11 +968,12 @@ impl FoundShown {
     }
 
     /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
-    /// (`joined`).
+    /// (`joined`) of a sequence that the searched query `query` reports with the HSPs `hsps`.
     fn note_joined(
         &mut self,
         scopes: &crate::blastinput::query_batch::QueryScopes,
         writers: Option<&FoundWriters<'_>>,
+        (query, hsps): (usize, &ReportedHsps<'_>),
     ) {
         use crate::blastinput::query_batch::QueryScopes;
         let repeats = QueryScopes::repeats_in(Some(scopes), 0..usize::MAX);
@@ -982,8 +986,13 @@ impl FoundShown {
         let shown = |of: fn(&FoundWriter<'_>) -> bool| {
             writers.is_none_or(|writers| writers.writers.iter().any(of))
         };
-        self.joined.told_apart = shown(|writer| writer.shows_found_ids())
-            || writers.is_some_and(FoundWriters::shows_own_bioseq);
+        self.joined.ids_shown = shown(|writer| writer.shows_found_ids());
+        let own_rows = !repeats.is_empty()
+            && writers.is_some_and(FoundWriters::reads_own_bioseq)
+            && (hsps.own_rows)();
+        self.joined.own = own_rows.then(|| {
+            QueryScopes::repeat(Some(scopes), query).map_or(query, |repeat| repeat.first_input)
+        });
         // BLASTN's table of the default fields takes its identities from the HSPs, the others' from
         // the found query's letters.
         let nucleotide = writers
@@ -1003,7 +1012,7 @@ impl FoundShown {
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Option<usize> {
         use crate::seqid::relation::OwnKeys;
-        if joined.queries.is_empty() || joined.told_apart {
+        if joined.queries.is_empty() || joined.ids_shown {
             return None;
         }
         let own = OwnKeys::of(id);
@@ -1030,6 +1039,9 @@ impl FoundShown {
             let query = record(holder)?;
             if !query.scope_ids().iter().any(shares) {
                 continue;
+            }
+            if joined.own == Some(holder) {
+                return None;
             }
             let Some((earlier, held)) = &first else {
                 first = Some((holder, accessions(query)));
@@ -1601,6 +1613,27 @@ impl SpanHolders {
     fn found_holder(&self, place: usize) -> Option<usize> {
         let holder = self.holder(place);
         (holder >= SKIPPED_HOLDER || holder < self.skipped_through).then_some(holder)
+    }
+
+    /// Whether a later record has no own key of its ids but such that the record at `place` holds
+    /// first: by the keys alone it is that one's repeat (`query_batch::Meets::Repeat`), whose
+    /// Seq-ids it shows.
+    fn repeated_by_keys<'r>(
+        &self,
+        place: usize,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> bool {
+        use crate::seqid::relation::OwnKeys;
+        let ids_of =
+            |place: usize| record(self.holder(place)).map_or(&[][..], |held| held.scope_ids());
+        let of_place = |id: &crate::seqid::model::ParsedSeqId| {
+            (OwnKeys::of(id).keys().iter()).all(|&key| self.index.first_holder(key) == Some(place))
+        };
+        self.index.several_hold(ids_of(place))
+            && (place + 1..self.holders.len()).any(|later| {
+                let ids = ids_of(later);
+                !ids.is_empty() && ids.iter().all(of_place)
+            })
     }
 
     /// The holder that NCBI's scope finds for `id` where the keys of the span's records find
@@ -2212,18 +2245,6 @@ impl FoundWriters<'_> {
     /// ([`FoundFrom::of_with_own`]): the query-anchored formats (outfmt 1 to 4).
     fn reads_own_bioseq(&self) -> bool {
         (self.writers.iter()).any(|writer| matches!(writer, FoundWriter::Anchored))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    /// Whether the rows of a sequence that is the reporting query's own Bioseq may be others than
-    /// those of a like Bioseq: the query-anchored formats of TBLASTX and of BLASTX (a minus query
-    /// frame), whose merge puts both rows on one sequence (`query_anchored::AddFlags`). NCBI BLAST+
-    /// 2.17.0 with `gi|77|gb|X.1|NMA` and `gi|77|gb|X.1|NMB`, one title and the same letters, and
-    /// the sequence `gb|X.1|` writes either section of tblastx's outfmt 1, by the addresses that
-    /// its allocator gives (`JoinedQueries`).
-    fn shows_own_bioseq(&self) -> bool {
-        use crate::blastinput::app::Program;
-        matches!(self.program, Program::Blastx | Program::Tblastx) && self.reads_own_bioseq()
     }
 }
 
@@ -3711,6 +3732,20 @@ pub(crate) struct ReportedHsps<'h> {
     /// Whether an HSP is on the subject's minus strand (TBLASTN's and TBLASTX's, whose frame
     /// there reads the found query's length; `false` in the programs without subject frames).
     pub minus: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:167-203
+    /// Whether the query-anchored rows of the sequence are others where it is the reporting query's
+    /// own Bioseq than where it is a like one, asked only where the scope joins queries
+    /// ([`JoinedQueries`]). NCBI's merge keys a row's sequence by its Bioseq: with one Bioseq on both
+    /// rows, the two are one sequence without `fPreserveRows` (TBLASTX's `fForceTranslation`; an HSP
+    /// of a minus query frame in BLASTX), and with it (`query_anchored::AddFlags`) the query's row
+    /// takes the width of the sequence's, 3 in TBLASTN, where a section of several sequences merges
+    /// them. Every other section is the same (NCBI BLAST+ 2.17.0, random letters with repeats: 60 of
+    /// 60 differ in tblastx, 32 of 32 in blastx with a minus frame, 0 of 28 with plus frames alone,
+    /// 89 of 89 in tblastn with several sequences, 0 of 280 in blastp and blastn). NCBI finds
+    /// either of `gi|77|gb|X.1|NMA` and `gi|77|gb|X.1|NMB` for the sequence `gb|X.1|`, by the
+    /// addresses that its allocator gives.
+    pub own_rows: &'h dyn Fn() -> bool,
 }
 
 impl SeenRun<'_, '_> {
@@ -4097,7 +4132,7 @@ pub(crate) fn check(
             };
         }
     };
-    seen.note_joined(scopes, run.writers);
+    seen.note_joined(scopes, run.writers, (query, hsps));
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
     let alone = run.writers.is_some_and(|writers| writers.alone);
@@ -4400,7 +4435,8 @@ pub(crate) fn check(
 /// LOSAT's refusal of a reported `-subject` record (`named`) that `find` finds several queries of
 /// `span` for, where the run has Seq-ids that LOSAT does not follow
 /// (`QueryScopes::refuse_unfollowed_ids`): the handles of the queries' ids alone tell which of
-/// them it is.
+/// them it is. A query that the own keys of the ids alone read as the one found has that one's
+/// Seq-ids by them ([`SpanHolders::repeated_by_keys`]): several too.
 fn refuse_unfollowed_record(
     seen: &mut FoundShown,
     scopes: &crate::blastinput::query_batch::QueryScopes,
@@ -4412,9 +4448,15 @@ fn refuse_unfollowed_record(
     if !matches!(named, Named::Record(_)) || !scopes.has_unfollowed_ids() {
         return Ok(());
     }
-    match seen.span_find(span, run.known.clone(), (&run.record, run.skipped), find) {
-        Ok(None | Some(Found::Query { .. })) => Ok(()),
-        _ => scopes.refuse_unfollowed_ids(),
+    let holders = seen.span_holders(span, run.known.clone(), (&run.record, run.skipped));
+    let one = holders.is_ok_and(|holders| match find(&holders.index) {
+        None => true,
+        Some(Found::Query { item, .. }) => !holders.repeated_by_keys(item, &run.record),
+        _ => false,
+    });
+    match one {
+        true => Ok(()),
+        false => scopes.refuse_unfollowed_ids(),
     }
 }
 

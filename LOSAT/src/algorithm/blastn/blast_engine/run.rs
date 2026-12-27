@@ -9640,7 +9640,7 @@ fn batch_reported_subjects(
         usize,
         u32,
         impl Fn() -> Vec<std::ops::Range<usize>> + '_,
-        bool,
+        (bool, bool),
     ),
 > + '_ {
     batch_hit_lists
@@ -9660,7 +9660,7 @@ fn batch_reported_subjects(
                             })
                             .collect()
                     };
-                    (start + query, hsp_list.oid, ranges, false)
+                    (start + query, hsp_list.oid, ranges, (false, false))
                 })
             })
         })
@@ -10108,6 +10108,7 @@ fn check_batch_subject_finds(
         num_ident: 1,
         ranges: &Vec::new,
         minus: false,
+        own_rows: &|| false,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,

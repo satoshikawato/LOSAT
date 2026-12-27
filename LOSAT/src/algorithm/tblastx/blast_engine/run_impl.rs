@@ -4428,7 +4428,7 @@ fn check_found_queries(
                     start + hsp.hit.q_idx as usize,
                     hsp.hit.s_idx,
                     move || vec![range.clone()],
-                    hsp.subject_frame < 0,
+                    (hsp.subject_frame < 0, true),
                 )
             }),
             database.oid_map(),
@@ -4634,6 +4634,7 @@ fn check_found_records(
                     num_ident: 1,
                     ranges: &|| vec![range.clone()],
                     minus: hsp.subject_frame < 0,
+                    own_rows: &|| true,
                 },
                 &queries,
                 &run,

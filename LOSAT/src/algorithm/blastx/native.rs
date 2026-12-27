@@ -1504,15 +1504,7 @@ fn skipped_records(
             letters: &[],
             source: None,
         },
-        ScopePlace::Kept(at) => QueryRecordRef {
-            believed: queries[at].believed(),
-            own: queries[at].seq_loc_believed(),
-            local_id: &queries[at].internal_id,
-            title: &queries[at].title,
-            length: queries[at].sequence.len(),
-            letters: &queries[at].sequence,
-            source: None,
-        },
+        ScopePlace::Kept(at) => queries[at].query_ref(),
     })
 }
 
@@ -1538,25 +1530,14 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     mut seen: crate::report::query_bioseq::FoundShown,
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{
-        check, per_format, FormatWalk, FoundWriters, Named, QueryRecordRef, ReportedHsps, SeenRun,
+        check, per_format, FormatWalk, FoundWriters, Named, ReportedHsps, SeenRun,
     };
     let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
     else {
         return Ok(seen);
     };
     let first = scopes.first();
-    let record = |query: usize| {
-        let record = queries.get(query.checked_sub(first)?)?;
-        Some(QueryRecordRef {
-            believed: Some(record.believed()?),
-            own: record.seq_loc_believed(),
-            local_id: &record.internal_id,
-            title: &record.title,
-            length: record.sequence.len(),
-            letters: &record.sequence,
-            source: None,
-        })
-    };
+    let record = |query: usize| query_record_ref(queries.get(query.checked_sub(first)?)?);
     let ranged = options.query_range.is_some();
     let known = first..match scopes.run().span_of(first).end {
         usize::MAX => usize::MAX,
@@ -1607,6 +1588,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: false,
+                            own_rows: &|| super::report::shows_minus_frame(list, options.gapped),
                         },
                         &batch_queries,
                         &run,
@@ -1958,18 +1940,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         None
     } else {
         let first = query_scopes.map_or(queries_before, |scopes| scopes.first());
-        let record = |query: usize| {
-            let record = queries.get(query.checked_sub(first)?)?;
-            Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: Some(record.believed()?),
-                own: record.seq_loc_believed(),
-                local_id: &record.internal_id,
-                title: &record.title,
-                length: record.sequence.len(),
-                letters: &record.sequence,
-                source: None,
-            })
-        };
+        let record = |query: usize| query_record_ref(queries.get(query.checked_sub(first)?)?);
         let writers = super::report::found_writers(formats);
         let ranged = options.query_range.is_some();
         // The records that the range skips in the scope of the span that starts at this batch.
@@ -2675,20 +2646,12 @@ fn archived_records(
     Ok(records)
 }
 
-/// A searched query record as `SubjectFinds::resolve` reads it: its Seq-ids (`None` for a record
-/// without them), local id, title and whole letters.
+/// A searched query record as `SubjectFinds::resolve` and the checks of a batch's finds read it
+/// (`FastaRecord::query_ref`); `None` for a record without Seq-ids.
 fn query_record_ref(
     record: &FastaRecord,
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
-    Some(crate::report::query_bioseq::QueryRecordRef {
-        believed: Some(record.believed()?),
-        own: record.seq_loc_believed(),
-        local_id: &record.internal_id,
-        title: &record.title,
-        length: record.sequence.len(),
-        letters: &record.sequence,
-        source: None,
-    })
+    Some(record.query_ref()).filter(|query| query.believed.is_some())
 }
 
 /// The loop's resolve of each batch's finds of the `-subject` records (`SubjectRecords::resolve`,

@@ -234,6 +234,29 @@ impl FastaRecord {
         }
     }
 
+    /// The Seq-ids of the record's own Bioseq in NCBI's scope where the record holds the rest of it
+    /// (`fasta_reader::FastaRecord::own_bioseq_ids`).
+    fn own_bioseq_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        match self.source.as_deref()?.own_alike() {
+            true => self.seq_loc_believed(),
+            false => self.believed(),
+        }
+    }
+
+    /// The query record as the finds of the reported sequences read it
+    /// (`query_bioseq::QueryRecordRef::of`).
+    pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: self.own_bioseq_ids(),
+            own: self.seq_loc_believed(),
+            local_id: &self.internal_id,
+            title: &self.title,
+            length: self.sequence.len(),
+            letters: &self.sequence,
+            source: None,
+        }
+    }
+
     /// The record's names (`fasta_reader::RecordNames`, the one owner of their rules for every
     /// program's records): its local ID (`internal_id`), its title and the Seq-ids
     /// `-parse_deflines` read.

@@ -313,6 +313,14 @@ pub(crate) struct BatchCount {
     /// from there on: with the batch's span, every record since that record's batch began, by its
     /// keys (`by_key`). Empty with the run's span, whose keys are one scope's whatever the cuts.
     keyed: Option<Box<QueryScope>>,
+    /// The letters of the batch being counted as the own keys alone count them, and the size of a
+    /// batch (`sized`; without one no batch of theirs ends before the count's): their first batch
+    /// after `keyed` is the count's up to `key_cut`.
+    key_letters: usize,
+    batch_size: usize,
+    /// Whether a batch of either count has ended since `keyed`: until then both read the same
+    /// records as one batch, and what the own keys alone tell of a record is `meetings`'.
+    key_cut: bool,
 }
 
 /// What a `BatchCount` read of the records of one batch, its one reader, for the batch's scope in
@@ -345,6 +353,9 @@ pub(crate) struct CountedBatch {
     /// batch's records, which the run's scope takes (`QueryScopes::add_batch_records`,
     /// `QueryScope::absorb`).
     scope: Option<QueryScope>,
+    /// Where the first batch that the own keys of the ids alone cut elsewhere (`BatchCount::keyed`)
+    /// ends within this one: the records before.
+    key_end: Option<usize>,
     /// The name in the refusal (`BatchCount::name`), which is the scopes' (`QueryScopes::name`).
     name: &'static str,
 }
@@ -408,7 +419,15 @@ impl BatchCount {
             met_before: false,
             batch: CountedBatch::default(),
             keyed: None,
+            key_letters: 0,
+            batch_size: usize::MAX,
+            key_cut: false,
         }
+    }
+
+    /// The count of batches of `batch_size` letters (`key_letters`).
+    pub(crate) fn sized(&mut self, batch_size: usize) {
+        self.batch_size = batch_size;
     }
 
     /// The count whose refusals name `name`, as the scopes' (`QueryScopes::named`).
@@ -479,6 +498,12 @@ impl BatchCount {
         };
         let record = (number, length);
         let past_another = self.scope.handles.past_another_handle();
+        let key_counted = match by_key {
+            Meets::Repeat {
+                first: Some((_, first)),
+            } if !skipped => first,
+            _ => own,
+        };
         let by_key = self.by_key(believed, by_key, record);
         let batch = &mut self.batch;
         let other_form = if batch.unexplained {
@@ -536,14 +561,18 @@ impl BatchCount {
             batch.reads.push((place, read));
         }
         self.note_keyed(meets, by_key, (counted, skipped));
+        self.note_key_letters(key_counted);
         counted
     }
 
     /// `by_key`, how the record `record` (its number and its letters) with the ids `believed` meets
-    /// the scope by the own keys alone, once the batches that these would cut are not the count's
-    /// (`keyed`, to which it adds the record): as one that does not tell its earlier record
-    /// (`Meets::Repeat` of several) also where it is the record of a pair whose batch the cuts
-    /// leave open, one in part an earlier record's, or longer than that.
+    /// the scope by the own keys alone, once the batches that these cut are not the count's
+    /// (`keyed`, to which it adds the record; `key_cut`): the batch of theirs that holds the record
+    /// starts at a record that the count does not know, so it is read as one that does not tell its
+    /// earlier record (`Meets::Repeat` of several) where such a batch may hold the record as one in
+    /// part an earlier record's, or longer than that. Of the kept records, one that alone holds
+    /// every key of the record is in that batch or not: a whole repeat, or a new record. Where a key
+    /// has several holders, the batch may hold the later one alone, of some of the keys.
     fn by_key(
         &mut self,
         believed: &BelievedIds,
@@ -554,22 +583,36 @@ impl BatchCount {
             return by_key;
         };
         let mut met = by_key;
+        let mut open = false;
         if self.span == QueryScopeSpan::Batch {
-            let (_, of_run) =
-                keyed.meetings(None, believed, &self.handles, self.program, &mut Vec::new());
+            if self.key_cut {
+                (_, met) =
+                    keyed.meetings(None, believed, &self.handles, self.program, &mut self.keys);
+                open = matches!(met, Meets::Other | Meets::Repeat { first: None })
+                    || keyed.index.several_hold(&believed.ids);
+            }
             let number = keyed.next_record();
             keyed.records += 1;
             keyed.add_after_refusal(None, &believed.ids, &self.handles, (number, length));
-            if matches!(of_run, Meets::Other | Meets::Repeat { first: None }) {
-                return Meets::Repeat { first: None };
-            }
-            met = of_run;
         }
         match met {
+            _ if !self.key_cut => by_key,
+            _ if open => Meets::Repeat { first: None },
             Meets::Repeat {
                 first: Some((_, first)),
             } if length > first => Meets::Repeat { first: None },
             _ => by_key,
+        }
+    }
+
+    /// Counts the record just counted by `counted` letters into the batch that the own keys alone
+    /// cut (`key_letters`), and notes that batch's end where it comes before the count's
+    /// (`key_cut`).
+    fn note_key_letters(&mut self, counted: usize) {
+        self.key_letters = self.key_letters.saturating_add(counted);
+        if self.keyed.is_some() && !self.key_cut && self.key_letters >= self.batch_size {
+            self.key_cut = true;
+            self.batch.key_end = Some(self.batch.records);
         }
     }
 
@@ -664,7 +707,9 @@ impl BatchCount {
     /// settles their ids (`QueryIndex::settle`), else the run's scope of `QueryScopes` takes the
     /// count's part of the batch (`take_counted`).
     pub(crate) fn end_batch(&mut self) {
+        self.key_letters = 0;
         if let Some(keyed) = self.keyed.as_deref_mut() {
+            self.key_cut = true;
             keyed.index.settle();
         }
         match self.span {
@@ -706,6 +751,7 @@ impl BatchCount {
         // What the count reads of the batch's records (`take_counted`): what it read of a batch
         // before that no scope took goes.
         count.batch = CountedBatch::default();
+        count.sized(batch_size as usize);
         let run = scopes.and_then(QueryScopes::run_scope);
         let batch = crate::blastinput::seq_range::next_counted_batch(
             input_lengths.len(),
@@ -3688,8 +3734,12 @@ impl QueryScopes {
         }
         let past_end = |read: &SetUpRead| matches!(read, SetUpRead::PastFirst { .. });
         let one_query = matches!(self.program, "PSIBLAST" | "DELTABLAST");
-        reads.iter().any(past_end)
-            && (one_query || setup_queries_failure(&reads, self.query_masks).is_some())
+        let stops = |reads: &[SetUpRead]| {
+            reads.iter().any(past_end)
+                && (one_query || setup_queries_failure(reads, self.query_masks).is_some())
+        };
+        // The batch, and the one that the keys end within it.
+        stops(&reads) || (counted.key_end).is_some_and(|end| stops(&reads[..end]))
     }
 
     /// The scopes that a read of the queries before the search made with the search's batches
@@ -4691,9 +4741,12 @@ impl QueryScopes {
             let first = (crate::seqid::relation::query_handle_into(id, &mut handle))
                 .then(|| told.iter().find(|(find, _)| find.handle == handle))
                 .flatten();
-            !first
-                .zip(self.first_read_by(id, best))
-                .is_some_and(|((find, end), later)| find.query == query && *end <= later)
+            // A later query whose batch is not searched (its set-up fails) is not at hand: that
+            // batch comes after the reports.
+            !first.is_some_and(|(find, end)| {
+                find.query == query
+                    && (self.first_read_by(id, best)).is_none_or(|later| *end <= later)
+            })
         })
     }
 

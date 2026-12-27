@@ -629,11 +629,27 @@ fn a_seq_align_id_of_the_reporting_batchs_name_and_an_earlier_ones_accession() {
                     for formats in [[other, xml], [xml, other]] {
                         // LOSAT refuses a call of both scopes where the run's finds an earlier
                         // batch's query and the reports of one batch show it apart
-                        // (`query_bioseq::EARLIER_BATCH_EFFECT`); it writes no other bytes.
-                        let refusal = search_refusing(argv, &formats).0.err();
-                        if !refusal.is_some_and(|text| text.contains("earlier query batch's query"))
-                        {
+                        // (`query_bioseq::EARLIER_BATCH_EFFECT`); it writes no other bytes. Of
+                        // two formats of which one refuses alone, that one is refused with this
+                        // text or its own: PSIBLAST's outfmt 15 and 16 alone find the batch's
+                        // query and refuse the sequence's `Hit` in their held report.
+                        let (result, sinks, refused) = search_refusing(argv, &formats);
+                        let earlier = |text: &String| text.contains("earlier query batch's query");
+                        if result.as_ref().is_err_and(|text| earlier(text)) {
+                            continue;
+                        }
+                        if !refused.iter().flatten().any(earlier) {
                             assert_formats_as_alone(argv, &formats);
+                            continue;
+                        }
+                        assert_eq!(result, Ok(()));
+                        for (at, (outfmt, refuses)) in formats.into_iter().enumerate() {
+                            let (alone, bytes, _) = search_refusing(argv, &[(outfmt, false)]);
+                            assert_eq!((alone.is_err(), refused[at].is_some()), (refuses, refuses));
+                            match alone {
+                                Ok(()) => assert_eq!(sinks[at], bytes[0], "outfmt {outfmt}"),
+                                Err(text) => assert!(text.contains("of a held report"), "{text}"),
+                            }
                         }
                     }
                 }

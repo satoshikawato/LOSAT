@@ -226,6 +226,9 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
     } else {
         Vec::new()
     };
+    // As `RepeatQuery::set_up_view` tells it.
+    let alike = view.title == first.title()
+        && (view.archive_letters()).eq_ignore_ascii_case(&first.whole_letters());
     repeat.set_up_parts(
         &mut view.title,
         &mut view.sequence,
@@ -241,6 +244,9 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
         || std::borrow::Cow::Owned(first.whole_letters()),
         runs,
     );
+    if let Some(source) = view.source.as_deref_mut().filter(|_| alike) {
+        source.note_own_alike();
+    }
     if repeat.past_end.is_none() {
         set_up_around(view, first, around);
     } else {
@@ -479,3 +485,7 @@ pub(super) fn reread_query_records(
     );
     Ok(records)
 }
+
+#[cfg(test)]
+#[path = "batch_views_tests.rs"]
+mod tests;

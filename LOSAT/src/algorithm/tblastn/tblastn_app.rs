@@ -1953,6 +1953,7 @@ impl SubjectFound {
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0),
+                            own_rows: &|| hitlist.aligns_several(usize::MAX),
                         },
                         &batch_queries,
                         &run,
@@ -2018,6 +2019,8 @@ struct FoundCheck<'a> {
     prefetch: super::database::RunPrefetch,
     /// `-query_loc`.
     ranged: bool,
+    /// The subjects that a query-anchored section aligns (`-num_alignments`).
+    alignments: usize,
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
     /// Which of `input_records` the range skips (`seq_range::QueryInput::skipped`).
@@ -2147,12 +2150,14 @@ impl FoundCheck<'_> {
                     .iter()
                     .enumerate()
                     .flat_map(|(index, hitlist)| {
+                        let several = hitlist.aligns_several(self.alignments);
                         hitlist.lists().iter().filter_map(move |list| {
+                            let minus = list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0);
                             Some((
                                 range.start + index,
                                 u32::try_from(list.oid).ok()?,
                                 Vec::<std::ops::Range<usize>>::new,
-                                list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0),
+                                (minus, several),
                             ))
                         })
                     }),
@@ -3266,6 +3271,7 @@ fn search(
                     scopes: batches.query_scopes.as_ref(),
                     prefetch,
                     ranged: resolved.query_range.is_some(),
+                    alignments: resolved.num_alignments,
                     pssm: pssm.as_deref(),
                     input_records,
                     skipped: &query_input.skipped,

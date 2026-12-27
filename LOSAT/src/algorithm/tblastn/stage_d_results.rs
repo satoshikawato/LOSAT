@@ -378,6 +378,12 @@ impl KappaResultHitList {
             .filter_map(|list| usize::try_from(list.oid).ok())
     }
 
+    /// Whether a query-anchored section of the first `alignments` of these lists aligns several
+    /// subjects (`query_bioseq::ReportedHsps::own_rows`).
+    pub(super) fn aligns_several(&self, alignments: usize) -> bool {
+        self.aligned_subjects().take(alignments).nth(1).is_some()
+    }
+
     /// The lists, for a caller that renames their subjects (`database::reported_subjects`:
     /// ordinal ids to ranks, in the same order).
     pub(super) fn lists_mut(&mut self) -> &mut [KappaResultList] {

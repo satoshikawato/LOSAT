@@ -1439,6 +1439,12 @@ pub enum DescribedTitle {
 /// definition line the holder's blob was loaded (its keys are not held).
 pub const NO_LINE: u32 = u32::MAX;
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+/// What a report's refusal adds of a holder without its line ([`NO_LINE`],
+/// `ParsedSubject::fetched_with_scope`): `GetBioseq` throws where none of its lines is the
+/// target's (`BlobKeys::line_of`; row `db.sh1ids.blastp.twogb.b1`), so NCBI then writes nothing.
+const UNLINED_HOLDER_STOPS: &str = "; where no definition line of that sequence gives its Bioseq for this id, NCBI BLAST+ 2.17.0 stops at the load instead (oid headers do not contain target gi/seq_id)";
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1305-1470
 // The holder's Bioseq (`CSeqDBVol::GetBioseq` with the blob's handle as the target) has the ids
 // and title of the target line, every line in its user object, and the holder's length and
@@ -6340,7 +6346,13 @@ impl ParsedSubject {
     ) -> Result<(), String> {
         match load {
             HitLoad::Unread | HitLoad::Throws => Ok(()),
-            HitLoad::Shown(shown) => Err(self.shown_reason(shown)),
+            HitLoad::Shown(shown) => {
+                let mut reason = self.shown_reason(shown);
+                if shown.by() == ShownBy::Holder && shown.line == NO_LINE {
+                    reason.push_str(UNLINED_HOLDER_STOPS);
+                }
+                Err(reason)
+            }
             HitLoad::Placed => self.found_fetched(reads, None, seen_by_scope, None),
             HitLoad::Loaded => {
                 self.found_fetched(reads, None, seen_by_scope, self.resolution.found.as_ref())

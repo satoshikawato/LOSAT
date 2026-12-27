@@ -2854,6 +2854,16 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
         "{error}"
     );
     assert!(!error.contains("formatters do not find"), "{error}");
+    // A report's refusal says that NCBI stops where that sequence has no line for the id (row
+    // `db.sh1ids.blastp.twogb.b1`), and not where the line is known.
+    for (line, stops) in [(NO_LINE, true), (1, false)] {
+        let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(2)), ShownBy::Holder, line);
+        let error = shown_line
+            .fetched(false, HitLoad::Shown(shown))
+            .unwrap_err();
+        assert!(error.contains("which database sequence 2 also holds"));
+        assert_eq!(error.contains("NCBI BLAST+ 2.17.0 stops"), stops, "{error}");
+    }
     let failed = shown_line.found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
         "no accession info",
     ))));

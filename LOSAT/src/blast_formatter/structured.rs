@@ -3713,9 +3713,9 @@ struct SourceBioseqs<'v> {
     bioseqs: Vec<(usize, Bioseq<'v>)>,
     index: ScopeIndex,
     handles: std::cell::OnceCell<AddedHandles>,
-    /// The Bioseqs (by index, in order) of each key after the first one of it, made by the first
-    /// lookup that several may answer ([`Self::holders`]).
-    more: std::cell::OnceCell<FxHashMap<u64, Vec<usize>>>,
+    /// Each key of these Bioseqs with each Bioseq (by index) that has it, sorted, made by the
+    /// first lookup that several may answer ([`Self::holders`]).
+    held_keys: std::cell::OnceCell<Vec<(u64, usize)>>,
 }
 
 /// The Bioseq that one query data source of an object 2..N finds for an id, by its position in the
@@ -4149,23 +4149,23 @@ impl<'v> SourceBioseqs<'v> {
     /// of `id`: every one that a lookup of `id` can find, whatever the handles block
     /// (`weak_keys`: a superset).
     fn holders(&self, own: &OwnKeys, id: &ParsedSeqId) -> Vec<usize> {
-        let more = self.more.get_or_init(|| {
-            let mut more: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        let held_keys = self.held_keys.get_or_init(|| {
+            let mut held_keys: Vec<(u64, usize)> = Vec::new();
             for (item, held) in self.added() {
-                index_keys(held, |key| {
-                    if self.index.first_holder(key) != Some(item) {
-                        more.entry(key).or_default().push(item);
-                    }
-                });
+                index_keys(held, |key| held_keys.push((key, item)));
             }
-            more
+            held_keys.sort_unstable();
+            held_keys
         });
         let mut keys = own.keys().to_vec();
         weak_keys(id, &mut keys);
         let mut holders: Vec<usize> = Vec::new();
-        for key in &keys {
-            holders.extend(self.index.first_holder(*key));
-            holders.extend(more.get(key).into_iter().flatten());
+        for key in keys {
+            let first = held_keys.partition_point(|&(held, _)| held < key);
+            let of_key = held_keys[first..]
+                .iter()
+                .take_while(|(held, _)| *held == key);
+            holders.extend(of_key.map(|&(_, item)| item));
         }
         holders.sort_unstable();
         holders.dedup();
@@ -4690,6 +4690,8 @@ fn made_at_error<'q>(
     if let Some(lookups) = scope.subject_scope() {
         kept.answers.keep_from(lookups, 0);
     }
+    // Made again with the answers kept above, as a search object's (`Document::object`).
+    let query_scope = QueryScope::new(sources, scope_ids, &kept.answers, kept.readded);
     scope.carry_untitled_ties(ties);
     let mut subjects = Subjects::default();
     let made = MadeMaps::new(scope.queries.len(), scope.subjects.len());

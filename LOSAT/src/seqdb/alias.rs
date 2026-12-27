@@ -37,7 +37,7 @@ use crate::ncbi_str::{string_to_int8, string_to_uint, string_to_uint8};
 
 /// One node of the alias tree: the database name given by the caller (the
 /// top node) or one alias file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct AliasNode {
     /// The values of the alias file (`m_Values`, `read_values`), the last value of a repeated
     /// key; empty for the top node, whose only value is the `DBLIST` of the names it was given.
@@ -129,6 +129,91 @@ pub(super) struct AliasTree {
     /// The names of the GI-indexed masks that NCBI's reader uses for the database
     /// (`gi_mask_list`), their bytes; `None` where it uses the mask columns of the volumes.
     pub gi_masks: Option<Vec<Vec<u8>>>,
+    /// The names that the reports open alone, each with its own nodes.
+    pub names: NameTrees,
+}
+
+// No NCBI counterpart: NCBI's formatter resolves each name of the list again.
+/// The top node, before `ComputeMasks`, of each name of a `-db` list whose resolution alone gives
+/// the nodes that the resolution of the list gave for it: what the reports' opening of the name
+/// alone (`SeqDb::read_name_records`) takes instead of looking for its files again. A name is
+/// its bytes as the reader splits it from the list (`split_quoted`, `fix_delimiters`). The top
+/// node of a name holds nothing but its alias files and its volumes (`Resolver::expand`); its
+/// volumes are kept as their places in the database's order (`AliasTree::volumes`), whose
+/// volumes hold their paths, so that a list of volumes keeps no path twice.
+#[derive(Debug, Default)]
+pub(super) struct NameTrees {
+    /// The names, ordered by their bytes, each once.
+    names: Vec<NameNodes>,
+    /// The volumes of the names (`NameNodes::volumes`), their places in the database's order.
+    volumes: Vec<usize>,
+}
+
+/// The top node of one name of [`NameTrees`].
+#[derive(Debug)]
+struct NameNodes {
+    name: Vec<u8>,
+    /// The alias files of the node (`AliasNode::subnodes`).
+    subnodes: Vec<AliasNode>,
+    /// The volumes of the node (`AliasNode::vol_names`), in its order: a range of
+    /// `NameTrees::volumes`.
+    volumes: std::ops::Range<usize>,
+}
+
+impl NameTrees {
+    /// Whether no name's nodes are held.
+    pub(super) fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// Keeps the top node of the name `name`, whose alias files are `subnodes` and whose volumes
+    /// are the entries of the top node of the list (`AliasNode::vol_names`) pushed to
+    /// `NameTrees::volumes` from `first` on, until [`NameTrees::place_volumes`].
+    fn push(&mut self, name: Vec<u8>, subnodes: Vec<AliasNode>, first: usize) {
+        self.names.push(NameNodes {
+            name,
+            subnodes,
+            volumes: first..self.volumes.len(),
+        });
+    }
+
+    /// Turns the volumes pushed as entries of `vol_names` (the top node's of the list) into their
+    /// places in `volumes` (the database's order, `volumes_in_order`), and orders the names for
+    /// [`NameTrees::tree`]. A name given twice gives the same nodes each time: one is kept.
+    fn place_volumes(&mut self, vol_names: &[Vec<u8>], volumes: &[Vec<u8>]) {
+        for at in &mut self.volumes {
+            *at = volumes
+                .binary_search_by(|volume| volume_order(volume, &vol_names[*at]))
+                .expect("every volume of the top node is a volume of the database");
+        }
+        self.names.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        self.names.dedup_by(|a, b| a.name == b.name);
+    }
+
+    /// The tree that `resolve_in` gives for the database name `one` (a name of
+    /// [`report_names`]) alone; `None` where its nodes are not held. `volume` gives the path of
+    /// the volume at a place of the database's order.
+    pub(super) fn tree(&self, one: &[u8], volume: impl Fn(usize) -> Vec<u8>) -> Option<AliasTree> {
+        let split = split_quoted(one, false);
+        let [name] = split.as_slice() else {
+            return None;
+        };
+        let name = fix_delimiters(name);
+        let at = self
+            .names
+            .binary_search_by(|held| held.name.cmp(&name))
+            .ok()?;
+        let held = &self.names[at];
+        let root = AliasNode {
+            subnodes: held.subnodes.clone(),
+            vol_names: self.volumes[held.volumes.clone()]
+                .iter()
+                .map(|&at| volume(at))
+                .collect(),
+            ..AliasNode::default()
+        };
+        Some(tree_of_names(root, 1))
+    }
 }
 
 /// The alias keys whose value is a path (`compute_masks`).
@@ -304,18 +389,22 @@ fn delete_trailing_path_separator(path: &[u8]) -> &[u8] {
 // link's target too (`CDirEntry::LookupLink`).
 /// `CDirEntry::NormalizePath` of `path` with `eFollowLinks`.
 fn normalize_path(path: &[u8]) -> Vec<u8> {
-    if path.is_empty() {
-        return Vec::new();
-    }
+    normalize_path_settled(path).0
+}
+
+/// [`normalize_path`] of `path`, and whether the result is settled: `normalize_path` gives it back
+/// unchanged while the files stay as they are. That holds outside Windows when every link was
+/// followed to its end (the depth limit not reached): each component of the result was read as no
+/// link under the same leading path, and a `.` or `..` is left only where a second pass leaves it
+/// too, so a second pass reads the same components and keeps them all.
+fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
     let windows = cfg!(windows);
+    if path.is_empty() {
+        return (Vec::new(), !windows);
+    }
     let sep = SEPARATOR;
     let disk_separator = b':';
     let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
-
-    let mut head: Vec<Vec<u8>> = Vec::new();
-    let mut tail: VecDeque<Vec<u8>> = VecDeque::new();
-    let mut link_depth = 0;
-    let mut follow_links = true;
 
     let mut current = if windows && has_disk(path) {
         path.to_vec()
@@ -323,7 +412,7 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
         delete_trailing_path_separator(path).to_vec()
     };
     if current.is_empty() {
-        return vec![sep];
+        return (vec![sep], !windows);
     }
     if windows {
         for byte in &mut current {
@@ -332,6 +421,52 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
             }
         }
     }
+    follow_pieces(Vec::new(), VecDeque::new(), current)
+}
+
+/// [`normalize_path`] of `settled`, a settled result that is neither `.` nor the root, followed by
+/// a separator and `rest` (as settled as [`normalize_path_settled`] says). The components of
+/// `settled` are taken as they are: a first pass over them would read each as no link and keep
+/// it, with no link followed, so only those of `rest` are read.
+fn normalize_path_under(settled: &[u8], rest: &[u8]) -> (Vec<u8>, bool) {
+    let split = |path: &[u8]| -> Vec<Vec<u8>> {
+        path.split(|&byte| byte == SEPARATOR)
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let head = split(settled);
+    let tail = split(delete_trailing_path_separator(rest)).into();
+    follow_pieces(head, tail, Vec::new())
+}
+
+/// [`normalize_path_settled`] of `dir` where it is `settled`, a settled result that is neither
+/// empty, `.` nor the root, or lies under it ([`normalize_path_under`]); `None` where it does not.
+/// Only the bytes are compared: whatever way `dir` was made, a first pass over the components of
+/// `settled` would read each as no link and keep it.
+fn normalize_path_from(settled: &[u8], dir: &[u8]) -> Option<(Vec<u8>, bool)> {
+    if settled.is_empty() || settled == b"." || settled == [SEPARATOR] {
+        return None;
+    }
+    if dir == settled {
+        return Some((dir.to_vec(), true));
+    }
+    let rest = dir.strip_prefix(settled)?.strip_prefix(&[SEPARATOR])?;
+    Some(normalize_path_under(settled, rest))
+}
+
+/// The steps of [`normalize_path_settled`] from the components `head` already taken, the
+/// components `tail` still to take and the path `current` to split before them.
+fn follow_pieces(
+    mut head: Vec<Vec<u8>>,
+    mut tail: VecDeque<Vec<u8>>,
+    mut current: Vec<u8>,
+) -> (Vec<u8>, bool) {
+    let windows = cfg!(windows);
+    let sep = SEPARATOR;
+    let disk_separator = b':';
+    let has_disk = |piece: &[u8]| piece.contains(&disk_separator);
+    let mut link_depth = 0;
+    let mut follow_links = true;
 
     while !current.is_empty() || !tail.is_empty() {
         if !current.is_empty() {
@@ -418,11 +553,12 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
         head.push(next);
     }
 
+    let settled = !windows && follow_links;
     if head.is_empty() || (head.len() == 2 && head[0].as_slice() == b"." && head[1].is_empty()) {
-        return b".".to_vec();
+        return (b".".to_vec(), settled);
     }
     if head.len() == 1 && head[0].is_empty() {
-        return vec![sep];
+        return (vec![sep], settled);
     }
     if windows
         && has_disk(&head[0])
@@ -431,9 +567,9 @@ fn normalize_path(path: &[u8]) -> Vec<u8> {
     {
         let mut root = head[0].clone();
         root.push(sep);
-        return root;
+        return (root, settled);
     }
-    head.join(&sep)
+    (head.join(&sep), settled)
 }
 
 /// The separator of the directories of a search path: `s_GetPathSplitter`
@@ -466,6 +602,9 @@ pub struct SearchPath {
     /// splitter after it ends: the directories of the path that start in it are the working
     /// directory's ([`Self::along_cwd`]).
     cwd_end: usize,
+    /// Whether that `NormalizePath` is settled ([`normalize_path_settled`]): a directory in or
+    /// under it is normalised from there ([`Self::settled_cwd`]).
+    cwd_settled: bool,
     /// Files that every look-up along this path takes for absent ([`Self::without_files`]);
     /// none (an empty list, never allocated) except on the path of makeprofiledb's look-ups
     /// after its removal of a database that it kept files of.
@@ -821,7 +960,7 @@ impl SearchPath {
         let cwd = path_bytes(cwd).into_owned();
         let blastdb = blastdb.map(os_str_bytes).unwrap_or_default();
         let splitter = path_splitter();
-        let mut path = normalize_path(&cwd);
+        let (mut path, cwd_settled) = normalize_path_settled(&cwd);
         let cwd_end = path.len();
         path.push(splitter);
         path.extend_from_slice(&normalize_path(&blastdb));
@@ -834,6 +973,7 @@ impl SearchPath {
             cwd,
             path,
             cwd_end,
+            cwd_settled,
             absent: AbsentFiles::default(),
         }
     }
@@ -889,6 +1029,13 @@ impl SearchPath {
     /// `CDir::GetCwd()` held by this search path.
     pub(super) fn cwd_bytes(&self) -> &[u8] {
         &self.cwd
+    }
+
+    /// The working directory's `NormalizePath`, the first directory of this path, where it is
+    /// settled ([`normalize_path_settled`]): a name found from the working directory lies in or
+    /// under it, and [`normalize_path_from`] reads only the components below it.
+    fn settled_cwd(&self) -> Option<&[u8]> {
+        self.cwd_settled.then(|| &self.path[..self.cwd_end])
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
@@ -1298,7 +1445,7 @@ impl AliasKey {
 /// `map<string, string>`), for the keys that LOSAT reads: the bytes of the file, the tabs of its
 /// values made spaces, and for each `AliasKey` the start and end of its last value in them
 /// (`None`: a file without any of them, and the top node).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct AliasValues {
     text: Vec<u8>,
     values: Option<Box<AliasSlots>>,
@@ -1467,6 +1614,33 @@ struct Resolver<'a, 'r> {
     /// What the removal's listing notes besides the tree ([`LocalCopy::Noted`]); `None`
     /// elsewhere.
     noted: Option<Noted<'a>>,
+    /// A directory that [`normalize_path`] gives back unchanged ([`normalize_path_settled`]): the
+    /// normalised directory of the name being expanded (`resolve_in_recording`), so that
+    /// `normal_name` takes the volumes there without normalising the directory a second time,
+    /// and reads only the components below it of a volume in a directory under it
+    /// ([`normalize_path_under`]).
+    settled_dir: Option<Vec<u8>>,
+    /// The directory that [`Self::normal_dir`] normalised last in this resolution: the same bytes
+    /// normalise to the same result while the files stay as they are (the ground of
+    /// [`Self::settled_dir`]), so the volumes that follow it in one directory take its result as
+    /// it is, wherever the directory lies.
+    last_dir: Option<NormalDir>,
+}
+
+/// A directory normalised in a resolution ([`Resolver::normal_dir`]): its normal form, whether
+/// that is settled, and its own bytes only where they differ from the normal form.
+struct NormalDir {
+    normal: Vec<u8>,
+    settled: bool,
+    /// The directory's bytes, where they are not those of `normal`.
+    other: Option<Vec<u8>>,
+}
+
+impl NormalDir {
+    /// The bytes of the directory.
+    fn bytes(&self) -> &[u8] {
+        self.other.as_deref().unwrap_or(&self.normal)
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
@@ -1632,14 +1806,38 @@ impl Resolver<'_, '_> {
     /// The name under which NCBI records the volume `base`: its directory
     /// normalised, with symbolic links followed. `resolve_one_name` keeps
     /// the name as it is.
-    fn normal_name(&self, base: &[u8]) -> Vec<u8> {
+    fn normal_name(&mut self, base: &[u8]) -> Vec<u8> {
         if self.search.is_none() {
             return base.to_vec();
         }
-        let mut name = normalize_path(dir_name(base));
-        name.push(SEPARATOR);
-        name.extend_from_slice(base_name(base));
-        name
+        let (dir, _) = self.normal_dir(dir_name(base));
+        joined_name(dir, base_name(base))
+    }
+
+    /// [`normalize_path_settled`] of `dir`: the result of the directory normalised last where it
+    /// has the same bytes ([`Self::last_dir`]), else read from a settled directory that holds it
+    /// where there is one ([`normalize_path_from`]): the directory of the name being expanded
+    /// ([`Self::settled_dir`]), else the working directory's ([`SearchPath::settled_cwd`]).
+    fn normal_dir(&mut self, dir: &[u8]) -> (&[u8], bool) {
+        let last = match self.last_dir.take() {
+            Some(last) if last.bytes() == dir => last,
+            _ => {
+                let cwd = self.search.and_then(SearchPath::settled_cwd);
+                let (normal, settled) = [self.settled_dir.as_deref(), cwd]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|settled| normalize_path_from(settled, dir))
+                    .unwrap_or_else(|| normalize_path_settled(dir));
+                let other = (normal != dir).then(|| dir.to_vec());
+                NormalDir {
+                    normal,
+                    settled,
+                    other,
+                }
+            }
+        };
+        let last = self.last_dir.insert(last);
+        (&last.normal, last.settled)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
@@ -1897,10 +2095,11 @@ impl Resolver<'_, '_> {
                     let idx = self.index_path(&result);
                     if self.exists_recorded(&idx) {
                         let volume = self.normal_name(&result);
-                        match (aside, &mut self.noted) {
-                            (true, Some(listing)) => push_unique(&mut listing.restarted.0, volume),
-                            _ => push_unique(&mut node.vol_names, volume),
-                        }
+                        let volumes = match (aside, &mut self.noted) {
+                            (true, Some(listing)) => &mut listing.restarted.0,
+                            _ => &mut node.vol_names,
+                        };
+                        push_unique(volumes, volume);
                     }
                 }
                 continue;
@@ -1923,9 +2122,22 @@ impl Resolver<'_, '_> {
     }
 }
 
-fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) {
-    if !names.contains(&name) {
-        names.push(name);
+/// The name `base` in the directory `dir`, joined by one separator.
+fn joined_name(dir: &[u8], base: &[u8]) -> Vec<u8> {
+    let mut name = Vec::with_capacity(dir.len() + 1 + base.len());
+    name.extend_from_slice(dir);
+    name.push(SEPARATOR);
+    name.extend_from_slice(base);
+    name
+}
+
+fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) -> usize {
+    match names.iter().position(|held| *held == name) {
+        Some(at) => at,
+        None => {
+            names.push(name);
+            names.len() - 1
+        }
     }
 }
 
@@ -2120,17 +2332,66 @@ fn collect_volumes(node: &AliasNode, out: &mut Vec<Vec<u8>>) {
 fn volumes_in_order(root: AliasNode) -> AliasTree {
     let mut volumes = Vec::new();
     collect_volumes(&root, &mut volumes);
-    volumes.sort_by(|a, b| {
-        path_base_name(a)
-            .cmp(path_base_name(b))
-            .then_with(|| a.cmp(b))
-    });
+    volumes.sort_by(|a, b| volume_order(a, b));
     volumes.dedup();
     AliasTree {
         root,
         volumes,
         gi_masks: None,
+        names: NameTrees::default(),
     }
+}
+
+/// The order of the volumes `a` and `b` (paths without extension) in a database
+/// (`volumes_in_order`).
+pub(super) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    path_base_name(a)
+        .cmp(path_base_name(b))
+        .then_with(|| a.cmp(b))
+}
+
+/// The tree of the top node `root` of a database given as `names` names (`resolve_in`).
+fn tree_of_names(root: AliasNode, names: usize) -> AliasTree {
+    let gi_masks = gi_mask_list(&root, names);
+    AliasTree {
+        gi_masks,
+        ..volumes_in_order(root)
+    }
+}
+
+/// The length of the directory of the top node of the resolved names `names`: their common
+/// prefix cut back to a whole directory (a separator included).
+fn common_dir(names: &[Vec<u8>]) -> usize {
+    let first = names[0].as_slice();
+    let mut common = names.iter().map(Vec::len).min().unwrap_or(0);
+    common = common.saturating_sub(1);
+    for other in &names[1..] {
+        while common > 0 && first[..common] != other[..common] {
+            common -= 1;
+        }
+    }
+    while common > 0 && first[common - 1] != SEPARATOR {
+        common -= 1;
+    }
+    common
+}
+
+/// The directory of the top node and the entry of its `DBLIST` for the resolved name `name`,
+/// where the names' directory is its first `common` bytes (`common_dir`).
+fn top_entry(name: &[u8], common: usize) -> (&[u8], &[u8]) {
+    if common > 1 {
+        name.split_at(common)
+    } else {
+        (b".", name)
+    }
+}
+
+/// Whether the resolved name `name`, whose entry in the top node of its list is `entry` of
+/// `db_dir`, starts from the same path where it is the only name: its expansion then gives the
+/// same node. An entry `-` alone names the top node itself (`Resolver::expand`).
+fn expands_as_alone(name: &[u8], db_dir: &[u8], entry: &[u8]) -> bool {
+    let (own_dir, own_entry) = top_entry(name, common_dir(&[name.to_vec()]));
+    own_entry != b"-" && combine_path(own_dir, own_entry) == combine_path(db_dir, entry)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:155-165
@@ -2194,19 +2455,21 @@ pub(super) fn resolve_in_recording(
         written,
         absent: &search.absent,
         noted: None,
+        settled_dir: None,
+        last_dir: None,
     };
 
     // Every name is resolved before any is expanded; the first one not found
     // is the error.
     let mut resolved_names = Vec::with_capacity(names.len());
-    let mut skip_local = Vec::with_capacity(names.len());
-    for name in names {
-        let name = fix_delimiters(name);
-        skip_local.push(name.contains(&SEPARATOR));
-
+    // The length of the directory of each resolved name, where it is settled
+    // (`Resolver::settled_dir`).
+    let mut settled_dirs = Vec::with_capacity(names.len());
+    let names: Vec<Vec<u8>> = names.into_iter().map(fix_delimiters).collect();
+    for name in &names {
         // `db_path` is the name with the extension of an alias file, and
         // `db_path.FindBasePath()` takes that extension off again.
-        let db_path = resolver.alias_path(&name);
+        let db_path = resolver.alias_path(name);
         let db_path = path_bytes(&db_path);
         resolver.reject_group_alias(&db_path)?;
         let Some(resolved) = search.find_recording(
@@ -2215,45 +2478,62 @@ pub(super) fn resolve_in_recording(
             resolver.record.as_deref_mut(),
             written,
         ) else {
-            return Err(not_found(seqtype, &name, search));
+            return Err(not_found(seqtype, name, search));
         };
         // `resolved_path` is the resolved name with the extension of an alias
         // file; its directory is normalised and its base name loses the extension.
         let resolved_path = resolver.alias_path(&resolved);
         let resolved_path = path_bytes(&resolved_path);
-        let mut resolved_name = normalize_path(dir_name(&resolved_path));
-        resolved_name.push(SEPARATOR);
-        resolved_name.extend_from_slice(remove_extn(base_name(&resolved_path)));
-        resolved_names.push(resolved_name);
+        let (dir, settled) = resolver.normal_dir(dir_name(&resolved_path));
+        settled_dirs.push(settled.then_some(dir.len()));
+        resolved_names.push(joined_name(dir, remove_extn(base_name(&resolved_path))));
     }
 
     // The common prefix of the resolved names, cut back to a whole directory
     // (a separator included), is the directory of the top node.
-    let first = resolved_names[0].as_slice();
-    let mut common = resolved_names.iter().map(Vec::len).min().unwrap_or(0);
-    common = common.saturating_sub(1);
-    for other in &resolved_names[1..] {
-        while common > 0 && first[..common] != other[..common] {
-            common -= 1;
-        }
-    }
-    while common > 0 && first[common - 1] != SEPARATOR {
-        common -= 1;
-    }
-    let db_dir: &[u8] = if common > 1 { &first[..common] } else { b"." };
+    let common = common_dir(&resolved_names);
 
+    // The names that the reports open alone (`SeqDb::read_name_records`): all but a value that is
+    // one name as it stands, whose reports read the database itself.
+    let opened_alone = !matches!(report_names(dbname).as_slice(), [one] if one == dbname);
+    let mut alone = NameTrees::default();
+    if opened_alone {
+        alone.names.reserve_exact(names.len());
+        alone.volumes.reserve(names.len());
+    }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127). One `expand` per
     // name: each has its own `m_SkipLocal`, and `expand` keeps no state from
-    // one entry to the next but the node's volume list.
-    for (name, skip_local) in resolved_names.iter().zip(skip_local) {
-        let entry = if common > 1 { &name[common..] } else { name };
-        resolver.expand(&mut root, db_dir, b"-", &[entry.to_vec()], skip_local)?;
+    // one entry to the next but the node's volume list, which `push_unique` joins.
+    for ((name, resolved), settled) in names.into_iter().zip(&resolved_names).zip(settled_dirs) {
+        let (db_dir, entry) = top_entry(resolved, common);
+        let skip_local = name.contains(&SEPARATOR);
+        let mut own = AliasNode::default();
+        resolver.settled_dir = settled.map(|len| resolved[..len].to_vec());
+        resolver.expand(&mut own, db_dir, b"-", &[entry.to_vec()], skip_local)?;
+        let kept = opened_alone && expands_as_alone(resolved, db_dir, entry);
+        let subnodes = if kept {
+            own.subnodes.clone()
+        } else {
+            Vec::new()
+        };
+        root.subnodes.append(&mut own.subnodes);
+        let first = alone.volumes.len();
+        for volume in own.vol_names {
+            let place = push_unique(&mut root.vol_names, volume);
+            if kept {
+                alone.volumes.push(place);
+            }
+        }
+        if kept {
+            alone.push(name, subnodes, first);
+        }
     }
-    let gi_masks = gi_mask_list(&root, resolved_names.len());
+    let tree = tree_of_names(root, resolved_names.len());
+    alone.place_volumes(&tree.root.vol_names, &tree.volumes);
     Ok(AliasTree {
-        gi_masks,
-        ..volumes_in_order(root)
+        names: alone,
+        ..tree
     })
 }
 
@@ -2396,6 +2676,8 @@ fn resolve_one_found<T>(
         absent,
         noted: matches!(local_copy, LocalCopy::Noted | LocalCopy::NotedIn(_))
             .then(|| Noted::new(search)),
+        settled_dir: None,
+        last_dir: None,
     };
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
@@ -4904,3 +5186,7 @@ pub(super) fn test_split_quoted(dbname: &[u8], keep_quote: bool) -> Vec<&[u8]> {
 #[cfg(test)]
 #[path = "alias_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "alias_settled_tests.rs"]
+mod settled_tests;

@@ -43,13 +43,13 @@ LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/
 
 ```bash
 conda install -c bioconda -c conda-forge losat
-# or, with Rust 1.92 or later:
+# or, with Rust 1.92 or later (not 1.97.0):
 cargo install --locked losat
 ```
 
 `--locked` builds with the dependency versions of the release build.
 
-To build it from source, with Rust 1.92 or later:
+To build it from source, with Rust 1.92 or later (not 1.97.0):
 
 ```bash
 git clone https://github.com/satoshikawato/LOSAT.git

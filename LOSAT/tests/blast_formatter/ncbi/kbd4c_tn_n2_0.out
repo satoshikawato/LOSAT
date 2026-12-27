@@ -1,0 +1,80 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kbd4c_n2.fna
+           2 sequences; 480 total letters
+
+
+
+Query= P0E1A2.1 the protein query id on a nucleotide entry, two copies
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P0E1A2.1 the protein query id on a nucleotide entry, two copies       85.9    2e-29
+other another entry                                                   84.7    3e-29
+
+
+>P0E1A2.1 the protein query id on a nucleotide entry, two copies
+Length=300
+
+ Score = 85.9 bits (211),  Expect = 2e-29, Method: Compositional matrix adjust.
+ Identities = 2/40 (5%), Positives = 2/40 (5%), Gaps = 0/40 (0%)
+ Frame = +1
+
+Query  1    ACGTTGCAACGTTGCAACGTTGCAACGTTGGATTATCTGA  40
+               T                     C              
+Sbjct  31   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  150
+
+
+ Score = 68.6 bits (166),  Expect = 2e-22, Method: Compositional matrix adjust.
+ Identities = 2/31 (6%), Positives = 2/31 (6%), Gaps = 0/31 (0%)
+ Frame = -1
+
+Query  1    ACGTTGCAACGTTGCAACGTTGCAACGTTGG  31
+               T                     C     
+Sbjct  270  DYLTKKIELDDHAAHLLFSANRWEVCSKIKQ  178
+
+
+>other another entry
+Length=180
+
+ Score = 84.7 bits (208),  Expect = 3e-29, Method: Compositional matrix adjust.
+ Identities = 2/40 (5%), Positives = 2/40 (5%), Gaps = 0/40 (0%)
+ Frame = +1
+
+Query  1    ACGTTGCAACGTTGCAACGTTGCAACGTTGGATTATCTGA  40
+               T                     C              
+Sbjct  61   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  180
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 4818
+
+
+  Database: in/kbd4c_n2.fna
+    Posted date:  Dec 7, 2026  2:14 AM
+  Number of letters in database: 480
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

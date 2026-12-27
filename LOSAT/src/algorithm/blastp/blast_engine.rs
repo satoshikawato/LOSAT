@@ -12559,15 +12559,17 @@ fn live_reports(
 /// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
 /// call, and deltablast has no library call (review 30 of line RG item X7-2c, E3). A format that
 /// failed alone before reads no rows, so both must still be live (line RG item X7-2h, review
-/// RV2H-1 A3). `app`: the program's name in the refusal.
-fn finding_after_drop<T>(
-    finding: Option<T>,
+/// RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay as they are.
+/// `app`: the program's name in the refusal.
+fn finding_after_drop<'f, 't>(
+    finds: Option<report_prep::CallFinds<'f, 't>>,
     dropped: bool,
     (xml2_live, others_live): (bool, bool),
     app: &str,
-) -> Result<Option<T>> {
-    if finding.is_none() || !dropped || !xml2_live {
-        return Ok(finding);
+) -> Result<Option<report_prep::CallFinds<'f, 't>>> {
+    let of_database = finds.is_some_and(|finds| finds.listed().is_some());
+    if !of_database || !dropped || !xml2_live {
+        return Ok(finds);
     }
     if others_live {
         anyhow::bail!(
@@ -12938,7 +12940,7 @@ fn check_subject_finds(
     Ok(Some((seen, scopes.first())))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The records that the pairwise reports write for the `-subject` records (`records_parsed`, by
 /// subject index) of the final hit lists `hit_lists` whose description line writes the title of
 /// the query that the scope finds by the record's display id alone (`seen`,
@@ -12973,9 +12975,7 @@ fn subject_described(
             };
             records.push((
                 (query as u32, index),
-                Arc::new(crate::report::pairwise::described_record(
-                    subject, bioseq, true,
-                )),
+                Arc::new(crate::report::pairwise::described_record(subject, bioseq)),
             ));
         }
     }
@@ -13240,7 +13240,7 @@ fn recount_later_sets<'f, F>(
     ),
 ) -> Result<()>
 where
-    F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+    F: Fn(usize, usize) -> Option<report_prep::FoundAt<'f>>,
 {
     for ((set, &reader), &scope) in sets.iter_mut().zip(readers).zip(scopes) {
         let (shown, scoped) = prefetched.records_of(reader);
@@ -14675,12 +14675,14 @@ fn prefetch_call<'a>(
             && format_plans
                 .iter()
                 .any(|report| matches!(report, BlastpReport::Pairwise(_))));
-    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the occurrence of each.
+    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the result of each.
     let mut phi_occurrences = None;
     let pairwise_hits = match phi_call.as_ref().filter(|_| rows_up_front) {
         Some(phi) => {
-            let (rows, occurrences) =
-                phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?;
+            let (rows, occurrences) = phi.library_rows(
+                &rows_of_lists,
+                Some((&query_lengths, ranges, outputs.observer.as_deref_mut())),
+            )?;
             phi_occurrences = Some(occurrences);
             Some(rows)
         }
@@ -14933,31 +14935,31 @@ fn prefetch_call<'a>(
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
-    // both rows; asked only where the scope finds some (`finds_queries`), and none for the live
-    // XML2 and JSON reports made after NCBI dropped the call's queries (`finding_after_drop`).
-    let finding = finding_after_drop(
-        listed_titles.as_ref().filter(|_| finds_queries),
+    // both rows; asked only where the scope finds some (`finds_queries`; `finding_after_drop`).
+    // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
+    // with the Seq-id text of its Seq-align id as a database subject's (`alignment_id_text`):
+    // the finds that the models asked before the reports (`report_prep::CallFinds`).
+    let subject_finds = (subject_found, records_parsed.as_slice());
+    let finds = finding_after_drop(
+        report_prep::CallFinds::of(listed_titles.as_ref(), subject_finds, finds_queries),
         dropped,
         live_reports(&requested_formats, &outputs.formats),
         args.program_name(),
     )?;
-    // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`).
-    let subject_finding = subject_seen.is_some() && finds_queries;
-    // Those of each record set's scope (`set_scopes`, `ListedTitles::found_at_in`): the call's
+    // Those of each record set's scope (`set_scopes`, `CallFinds::found_at_in`): the call's
     // above for one batch's, the run's notes for outfmt 5's set of a call that keeps them apart,
     // asked only where that scope finds some.
     let found_in = |scope: QueryScopeSpan| {
-        let finding = match scope {
-            QueryScopeSpan::Batch => finding,
-            QueryScopeSpan::Run => listed_titles
-                .as_ref()
-                .filter(|titles| titles.seen().in_scope(scope).any()),
+        let finds = match (scope, listed_titles.as_ref()) {
+            (QueryScopeSpan::Run, Some(titles)) => report_prep::CallFinds::of(
+                Some(titles),
+                subject_finds,
+                titles.seen().in_scope(scope).any(),
+            ),
+            _ => finds,
         };
-        let found_at = move |query: usize, rank: usize| match finding {
-            Some(titles) => titles.found_at_in(scope, query, rank),
-            None => subject_found.of_with_own(query, u32::try_from(rank).ok()?),
-        };
-        (finding.is_some() || subject_finding).then_some(found_at)
+        let found_at = move |query: usize, rank: usize| finds?.found_at_in(scope, query, rank);
+        finds.is_some().then_some(found_at)
     };
     let found_of_batch = found_in(QueryScopeSpan::Batch);
     let found = found_of_batch.as_ref();
@@ -15052,7 +15054,7 @@ fn prefetch_call<'a>(
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
-                found(q, s).map(|(bioseq, _)| bioseq)
+                found(q, s).map(|(bioseq, _, _)| bioseq)
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
@@ -15377,13 +15379,16 @@ fn prefetch_call<'a>(
 
 /// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),
 /// when it wants them: a table per query of `hits.0`, as the reports print them, or in psiblast's
-/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the occurrence of each HSP
-/// (`report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
+/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the result of each HSP (its
+/// reported query and pattern occurrence, `report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
 /// which give the length of each query's `Length=` line; `table`: the report's sort and the
 /// subjects with parsed Seq-ids.
 fn post_subject_scores(
     observer: &mut (dyn FormatObserver + Send),
-    hits: (&[PairwiseHit], Option<&[u32]>),
+    hits: (
+        &[PairwiseHit],
+        Option<&[crate::api::local_blast::PhiOccurrence]>,
+    ),
     queries: (&[usize], &BlastpRanges<'_>, &BlastpReports<'_>),
     table: (
         crate::report::hit_sort::ReportSort,

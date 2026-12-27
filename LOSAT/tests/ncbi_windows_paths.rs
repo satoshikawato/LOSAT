@@ -86,7 +86,9 @@ pub(crate) fn search_path_on_platform(value: &str) -> String {
 /// writes it on Windows: the alias file's directory `dir` (for an `OIDLIST` NCBI does not find
 /// there, its first volume's; written with `/` and the placeholders of the test) joined with `\`
 /// to the key's `value` as the alias file has it (`SeqDB_CombinePath` changes no separator, and a
-/// value starting with `/` is not absolute on Windows: on Linux the text quotes it alone).
+/// value starting with `/` is not absolute on Windows: on Linux the text quotes it alone). The text
+/// "To be memory mapped the file must exist" has each `\` of that path as `/`:
+/// `mapped_file_paths_on_platform`, once the placeholders are placed.
 pub(crate) fn alias_list_path_on_windows(text: &str, dir: &str, value: &str) -> String {
     let dir = dir.replace('/', "\\");
     let linux = if value.starts_with('/') {
@@ -96,6 +98,35 @@ pub(crate) fn alias_list_path_on_windows(text: &str, dir: &str, value: &str) -> 
     };
     assert!(text.contains(&linux), "{linux} in {text}");
     text.replace(&linux, &format!("'{dir}\\{value}'"))
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5735-5756
+/// `text` with the path of each "To be memory mapped the file must exist: '<path>'" as NCBI's code
+/// writes it on the platform of the run: on Windows `CMemoryFileMap` writes each `\` of the name as
+/// `/` before it throws; elsewhere as it is. For a text whose placeholders are placed (the
+/// directory of a run has `\` on Windows).
+pub(crate) fn mapped_file_paths_on_platform(text: Vec<u8>) -> Vec<u8> {
+    if cfg!(windows) {
+        mapped_file_paths_on_windows(text)
+    } else {
+        text
+    }
+}
+
+/// `mapped_file_paths_on_platform` on Windows.
+fn mapped_file_paths_on_windows(mut text: Vec<u8>) -> Vec<u8> {
+    let marker = b"must exist: '";
+    let mut at = 0;
+    while let Some(found) = text[at..].windows(marker.len()).position(|w| w == marker) {
+        at += found + marker.len();
+        while at < text.len() && text[at] != b'\'' {
+            if text[at] == b'\\' {
+                text[at] = b'/';
+            }
+            at += 1;
+        }
+    }
+    text
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1712-1722
@@ -212,6 +243,17 @@ fn ncbi_s_paths_are_written_as_on_windows() {
          database [db\\p 5] in search path [{R};;]. Please verify\n\
          {R}\\db\\n5\t{T}\\seq\\a.fa {R}"
     );
+}
+
+#[test]
+fn a_mapped_file_is_named_with_slashes_on_windows() {
+    let text = br"a\b must exist: 'C:\r\db\/none/none.msk' c\d must exist: '' e\f must exist: 'g\h";
+    assert_eq!(
+        String::from_utf8(mapped_file_paths_on_windows(text.to_vec())).unwrap(),
+        r"a\b must exist: 'C:/r/db//none/none.msk' c\d must exist: '' e\f must exist: 'g/h"
+    );
+    let on_platform = mapped_file_paths_on_platform(text.to_vec());
+    assert_eq!(on_platform != text, cfg!(windows));
 }
 
 #[test]

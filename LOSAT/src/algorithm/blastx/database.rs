@@ -1049,21 +1049,23 @@ impl ReportedSubjects {
         // keeps (`BatchResults::cut_lists`).
         let pairwise_reading = pairwise_reading
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
-        let mut pairwise_reads = Vec::new();
-        if let Some(reading) = pairwise_reading {
-            for batch in batches.iter() {
-                for index in 0..batch.queries.len() {
-                    pairwise_reads.push(pairwise_read_order(
-                        batch.cut_lists(index, cut),
-                        batch.prepared.original_lengths[index],
-                        gapped,
-                        |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
-                        reading,
-                    )?);
-                }
-            }
-        }
-        let mut pairwise_reads = pairwise_reads.into_iter();
+        let read_order = |reading| {
+            let queries = batches
+                .iter()
+                .flat_map(|batch| (0..batch.queries.len()).map(move |index| (batch, index)));
+            let orders = queries.map(|(batch, index)| {
+                pairwise_read_order(
+                    batch.cut_lists(index, cut),
+                    batch.prepared.original_lengths[index],
+                    gapped,
+                    |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
+                    reading,
+                )
+            });
+            orders.collect::<Result<Vec<_>>>()
+        };
+        let pairwise_reads = pairwise_reading.map(read_order).transpose()?;
+        let mut pairwise_reads = pairwise_reads.into_iter().flatten();
         // The reports of one query batch, in its scope, with the walk's `m_Ids` for the batch's
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.

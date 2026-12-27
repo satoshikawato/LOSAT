@@ -376,15 +376,19 @@ DUALMH_SECOND = "main second"
 
 # The -db databases of the description line's title (line PS, PS-FQB-O3-L; one record each, none rewritten): name ->
 # (FASTA line, letters: "DN", the query `qdn`'s and TITLES_TAIL more of `alt_letters` with TITLES_SEED; "OWN",
-# TITLES_OWN letters of `alt_letters` with TITLES_OWN_SEED, which hit no other record).
+# TITLES_OWN letters of `alt_letters` with TITLES_OWN_SEED, which hit no other record; "LESS", the query without its last
+# TITLES_LESS letters and as many of `alt_letters` with TITLES_LESS_SEED, a lower score than "DN").
 TITLES = {
     "pdbtitles": ("pdb|1AB1|A loaded\x01gb|AB800001.1| second\x01gb|AB700001.1| third", "DN"),
     "pdbtitlea": ("gb|AB700001.1| own", "OWN"),
     "pdbtitlek": ("gb|AB700001.1||pdb|1AB1|A loaded", "DN"),
     "pdbtitleg": ("gi|78|gb|AB600003.1| mine", "DN"),
+    "pdbtitlem": ("gi|78|gb|AB700001.1| mine", "LESS"),
+    "pdbtitlen": ("gi|77|gb|AB800001.1| sfirst\x01gi|78|gb|AB600003.1| sholder", "DN"),
 }
 TITLES_TAIL, TITLES_SEED = 12, 4343
 TITLES_OWN, TITLES_OWN_SEED = 207, 4444
+TITLES_LESS, TITLES_LESS_SEED = 40, 4545
 
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
@@ -425,6 +429,8 @@ DATABASES = {
     "pdbtitlea": False,
     "pdbtitlek": False,
     "pdbtitleg": False,
+    "pdbtitlem": False,
+    "pdbtitlen": False,
     "pdbdualu": False,
     "pdbdualdomnu": False,
     "pdbv5ids": False,
@@ -884,9 +890,11 @@ def main(ncbi_bin, names):
             continue
         if db in TITLES:
             line, kind = TITLES[db]
-            near = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + alt_letters(TITLES_TAIL, TITLES_SEED)
+            hit = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED)
+            near = hit + alt_letters(TITLES_TAIL, TITLES_SEED)
+            less = hit[:-TITLES_LESS] + alt_letters(TITLES_LESS, TITLES_LESS_SEED)
             with open(fasta, "w") as f:
-                f.write(f">{line}\n" + {"DN": near, "OWN": titles_own}[kind] + "\n")
+                f.write(f">{line}\n" + {"DN": near, "OWN": titles_own, "LESS": less}[kind] + "\n")
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
                             "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
                            check=True, env=env, stdout=subprocess.DEVNULL)

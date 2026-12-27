@@ -7419,6 +7419,34 @@ fn a_scope_database_names_another_sequence_that_holds_an_id() {
     }
 }
 
+/// `ScopeDatabase::visit_holders`: each sequence that holds the id but the one shown, until the
+/// visit ends, and `false` without a lookup.
+#[test]
+fn a_scope_database_visits_each_other_sequence_that_holds_an_id() {
+    let seqdb = open_protein_db_list(&["pdbchain/pdbtitlem", "pdbchain/pdbtitlen"]);
+    let lookups = ScopeLookups::of(&seqdb);
+    for (text, shown, ends, expected) in [
+        ("gi|78", None, false, &[0, 1][..]),
+        ("gi|78", None, true, &[0]),
+        ("gi|78", Some(0), false, &[1]),
+        ("gi|77", Some(1), false, &[]),
+    ] {
+        let mut visited = Vec::new();
+        let looked = lookups
+            .database(DATABASE_SEQUENCE, None)
+            .visit_holders(&id(text), shown, |oid, _| {
+                visited.push(oid);
+                Ok(ends)
+            })
+            .unwrap();
+        assert!(looked);
+        visited.sort_unstable();
+        assert_eq!(visited, expected, "{text} {shown:?} {ends}");
+    }
+    let looked = db_database(&seqdb).visit_holders(&id("gi|78"), None, |_, _| unreachable!());
+    assert!(!looked.unwrap());
+}
+
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule

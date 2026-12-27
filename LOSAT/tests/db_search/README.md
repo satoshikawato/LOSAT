@@ -3192,7 +3192,10 @@ definition lines, `gb|AB800001.1| second` and `gb|AB700001.1| third`; `gb|AB7000
 `gb|AB700001.1||pdb|1AB1|A loaded`; and `gi|78|gb|AB600003.1| mine`. All but `pdbtitlea` hold the letters of
 `pdbdualdomn`'s dual record and 12 more. `pdbtitlea` is searched together with another one, before which its name sorts,
 so that the lookup of `gb|AB700001.1|` gives it. `pdbchain/pdbdualdomt` is `pdbdualdomok` with a second definition line,
-`pdb|1AC1|A dom second`. `q_dn_own.faa` holds `q_dn.faa`'s query, then `pdbtitlea`'s record as a query.
+`pdb|1AC1|A dom second`. `pdbtitlem` (`gi|78|gb|AB700001.1| mine`, the query's letters without the last 40) and `pdbtitlen`
+(`gi|77|gb|AB800001.1| sfirst`, then `gi|78|gb|AB600003.1| sholder`, the letters of `pdbtitleg`) are searched together:
+the lookup of `gi|78` gives `pdbtitlem`'s record, and the load of the other one, which scores higher, registers `gi|78`
+for that one. `q_dn_own.faa` holds `q_dn.faa`'s query, then `pdbtitlea`'s record as a query.
 `pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
 `make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
 (`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI

@@ -3635,13 +3635,14 @@ fn loader_answers_join_an_id_with_a_name_and_the_same_id_without() {
     }
 }
 
-/// A database of `tests/db_search/pdbchain`, as DELTABLAST opens it.
+/// The databases of `tests/db_search/pdbchain` that `name` lists, as DELTABLAST opens them.
 fn open_pdbchain(name: &str) -> BlastpDatabase {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search/pdbchain")
-        .join(name);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let paths: Vec<String> = (name.split(' '))
+        .map(|name| dir.join(name).to_str().unwrap().to_owned())
+        .collect();
     BlastpDatabase::open(
-        path.to_str().unwrap(),
+        &paths.join(" "),
         &ApplicationSettings::default(),
         "DELTABLAST",
     )
@@ -3669,6 +3670,8 @@ fn a_loaded_sequence_holds_the_ids_of_every_line_where_a_later_load_reads_them()
 /// record `pdb|1AB1|A dom ok ^A pdb|1AC1|A dom second`, gets the title of the shown `1AC1_A`; `gi|78`
 /// of `gi|78|gb|AB600003.1| mine`, served by `-db`, keeps its own where no domain sequence holds
 /// `gb|AB600003.1|`, and is refused where one does, but not where no format has a description line.
+/// `gi|78` of `gi|78|gb|AB700001.1| mine` is refused where a load for another `Hit` can show it as
+/// the other `-db` sequence of `gi|78`, whose line's `gb|AB600003.1|` the domain database holds.
 #[test]
 fn a_hit_shown_by_another_id_gets_that_ids_title_or_is_refused() {
     // The titles of the subjects that the domain database serves, after `describe_shown`.
@@ -3726,16 +3729,21 @@ fn a_hit_shown_by_another_id_gets_that_ids_title_or_is_refused() {
         described("pdbtitleg", 0, "pdbdualdomn", false).unwrap(),
         none
     );
-    let refusal = described("pdbtitleg", 0, "pdbdualdomn", true)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        refusal.contains(
-            "is shown in the description lines by the id gb|AB600003.1|, which sequence 2 of the \
+    let beside = "pdbtitlem pdbtitlen";
+    for (domain, describes) in [("pdbdualdomok", true), ("pdbdualdomn", false)] {
+        assert_eq!(described(beside, 0, domain, describes).unwrap(), none);
+    }
+    for (main, shown) in [
+        ("pdbtitleg", "is shown"),
+        (beside, "can be shown as sequence 1 of -db,"),
+    ] {
+        let refusal = (described(main, 0, "pdbdualdomn", true).unwrap_err()).to_string();
+        let words = format!(
+            "{shown} in the description lines by the id gb|AB600003.1|, which sequence 2 of the \
              domain database (-rpsdb) also holds (deltablast -show_domain_hits"
-        ),
-        "{refusal}"
-    );
+        );
+        assert!(refusal.contains(&words), "{refusal}");
+    }
 }
 
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {

@@ -27,9 +27,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, DeflinesField,
+    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -2137,7 +2137,7 @@ fn build_subject_names(
                 let bioseq = scope.subjects[*index];
                 let alignment_id = || subjects.alignment_id(idx);
                 let (names, len) = bioseq_subject_names(
-                    bioseq,
+                    (bioseq, || scope.deflines_field(source)),
                     (protein, is_xml2),
                     written[idx],
                     alignment_id,
@@ -2150,7 +2150,7 @@ fn build_subject_names(
                 let bioseq = query_bioseq(&scope.queries[*index]);
                 let alignment_id = || subjects.alignment_id(idx);
                 let (names, len) = bioseq_subject_names(
-                    bioseq,
+                    (bioseq, || scope.deflines_field(source)),
                     (protein, is_xml2),
                     written[idx],
                     alignment_id,
@@ -2178,15 +2178,16 @@ fn build_subject_names(
 /// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
 /// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
 /// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
-/// there; the names of a subject without a `Hit` are never read, and are not made. The
-/// `catch` of a throw of its definition lines names it by its Seq-align id (`alignment_id`, the
-/// first that found it, and whether another id found it too: refused there, as each `Hit` of
-/// NCBI's `catch` writes its own).
+/// there; the names of a subject without a `Hit` are never read, and are not made. Its
+/// definition lines are those that the scope's walk of its descriptors found (`field`,
+/// `ScopeBioseqs::deflines_field`), decoded here. The `catch` of a throw of its definition lines
+/// names it by its Seq-align id (`alignment_id`, the first that found it, and whether another id
+/// found it too: refused there, as each `Hit` of NCBI's `catch` writes its own).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
-fn bioseq_subject_names<'s>(
-    bioseq: Bioseq<'_>,
+fn bioseq_subject_names<'s, 'r>(
+    (bioseq, field): (Bioseq<'r>, impl FnOnce() -> Option<DeflinesField<'r>>),
     (protein, is_xml2): (bool, bool),
     written: bool,
     alignment_id: impl FnOnce() -> Option<(&'s ParsedSeqId, bool)>,
@@ -2199,7 +2200,8 @@ fn bioseq_subject_names<'s>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
     // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    let request = crate::writedb::deflines::request_deflines(bioseq.value().value);
+    let request =
+        field().map(|field| field.and_then(crate::writedb::deflines::decode_request_deflines));
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:365
     // A set without a line takes the branch of a Bioseq without definition lines: the Bioseq's
     // names, but outfmt 5's `Hit_id` and `Hit_def` (`GetBioseqHandleDeflineAndId`) are those of

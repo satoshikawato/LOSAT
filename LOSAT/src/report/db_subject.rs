@@ -5020,8 +5020,8 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-548
     /// [`ParsedSubject::new`] of the definition lines that a request's Bioseq carries (an
-    /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`): NCBI's handle is
-    /// that Bioseq, found by its Seq-align id whatever the lines' ids, so no lookup of a
+    /// `ASN1_BlastDefLine` user object, `writedb::deflines::decode_request_deflines`): NCBI's
+    /// handle is that Bioseq, found by its Seq-align id whatever the lines' ids, so no lookup of a
     /// database's loader applies (the scope finds it, its load does not throw, it is fetched).
     pub(crate) fn of_request(set: DeflineSet) -> Result<Self, String> {
         let mut subject = Self::new(set)?;

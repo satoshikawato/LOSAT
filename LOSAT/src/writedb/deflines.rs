@@ -648,7 +648,7 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
 }
 
 /// Why the formatters get no definition lines from a request Bioseq's `ASN1_BlastDefLine` user
-/// object (`request_deflines`).
+/// object ([`request_deflines_field`], [`decode_request_deflines`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequestDeflinesError {
     /// NCBI's serial reader throws on the octets (a stream that it stops on, or a line without
@@ -671,28 +671,19 @@ impl RequestDeflinesError {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
-/// `CSeqDB::ExtractBlastDefline` of the Bioseq `bioseq` of a request (`s_ExtractBlastDefline`):
-/// the octet strings of the first user descriptor of type string `ASN1_BlastDefLine` whose first
-/// field is an `oss`, joined (`s_OssToDefline`), decoded as a `Blast-def-line-set`. The
-/// formatters' rule differs from `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb):
-/// the field's label is not checked and every octet string is read, not the first.
-/// `None` where the Bioseq has no such object; `Err` where NCBI's reader throws on the octets
-/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does: a
-/// descriptor stated as `NULL` before the object (NCBI reads it through a null reference), a
-/// line or Seq-id stated as `NULL`, octets that NCBI's reader posts a message about (a title
-/// byte that it replaces, a `UTF8String` tag), lines none of which holds a Seq-id; or NCBI
-/// crashes (an object without fields). A set without a line is `Ok`: each formatter writes it
-/// as NCBI does where a Bioseq has no definition lines, outfmt 5 with an empty `Hit_id`. Bytes
-/// after a whole set are not read (`CObjectIStreamAsnBinary` reads one object). The object is
-/// found by [`request_deflines_field`] and its octets decoded by [`decode_request_deflines`].
-pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
-    Some(request_deflines_field(bioseq)?.and_then(decode_request_deflines))
-}
-
-/// The definition lines of the `oss` data `data` of a request Bioseq's `ASN1_BlastDefLine` user
-/// object (`request_deflines_field`): `request_deflines` past the walk, for a report that finds
-/// the object first and decodes it only where it reads the lines
-/// (`blast_formatter::tabular::BioseqRecords::of`).
+/// `CSeqDB::ExtractBlastDefline` of a request's Bioseq (`s_ExtractBlastDefline`) past the walk of
+/// its descriptors: the octet strings `data` that [`request_deflines_field`] found, joined
+/// (`s_OssToDefline`) and decoded as a `Blast-def-line-set`. The formatters' rule differs from
+/// `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb): the field's label is not checked
+/// and every octet string is read, not the first. `Err` where NCBI's reader throws on the octets
+/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does: a line or
+/// Seq-id stated as `NULL`, octets that NCBI's reader posts a message about (a title byte that it
+/// replaces, a `UTF8String` tag), lines none of which holds a Seq-id. A set without a line is
+/// `Ok`: each formatter writes it as NCBI does where a Bioseq has no definition lines, outfmt 5
+/// with an empty `Hit_id`. Bytes after a whole set are not read (`CObjectIStreamAsnBinary` reads
+/// one object). A report decodes the object only where it reads the lines
+/// (`blast_formatter::tabular::BioseqRecords::of`,
+/// `blast_formatter::structured::bioseq_subject_names`).
 pub(crate) fn decode_request_deflines(data: &Value) -> Result<DeflineSet, RequestDeflinesError> {
     let mut octets = Vec::new();
     if let Value::List(strings) = data {
@@ -747,10 +738,10 @@ pub(crate) fn decode_request_deflines(data: &Value) -> Result<DeflineSet, Reques
 /// The `oss` data of the `ASN1_BlastDefLine` user object of the request's Bioseq `bioseq` that
 /// `CSeqDB::ExtractBlastDefline` deserializes (`s_ExtractBlastDefline`): the first user
 /// descriptor of type string `ASN1_BlastDefLine` whose first field is an `oss`, the field's label
-/// unread. The one walk of that rule: [`request_deflines`] decodes what it finds, and the
-/// blast_formatter scope keeps what it finds in each of its Bioseqs, walked once
-/// (`tabular::DeflinesHeld`). `None` where the Bioseq has no such object; `Err` where LOSAT
-/// refuses the walk itself: a descriptor stated as `NULL` before the object (NCBI reads it
+/// unread. The one walk of that rule: the blast_formatter scope makes it at the first ask for a
+/// Bioseq and keeps what it finds (`tabular::ScopeBioseqs::deflines_field`), which
+/// [`decode_request_deflines`] decodes. `None` where the Bioseq has no such object; `Err` where
+/// LOSAT refuses the walk itself: a descriptor stated as `NULL` before the object (NCBI reads it
 /// through a null reference) and an object without fields (NCBI reads its first field past the
 /// end of the list).
 pub(crate) fn request_deflines_field(

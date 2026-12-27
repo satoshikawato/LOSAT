@@ -429,8 +429,8 @@ impl SubjectNames {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-417
     /// The names of a subject Bioseq of a request that carries definition lines of its own (an
-    /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`'s `deflines`) with
-    /// the Seq-ids `ids`, whose `Hit`s have the Seq-align id of FASTA form `catch_fasta`: those of
+    /// `ASN1_BlastDefLine` user object, `deflines` of `writedb::deflines::decode_request_deflines`)
+    /// with the Seq-ids `ids`, whose `Hit`s have the Seq-align id of FASTA form `catch_fasta`: those of
     /// a database sequence of the same lines (`of_parsed`: `Hit_id`, `Hit_def` and the `HitDescr`
     /// of each line, the taxonomy database not asked), but `Hit_accession`, which is the Bioseq's
     /// own best id's (`xml_hit` reads the Bioseq's ids), and the Seq-align id where a `catch`

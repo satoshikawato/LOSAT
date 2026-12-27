@@ -11428,9 +11428,9 @@ impl<'p> HitLookups<'p> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:147-151
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-386
     /// The lookups of the definition lines of a request's Bioseqs (an `ASN1_BlastDefLine` user
-    /// object, `writedb::deflines::request_deflines`), which XML2 and JSON make as for a database
-    /// sequence's lines where `taxdb.bti` is on the search path (`m_TaxDBFound`): that of the
-    /// database `db`, or without one that of the run's settings `setting` (`CSeqDB::GetTaxInfo`
+    /// object, `writedb::deflines::decode_request_deflines`), which XML2 and JSON make as for a
+    /// database sequence's lines where `taxdb.bti` is on the search path (`m_TaxDBFound`): that of
+    /// the database `db`, or without one that of the run's settings `setting` (`CSeqDB::GetTaxInfo`
     /// opens its taxonomy database through it). `None` where it is not found: no name is looked
     /// up. The database opens at the first lookup, whose texts go to the first `Hit` that asks
     /// ([`HitLookups::into_notes`]).

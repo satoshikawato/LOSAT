@@ -568,6 +568,11 @@ fn encoded_set(title: &[u8], id: &[u8]) -> (DeflineSet, Vec<u8>) {
     (set, encoded)
 }
 
+/// `CSeqDB::ExtractBlastDefline` of `bioseq`: the walk, then the decode of what it found.
+fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
+    Some(request_deflines_field(bioseq)?.and_then(decode_request_deflines))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
 // `s_ExtractBlastDefline` reads the first user object whose type is the string
 // `ASN1_BlastDefLine` exactly and whose first field is an `oss`: other objects are passed (an

@@ -2236,8 +2236,9 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
 /// whose first field holds octet strings, as `CSeqDB::ExtractBlastDefline` deserializes them); the
 /// loader finds no OID for an id that no Bioseq holds and builds none for it (NCBI 2.17.0, rows
 /// `*_bdl_def_line` of tests/blast_formatter/cases.tsv); the note lasts until the next object. The
-/// scope finds its Bioseqs that hold them once, at the first read that extracts
-/// (`ScopeBioseqs::deflines_held`); a scope whose Bioseqs hold none answers no for each of them.
+/// scope walks a Bioseq's descriptors once, at the first ask for that Bioseq alone, and keeps what
+/// it finds, a refusal too (`ScopeBioseqs::deflines_field`); a scope whose Bioseqs hold none
+/// answers no for each of them.
 #[test]
 fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_where_extracted() {
     use crate::report::serial::asn_input::Names;
@@ -2271,20 +2272,28 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     };
     let user =
         |kind: &str, first: &str| format!("user {{ type str \"{kind}\", data {{ {first} }} }}");
-    let octets = "{ label str \"ASN1_BlastDefLine\", num 1, data oss { '30'H } }";
+    let octets = |hex: &str| {
+        format!("{{ label str \"ASN1_BlastDefLine\", num 1, data oss {{ '{hex}'H }} }}")
+    };
     let text = "{ label str \"ASN1_BlastDefLine\", data str \"x\" }";
-    let defline_user = user("ASN1_BlastDefLine", octets);
+    let defline_user = |hex: &str| user("ASN1_BlastDefLine", &octets(hex));
     let seqs = [
         seq("q0", "title \"plain\""),
-        seq("q1", &defline_user),
+        seq("q1", &defline_user("30")),
         seq("s0", "title \"plain\""),
         // NCBI walks on past a user object of the type whose first field holds no octets.
         seq(
             "s1",
-            &format!("{}, {defline_user}", user("ASN1_BlastDefLine", text)),
+            &format!(
+                "{}, {}",
+                user("ASN1_BlastDefLine", text),
+                defline_user("31")
+            ),
         ),
-        seq("s2", &user("CFastaReader", octets)),
+        seq("s2", &user("CFastaReader", &octets("30"))),
         seq("s3", &user("ASN1_BlastDefLine", text)),
+        // An object without a field, whose Bioseq LOSAT refuses where a report reads the lines.
+        seq("s4", &user("ASN1_BlastDefLine", "")),
     ];
     let set_text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(set_text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -2307,9 +2316,22 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     let subjects: Vec<Bioseq<'_>> = (2..seqs.len()).map(bioseq).collect();
     let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default(), false);
     let (loads, extracts) = (SubjectRead::Loads, SubjectRead::Extracts(&scope));
-    // A load asks the scope nothing; the first read that extracts finds the holders once.
+    // The Bioseqs walked so far: the two queries', then the `-subject` ones.
+    let walked = |scope: &ScopeBioseqs<'_, '_>| -> Vec<bool> {
+        let held = scope.deflines_held.borrow();
+        held.asked
+            .iter()
+            .map(|&asked| asked != DeflinesHeld::NOT_ASKED)
+            .collect()
+    };
+    // A load asks the scope nothing; a read that extracts walks the Bioseq that it reads alone.
     assert!(!SubjectSource::Bioseq(1).builds_deflines(loads));
-    assert!(scope.deflines_held.get().is_none());
+    assert!(walked(&scope).is_empty());
+    assert!(SubjectSource::Bioseq(1).builds_deflines(extracts));
+    assert_eq!(
+        walked(&scope),
+        [false, false, false, true, false, false, false]
+    );
     let holding = [SubjectSource::Query(1), SubjectSource::Bioseq(1)];
     let others = [
         unheld,
@@ -2341,17 +2363,30 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     run.next_object();
     run.note_subject_read(&held, loads);
     assert!(run.subjects_read());
-    let found = scope
-        .deflines_held
-        .get()
-        .expect("found at the first read that extracts");
-    let at = |held: &[(usize, DeflinesField<'_>)]| -> Vec<usize> {
-        held.iter().map(|&(at, _)| at).collect()
+    // What the walk of each Bioseq found, its own octets, and a refusal as a value.
+    let field_of = |at: usize| {
+        crate::writedb::deflines::request_deflines_field(bioseq(at).value().value)
+            .expect("an ASN1_BlastDefLine object")
     };
-    assert_eq!(
-        (at(&found.queries), at(&found.subjects)),
-        (vec![1], vec![1])
-    );
+    for (source, at) in holding.iter().zip([1, 3]) {
+        assert!(field_of(at).is_ok());
+        assert_eq!(scope.deflines_field(source), Some(field_of(at)));
+    }
+    assert_ne!(field_of(1), field_of(3));
+    for _ in 0..2 {
+        assert!(SubjectSource::Bioseq(4).builds_deflines(extracts));
+        assert!(field_of(6).is_err());
+        assert_eq!(
+            scope.deflines_field(&SubjectSource::Bioseq(4)),
+            Some(field_of(6))
+        );
+    }
+    assert!(others
+        .iter()
+        .chain([&held])
+        .all(|source| scope.deflines_field(source).is_none()));
+    assert_eq!(walked(&scope), [true; 7]);
+    assert_eq!(scope.deflines_held.borrow().found.len(), 3);
     // A scope whose Bioseqs hold none: no read of them builds the class.
     let plain_queries = [QueryEntry::new(bioseq(0), true)];
     let plain_subjects = [bioseq(2), bioseq(4), bioseq(5)];
@@ -2370,11 +2405,8 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     assert!(!sources
         .iter()
         .any(|source| source.builds_deflines(SubjectRead::Extracts(&plain))));
-    let found = plain
-        .deflines_held
-        .get()
-        .expect("found at the first read that extracts");
-    assert!(found.queries.is_empty() && found.subjects.is_empty());
+    assert_eq!(walked(&plain), [true; 4]);
+    assert!(plain.deflines_held.borrow().found.is_empty());
 }
 
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its

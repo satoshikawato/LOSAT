@@ -3399,6 +3399,19 @@ impl Hasher for IdMatch<'_> {
     }
 }
 
+/// Whether the bytes `key` are those that [`IdBytes`] writes of `id`. Never inlined: in the probe
+/// loop of [`KeyArena::find`] the compiler makes the lengths of every alternative of a Seq-id
+/// before the first probe.
+#[inline(never)]
+fn is_id(key: &[u8], id: &ParsedSeqId) -> bool {
+    let mut held = IdMatch {
+        rest: key,
+        same: true,
+    };
+    id.hash(&mut held);
+    held.same && held.rest.is_empty()
+}
+
 /// The Seq-ids and handles of one archive object, each made once (line RG-F3 item WKF-L3,
 /// PERF-P2): every distinct Seq-id that the object's lookups or adds ask, with its own keys and
 /// the number of its handle ([`IdEntry`]), so that no later lookup makes them again, and the
@@ -3434,14 +3447,7 @@ impl Handles {
     fn find(&self, id: &ParsedSeqId) -> std::result::Result<u32, u64> {
         let mut hasher = FxHasher::default();
         id.hash(&mut hasher);
-        self.ids.find(hasher.finish(), |key| {
-            let mut held = IdMatch {
-                rest: key,
-                same: true,
-            };
-            id.hash(&mut held);
-            held.same && held.rest.is_empty()
-        })
+        self.ids.find(hasher.finish(), |key| is_id(key, id))
     }
 
     /// The number of `id`'s entry ([`Self::at`]), made and kept at its first ask, with whether

@@ -1481,6 +1481,69 @@ fn a_hits_display_id_is_that_of_the_line_of_its_own_id() {
     });
 }
 
+/// Line WQA item D63-sh1, review r7 H1: without the prefetch `gb|AAA00001|` finds, of the two
+/// sequences of `b` (`d`: in the other order) that the scope holds, the one of the higher version,
+/// not the one loaded first (rows `sh1_ids_weak_np*`: NCBI BLAST+ 2.17.0 writes the letters of
+/// `gb|AAA00001.2|`).
+#[test]
+fn an_unversioned_id_finds_the_highest_version_that_the_scope_holds() {
+    let (one, two) = (sh1_id("gb|AAA00001.1|"), sh1_id("gb|AAA00001.2|"));
+    let bare = sh1_id("gb|AAA00001|");
+    for (volume, order) in [
+        ("b", [&one, &two]),
+        ("b", [&two, &one]),
+        ("d", [&one, &two]),
+    ] {
+        with_sh1_ids(volume, |inputs, scope| {
+            let mut subjects = Subjects::default();
+            let loaded = order.map(|id| subjects.index_of(inputs, scope, id).unwrap());
+            assert_ne!(loaded[0], loaded[1]);
+            let best = loaded[usize::from(order[1] == &two)];
+            assert_eq!(subjects.index_of(inputs, scope, &bare).unwrap(), best);
+        });
+    }
+}
+
+/// Line WQA item D63-sh1, review r7 H2: without the prefetch the order of the lookups decides what
+/// `gb|AAA00001|` finds after or before `gi|11|`, the GI of `gb|AAA00001.1|`, though the two ids do
+/// not `Match` (row `sh1_ids_order_npsh1`: `-sorthits 1` puts `gb|AAA00001|` first, and NCBI
+/// BLAST+ 2.17.0 writes `AAA00001.2 line two` for it).
+#[test]
+fn an_id_finds_the_sequence_that_another_id_of_its_line_loaded() {
+    let (gi, bare) = (sh1_id("gi|11|"), sh1_id("gb|AAA00001|"));
+    for (first, then, one) in [(&gi, &bare, true), (&bare, &gi, false)] {
+        with_sh1_ids("i", |inputs, scope| {
+            let mut subjects = Subjects::default();
+            let loaded = subjects.index_of(inputs, scope, first).unwrap();
+            let found = subjects.index_of(inputs, scope, then).unwrap();
+            assert_eq!(found == loaded, one, "{then:?} after {first:?}");
+        });
+    }
+}
+
+/// Line WQA item D63-sh1, review r7 M1: `gb||NAMEA`, which the database's lookup does not find,
+/// finds the Bioseq of `gb|AAA00001.2|NAMEA` that the scope holds (rows `sh1_ids_held_np*`);
+/// refused as an id that is not in the database where the scope holds none.
+#[test]
+fn an_id_outside_the_database_finds_the_sequence_that_the_scope_holds() {
+    let (named, name) = (sh1_id("gb|AAA00001.2|NAMEA"), sh1_id("gb||NAMEA"));
+    with_sh1_ids("j", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let loaded = subjects.index_of(inputs, scope, &named).unwrap();
+        assert_eq!(subjects.index_of(inputs, scope, &name).unwrap(), loaded);
+    });
+    with_sh1_ids("j", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let other = sh1_id("gb|BBB00002.1|");
+        subjects.index_of(inputs, scope, &other).unwrap();
+        let missing = subjects.index_of(inputs, scope, &name).unwrap_err();
+        assert!(matches!(
+            missing.downcast_ref::<Refusal>(),
+            Some(Refusal::NotInDatabase { .. })
+        ));
+    });
+}
+
 /// Line WQA item D63-sh1: `gb|AAA00001|` of `f` alone loads the Bioseq of `line two`, while the
 /// formatters take `line one Q`, which holds the id too, for it (`LoaderGives::other_line`):
 /// refused where the loader is asked for it, the prefetch's lookup among them, but not where the

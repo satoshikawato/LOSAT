@@ -8420,6 +8420,58 @@ fn a_prefetch_of_more_than_200_ids_resolves_pieces_in_sortable_order() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+// Line WQA item D63-sh1, review r7 H1 (rows `sh1_ids_weak_np*`, `sh1_ids_weak3_np`): of the Bioseqs
+// that the scope holds by several handles which `gb|AAA00001|` matches weakly, NCBI's walk takes the
+// one of the highest version, whichever was loaded first or last; load order decides among the
+// holders of that one handle alone. The loads of the run's record take part in the same walk.
+#[test]
+fn a_weak_find_takes_the_highest_version_of_the_held_not_the_first_loaded() {
+    let bare = sequence(vec![gb_unversioned("AAA00001")], 9);
+    let version = |version: i32| sequence(vec![gb("AAA00001", version)], version as u32);
+    let (v1, v2, v3) = (version(1), version(2), version(3));
+    let of_walk = |loads: &[&ParsedSubject]| {
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        for &subject in loads {
+            assert_eq!(walk.load(subject), HitLoad::Loaded);
+        }
+        walk.load(&bare)
+    };
+    for order in [[&v1, &v3, &v2], [&v3, &v1, &v2], [&v2, &v1, &v3]] {
+        assert_eq!(of_walk(&order), shown_at(3, ShownBy::Weak, 0));
+    }
+    // Two sequences whose lines hold `gb|AAA00001.3|`: the first loaded of the two.
+    let other = sequence(vec![gb("BBB00002", 1), gb("AAA00001", 3)], 7);
+    assert_eq!(of_walk(&[&v1, &other, &v3]), shown_at(7, ShownBy::Weak, 0));
+    let other_last = [&v1, &v3, &other];
+    assert_eq!(of_walk(&other_last), shown_at(3, ShownBy::Weak, 0));
+    // The record's `gb|AAA00001.1|` before the walk's `gb|AAA00001.2|`, the other way round, and
+    // three in the record, which LOSAT holds as a set.
+    for (record, own, best) in [
+        (vec![&v1], Some(&v2), 2),
+        (vec![&v2], Some(&v1), 2),
+        (vec![&v1, &v3, &v2], None, 3),
+    ] {
+        let mut walk = ScopeWalk::new(recorded(0, &record, Some(1), false), Some(true));
+        if let Some(own) = own {
+            assert_eq!(walk.load(own), HitLoad::Loaded);
+        }
+        assert_eq!(walk.load(&bare), shown_at(best, ShownBy::Weak, 0));
+    }
+    // Two handles that are not packed, of two trees: neither is better, and the walk's order is
+    // that of their addresses. Not known, so refused.
+    let named = |version, name: &str| crate::seqid::model::TextseqId {
+        accession: Some(b"AAA00001".to_vec()),
+        version: Some(version),
+        name: Some(name.as_bytes().to_vec()),
+        release: None,
+    };
+    let genbank = sequence(vec![ParsedSeqId::Genbank(named(1, "NAMEA"))], 1);
+    let third_party = sequence(vec![ParsedSeqId::Tpg(named(2, "NAMEB"))], 2);
+    let tie = of_walk(&[&genbank, &third_party]);
+    assert_eq!(tie, shown(Some(1), ShownBy::Order));
+}
+
 // Line DBID ord-hold: two different handles that `CSortableSeq_id` does not order (`gnl|db|01`
 // and `gnl|db|1`, one number) at the end of a piece go to either piece as NCBI's sort falls, so
 // the two pieces are one group in an order that LOSAT does not know: where one of the group's

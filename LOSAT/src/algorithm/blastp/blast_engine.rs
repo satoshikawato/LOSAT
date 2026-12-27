@@ -8043,6 +8043,11 @@ fn blastp_query_scopes(
             .with_batch_starts(database.is_some())
             .with_queries_as_found(
                 args.strategy.is_none()
+                    && args.psi_pssm.is_none()
+                    && args
+                        .psi_rounds
+                        .as_deref()
+                        .is_none_or(|plan| plan.file_request().is_none())
                     && crate::blastinput::query_batch::outfmts_write_found_queries(outfmts()),
             )
             // Not a library call of one batch of a run. psiblast's and deltablast's rounds are
@@ -13241,21 +13246,27 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
-    let listed = |query: usize| {
-        let list = hit_lists.get(query).and_then(Option::as_ref);
-        list.map_or(&[][..], |hit_list| {
-            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
-        })
+    // The records that each query looks up (all of its hits where `looked_up` is not told). The hits of
+    // every batch of the call are at hand.
+    let of_query = |query: usize| -> Vec<u32> {
+        match (looked_up, hit_lists.get(query)) {
+            (Some(pairs), _) => {
+                let of = |bound: usize| pairs.partition_point(|&(held, _)| held < bound);
+                pairs[of(query)..of(query + 1)]
+                    .iter()
+                    .map(|&(_, record)| record)
+                    .collect()
+            }
+            (None, Some(Some(hit_list))) => {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                (hit_list.hsplist_array[..count].iter())
+                    .map(|hsp_list| hsp_list.oid)
+                    .collect()
+            }
+            (None, _) => Vec::new(),
+        }
     };
-    // The hits of every batch of the call are at hand.
-    let of_lists = (0..hit_lists.len()).flat_map(listed);
-    let shown: Vec<u32> = match looked_up {
-        Some(looked_up) => looked_up.iter().map(|&(_, record)| record).collect(),
-        None => of_lists.map(|hsp_list| hsp_list.oid).collect(),
-    };
-    let looks_up = |query: usize, record: u32| {
-        looked_up.is_none_or(|looked_up| looked_up.binary_search(&(query, record)).is_ok())
-    };
+    let shown = (0..hit_lists.len()).flat_map(of_query);
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
@@ -13287,11 +13298,7 @@ fn check_subject_finds(
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|
          -> Result<()> {
             for query in queries {
-                for hsp_list in listed(query) {
-                    let index = hsp_list.oid;
-                    if !looks_up(query, index) {
-                        continue;
-                    }
+                for index in of_query(query) {
                     let (Some(named), Some(Some(subject))) =
                         (finds.named(index), records_parsed.get(index as usize))
                     else {
@@ -13342,24 +13349,6 @@ fn check_subject_finds(
     // the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
-    // The finds of the records that the formatter's cut left out of psiblast's reports, by the
-    // batch.
-    let cut = (looked_up.into_iter().flatten())
-        .filter(|&&(query, record)| !listed(query).iter().any(|hits| hits.oid == record));
-    for &(query, record) in cut {
-        let batch = query_batches
-            .iter()
-            .find(|batch| batch.searched.contains(&query));
-        let end = batch.map_or(usize::MAX, |batch| batch.input.end);
-        let subject = records_parsed.get(record as usize).and_then(Option::as_ref);
-        let id = subject.map(|subject| subject.alignment_id());
-        let run = scopes.run();
-        told.extend(id.and_then(|id| {
-            let kept = run.record_kept(id).filter(|&kept| kept < end)?;
-            Some((run.record_find_to_keep(id, kept)?, end))
-        }));
-    }
-    told.sort_by_key(|&(_, end)| end);
     // A later batch's query read as the first batch's query that no report before it showed the
     // record as: NCBI reads that query as itself.
     for &index in finds.finds() {

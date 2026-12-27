@@ -4004,8 +4004,8 @@ impl QueryScopes {
     }
 
     /// With `found_only`, the run writes no query by its own Seq-id where NCBI's scope finds an
-    /// earlier query for it (`outfmts_write_found_queries`, and no search strategy request): the type
-    /// of such an id is written nowhere (`types`).
+    /// earlier query for it (`outfmts_write_found_queries`, and no search strategy request or PSSM
+    /// file): the type of such an id is written nowhere (`types`).
     pub(crate) fn with_queries_as_found(mut self, found_only: bool) -> Self {
         self.writes_found_queries = found_only;
         self
@@ -4930,7 +4930,11 @@ impl QueryScopes {
                 .flatten()
         };
         let align = subject.alignment_id();
-        if let Some(kept) = (self.record_kept(align)).or_else(|| of_own_handle(align)) {
+        // Not beside ids that BLASTN's DUST may have bound to another query of their accession.
+        let kept = (self.record_kept(align))
+            .or_else(|| of_own_handle(align))
+            .filter(|_| self.adding.masked_named.is_empty());
+        if let Some(kept) = kept {
             // The scope keeps another query for an id of the query `item`.
             let hidden = |item: usize| {
                 ids(item).is_some_and(|query| {

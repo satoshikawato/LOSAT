@@ -230,6 +230,7 @@ use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
+use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use crate::utils::x_regions::XRegions;
 use std::cell::Cell;
@@ -1586,6 +1587,15 @@ impl XScratch {
             ..Self::default()
         }
     }
+
+    /// The scratch that `taker` keeps, made with `new(unmap)` when it has none.
+    fn of(taker: &mut XTaker, unmap: bool) -> &mut Self {
+        taker
+            .scratch
+            .get_or_insert_with(|| Box::new(Self::new(unmap)))
+            .downcast_mut::<Self>()
+            .expect("a taker's scratch is the unit path's")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2239,6 +2249,7 @@ impl<M: TbxScore> XPairPar<M> {
         &self,
         inp: &XSubject<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
+        taker: &mut XTaker,
     ) -> XSubjectUnits {
         let max_dbseq_len = tblastx_max_dbseq_len_for_run();
         let frames = inp.s_frames_preliminary.len();
@@ -2284,7 +2295,7 @@ impl<M: TbxScore> XPairPar<M> {
         let mut outputs = if let Some(sliced) = &self.sliced {
             // EXPERIMENT (LOSAT_X_TBXQSLICE): the units of a batch with a cut group scan in
             // slices (x_tbx_qslice.rs); the units and their order are the same.
-            self.run_subject_unit_fns_sliced(sliced, &units, inp, pool)
+            self.run_subject_unit_fns_sliced(sliced, &units, inp, pool, taker)
         } else {
             // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): all units of the subject scan with the
             // prefetch when one of their tables is large enough; the units and their order are
@@ -2310,9 +2321,9 @@ impl<M: TbxScore> XPairPar<M> {
                 }
             }
             if prefetch {
-                self.run_subject_unit_fns::<true>(&units, inp, pool)
+                self.run_subject_unit_fns::<true>(&units, inp, pool, taker)
             } else {
-                self.run_subject_unit_fns::<false>(&units, inp, pool)
+                self.run_subject_unit_fns::<false>(&units, inp, pool, taker)
             }
         };
         // A walk past a NULLB in a batch of several groups may have masked hits of another
@@ -2683,6 +2694,7 @@ impl<M: TbxScore> XPairPar<M> {
         units: &[XUnit],
         inp: &XSubject<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
+        taker: &mut XTaker,
     ) -> XUnitOutputs {
         let sort = x_kmerge::on();
         // EXPERIMENT (LOSAT_X_TBXEXTBATCH): the batched extensions (x_tbx_extbatch.rs), without
@@ -2700,6 +2712,7 @@ impl<M: TbxScore> XPairPar<M> {
                     units,
                     inp,
                     pool,
+                    taker,
                     Self::run_unit_compact_batched::<PF>,
                     sort,
                 ))
@@ -2708,6 +2721,7 @@ impl<M: TbxScore> XPairPar<M> {
                     units,
                     inp,
                     pool,
+                    taker,
                     Self::run_unit_batched::<PF>,
                     sort,
                 ))
@@ -2718,16 +2732,23 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_compact::<PF>,
                 sort,
             )),
-            (false, 0) => {
-                XUnitOutputs::Full(self.run_units(units, inp, pool, Self::run_unit::<PF>, sort))
-            }
+            (false, 0) => XUnitOutputs::Full(self.run_units(
+                units,
+                inp,
+                pool,
+                taker,
+                Self::run_unit::<PF>,
+                sort,
+            )),
             (true, 1) => XUnitOutputs::Compact(self.run_units(
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_compact_probed::<XTimeProbe, PF>,
                 sort,
             )),
@@ -2735,6 +2756,7 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_probed::<XTimeProbe, PF>,
                 sort,
             )),
@@ -2742,6 +2764,7 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_compact_probed::<XStatsProbe, PF>,
                 sort,
             )),
@@ -2749,6 +2772,7 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_probed::<XStatsProbe, PF>,
                 sort,
             )),
@@ -2770,6 +2794,7 @@ impl<M: TbxScore> XPairPar<M> {
         units: &[XUnit],
         inp: &XSubject<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
+        taker: &mut XTaker,
         unit_fn: impl Fn(&Self, &XUnit, &XSubject<'_>, &mut XScratch) -> T + Sync,
         sort: bool,
     ) -> Vec<T> {
@@ -2791,19 +2816,13 @@ impl<M: TbxScore> XPairPar<M> {
             // lists in unit order.
             if let Some((board, batch)) = crate::algorithm::tblastx::x_work_board::current() {
                 let results: Vec<OnceLock<T>> = (0..units.len()).map(|_| OnceLock::new()).collect();
-                let item =
-                    |i: usize, taker: &mut crate::algorithm::tblastx::x_work_board::XTaker| {
-                        let scratch = taker
-                            .scratch
-                            .get_or_insert_with(|| Box::new(XScratch::new(unmap)))
-                            .downcast_mut::<XScratch>()
-                            .expect("a board taker's scratch is the unit path's");
-                        let list = run(&units[i], scratch);
-                        if results[i].set(list).is_err() {
-                            unreachable!("a unit is taken once");
-                        }
-                    };
-                board.run_units(batch, inp.s_idx, units.len(), &item);
+                let item = |i: usize, taker: &mut XTaker| {
+                    let list = run(&units[i], XScratch::of(taker, unmap));
+                    if results[i].set(list).is_err() {
+                        unreachable!("a unit is taken once");
+                    }
+                };
+                board.run_units(batch, inp.s_idx, units.len(), &item, taker);
                 return results
                     .into_iter()
                     .map(|cell| cell.into_inner().expect("every unit ran"))
@@ -2817,8 +2836,8 @@ impl<M: TbxScore> XPairPar<M> {
             });
         }
         let _ = pool;
-        let mut scratch = XScratch::new(false);
-        units.iter().map(|unit| run(unit, &mut scratch)).collect()
+        let scratch = XScratch::of(taker, false);
+        units.iter().map(|unit| run(unit, scratch)).collect()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-516

@@ -427,6 +427,7 @@ impl<M: TbxScore> XPairPar<M> {
         units: &[XUnit],
         inp: &XSubject<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
+        taker: &mut XTaker,
     ) -> XUnitOutputs {
         let windows = || units.iter().map(|unit| sliced[unit.g].window());
         let prefetch = x_prefetch_units(
@@ -435,10 +436,10 @@ impl<M: TbxScore> XPairPar<M> {
         );
         let batched = x_tbx_extbatch::active(inp.window, inp.wordsize, windows());
         match (batched, prefetch) {
-            (false, false) => self.run_units_sliced::<false, false>(units, inp, pool),
-            (false, true) => self.run_units_sliced::<false, true>(units, inp, pool),
-            (true, false) => self.run_units_sliced::<true, false>(units, inp, pool),
-            (true, true) => self.run_units_sliced::<true, true>(units, inp, pool),
+            (false, false) => self.run_units_sliced::<false, false>(units, inp, pool, taker),
+            (false, true) => self.run_units_sliced::<false, true>(units, inp, pool, taker),
+            (true, false) => self.run_units_sliced::<true, false>(units, inp, pool, taker),
+            (true, true) => self.run_units_sliced::<true, true>(units, inp, pool, taker),
         }
     }
 
@@ -450,6 +451,7 @@ impl<M: TbxScore> XPairPar<M> {
         units: &[XUnit],
         inp: &XSubject<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
+        taker: &mut XTaker,
     ) -> XUnitOutputs {
         let sort = x_kmerge::on();
         if seed_compact() {
@@ -457,6 +459,7 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_compact_sliced::<B, PF>,
                 sort,
             ))
@@ -465,6 +468,7 @@ impl<M: TbxScore> XPairPar<M> {
                 units,
                 inp,
                 pool,
+                taker,
                 Self::run_unit_sliced::<B, PF>,
                 sort,
             ))

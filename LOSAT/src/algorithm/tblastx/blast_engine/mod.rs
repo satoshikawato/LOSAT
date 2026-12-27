@@ -187,6 +187,9 @@ pub(crate) struct WorkerState<S> {
     pub offset_pairs: Vec<OffsetPair>,
     pub diag_array: Vec<DiagStruct>,
     pub diag_offset: i32,
+    // No NCBI counterpart: the unit path's form of the two arrays above (x_pair_par.rs).
+    /// What the unit path keeps from one subject of this worker to the next (`XScratch`).
+    pub x_taker: crate::algorithm::tblastx::x_work_board::XTaker,
     /// The scores of the search's matrix (`scoring.rs`), which the subject's closures take as an
     /// argument.
     pub sc: S,

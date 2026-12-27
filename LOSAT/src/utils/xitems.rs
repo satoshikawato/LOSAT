@@ -1,8 +1,8 @@
 //! No NCBI counterpart: a set of independent items that its owner runs with the idle threads of the
 //! pool, where the owner never runs a pool job while it waits.
 //!
-//! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject and the groups
-//! of a linking call, `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
+//! The items are independent pieces of one NCBI loop (the groups of a TBLASTX linking call,
+//! `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`), whose results do not depend
 //! on the thread that runs them or on when it runs them. This file only chooses which thread runs
@@ -21,8 +21,7 @@
 //!
 //! # How (no thread waits in the pool)
 //!
-//! An owner (a subject's thread with its units, a chain's thread with its groups, a batch's thread
-//! with its contexts) puts an item set on the board and takes its set's items only, until none is
+//! An owner (a chain's thread with its groups, a batch's thread with its contexts) puts an item set on the board and takes its set's items only, until none is
 //! left to take, then blocks until the items others took have run. A helper of the board (a thread
 //! of the batch's subject loop without a subject) takes items until there is nothing left it may
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
@@ -42,7 +41,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// What a taker lends the items it runs: the unit path keeps its scratch here, made by the first
-/// unit the taker runs and dropped when the taker stops (as rayon's `map_init` made one per split).
+/// unit the taker runs. A helper's goes when it stops; a subject loop's worker keeps its own from
+/// subject to subject (`tblastx/x_pair_par.rs` `XScratch`).
 #[derive(Default)]
 pub(crate) struct XTaker {
     pub(crate) scratch: Option<Box<dyn Any>>,
@@ -50,7 +50,8 @@ pub(crate) struct XTaker {
 
 pub(crate) type Run<'a> = dyn Fn(usize, &mut XTaker) + Sync + 'a;
 
-/// A set of independent items: a subject's units, a linking call's groups, a batch's contexts.
+/// A set of independent items: a linking call's groups, a batch's contexts. (A TBLASTX subject's
+/// units go on their thread's seat, `tblastx/x_work_board.rs` `XSeat`.)
 pub(crate) struct XSet {
     run: *const Run<'static>,
     n: usize,
@@ -150,17 +151,17 @@ impl XSet {
 
 /// An item being run: it counts as run when it returns or panics (the drop), so its owner never
 /// waits for it forever, and `in_item` holds on its thread meanwhile.
-struct XRan<'a>(&'a XSet, bool);
+struct XRan<'a>(&'a XSet, Option<XInItem>);
 
 impl<'a> XRan<'a> {
     fn start(set: &'a XSet) -> Self {
-        Self(set, IN_ITEM.with(|flag| flag.replace(true)))
+        Self(set, Some(XInItem::enter()))
     }
 }
 
 impl Drop for XRan<'_> {
     fn drop(&mut self) {
-        IN_ITEM.with(|flag| flag.set(self.1));
+        self.1 = None;
         let mut done = self.0.done.lock().unwrap_or_else(|e| e.into_inner());
         *done += 1;
         if *done == self.0.n {
@@ -191,6 +192,21 @@ thread_local! {
     // This thread runs an item: the item's own parallel steps stay on the thread (no pool, no
     // board, no set of its own).
     static IN_ITEM: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `in_item` holds on this thread until the guard drops, which gives it the value it had before.
+pub(crate) struct XInItem(bool);
+
+impl XInItem {
+    pub(crate) fn enter() -> Self {
+        Self(IN_ITEM.with(|flag| flag.replace(true)))
+    }
+}
+
+impl Drop for XInItem {
+    fn drop(&mut self) {
+        IN_ITEM.with(|flag| flag.set(self.0));
+    }
 }
 
 /// Whether this thread is running an item (an item makes no pool call).

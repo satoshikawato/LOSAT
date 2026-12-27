@@ -24,6 +24,7 @@ use super::{
     GeneticCode, QueryContext, QueryFrame, Result, Subjects, TbxScore, UngappedHit, XStage,
 };
 use crate::algorithm::tblastx::subjects::{XKept, XReadFailure};
+use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::algorithm::tblastx::x_work_board::{XBatch, XBoard};
 use crate::utils::threading::SearchPool;
 use std::sync::Arc;
@@ -153,6 +154,7 @@ pub(super) struct UnitPathArgs<'a> {
 pub(super) fn run_unit_path<'a, S: TbxScore>(
     args: &UnitPathArgs<'a>,
     x_units_stage: XSeedStage<'_, Option<x_pair_par::XPairPar<S>>>,
+    x_taker: &mut XTaker,
     x_lap: &mut XLap<'_>,
     x_pipe_seed: &mut XSeedGuard<'_>,
     combined_ungapped_hits: &mut Vec<UngappedHit>,
@@ -216,9 +218,16 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
                 subject_besthit,
             };
             x_lap.lap(XStage::Prepare);
-            let x_units = x.run_subject_units(&x_subject, parallel_pool);
+            let x_units = x.run_subject_units(&x_subject, parallel_pool, x_taker);
             x_lap.lap(XStage::Units);
             x_pipe_seed.units_done(x_units.records());
+            // No NCBI counterpart: the worker keeps the units' scratch for its next subject only
+            // where nothing comes between the two. A subject with init HSPs goes on to its merge,
+            // its linking call and its re-evaluation, where a search's memory peaks: the scratch goes
+            // before them, as it went at the end of every subject's units.
+            if x_units.records() > 0 {
+                x_taker.scratch = None;
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:616-617
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:102-115
             // The units' saved extensions are those of the frame loop's word finder calls (one

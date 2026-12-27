@@ -189,7 +189,12 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
                 && !use_serial_scan_chunks
                 && (subjects.count() == 1 || x_subject_next::on())
         })
-        .map(|board| (board, board.batch(subjects.count())));
+        .map(|board| {
+            (
+                board,
+                board.batch(subjects.count(), parallel_pool.threads()),
+            )
+        });
     Ok(ScanTables {
         diag_array_size,
         diag_mask,
@@ -226,7 +231,7 @@ pub(super) struct SeedBatch<S: TbxScore> {
     pub(super) tbx_sent: bool,
 }
 
-/// The board's slots of the batch's subjects, closed when the batch has no unit path; the holders
+/// The board's batch, closed when the batch has no unit path; the holders
 /// of the seed release, which take `lookup` and the unit path; the size the workers' diagonal
 /// tables are made with; and whether the extensions take the walks the sentinels stop
 /// (LOSAT_X_TBXUNGAPSENT).
@@ -247,15 +252,13 @@ pub(super) fn seed_batch<S: TbxScore>(
         sc,
         extension_debug_enabled,
     } = inputs;
-    // A batch without the unit path puts no units on the board: its subjects' slots are closed
+    // A batch without the unit path puts no units on the board: its subjects are closed
     // now, so the subject loop's threads without a subject return at once (`XBoard::help`).
     if let Some((_, batch)) = x_board_batch
         .as_ref()
         .filter(|_| x_pair_par_batch.is_none())
     {
-        for s in 0..subjects.count() {
-            batch.close_without_units(s);
-        }
+        batch.close_all();
     }
     if crate::algorithm::tblastx::x_work_board::on() {
         crate::utils::xreach::x_reach!("LOSAT_X_TBXBOARD", x_board_batch.is_some());

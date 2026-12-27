@@ -7357,6 +7357,7 @@ fn search_query_batch<S: TbxScore>(
                 extensions: statistics.word_finder_cx.extensions,
             },
             x_units_stage,
+            &mut st.x_taker,
             &mut x_lap,
             &mut x_pipe_seed,
             &mut combined_ungapped_hits,

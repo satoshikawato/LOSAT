@@ -101,3 +101,98 @@ jobs:
               print('Coverage unavailable:', repr(exc))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               print('\n'.join(lines), file=summary)
+
+          # Background check. Compare profiles with public downloads of unrelated releases.
+          # All dates UTC. New names and native releases (including updates) are separate.
+          # Use a stable sample, exclude known CI, and do not print package names.
+          import re
+          def cohort(sql):
+              items = query(sql)
+              return {x['pkg'] for x in items if re.fullmatch('[a-z0-9][a-z0-9-]*',x['pkg']) and x['pkg'] != 'pylosat'}
+
+          groups = {}
+          def add(name, sql):
+              try:
+                  groups[name] = cohort(sql)
+                  print('COHORT', name, len(groups[name]))
+              except Exception as exc:
+                  print('Control selection unavailable', name, repr(exc))
+
+          add('new', """
+              SELECT lower(replaceRegexpAll(name, '[-_.]+', '-')) AS pkg
+              FROM pypi.projects
+              WHERE upload_time < '2026-12-23 00:00:00'
+              GROUP BY name
+              HAVING toDate(min(upload_time)) = '2026-12-22'
+                 AND countIf(endsWith(filename, '.whl')) > 0
+                 AND countIf(endsWith(filename, '.tar.gz')) > 0
+              ORDER BY cityHash64(pkg)
+              LIMIT 120
+          """)
+          add('native', """
+              SELECT lower(replaceRegexpAll(name, '[-_.]+', '-')) AS pkg
+              FROM pypi.projects
+              WHERE upload_time >= '2026-12-22 00:00:00' AND upload_time < '2026-12-23 00:00:00'
+              GROUP BY name
+              HAVING countIf(filename LIKE '%manylinux%x86_64.whl') > 0
+                 AND countIf(endsWith(filename, '.tar.gz')) > 0
+                 AND countIf(endsWith(filename, 'win_amd64.whl')) > 0
+              ORDER BY cityHash64(pkg)
+              LIMIT 100
+          """)
+          if not any(groups.values()):
+              add('releases', """
+                  SELECT lower(replaceRegexpAll(name, '[-_.]+', '-')) AS pkg
+                  FROM pypi.projects
+                  WHERE toDate(upload_time) = '2026-12-22'
+                  GROUP BY name
+                  ORDER BY cityHash64(pkg) LIMIT 100
+              """)
+
+          def profile(row):
+              return (row['installer'],row['country_code'],row['system'],row['python_minor'],row['runtime'])
+          profiles = sorted(set(profile(r) for r in candidates))
+          scans = set().union(*groups.values())
+          vol = collections.Counter()
+          events = collections.defaultdict(collections.Counter)
+          reps = collections.defaultdict(collections.Counter)
+          done = set()
+          for start in range(0,len(scans),35):
+              sample = sorted(scans)[start:start+35]
+              terms = ','.join("'" + x + "'" for x in sample)
+              try:
+                  hits = query(f"""
+                      SELECT project, installer, country_code, system, python_minor, toString(libc) AS runtime,
+                             count() AS n, uniqExact(filename) AS files
+                      FROM pypi.pypi
+                      WHERE project IN ({terms}) AND date = '2026-12-22'
+                          AND installer IN ('pip','uv','poetry','pdm') AND ci != 'true'
+                      GROUP BY ALL
+                  """)
+              except Exception as exc:
+                  print('Control group query incomplete', repr(exc))
+                  continue
+              done.update(sample)
+              for h in hits:
+                  p = profile(h)
+                  k = h['project']
+                  vol[k] += int(h['n'])
+                  if p in profiles:
+                      events[p][k] += int(h['n'])
+                      reps[p][k] += int(h['files'])
+
+          def summarize(label, keys):
+              keys = keys & done
+              if not keys:
+                  return
+              print('CONTROL_N', label, len(keys), 'with downloads',sum(vol[k]>0 for k in keys))
+              for p in profiles:
+                  downloads = [events[p][k] for k in keys]
+                  print('PROFILE', label, json.dumps(p), json.dumps(dict(total=len(keys),
+                        seen=sum(x>0 for x in downloads), twice=sum(x>=2 for x in downloads),
+                        multi_file=sum(reps[p][k]>1 for k in keys),
+                        triple_multi=sum(reps[p][k]>1 and events[p][k]==3*reps[p][k] for k in keys))))
+          for label,ks in groups.items():
+              summarize(label,ks)
+              if label=='native':
+                  summarize('native_small',{k for k in ks if vol[k] <= 100})

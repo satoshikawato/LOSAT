@@ -1,0 +1,294 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           5 sequences; 1,000 total letters
+
+
+
+Query= AB000012.1 accession hit
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+AB000012.1 accession hit                                              427     4e-124  1
+SRA:srahit sra hit                                                    239     2e-67   1
+nowhere plain hit                                                     237     5e-67   1
+subjA local hit                                                       235     3e-66   1
+fill1 filler one                                                      16.2    2.7     1
+
+
+Sequence with id AB000012 no longer exists in database...alignment skipped
+Sequence with id AB000012 no longer exists in database...alignment skipped
+>AB000012.1 accession hit
+Length=150
+
+ Score = 389 bits (843),  Expect = 1e-112
+ Identities = 116/166 (70%), Positives = 116/166 (70%), Gaps = 0/166 (0%)
+ Frame = +1/-1
+
+Query  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+                                                              ----------
+Sbjct  498  ------------------------------------------------------------  319
+
+Query  181  ------------------------------------------------------------  360
+            ------------------------------------------------------------
+Sbjct  318  ------------------------------------------------------------  139
+
+Query  361  ----------------------------------------------  498
+            ----------------------------------------------
+Sbjct  138  ----------------------------------------------  1
+
+
+Sequence with id AB000012 no longer exists in database...alignment skipped
+Sequence with id AB000012 no longer exists in database...alignment skipped
+ Score = 353 bits (766),  Expect = 6e-102
+ Identities = 166/166 (100%), Positives = 166/166 (100%), Gaps = 0/166 (0%)
+ Frame = +1/+1
+
+Query  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+            KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------
+Sbjct  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+
+Query  181  ------------------------------------------------------------  360
+            ------------------------------------------------------------
+Sbjct  181  ------------------------------------------------------------  360
+
+Query  361  ----------------------------------------------  498
+            ----------------------------------------------
+Sbjct  361  ----------------------------------------------  498
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +3/+2
+
+Query  171  -----------  203
+            -----------
+Sbjct  440  -----------  472
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+>SRA:srahit sra hit
+Length=150
+
+ Score = 210 bits (452),  Expect = 1e-58
+ Identities = 83/102 (81%), Positives = 83/102 (81%), Gaps = 0/102 (0%)
+ Frame = +1/-1
+
+Query  94   PEHVSQEKGATLHPLRMVG-----------------------------------------  273
+                               -----------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  274  ------------------------------------------  399
+            ------------------------------------------
+Sbjct  219  ------------------------------------------  94
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+ Score = 184 bits (397),  Expect = 5e-51
+ Identities = 99/100 (99%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/+1
+
+Query  100  HVSQEKGATLHPLRMVG-------------------------------------------  279
+            +VSQEKGATLHPLRMVG-------------------------------------------
+Sbjct  100  YVSQEKGATLHPLRMVG-------------------------------------------  279
+
+Query  280  ----------------------------------------  399
+            ----------------------------------------
+Sbjct  280  ----------------------------------------  399
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id nowhere no longer exists in database...alignment skipped
+Sequence with id nowhere no longer exists in database...alignment skipped
+>nowhere plain hit
+Length=150
+
+ Score = 201 bits (434),  Expect = 4e-56
+ Identities = 83/100 (83%), Positives = 83/100 (83%), Gaps = 0/100 (0%)
+ Frame = +1/-1
+
+Query  100  HVSQEKGATLHPLRMVG-------------------------------------------  279
+                             -------------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  280  ----------------------------------------  399
+            ----------------------------------------
+Sbjct  219  ----------------------------------------  100
+
+
+ Score = 186 bits (400),  Expect = 2e-51
+ Identities = 103/104 (99%), Positives = 103/104 (99%), Gaps = 0/104 (0%)
+ Frame = +1/+1
+
+Query  103  VSQEKGATLHPLRMVG--------------------------------------------  282
+            VSQEKGA LHPLRMVG--------------------------------------------
+Sbjct  103  VSQEKGAKLHPLRMVG--------------------------------------------  282
+
+Query  283  --------------------------------------------  414
+            --------------------------------------------
+Sbjct  283  --------------------------------------------  414
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+ Score = 18.0 bits (33),  Expect = 0.77
+ Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Frame = +2/-3
+
+Query  182  -------------  220
+                         
+Sbjct  52   PAWNSVVHGDRAY  14
+
+
+ Score = 15.3 bits (27),  Expect = 5.2
+ Identities = 0/15 (0%), Positives = 0/15 (0%), Gaps = 0/15 (0%)
+ Frame = +2/-2
+
+Query  311  ---------------  355
+                           
+Sbjct  65   LTLPPCLE*RSAWRP  21
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 0/11 (0%), Positives = 0/11 (0%), Gaps = 0/11 (0%)
+ Frame = +3/+1
+
+Query  201  -----------  233
+                       
+Sbjct  25   RHALRYSRQGG  57
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+Sequence with id subjA no longer exists in database...alignment skipped
+>subjA local hit
+Length=150
+
+ Score = 214 bits (461),  Expect = 7e-60
+ Identities = 83/102 (81%), Positives = 83/102 (81%), Gaps = 0/102 (0%)
+ Frame = +1/-1
+
+Query  94   PEHVSQEKGATLHPLRMVG-----------------------------------------  273
+                               -----------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  274  ------------------------------------------  399
+            ------------------------------------------
+Sbjct  219  ------------------------------------------  94
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+Sequence with id subjA no longer exists in database...alignment skipped
+ Score = 182 bits (391),  Expect = 3e-50
+ Identities = 99/102 (97%), Positives = 100/102 (98%), Gaps = 0/102 (0%)
+ Frame = +1/+1
+
+Query  94   PEHVSQEKGATLHPLRMVG-----------------------------------------  273
+            P +VSQE GATLHPLRMVG-----------------------------------------
+Sbjct  94   PLNVSQE*GATLHPLRMVG-----------------------------------------  273
+
+Query  274  ------------------------------------------  399
+            ------------------------------------------
+Sbjct  274  ------------------------------------------  399
+
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+ Frame = +1/+1
+
+Query  439  ------------------  492
+            ------------------
+Sbjct  151  ------------------  204
+
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 14/14 (100%), Positives = 14/14 (100%), Gaps = 0/14 (0%)
+ Frame = +2/+1
+
+Query  440  --------------  481
+            --------------
+Sbjct  203  --------------  162
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  227  -------  247
+            -------
+Sbjct  230  -------  210
+
+
+>fill1 filler one
+Length=400
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 0/11 (0%), Positives = 1/11 (9%), Gaps = 0/11 (0%)
+ Frame = +3/-2
+
+Query  96   *ACFTGKGSYI  128
+                    +  
+Sbjct  327  DVVRASCDNCS  295
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 102200
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

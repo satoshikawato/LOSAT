@@ -59,6 +59,7 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() {
     use super::super::report_prep::RecordReads;
     use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    use crate::algorithm::blastp::seqalign::EngineCounts;
     let list = |subject: u32, e_value: f64| {
         let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
             identity: 0.0,
@@ -113,9 +114,10 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             hit_list.prune_by_size(1);
         }
     };
+    use super::super::report_prep::ReportReading;
     use crate::report::tabular::SubjectFetch;
     // Another call's engine counts: the HSPs' own.
-    let engine_counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
+    let engine_counts = EngineCounts::of_call(false);
     let reads = |pssm: bool, rows: SubjectFetch| {
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
@@ -123,7 +125,12 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             reads.add_pssm_reads((&hit_lists, None), (0.002, true));
         }
         cut(&mut hit_lists);
-        reads.add_report_reads((&hit_lists, &engine_counts), one_by_one, [rows]);
+        reads.add_report_reads(
+            (&hit_lists, None, &engine_counts),
+            (&[], None),
+            one_by_one,
+            [ReportReading::Rows(rows)],
+        );
         reads
     };
     let all = |reads: &RecordReads,
@@ -190,16 +197,22 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
     cut(&mut hit_lists);
     formats.add_report_reads(
-        (&hit_lists, &engine_counts),
+        (&hit_lists, None, &engine_counts),
+        (&[], None),
         one_by_one,
         [
             SubjectFetch::Never,
             SubjectFetch::Every,
             SubjectFetch::Never,
-        ],
+        ]
+        .map(ReportReading::Rows),
     );
-    let of = |rows| {
-        [0..1, 1..2, 0..2].map(|queries| formats.format_loads(queries, rows).collect::<Vec<_>>())
+    let of = |rows: Option<SubjectFetch>| {
+        [0..1, 1..2, 0..2].map(|queries| {
+            formats
+                .format_loads(queries, rows.map(ReportReading::Rows))
+                .collect::<Vec<_>>()
+        })
     };
     assert_eq!(of(None), [vec![2, 0], vec![], vec![2, 0]]);
     assert_eq!(of(Some(SubjectFetch::Never)), of(None));
@@ -211,7 +224,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let later = formats.numbered_from(5);
     assert_eq!(
         later
-            .format_loads(1..2, Some(SubjectFetch::Every))
+            .format_loads(1..2, Some(ReportReading::Rows(SubjectFetch::Every)))
             .collect::<Vec<_>>(),
         [6]
     );
@@ -254,6 +267,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         subject_placements: seq_range::Placements::default(),
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         xml2_carries: &carries,
         scope_next: None,
         record_hits: &record_hits,

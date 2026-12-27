@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
-    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
+    assert_later_batch_find_as_alone, assert_observer_ranges, assert_owned_formats_as_alone,
+    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, fixture_letters, owned_refusing,
+    owned_refusing_posts, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
+    run_formats_with, search_called, search_owned, search_refusing, search_refusing_posts,
     temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
@@ -1587,7 +1588,7 @@ fn multidb_letters(file: &str, id: &str) -> Vec<u8> {
 }
 
 /// The letters of the record of `tests/db_search/<file>` whose definition line starts with `id`.
-fn db_search_letters(file: &str, id: &str) -> Vec<u8> {
+pub(super) fn db_search_letters(file: &str, id: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/db_search")
         .join(file);
@@ -1723,6 +1724,150 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// The later rounds of a format whose run reads another next PSSM than the call's first format are
+// a line apart (`psi_round::LineMask`), whose diagnostics are dropped, as the first line posts the
+// call's: a Seq-annot (outfmt 8, 9) posts no result warning of a query, so each format after it
+// gives its own to its receiver (`ReportOutputs::later_warnings`, LOSAT Web's calls) in either
+// line. The PSSM round's warning (`resetting to default value of standard composition-based
+// statistics`) of outfmt 6, 7 and 0 was lost where the line apart took its own first format for
+// the call's (line RG-XT X7-2h unit U1b, the rows `db.pfo.ps.pssm.weak.x1.8`, `.after.g2.b1.8` and
+// `.held.g21.b1.8` of the release gate).
+#[test]
+fn a_format_searched_apart_in_later_rounds_gives_its_warnings_to_its_receiver() {
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    let argv = multidb_argv("psiblast", &database, &["-num_iterations", "2"]);
+    let posts_alone = |outfmt: &str| {
+        let (result, _, _, posts) = search_refusing_posts(&argv, &[(outfmt, false)]);
+        assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+        String::from_utf8(posts).unwrap()
+    };
+    for first in ["8", "9"] {
+        assert_eq!(posts_alone(first), "", "outfmt {first} alone posts nothing");
+        for formats in [&[first, "6"][..], &[first, "0"], &[first, "6", "7", "0"]] {
+            let formats: Vec<(&str, bool)> = (formats.iter().enumerate())
+                .map(|(at, &outfmt)| (outfmt, at > 0))
+                .collect();
+            for owner in [false, true] {
+                let mut later = vec![Vec::new(); formats.len()];
+                let search = if owner { search_owned } else { search_called };
+                let called = search(&argv, &formats, true, Some(&mut later), None);
+                assert_eq!(called.result, Ok(()), "{formats:?}, owner {owner}");
+                assert_eq!(called.posts, b"", "{formats:?}, owner {owner}");
+                assert_eq!(later[0], b"", "{formats:?}, owner {owner}");
+                for (&(outfmt, _), given) in formats.iter().zip(&later).skip(1) {
+                    let alone = posts_alone(outfmt);
+                    assert!(alone.contains("resetting to default value"), "{alone}");
+                    assert_eq!(
+                        String::from_utf8_lossy(given),
+                        alone,
+                        "outfmt {outfmt} of {formats:?}, owner {owner}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Writes the protein database `path` of the FASTA text `fasta` with LOSAT's makeblastdb
+/// (`-parse_seqids`).
+fn write_protein_database(path: &Path, mut fasta: &[u8]) {
+    let args = crate::writedb::makeblastdb::MakedbArgs {
+        input: "-".into(),
+        input_type: "fasta".to_string(),
+        dbtype: "prot".to_string(),
+        title: Some("made by a test".into()),
+        out: Some(path.as_os_str().to_os_string()),
+        blastdb_version: 5,
+        max_file_sz: "1GB".into(),
+        metadata_output_prefix: None,
+        oid_masks: None,
+        logfile: None,
+        parse_seqids: true,
+        hash_index: false,
+        taxid: None,
+        taxid_map: None,
+        mask_data: None,
+        mask_id: None,
+        mask_desc: None,
+        gi_mask: false,
+        gi_mask_name: None,
+        randomize: false,
+    };
+    let now = crate::writedb::time::LocalTime {
+        year: 2026,
+        month: 12,
+        day: 27,
+        hour: 12,
+        minute: 0,
+        second: 0,
+        unix_seconds: 1_798_340_400,
+    };
+    let (mut log, mut messages) = (Vec::new(), Vec::new());
+    let status = crate::writedb::makeblastdb::run_with(
+        &args,
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        Some(&now),
+        crate::writedb::Platform::host(),
+        &mut fasta,
+        &mut log,
+        &mut messages,
+    );
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
+// that line ends and the formats of the other lines are written whole, the later queries too: the
+// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
+// in the call's first line before 8. The third database's one record, whose title is punctuation
+// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
+// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
+// line RG-XT X7-2h unit U1b).
+#[test]
+fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
+    let directory = temp_path("round_two_title");
+    std::fs::create_dir_all(&directory).unwrap();
+    let third = directory.join("z");
+    write_protein_database(
+        &third,
+        b">ref|NP_900001.1| , ,\nCRVYTNLNLYWGQHYGCCLVAWTYLVGGPGYKIEGAAWYSLCNFLSCGWVNNKKLKPWYPNILSTMRPWDRI\
+          GSPHWGRPFYCWGQGYIFMHCAIESVMSLNKKRYDDEERHAQKSDRNDLYSVRTVKANEKDGDTGFDH\n",
+    );
+    let database = format!(
+        "{} {}",
+        multidb_volumes(&["xpP", "vpP"]),
+        third.to_str().unwrap()
+    );
+    // Two queries.
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/pq_11.faa",
+        "-db",
+        &database,
+        "-num_iterations",
+        "2",
+        "-evalue",
+        "1e-30",
+    ];
+    let error = search_refusing(&argv, &[("0", false)])
+        .0
+        .expect_err("outfmt 0 alone refuses the title in round 2");
+    assert!(
+        error.contains("database sequence 2 has a title of punctuation"),
+        "{error}"
+    );
+    for whole in ["8", "9"] {
+        for formats in [[(whole, false), ("0", true)], [("0", true), (whole, false)]] {
+            assert_formats_as_alone(&argv, &formats);
+            assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 // A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
 // `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
 // that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,
@@ -1812,10 +1957,10 @@ fn a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on() 
 /// fails with the error of its run alone, `DB contains no accession info.`, alone under
 /// `FailsAlone` and the call's under `FailsCall`.
 fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
-    let (eight, eight_alone, ..) = search_refusing(argv, &[("8", false)]);
+    let (eight, eight_alone, ..) = owned_refusing(argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "{what}: outfmt 8 alone");
     for later in ["6 qseqid evalue", "6"] {
-        let alone = search_refusing(argv, &[(later, false)])
+        let alone = owned_refusing(argv, &[(later, false)])
             .0
             .expect_err("the later format alone stops at its prefetch");
         assert_eq!(
@@ -1823,7 +1968,7 @@ fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
             "LOSAT database error: DB contains no accession info.",
             "{what}: outfmt {later} alone"
         );
-        let (result, sinks, refused) = search_refusing(argv, &[("8", true), (later, true)]);
+        let (result, sinks, refused) = owned_refusing(argv, &[("8", true), (later, true)]);
         assert_eq!(
             result,
             Ok(()),
@@ -1844,7 +1989,7 @@ fn assert_later_format_fails_as_alone(argv: &[&str], what: &str) {
             "{what}, {later}: the refused format writes nothing"
         );
         assert_eq!(
-            search_refusing(argv, &[("8", false), (later, false)]).0,
+            owned_refusing(argv, &[("8", false), (later, false)]).0,
             Err(alone),
             "{what}, {later}: the call where formats fail the call"
         );
@@ -1885,17 +2030,18 @@ fn a_format_whose_batches_stop_after_texts_fails_with_its_alone_error() {
 /// prefetches) of an archive (outfmt 11) before outfmt 6, whose run alone stops at its batches'
 /// prefetch: the archive writes its alone bytes and outfmt 6 fails alone with the error of its
 /// run alone under `FailsAlone` (the positions of the call's formats hold the archive's); under
-/// `FailsCall` the call fails with that error, and the archive is the error archive of that
-/// error (`ReportOutputs::finish_archive`), as the command line's of outfmt 6's error, whatever
-/// the call models of that run's texts before its stop (line RG item X7-2h PR 2, HANDOVER19 Left
-/// 3).
+/// `FailsCall` the call fails with that error, whatever the call models of that run's texts before
+/// its stop (line RG item X7-2h PR 2, HANDOVER19 Left 3). Outfmt 6 diverges in the call's shared
+/// search, which writes the archive whole, as the archive's run alone (line RG-XT X7-2h unit U1b:
+/// until then the call failed in its search, and the archive was the error archive of that
+/// error).
 fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
-    let (archive, archive_alone, ..) = search_refusing(argv, &[("11", false)]);
+    let (archive, archive_alone, ..) = owned_refusing(argv, &[("11", false)]);
     assert_eq!(archive, Ok(()), "{what}: outfmt 11 alone");
-    let alone = search_refusing(argv, &[("6", false)])
+    let alone = owned_refusing(argv, &[("6", false)])
         .0
         .expect_err("outfmt 6 alone stops at its prefetch");
-    let (result, sinks, refused) = search_refusing(argv, &[("11", true), ("6", true)]);
+    let (result, sinks, refused) = owned_refusing(argv, &[("11", true), ("6", true)]);
     assert_eq!(result, Ok(()), "{what}: the call where formats fail alone");
     assert!(sinks[0] == archive_alone[0], "{what}: the archive as alone");
     assert_eq!(
@@ -1907,18 +2053,13 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
         sinks[1].is_empty(),
         "{what}: the refused format writes nothing"
     );
-    let (result, sinks, ..) = search_refusing(argv, &[("11", false), ("6", false)]);
+    let (result, sinks, ..) = owned_refusing(argv, &[("11", false), ("6", false)]);
     assert_eq!(
         result,
         Err(alone),
         "{what}: the call where formats fail the call"
     );
-    let error = b"DB contains no accession info.";
-    assert!(
-        sinks[0].windows(error.len()).any(|bytes| bytes == error),
-        "{what}: the error archive of the call's error: {}",
-        String::from_utf8_lossy(&sinks[0])
-    );
+    assert!(sinks[0] == archive_alone[0], "{what}: the archive as alone");
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -1930,8 +2071,8 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 // prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
 // prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
 // with the error of the refused format of lowest position, also where that format's batches
-// prefetch by the other answer than its search's first format's (`api::alone::AloneStop`) and
-// that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
+// prefetch by the other answer than its search's first format's (`report_prep::other_stop_error`)
+// and that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
 // review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
 #[test]
 fn a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_apart() {
@@ -1956,7 +2097,7 @@ fn a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_ap
             database.as_str(),
             "-parse_deflines",
         ];
-        let alone = |outfmt| search_refusing(&argv, &[(outfmt, false)]).0;
+        let alone = |outfmt| owned_refusing(&argv, &[(outfmt, false)]).0;
         assert_eq!(alone("8"), Ok(()), "{program}: outfmt 8 alone");
         let stop = alone("6").expect_err("outfmt 6 alone stops at its prefetch");
         assert_eq!(
@@ -1969,7 +2110,7 @@ fn a_format_whose_own_batches_stop_fails_the_call_as_alone_in_a_call_searched_ap
         for formats in [["8", "6", "5"], ["8", "5", "6"]] {
             let call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
             assert_eq!(
-                search_refusing(&argv, &call).0,
+                owned_refusing(&argv, &call).0,
                 Err(stop.clone()),
                 "{program} {formats:?}: the call fails with the first refused format's alone error"
             );
@@ -2018,7 +2159,7 @@ fn a_format_whose_batches_stop_after_a_utf8_header_warning_fails_with_its_alone_
         "1e-10",
     ];
     for later in ["6 qseqid evalue", "6"] {
-        assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+        assert_owned_formats_as_alone(&argv, &[("8", false), (later, true)]);
     }
 }
 
@@ -2042,7 +2183,7 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
     for program in ["blastp", "psiblast"] {
         let argv = ["losat", program, "-query", query, "-db", database.as_str()];
         for later in ["6 qseqid evalue", "6"] {
-            assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+            assert_owned_formats_as_alone(&argv, &[("8", false), (later, true)]);
         }
     }
 }
@@ -2078,15 +2219,15 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         "-db",
         database.as_str(),
     ];
-    let (eight, eight_alone, ..) = search_refusing(&argv, &[("8", false)]);
+    let (eight, eight_alone, ..) = owned_refusing(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
-    let (zero, zero_alone, ..) = search_refusing(&argv, &[("0", false)]);
+    let (zero, zero_alone, ..) = owned_refusing(&argv, &[("0", false)]);
     let alone = zero.expect_err("outfmt 0 alone refuses its first batch's reports");
     assert!(
         alone.contains("has the display id ref|NP_000002.1|"),
         "outfmt 0 alone: {alone}"
     );
-    let (result, sinks, refused) = search_refusing(&argv, &[("8", true), ("0", true)]);
+    let (result, sinks, refused) = owned_refusing(&argv, &[("8", true), ("0", true)]);
     assert_eq!(result, Ok(()), "the call where formats fail alone");
     assert!(sinks[0] == eight_alone[0], "outfmt 8 as alone");
     assert_eq!(refused[0], None, "outfmt 8 goes on");
@@ -2103,7 +2244,7 @@ fn a_format_whose_own_batches_stop_refuses_first_where_its_reports_before_the_st
         "outfmt 0: no report"
     );
     assert_eq!(
-        search_refusing(&argv, &[("8", false), ("0", false)]).0,
+        owned_refusing(&argv, &[("8", false), ("0", false)]).0,
         Err(alone),
         "the call where formats fail the call"
     );
@@ -2149,14 +2290,14 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
             "-db",
             database.as_str(),
         ];
-        let alone = search_refusing(&argv, &[("6", false)])
+        let alone = owned_refusing(&argv, &[("6", false)])
             .0
             .expect_err("outfmt 6 alone ends at a load");
         assert!(
             alone.contains("reads the reported sequences one by one"),
             "{program}: outfmt 6 alone: {alone}"
         );
-        assert_formats_as_alone(&argv, &[("8", false), ("6", true)]);
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", true)]);
     }
 }
 
@@ -2277,14 +2418,14 @@ fn a_format_whose_batches_stop_checks_its_reports_over_its_own_runs_subjects() {
         "-db",
         database.as_str(),
     ];
-    let alone = search_refusing(&argv, &[("5", false)])
+    let alone = owned_refusing(&argv, &[("5", false)])
         .0
         .expect_err("outfmt 5 alone stops");
     assert!(
         alone.contains("but which NCBI's prefetch may not look up"),
         "outfmt 5 alone: {alone}"
     );
-    assert_formats_as_alone(&argv, &[("8", false), ("5", true)]);
+    assert_owned_formats_as_alone(&argv, &[("8", false), ("5", true)]);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -2329,7 +2470,7 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         "-db",
         database.as_str(),
     ];
-    let (eight, _, _, eight_posts) = search_refusing_posts(&argv, &[("8", false)]);
+    let (eight, _, _, eight_posts) = owned_refusing_posts(&argv, &[("8", false)]);
     assert_eq!(eight, Ok(()), "outfmt 8 alone");
     assert_eq!(
         String::from_utf8_lossy(&eight_posts),
@@ -2339,15 +2480,15 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         ),
         "outfmt 8 alone posts NCBI's error"
     );
-    let (zero, _, _, zero_posts) = search_refusing_posts(&argv, &[("0", false)]);
+    let (zero, _, _, zero_posts) = owned_refusing_posts(&argv, &[("0", false)]);
     let zero = zero.expect_err("outfmt 0 alone stops");
     assert!(
         zero.contains("DB contains no accession info."),
         "outfmt 0 alone: {zero}"
     );
     assert!(zero_posts.is_empty(), "outfmt 0 alone reads no title");
-    assert_formats_as_alone(&argv, &[("8", false), ("0", true)]);
-    let (_, _, _, posts) = search_refusing_posts(&argv, &[("8", true), ("0", true)]);
+    assert_owned_formats_as_alone(&argv, &[("8", false), ("0", true)]);
+    let (_, _, _, posts) = owned_refusing_posts(&argv, &[("8", true), ("0", true)]);
     assert!(
         posts == eight_posts,
         "the call where outfmt 0 fails alone posts outfmt 8's alone posts"

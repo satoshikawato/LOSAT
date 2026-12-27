@@ -1311,8 +1311,9 @@ impl BlockLimit {
 /// frame that ends within the file's first 16 KiB and declares at most 16 KiB of content is read
 /// whatever window it declares, up to the largest libzstd knows (window log 31), and however far
 /// a block or a match offset goes over that window; any other frame of a window over 128 MiB or
-/// with a block over its window is refused (`ZstdState::OnePass`), unless the file ends before
-/// that block's one byte (RLE; `ZstdFrames::cut`).
+/// with a block over its window is refused (`ZstdState::OnePass`), unless only the block's
+/// decoded size is over it and the file ends before its content is whole (an RLE block's one byte,
+/// a compressed block; `ZstdFrames::cut`).
 ///
 /// NCBI reference (598d8ae6): c++/include/util/compress/compress.hpp:110-111
 /// NCBI reference (598d8ae6): c++/include/util/compress/zstd.hpp:693-697

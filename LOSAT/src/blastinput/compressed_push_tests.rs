@@ -1578,11 +1578,12 @@ fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
 // to 16,387 bytes (t1_ss100_lit103_pad16387) and after empty blocks, its header within the first
 // 16 KiB and its end past them (t1_ss100_late_lit103). Probes of 2026-12-27 (item
 // zstd-block-size-over-window) of p_lit1027 with empty blocks after it: to 16,383 bytes (exit
-// status 0), to 16,386 and with an empty last block whose byte is cut off (6); and (review 1 of
-// that item, rv1/probe) of a compressed block of 4 bytes, one literal 2,000 times and no sequence,
-// in a frame of window log 10: without a content size (v_rlelit_stream, 6), with one of 2,105
-// (v_rlelit_onepass, 0) and with empty blocks to more than 16 KiB (v_rlelit_pad, 6). Each also as
-// a later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
+// status 0), to 16,386 and with an empty last block whose byte is cut off (6); and (rv2/probe) of
+// a compressed block of 4 bytes, one literal 2,000 times and no sequence, in a frame of window log
+// 10: without a content size, after the 105 bytes and alone (t_run_stream, t_run_only, 6), its last
+// byte cut off (t_run_cut, 0, the 105 bytes), with a content size of 2,105 (t_run_onepass, 0) and
+// with empty blocks to more than 16 KiB (t_run_pad, 6). Each also as a later frame, after a frame
+// of 114 bytes, read from its own start (`StreamCalls`).
 #[test]
 fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let magic = 0xFD2F_B528u32.to_le_bytes();
@@ -1662,9 +1663,10 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
             .collect();
         frame(&w10_sized(2105), &blocks)
     };
+    let s_run = frame(&w10, &[(0, &a1), (2, &run)]);
     let damaged = "a zstd block's data is damaged".to_string();
     let refused = [
-        (frame(&w10, &[(0, &a1), (2, &run)]), damaged.clone()),
+        (s_run.clone(), damaged.clone()),
         (frame(&w10, &[(2, &run)]), damaged.clone()),
         (sized_run(5460), damaged),
         (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027, 1024)),
@@ -1682,6 +1684,7 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     ];
     let given = [
         (sized_run(0), [&a1[..], &[b'A'; 2000]].concat()),
+        (s_run[..s_run.len() - 1].to_vec(), a1.clone()),
         (sized_lit1027(0), [&a1[..], &l1].concat()),
         (sized16383, [&a1[..], &l1].concat()),
         (frame(&single, &[(2, &lb)]), l1.clone()),
@@ -1733,8 +1736,8 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
 // content sizes over 16 KiB (p_raw2k_over16k, p_rle20k), and p_rle2k without its last byte
 // (o_rle2k_tailcut); cut before its RLE block's byte, p_rle2k gives the bytes before that block
 // (o_rle2k_cut, exit status 0). A match offset of 2,500 in the same window is read in one pass too
-// (rv1/probe v_off_onepass, exit status 0). Each also after a frame of 114 bytes (L_p_raw2k), read
-// from its own start.
+// (rv2/probe t_offset, exit status 0). Each also after a frame of 114 bytes (L_p_raw2k), read from
+// its own start.
 #[test]
 fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
     const WINDOW_LOG_10: u8 = 0;
@@ -1843,18 +1846,22 @@ fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
         );
     }
     // Blocks that the window holds, cut at every byte: such a frame is streamed after
-    // `ZstdState::OnePass` and gives what those blocks give in a frame without a content size.
+    // `ZstdState::OnePass` and gives a raw block as far as it is there and the RLE block with its
+    // byte (rv2/probe c_*, 17 of the cuts).
     let blocks = [
         Block::Raw(&w1[..1000]),
         Block::Rle(b'A', 900),
         Block::Raw(&w1[1000..1900]),
     ];
-    let whole = sized(&blocks).0;
-    let unsized_frame = windowed_frame(0, WINDOW_LOG_10, None, &blocks).0;
+    let (whole, content) = sized(&blocks);
     for cut in 10..whole.len() {
+        let there = cut - 10;
+        let given = there.saturating_sub(3).min(1000)
+            + if there > 1006 { 900 } else { 0 }
+            + there.saturating_sub(1010);
         assert_eq!(
             checked(Compression::Zstd, &whole[..cut]),
-            checked(Compression::Zstd, &unsized_frame[..cut - 4]),
+            Ok(content[..given].to_vec()),
             "cut at {cut}"
         );
     }

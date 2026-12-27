@@ -4217,6 +4217,14 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `kbx73/thr_qy_rev.faa` (tblastn): the same two records in the other order (`gnl|PIG|x001 other query`, then `lcl|qb query B`),
   rows `db.x73.tbn.thr_rev.*`; blastx's other order is `t5/thr_nqyr.fna` (rows `db.x73.bx.thr_rev.*`). Rows `.b1` run
   `BATCH_SIZE=1`: the batch of `lcl|qb` does not find the record, its prefetch fails, and outfmt 0 to 4 end with exit 255.
+  Rows `db.x73.{bx,tbn}.thr_tax.*` run the one-batch search with a damaged taxonomy database (`BLASTDB=` the `bad_magic` or
+  `btd_empty` of `../seqdb/taxdb`): the record has taxid 9606, but NCBI loads nothing of a found sequence and writes no message.
+- `kbx73/thr2_p.*` (blastp) and `kbx73/thr2_n.*` (tblastn): `gnl|PIG|x001 first record` (70 residues) and `gnl|PIG|x004 second
+  record` (98 residues), random proteins A and B (seed 116) and, for `thr2_n`, one codon per residue; the lookup of either id
+  throws. `kbx73/thr2_q.faa`: `gnl|PIG|x001 first query` (B, then A), `lcl|qa second query` and `gnl|PIG|x004 third query` (both A,
+  then B). Rows `db.x73.{bp,tbn}.thr2.b1.*` (`BATCH_SIZE=1`): the first batch finds x001 and ends the run at x004, before the
+  batches that list x001 without finding it. Made in this directory with NCBI BLAST+ 2.17.0 (2026-12-27): `makeblastdb -in
+  thr2_p.fa -dbtype prot -blastdb_version 5 -parse_seqids -title thr2_p -out thr2_p`, and `thr2_n` alike with `-dbtype nucl`.
 - `rps/rps_pig.*.gz` (rpstblastn; rows `db.x73.rtbn.thr.*` and `thr_rev.*` with `t5/thr_nqy.fna` and `t5/thr_nqyr.fna`): one
   profile `gnl|PIG|x001` of 120 columns, made from the protein of `kbx73/thr_qy.faa` by `rps/build.sh NCBI_BIN OUT_DIR pig`.
 

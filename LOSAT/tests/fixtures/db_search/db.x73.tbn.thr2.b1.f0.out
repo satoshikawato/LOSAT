@@ -1,0 +1,25 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: thr2_n
+           2 sequences; 504 total letters
+
+
+
+Query= PIG:x001 first query
+
+Length=168
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x004 Unknown                                                      209     5e-76
+PIG:x001 first query                                                  151     2e-53
+
+

@@ -1,0 +1,72 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tbn_tax
+           1 sequences; 993 total letters
+
+
+
+Query= sp1 protein query named as the db nucleotide
+
+Length=331
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+sp1 protein query named as the db nucleotide                          672     0.0  
+
+
+Sequence with id sp1 no longer exists in database...alignment skipped
+>sp1 protein query named as the db nucleotide
+Length=331
+
+ Score = 20.4 bits (41),  Expect = 0.063, Method: Compositional matrix adjust.
+ Identities = 2/106 (2%), Positives = 2/106 (2%), Gaps = 15/106 (14%)
+ Frame = +2
+
+Query  225  SELGHAGLNGDILVWNPVLEDAFELSS----MGIRVDADTLKHQL-ALT-GDEDRLELEW  278
+                                                         -   -          
+Sbjct  200  XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXNXXX----------------  379
+
+Query  279  HQALLRGEMPQTIGGGIGQSRLTMLLLQLPHIGQVQAGVWPAACRE  324
+                                                          
+Sbjct  380  ----------------------------------------------  490
+
+
+ Score = 17.3 bits (33),  Expect = 0.58, Method: Compositional matrix adjust.
+ Identities = 0/12 (0%), Positives = 0/12 (0%), Gaps = 0/12 (0%)
+ Frame = +2
+
+Query  320  AACRESVRLHLA  331
+                        
+Sbjct  914  ------------  949
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.135    0.407    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 91809
+
+
+  Database: tbn_tax
+    Posted date:  Dec 7, 2026  4:17 AM
+  Number of letters in database: 993
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

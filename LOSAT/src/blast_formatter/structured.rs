@@ -3922,7 +3922,7 @@ impl Holders {
             let sole = at >= obj1
                 && one_source()
                 && !answers.contains(table.handle_key(handle))
-                && !located.resolved(id)
+                && !located.obj1_located.contains_key(table.handle_key(handle))
                 && !asks_name_blockers(id);
             let nth = bioseq_at(at).filter(|_| sole).and_then(|bioseq| {
                 (bioseq.ids().position(|held| held == id)).or_else(|| {

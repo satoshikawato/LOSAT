@@ -1282,6 +1282,315 @@ fn the_offset_error_of_a_taxonomy_database_comes_with_each_batch_that_looks_it_u
     );
 }
 
+/// The records of the FASTA file `path` (of the crate), `repeats` times one after the other.
+fn queries_of(path: &str, repeats: usize) -> Vec<crate::api::FastaRecord> {
+    let records = records_of(path);
+    (0..repeats)
+        .flat_map(|_| records.iter())
+        .map(|(title, letters)| {
+            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
+            crate::api::FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+        })
+        .collect()
+}
+
+/// In a child process with `BATCH_SIZE=1`: `run_batches` of `queries` against `db` with `options`
+/// makes a batch per query, opens the database once, and gives the records, the statistics, the
+/// rounds and, its batches' diagnostics one after the other, the diagnostics of `run_collect`
+/// (one search, which reads the queries in the same batches, as the command line). Returns that
+/// call's outcome.
+fn assert_batches_as_one_search(
+    program: crate::api::Program,
+    options: &[&str],
+    db: &str,
+    queries: &[crate::api::FastaRecord],
+) -> crate::api::Outcome {
+    use crate::api::{run_batches, run_collect, validate, Inputs};
+    let context = format!("{program:?} {options:?} {db}");
+    let search = validate(program, options).unwrap();
+    let inputs = Inputs::database(queries, db);
+    let (mut hsps, mut stats, mut rounds) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut diagnostics, mut batches) = (Vec::new(), 0);
+    let opened = openings(|| {
+        for batch in run_batches(&search, inputs).unwrap() {
+            let batch = batch.unwrap();
+            hsps.extend(batch.hsps);
+            stats.extend(batch.query_stats);
+            rounds.extend(batch.rounds);
+            diagnostics.extend(batch.diagnostics);
+            batches += 1;
+        }
+    });
+    assert_eq!(batches, queries.len(), "{context}: one batch per query");
+    assert!(batches > 1, "{context}: several batches");
+    assert_eq!(opened, [1, 0], "{context}: one opening for the batches");
+    let call = run_collect(&search, inputs, &["6"]).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&diagnostics),
+        String::from_utf8_lossy(&call.diagnostics),
+        "{context}: the diagnostics"
+    );
+    assert_eq!(hsps, call.hsps, "{context}: the records");
+    assert_eq!(stats, call.query_stats, "{context}: the statistics");
+    assert_eq!(rounds, call.rounds, "{context}: the rounds");
+    call
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1979-1988
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// What NCBI writes once per process or through the caches of its one `CSeqDB` comes in the batches
+// of a call as in its one search (`SeqDb::begin_search` with `later_batch`, line LIB-SESSION PR A):
+// the warning of a UTF8String title (803.10) and the line of an alias file's id list once, and the
+// posts of the titles with bytes outside ' ' to '~' (803.7) where the cache of header records or
+// of released blobs does not hold the record. Red before: each batch wrote what its query alone
+// writes (`alone`). The last case is not "once" either: its third query loads the first's subject
+// again, whose header record the cache still holds, so it posts once and not twice.
+#[test]
+fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
+    let test = "the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    use crate::api::{run_collect, validate, Inputs, Program};
+    let twice = |path: &str, at: usize| {
+        let query = queries_of(path, 1).swap_remove(at);
+        vec![query.clone(), query]
+    };
+    let strict: &[&str] = &["-evalue", "1e-10"];
+    let none: &[&str] = &[];
+    // (the queries, the database, the options, the text, how often the call writes it, how often
+    // its queries alone write it together)
+    let cases = [
+        (
+            twice("tests/db_search/t5/hd_q.faa", 1),
+            "tests/db_search/t5/phd_utf8",
+            strict,
+            "(803.10)",
+            1,
+            2,
+        ),
+        (
+            twice("tests/db_search/idlist/q.faa", 0),
+            "tests/db_search/idlist/g4_sqffn",
+            strict,
+            "WARNING:  \x0c\x0c is not a valid seqid string.\n",
+            1,
+            2,
+        ),
+        (
+            queries_of("tests/db_search/tchar/tc_q2.faa", 1),
+            "tests/db_search/tchar/tc_p",
+            none,
+            "(803.7)",
+            14,
+            28,
+        ),
+        (
+            queries_of("tests/db_search/tchar/tc_qkeep.faa", 1),
+            "tests/db_search/tchar/tc_big_p",
+            strict,
+            "(803.7)",
+            3,
+            4,
+        ),
+    ];
+    for (queries, db, options, text, written, alone) in cases {
+        let count = |diagnostics: &[u8]| String::from_utf8_lossy(diagnostics).matches(text).count();
+        let search = validate(Program::Blastp, options).unwrap();
+        let each: usize = queries
+            .chunks(1)
+            .map(|query| {
+                let outcome = run_collect(&search, Inputs::database(query, db), &["6"]);
+                count(&outcome.unwrap().diagnostics)
+            })
+            .sum();
+        assert_eq!(each, alone, "{db}: {text:?} of each query alone");
+        let call = assert_batches_as_one_search(Program::Blastp, options, db, &queries);
+        assert_eq!(count(&call.diagnostics), written, "{db}: {text:?}");
+    }
+}
+
+// A database restricted by a list of Seq-ids or taxids, or with a database mask, is restricted
+// once, at the opening that the batches of a call read (`seqdb::held`), and each batch searches it
+// restricted: the records, the statistics and the diagnostics (the list's warnings, once) are those
+// of one search. `tfn` has two volumes, and each TBLASTN query has records in both. The
+// `-db_soft_mask` changes no record here; every other option does (`acts`).
+#[test]
+fn the_batches_of_a_call_read_one_restricted_database() {
+    let test = "the_batches_of_a_call_read_one_restricted_database";
+    let taxfilter = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/taxfilter");
+    let vars = [("BATCH_SIZE", "1"), ("BLASTDB", taxfilter)];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    use crate::api::{run_collect, validate, Inputs, Program};
+    let (tfn, tfp) = (
+        "tests/db_search/taxfilter/tfn",
+        "tests/db_search/taxfilter/tfp",
+    );
+    let edge = "tests/db_search/dbmask/edge1";
+    let [nucleotides, proteins] = ["fna", "faa"]
+        .map(|ext| queries_of(&format!("tests/db_search/seqidlist/q_multi.{ext}"), 2));
+    let masked = queries_of("tests/db_search/dbmask/q5.fna", 2);
+    let list = |name: &str| format!("tests/db_search/seqidlist/{name}.txt");
+    let [of_tfn, of_tfp, dropped] = ["sl_tfn", "sl_tfp", "sl_ff"].map(list);
+    let none: &[&str] = &[];
+    let no_dust: &[&str] = &["-dust", "no"];
+    // (the program, its database, its queries, its other options, the restriction, `acts`)
+    let cases = [
+        (
+            Program::Blastn,
+            tfn,
+            &nucleotides,
+            none,
+            ["-seqidlist", of_tfn.as_str()],
+            true,
+        ),
+        // A list with dropped tokens, whose lines NCBI writes at the opening.
+        (
+            Program::Blastn,
+            tfn,
+            &nucleotides,
+            none,
+            ["-seqidlist", dropped.as_str()],
+            true,
+        ),
+        (
+            Program::Blastn,
+            tfn,
+            &nucleotides,
+            none,
+            ["-taxids", "7742"],
+            true,
+        ),
+        (
+            Program::Tblastn,
+            tfn,
+            &proteins,
+            none,
+            ["-seqidlist", of_tfn.as_str()],
+            true,
+        ),
+        (
+            Program::Tblastn,
+            tfn,
+            &proteins,
+            none,
+            ["-taxids", "7742"],
+            true,
+        ),
+        (
+            Program::Blastp,
+            tfp,
+            &proteins,
+            none,
+            ["-seqidlist", of_tfp.as_str()],
+            true,
+        ),
+        (
+            Program::Blastp,
+            tfp,
+            &proteins,
+            none,
+            ["-taxids", "9443"],
+            true,
+        ),
+        (
+            Program::Blastn,
+            edge,
+            &masked,
+            no_dust,
+            ["-db_soft_mask", "13"],
+            false,
+        ),
+        (
+            Program::Blastn,
+            edge,
+            &masked,
+            no_dust,
+            ["-db_hard_mask", "13"],
+            true,
+        ),
+    ];
+    for (program, db, queries, others, restriction, acts) in cases {
+        let options = [others, &restriction[..]].concat();
+        let call = assert_batches_as_one_search(program, &options, db, queries);
+        let context = format!("{program:?} {options:?}");
+        assert!(!call.hsps.is_empty(), "{context}: records");
+        let whole = validate(program, others).unwrap();
+        let whole = run_collect(&whole, Inputs::database(queries, db), &["6"]).unwrap();
+        assert_eq!(call.hsps != whole.hsps, acts, "{context}: the restriction");
+        if restriction[0] == "-seqidlist" {
+            assert!(!call.diagnostics.is_empty(), "{context}: the warnings");
+        }
+    }
+}
+
+// PSIBLAST's batches (one query each) read one opening of the database in every round of every
+// query, as BLASTP's (`a_blastp_call_opens_its_database_once`). Red before: an opening per batch.
+#[test]
+fn the_batches_of_a_psiblast_call_open_its_database_once() {
+    let test = "the_batches_of_a_psiblast_call_open_its_database_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let (_, db, query) = DUP2[0];
+    let queries = queries_of(&format!("tests/db_search/q1c/{query}"), 1);
+    let program = crate::api::Program::Psiblast;
+    let call = assert_batches_as_one_search(program, &["-num_iterations", "2"], db, &queries);
+    for rounds in &call.rounds {
+        assert_eq!(rounds.stats.len(), 2, "two rounds of each query");
+    }
+}
+
+// How often a call opens the files of the taxonomy database on a database with parsed Seq-ids. The
+// first search's `TaxdbRun` opens them three times (`prefetch_texts`, `load_throws` and the handle
+// of its lookups), and the later batches read what it kept: none more on `tfp`. The readers of
+// parsed Seq-ids are each search's own and still open them: where another volume holds the same
+// record as a subject (`HeaderReader::copy_of`), each batch opens them once more
+// (`LookupTexts::of`). This pins what the code does, not NCBI's one opening per process
+// (`CTaxDBFileInfo`, a static): those openings write nothing, so no output shows them.
+#[test]
+fn the_openings_of_the_taxonomy_database_on_parsed_seq_ids() {
+    let test = "the_openings_of_the_taxonomy_database_on_parsed_seq_ids";
+    let good = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/seqdb/taxdb/good");
+    let vars = [("BATCH_SIZE", "1"), ("BLASTDB", good)];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    use crate::api::{run_batches, validate, Inputs, Program};
+    let search = validate(Program::Blastp, &[]).unwrap();
+    // (the database, its query file of one record, the openings of a batch, of each later batch)
+    let cases = [
+        (
+            "tests/db_search/taxfilter/tfp",
+            "tests/db_search/taxfilter/q.faa",
+            3,
+            0,
+        ),
+        (
+            "tests/db_search/hr2/pPt4 tests/db_search/hr2/zpApPt4",
+            "tests/db_search/multidb/pq_2.faa",
+            4,
+            1,
+        ),
+    ];
+    for (db, query, first, later) in cases {
+        // The one record: a definition line of several ids holds more `>`.
+        let query = queries_of(query, 1).pop().expect("a query");
+        for batches in [1, 3] {
+            let queries = vec![query.clone(); batches];
+            let opened = taxdb_openings(|| {
+                let searched = run_batches(&search, Inputs::database(&queries, db)).unwrap();
+                assert_eq!(searched.map(Result::unwrap).count(), batches);
+            });
+            let expected = first + later * (batches - 1);
+            assert_eq!(opened, expected, "{db}: {batches} batch(es)");
+        }
+    }
+}
+
 // Two searches of a call for two format groups: psiblast's outfmt 5 cuts its lists before the
 // PSSM and the archive's are uncut, so the archive (outfmt 11) is a later search. Red before: the
 // call opened the files as often as the calls of its formats alone together. The archive still

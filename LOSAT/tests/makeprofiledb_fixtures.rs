@@ -1897,15 +1897,15 @@ fn makeprofiledb_keeps_what_the_restart_of_a_missing_volume_finds_along_blastdb(
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-MKPDB=A)
-/// makeprofiledb with `-out 'a"b'` over an old alias file `a"b.pal` that names, from the root, the
-/// profile database `nr` of another folder `g` (makeprofiledb 2.17.0, probe of 2026-12-27, line
-/// WQA-LOG, case quote-mp). NCBI's removal splits the name, finds nothing and so leaves `g` and the
-/// old alias file, writes no line and ends with exit status 0. LOSAT leaves `g` as well; it removes
-/// the old alias file, the output's own, and writes the line (exception #2199). LOSAT removed the
-/// `.phr`, `.pin` and `.psq` files of `g`.
+/// makeprofiledb with `-out 'a"b'` over an old alias file `a"b.pal` that names the profile database
+/// `nr`, of another folder `g` or beside the alias file (makeprofiledb 2.17.0, probes of
+/// 2026-12-27, line WQA-LOG, cases quote-mp and same-quote-mp). NCBI's removal splits the name,
+/// finds nothing and so leaves `nr` and the old alias file, writes no line and ends with exit
+/// status 0. LOSAT leaves `nr` as well; it removes the old alias file, the output's own, and writes
+/// the line (exception #2199). LOSAT removed the `.phr`, `.pin` and `.psq` files of `nr`.
 #[cfg(target_os = "linux")]
 #[test]
-fn makeprofiledb_leaves_a_volume_in_another_folder_where_its_output_name_has_a_double_quote() {
+fn makeprofiledb_leaves_another_database_where_its_output_name_has_a_double_quote() {
     let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
     let dir = reset_fixture_dir("replaced-split-other");
     let list = dir.join("l.lst");
@@ -1918,39 +1918,46 @@ fn makeprofiledb_leaves_a_volume_in_another_folder_where_its_output_name_has_a_d
             .unwrap()
     };
     let extensions = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
-    let [g, w] = ["g", "w"].map(|name| dir.join(name));
-    fs::create_dir(&g).unwrap();
-    fs::create_dir(&w).unwrap();
-    let old = build(&g, "nr");
-    assert_eq!(old.status.code(), Some(0), "{old:?}");
-    let in_g = || {
-        named(&["nr"], extensions)
-            .into_iter()
-            .map(|name| fs::read(g.join(name)).ok())
-    };
-    let before: Vec<_> = in_g().collect();
-    assert!(before.iter().all(Option::is_some));
-    let alias = format!("TITLE old\nDBLIST \"{}\"\n", g.join("nr").display());
-    fs::write(w.join("a\"b.pal"), alias).unwrap();
+    for (case, folder) in [("quote-mp", "g"), ("same-quote-mp", "w")] {
+        let [g, w] = [folder, "w"].map(|name| dir.join(case).join(name));
+        fs::create_dir_all(&g).unwrap();
+        fs::create_dir_all(&w).unwrap();
+        let old = build(&g, "nr");
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let files = named(&["nr"], extensions);
+        let bytes = || files.iter().map(|name| fs::read(g.join(name)).ok());
+        let before: Vec<_> = bytes().collect();
+        assert!(before.iter().all(Option::is_some), "{case}");
+        let nr = if g == w {
+            PathBuf::from("nr")
+        } else {
+            g.join("nr")
+        };
+        let alias = format!("TITLE old\nDBLIST \"{}\"\n", nr.display());
+        fs::write(w.join("a\"b.pal"), alias).unwrap();
 
-    let output = build(&w, "a\"b");
-    assert_eq!(
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ),
-        (
-            Some(0),
-            "Deleted existing BLAST database with identical name.\n".to_string(),
-            String::new(),
-        )
-    );
-    assert!(
-        in_g().collect::<Vec<_>>() == before,
-        "the other folder changed"
-    );
-    assert_eq!(file_names(&w), named(&["a\"b"], extensions));
+        let output = build(&w, "a\"b");
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                String::new(),
+            ),
+            "{case}"
+        );
+        assert!(
+            bytes().collect::<Vec<_>>() == before,
+            "{case}: the other database changed"
+        );
+        let mut names = file_names(&w);
+        names.retain(|name| !name.starts_with("nr."));
+        assert_eq!(names, named(&["a\"b"], extensions), "{case}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

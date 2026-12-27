@@ -1,7 +1,9 @@
 - `makeblastdb` and `makeprofiledb` no longer delete a volume in another folder that the output's
-  old alias file (`db.pal`) names, when the working folder holds a volume of the same name, or when
-  the output's path has a space or a `"` (such as `-out db` in a folder `my data`): NCBI BLAST+
-  leaves it too.
+  old alias file (`db.pal`) names, when the working folder holds a volume of the same name: NCBI
+  BLAST+ leaves it too. When the output's path (for `makeprofiledb`, `-out` as typed) has a space or
+  a `"`, such as `makeblastdb -out db` in a folder `my data`, they no longer delete any other
+  database that the old alias file names, as NCBI BLAST+ does not, and `makeblastdb` reads an input
+  database in the working folder that it took for absent.
 - `makeblastdb` run in a very deep working folder (a path of 4095 bytes or more) no longer deletes a
   database of the same name in a `BLASTDB` folder when the working folder holds one too: only what
   NCBI BLAST+ 2.17.0 deletes there goes. Where NCBI BLAST+ then ends with a database error because a

@@ -765,24 +765,19 @@ impl<'n> OutputFolder<'n> {
     /// path), and whether the program's rule `rule` splits that database as one that lies outside
     /// the folder ([`FoundOutside::Split`], [`Self::split`]). Under [`FoundOutside::Removed`]
     /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name that NCBI's
-    /// look-up splits and so does not find ([`Self::is_split`]), and under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
-    /// as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one found along the
-    /// working directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no
-    /// folder is read. Else the folders' identities tell (a directory of `BLASTDB` or of the
-    /// registry's entry may also be the output's folder).
+    /// look-up splits and so does not find ([`is_split_name`]), and under [`FoundOutside::Split`]
+    /// where the look-up found it by the name's spelling, removed as NCBI removes it
+    /// ([`Found::by_spelling`]: a name from the root, or one found along the working directory as
+    /// NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no folder is read. Else the
+    /// folders' identities tell (a directory of `BLASTDB` or of the registry's entry may also be
+    /// the output's folder).
     pub(crate) fn removing(name: &'n [u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
-        let splits = rule == FoundOutside::Split || output.is_split();
+        let splits = rule == FoundOutside::Split || is_split_name(name);
         let outside = splits
             && !found.by_spelling
             && !output.compare(folder_of(&path_of_bytes(&found.path))).0;
         (output, outside)
-    }
-
-    /// Whether NCBI's look-up splits the database name (`SeqDB_SplitQuoted`: at a space, and at a
-    /// double quote), so that it does not find the database.
-    fn is_split(&self) -> bool {
-        self.name.iter().any(|byte| matches!(byte, b' ' | b'"'))
     }
 
     /// Whether the file `path` lies in this folder ([`Self::compare`]).
@@ -886,9 +881,10 @@ impl<'n> OutputFolder<'n> {
     /// `/db.pin`). With no volume passed over and no local copy no folder is compared.
     ///
     /// Of a database at the output's own path whose name NCBI's look-up splits
-    /// ([`Self::is_split`]), which NCBI's removal does not find, the volumes and alias files in
-    /// this folder are removed (exception #2199); those that its alias file names in another folder
-    /// are neither removed nor taken for absent: NCBI leaves them.
+    /// ([`is_split_name`]), which NCBI's removal does not find, the old database's own files are
+    /// removed (exception #2199): its alias file and its volumes (`db`, `db.00`) in this folder. A
+    /// volume or alias file of another name or in another folder is neither removed nor taken for
+    /// absent: NCBI leaves it.
     pub(crate) fn removal(
         &mut self,
         listed: OldDbFiles,
@@ -902,17 +898,29 @@ impl<'n> OutputFolder<'n> {
             mut restarted,
         } = listed;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
-        let split_name = self.is_split();
-        for (volumes, alias_files) in [&mut files, &mut restarted] {
-            volumes.retain(|volume| {
-                let taken = if split_name {
-                    outside
-                } else {
-                    !passed_over.contains(volume)
-                };
-                taken || self.holds(volume)
-            });
-            alias_files.retain(|file| !split_name || outside || self.holds(file));
+        if is_split_name(self.name) {
+            let name = fix_delimiters(self.name);
+            let own = base_name(&name);
+            for (volumes, alias_files) in [&mut files, &mut restarted] {
+                volumes.retain(|volume| {
+                    if self.holds(volume) {
+                        is_volume_of(base_name(volume), own)
+                    } else {
+                        outside
+                    }
+                });
+                alias_files.retain(|file| {
+                    if self.holds(file) {
+                        remove_extn(base_name(file)) == own
+                    } else {
+                        outside
+                    }
+                });
+            }
+        } else {
+            for volumes in [&mut files.0, &mut restarted.0] {
+                volumes.retain(|volume| !passed_over.contains(volume) || self.holds(volume));
+            }
         }
         for local in &local_copies {
             if !dir_name(local).is_empty()
@@ -965,6 +973,13 @@ impl<'n> OutputFolder<'n> {
         }
         (removed, kept)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+/// Whether NCBI's look-up splits the database name `name` (`SeqDB_SplitQuoted`: at a space, and at
+/// a double quote), so that it does not find the database.
+pub(crate) fn is_split_name(name: &[u8]) -> bool {
+    name.iter().any(|byte| matches!(byte, b' ' | b'"'))
 }
 
 /// Whether `volume` (a name without its folder) is that of a volume of the database `name`: the

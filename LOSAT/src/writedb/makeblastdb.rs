@@ -25,6 +25,7 @@ use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathR
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
 use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
 use crate::report::run_files::{LogOutput, OpenFiles, OpenedFile, ToolLog, Unopened};
+use crate::seqdb::alias::is_split_name;
 use crate::seqdb::date::iso8601_date_time_exception;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
 use std::cell::RefCell;
@@ -1146,9 +1147,12 @@ fn copy_input_databases(
     // that the removal kept are absent, as NCBI's removal leaves them
     // (`BuildDatabase::kept_files`, PD-LOSAT-NCBI-DEFECTS exception #2199-2): an input whose
     // volumes NCBI's removal unlinked as the working directory's volumes of the old database is
-    // not found, as NCBI's check and open do not find it.
-    let search =
-        SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
+    // not found, as NCBI's check and open do not find it. Of an output name that NCBI's look-up
+    // splits its removal finds no volume, so none is absent here.
+    let mut search = SearchPath::from_environment(registry_blastdb);
+    if !is_split_name(db.output_dbname()) {
+        search = search.without_files(db.kept_files().clone());
+    }
     for &name in names {
         let mut lines = Vec::new();
         let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);

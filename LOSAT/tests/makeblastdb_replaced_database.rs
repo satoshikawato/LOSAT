@@ -327,28 +327,42 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1573-1590
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
-/// makeblastdb over an old alias file that names, from the root, the volume `nr` of another folder
-/// `g`, where the absolute output name has a space (`-out db` in the folder `my data`) or a double
-/// quote (`-out 'a"b'`) (makeblastdb 2.17.0, probe of 2026-12-27, line WQA-LOG, cases space and
-/// quote-mb). NCBI's removal splits the name, finds nothing and so leaves `g`; it leaves the old
-/// alias file too and ends with exit status 2. LOSAT leaves `g` as well; it removes the old alias
-/// file, the output's own, and ends with exit status 0 and the new database (exception #2199).
-/// LOSAT removed the volume files of `g`.
+/// makeblastdb over an old alias file that names another database `nr`, in another folder `g` or
+/// beside the alias file, where the absolute output name has a space (`-out db` in the folder
+/// `my data`) or a double quote (`-out 'a"b'`) (makeblastdb 2.17.0, probes of 2026-12-27, line
+/// WQA-LOG, cases space, quote-mb, same-space and same-quote-mb). NCBI's removal splits the name,
+/// finds nothing and so leaves `nr`; it leaves the old alias file too and ends with exit status 2.
+/// LOSAT leaves `nr` as well; it removes the old alias file, the output's own, and ends with exit
+/// status 0 and the new database (exception #2199). LOSAT removed the volume files of `nr`.
 #[test]
-fn a_volume_in_another_folder_stays_where_the_output_name_has_a_space_or_a_double_quote() {
+fn another_database_stays_where_the_output_name_has_a_space_or_a_double_quote() {
     let layout = Layout::new("mkdb-replaced-split-other", &[('A', 3, 600), ('B', 2, 100)]);
-    for (case, folder, out) in [("space", "my data", "db"), ("quote", "w", "a\"b")] {
-        let g = layout.root.join(case).join("g");
+    for (case, folder, out, beside) in [
+        ("space", "my data", "db", false),
+        ("quote-mb", "w", "a\"b", false),
+        ("same-space", "my data", "db", true),
+        ("same-quote-mb", "w", "a\"b", true),
+    ] {
         let dir = layout.root.join(case).join(folder);
+        let g = if beside {
+            dir.clone()
+        } else {
+            layout.root.join(case).join("g")
+        };
         let old = layout.build(&g, 'A', "prot", "nr", "g", &[]);
         assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
-        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let in_g = file_bytes(&g);
+        let named = if beside {
+            PathBuf::from("nr")
+        } else {
+            g.join("nr")
+        };
         std::fs::write(
             dir.join(format!("{out}.pal")),
-            format!("TITLE old\nDBLIST \"{}\"\n", g.join("nr").display()),
+            format!("TITLE old\nDBLIST \"{}\"\n", named.display()),
         )
         .unwrap();
-        let in_g = file_bytes(&g);
 
         let output = layout.build(&dir, 'B', "prot", out, "newB", &[]);
         assert_eq!(
@@ -364,8 +378,11 @@ fn a_volume_in_another_folder_stays_where_the_output_name_has_a_space_or_a_doubl
             ),
             "{case}"
         );
-        assert!(file_bytes(&g) == in_g, "{case}: the other folder changed");
-        let names: Vec<String> = file_bytes(&dir).into_iter().map(|(name, _)| name).collect();
+        let mut left = file_bytes(&g);
+        left.retain(|(name, _)| name.starts_with("nr."));
+        assert!(left == in_g, "{case}: the other database changed");
+        let mut names: Vec<String> = file_bytes(&dir).into_iter().map(|(name, _)| name).collect();
+        names.retain(|name| !name.starts_with("nr."));
         assert_eq!(
             names,
             NEW_FILES.map(|name| name.replacen("db", out, 1)),

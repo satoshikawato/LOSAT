@@ -1,9 +1,8 @@
-//! The process id: a part of the names of the files that LOSAT makes, and what tells a process from
-//! one forked from it: the one that started the threads of a held pool
-//! (`utils::threading::PoolThread`, which no Wasm build starts), and the one that opened the file of
-//! psiblast's ASCII PSSM (`algorithm::psiblast::pssm_save::AsciiFile`). The files are the inflated
-//! copy of a compressed input (`blastinput::input_files`), the staging file of psiblast's ASN.1
-//! PSSM (`algorithm::psiblast::pssm`), and the records of the diagnostics `LOSAT_X_REACH` and
+//! The process id: a part of the names of the files that LOSAT makes, and what tells the process
+//! that opened the file of psiblast's ASCII PSSM (`algorithm::psiblast::pssm_save::AsciiFile`) from
+//! one forked from it. The files are the inflated copy of a compressed input
+//! (`blastinput::input_files`), the staging file of psiblast's ASN.1 PSSM
+//! (`algorithm::psiblast::pssm`), and the records of the diagnostics `LOSAT_X_REACH` and
 //! `LOSAT_X_DPCAPTURE`.
 //!
 //! No NCBI counterpart: the files' names are LOSAT's own; each maker opens its file with

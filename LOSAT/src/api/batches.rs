@@ -191,15 +191,9 @@ impl FormatObserver for BatchObserver {
 /// The search of one query batch at a time (`run_batches`). Each `next` searches one batch; a
 /// caller that drops the iterator stops the search there.
 ///
-/// Between two `next` calls the iterator keeps what its batches share: the opened database and,
-/// with `-num_threads` 2 or more, that many threads with the memory they hold (none in
-/// WebAssembly). Both go as soon as the last batch has been searched, a batch has failed or the run
-/// has ended, before that `next` returns, or when the iterator is dropped.
-///
-/// The threads belong to the process that started them. A process forked between two `next` calls
-/// has a copy of the iterator without its threads and should not use it: with `-num_threads` 2 or
-/// more its `next` gives an error ([`Error::Search`]) instead of a batch. Dropping the copy is
-/// safe.
+/// Between two `next` calls the iterator keeps the database that its batches share open. It closes
+/// as soon as the last batch has been searched, a batch has failed or the run has ended, before
+/// that `next` returns, or when the iterator is dropped.
 pub struct Batches<'a> {
     search: &'a Search,
     inputs: Inputs<'a>,
@@ -266,13 +260,10 @@ pub struct Batches<'a> {
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A
-/// batch is searched by one `run_local` call; the batches of one call share one thread pool of
-/// `-num_threads` threads, which the call holds from its first batch to its last (on a thread of
-/// its own; none with 1 thread, and in WebAssembly each batch makes its own pool), as the formats
-/// of one `run` share theirs. Of a database, the
-/// batches read the one that the call opened (`api::held`; for its first batch, or for the size
-/// of that batch where BLASTN's application reads the database for it), as the command line's
-/// batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
+/// batch is searched by one `run_local` call, each with its own thread pool of `-num_threads`
+/// threads. Of a database, the batches read the one that the call opened (`api::held`; for its
+/// first batch, or for the size of that batch where BLASTN's application reads the database for
+/// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
 /// per run about its files (a wrong magic number, a count that does not fit the size) comes with
 /// the first batch that looks a taxid up. The error of its last entry (`Offset error at end of
 /// taxdb file.`), which NCBI writes where a volume of the database looks that entry up and does
@@ -870,12 +861,7 @@ impl Iterator for Batches<'_> {
         }
         let (range, reached) = self.next_range();
         self.next_query = range.end;
-        // Every batch of the call runs on the call's one pool (`CallStart::pool`).
-        let batch = self
-            .start
-            .pool()
-            .run(|| self.search_batch(range, !reached))
-            .unwrap_or_else(|error| Err(Error::search(&error)));
+        let batch = self.search_batch(range, !reached);
         if batch.is_err() {
             // The run's own messages of a first batch that failed before its search
             // (`failed_diagnostics`); a batch that searched has taken them.
@@ -886,8 +872,8 @@ impl Iterator for Batches<'_> {
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
-        // The caller can hold the iterator after its last batch: the threads and the database go
-        // now. The end of the run (`end_run`, `log_end`) needs neither.
+        // The caller can hold the iterator after its last batch: the database closes now. The end
+        // of the run (`end_run`, `log_end`) does not read it.
         if self.finished || self.read_all() {
             self.start.end_searches();
         }

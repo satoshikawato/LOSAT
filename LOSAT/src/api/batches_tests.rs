@@ -184,23 +184,15 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
     assert!(ended(&[], false).is_empty(), "no failure");
 }
 
-// No NCBI counterpart: NCBI makes its search threads for each query batch
-// (c++/src/algo/blast/api/prelim_stage.cpp:142-188); the batches of one call share one pool
-// (`utils::threading::HeldPool`, line LIB-SESSION PR A).
-/// The batches of one call at 2 threads build one pool, on one pool thread, which ends with the
-/// last batch or a batch that fails, while the caller still holds the iterator, and with the
-/// iterator where the caller drops it before its last batch; the call's database goes with its
-/// last batch too. At 1 thread the batches build no pool and start no thread. Each call's records
-/// are `run_collect`'s. In a child process of its own (`BATCH_SIZE=1`: a batch per query), which
-/// counts the process's pools and pool threads.
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+/// The database of a call is held between its batches and closes with the last, while the caller
+/// still holds the iterator; each call's records are `run_collect`'s. At 1 and 2 threads, in a
+/// child process of its own (`BATCH_SIZE=1`: a batch per query).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
-fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
-    // In a child of the test binary (`BATCH_SIZE`), which counts the process's pools.
+fn the_database_of_a_call_closes_with_its_last_batch() {
     use crate::lib_child_support;
-    use crate::utils::threading::{POOLS_BUILT, POOL_THREADS};
-    use std::sync::atomic::Ordering::SeqCst;
-    let test = "the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them";
+    let test = "the_database_of_a_call_closes_with_its_last_batch";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -208,55 +200,18 @@ fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
         .map(|index| FastaRecord::new(format!("Query_{}", index + 1), b"q", PROTEIN))
         .collect();
     let subject = vec![FastaRecord::new("Subject_1", b"s", PROTEIN)];
-    let counts = || {
-        [
-            POOLS_BUILT.load(SeqCst),
-            POOL_THREADS[0].load(SeqCst),
-            POOL_THREADS[1].load(SeqCst),
-        ]
-    };
-    for (threads, built) in [("1", 0), ("2", 1)] {
-        let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
-        let before = counts();
-        let mut iterator = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
-        let batches: Vec<Batch> = iterator.by_ref().take(4).map(Result::unwrap).collect();
-        assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
-        // The iterator lives, and no `next` has said that the batches ended.
-        let after = counts();
-        assert!(iterator.next().is_none(), "{threads} threads: four batches");
-        assert_eq!(
-            after[0] - before[0],
-            built,
-            "{threads} threads: pools built"
-        );
-        assert_eq!(
-            after[1] - before[1],
-            built,
-            "{threads} threads: pool threads"
-        );
-        assert_eq!(after[2], 0, "{threads} threads: the pool thread ended");
-        let outcome = run_collect(&search, Inputs::new(&query, &subject), &["6"]).unwrap();
-        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
-        assert_eq!(hsps, outcome.hsps, "{threads} threads: the records");
-    }
-    // Dropped after its first batch: the pool thread ends and is joined with the iterator.
-    let search = validate(Program::Blastp, &["-num_threads", "2"]).unwrap();
-    let mut batches = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
-    assert_eq!(counts()[2], 0, "no thread before the first batch");
-    batches.next().unwrap().unwrap();
-    assert_eq!(counts()[2], 1, "the pool thread runs between batches");
-    drop(batches);
-    assert_eq!(counts()[2], 0, "the pool thread ended with the iterator");
-    // A batch that fails (no subject).
-    let mut batches = run_batches(&search, Inputs::new(&query, &[])).unwrap();
-    assert!(batches.next().unwrap().is_err());
-    assert_eq!(counts()[2], 0, "the pool thread ended with the failure");
-    assert!(batches.next().is_none());
-    // The database: held between the batches, closed after the last.
     let db = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5/phd_utf8");
     let db = db.to_str().unwrap();
     for threads in ["1", "2"] {
         let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
+        let batches: Vec<Batch> = run_batches(&search, Inputs::new(&query, &subject))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
+        let outcome = run_collect(&search, Inputs::new(&query, &subject), &["6"]).unwrap();
+        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert_eq!(hsps, outcome.hsps, "{threads} threads: the records");
         let mut batches = run_batches(&search, Inputs::database(&query[..2], db)).unwrap();
         let mut held = Vec::new();
         for _ in 0..2 {

@@ -966,14 +966,11 @@ fn the_batches_one_after_the_other_are_the_whole_search() {
     }
 }
 
-// No NCBI counterpart: NCBI makes its search threads for each query batch
-// (c++/src/algo/blast/api/prelim_stage.cpp:142-188); the batches of one `run_batches` call share
-// one pool, which changes only the threads that run their work (line LIB-SESSION, PR A).
-/// The batches of one call at 2 threads, which share the call's one pool, one after the other:
-/// the whole search's records (`check_batches`, several batches of each program), whose tabular
-/// report is the command line's of the same threads.
+/// The batches of one call at 2 threads, one after the other: the whole search's records
+/// (`check_batches`, several batches of each program), whose tabular report is the command line's
+/// of the same threads.
 #[test]
-fn the_batches_on_the_calls_one_pool_are_the_whole_search_and_the_command_lines() {
+fn the_batches_at_two_threads_are_the_whole_search_and_the_command_lines() {
     let with_threads = |case: &Case| -> Case {
         let mut options = case.options.to_vec();
         if !options.contains(&"-num_threads") {
@@ -1017,7 +1014,7 @@ fn the_batches_on_the_calls_one_pool_are_the_whole_search_and_the_command_lines(
         let subject_bytes = std::fs::read(&subject).expect("subject fixture");
         let count = check_batches(&case, &query_bytes, &subject_bytes);
         assert!(count > 1, "{} batches of {}", count, case.program);
-        let query = temp_path("pool_query.fasta");
+        let query = temp_path("two_threads_query.fasta");
         std::fs::write(&query, &query_bytes).expect("the query file");
         let (cli_report, _) = cli(&case, &query, &subject, "6");
         let _ = std::fs::remove_file(&query);
@@ -3091,8 +3088,8 @@ fn a_failed_diagnostic_stream_is_its_own_runs() {
         String::from_utf8_lossy(&warning_alone)
     );
     // One thread takes the batches: both calls start, then the muting call's batch, then the
-    // other's; and the other way round. With `-num_threads` 1 the batches run on that thread, with
-    // 2 on each call's own pool thread.
+    // other's; and the other way round. With `-num_threads` 2 each batch has a pool of its own,
+    // whose worker posts to its call's stream.
     for (threads, muting_first) in [("1", true), ("1", false), ("2", true), ("2", false)] {
         let muting = BatchRun::muting(&directory, threads);
         let warning = BatchRun::warning(threads);

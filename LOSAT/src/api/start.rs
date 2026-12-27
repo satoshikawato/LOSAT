@@ -179,15 +179,6 @@ pub(crate) struct CallStart {
     /// (`common::held_database::HeldDatabase::open`, `give_back`), so a search that panics drops the database it
     /// read and the slot holds only a database that no search was reading.
     databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
-    /// The call's thread pool of `-num_threads` threads (`utils::threading::HeldPool`), which
-    /// every batch of `run_batches` searches on: its pool thread starts at the first batch (none
-    /// with 1 thread) and ends after the last (`CallStart::end_searches`) or with the call. `run`,
-    /// `run_collect` and `run_to_file` do not use it: their one `with_run_pool` on the caller's
-    /// thread is the call's one pool.
-    /// `AssertUnwindSafe`: a call that panics on the pool thread gives its panic back to its
-    /// caller (`PoolHandle::run`) after the pool's work has ended, and the pool serves the next
-    /// call as before.
-    pool: std::panic::AssertUnwindSafe<crate::utils::threading::HeldPool>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -254,9 +245,8 @@ impl CallStart {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
     // NCBI keeps one diagnostic stream per thread; what LOSAT's workers post is its main thread's.
     /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
-    /// pool's workers post to the stream that the calling thread has when they start, at the call's
-    /// first search (`utils::threading::start_waiting`), so the call is entered for the whole of
-    /// its pool.
+    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
+    /// call is entered before its pool is built.
     pub(super) fn with_pool<R>(
         entered: crate::ncbi_exception::MainDiagGuard,
         threads: usize,
@@ -302,10 +292,6 @@ impl CallStart {
                 .then_some(started.target)
                 .filter(|target| !matches!(target, DiagTarget::Stderr)),
             dry_run: search.dry_run(),
-            pool: std::panic::AssertUnwindSafe(crate::utils::threading::HeldPool::new(
-                super::run::num_threads(&command),
-                program,
-            )),
             command: std::panic::AssertUnwindSafe(command),
             diag,
             databases: Default::default(),
@@ -345,19 +331,11 @@ impl CallStart {
         self.settings.clone()
     }
 
-    /// Where the call's next batch runs (`HeldPool::handle`): on the call's pool thread, or in
-    /// place with 1 thread; its threads post to the call's diagnostic stream, as `with_pool`'s do.
-    pub(super) fn pool(&mut self) -> crate::utils::threading::PoolHandle {
-        self.pool.handle(Some(self.diag.clone()))
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
     // NCBI's `Run` holds the database's adapter in a local variable, which goes at the
     // run's end, after its last batch; here a caller can hold the iterator of the batches longer.
-    /// No search of the call follows: its pool's threads end and are joined (`HeldPool::end`), then
-    /// its databases are closed.
+    /// No search of the call follows: its databases are closed.
     pub(super) fn end_searches(&mut self) {
-        self.pool.end();
         self.databases = Default::default();
     }
 

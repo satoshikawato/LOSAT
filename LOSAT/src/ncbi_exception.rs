@@ -725,8 +725,7 @@ pub(crate) fn post_text_in(header: &[u8], message: &[u8], failed: bool) -> Vec<u
 // its own (`MainDiag`): the command line's process is one run (`COMMAND_LINE`); a library call
 // (`api::start::CallStart`) holds a stream of its own, which the call's code reads on the threads
 // that run it (`MainDiag::enter` where the call runs, `utils::threading::with_search_pool` for the
-// workers of its searches, `api::start::CallStart::with_pool` for the pool that they share,
-// `api::start::CallStart::pool` for the pool that the batches of a `run_batches` call share). Two
+// workers of its searches, `api::start::CallStart::with_pool` for the pool that they share). Two
 // calls in one process, one after the other, at once on several threads, or as two `run_batches`
 // iterators that one thread advances in turn, never see each other's stream (line RG D3-1 review 4
 // B1).
@@ -779,11 +778,8 @@ impl MainDiag {
         CURRENT.with(|current| current.borrow().clone())
     }
 
-    /// A thread that works for a run takes that run's stream, and keeps it until it takes
-    /// another's or ends: a worker of a pool as it starts (`utils::threading::start_waiting`:
-    /// `current` on the thread that starts it), and the threads of a pool that a library call
-    /// holds for its batches (`utils::threading::HeldPool`), once they all run, before each batch
-    /// after the first.
+    /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes
+    /// that run's stream (`current` on the thread that made it) for the rest of its life.
     #[cfg(feature = "parallel")]
     pub(crate) fn adopt(diag: Option<std::sync::Arc<MainDiag>>) {
         CURRENT.with(|current| *current.borrow_mut() = diag);

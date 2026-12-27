@@ -534,7 +534,10 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
             }
             let binds = scope.binds(&table, &entries, &positions, [id]);
             let refused = scope.query_lookup(Some(id), None).shown().is_err();
-            (refused, binds.answer(table.read(id).handle))
+            // One Bioseq's query is `Bound` once a lookup bound it: no tie.
+            let answer = binds.answer(table.read(id).handle);
+            let tie = answer.filter(|answer| matches!(answer, BindAnswer::ByAddress(_)));
+            (refused, tie)
         };
         let before = reads(&kept);
         let Some(SourceFinds::One(pick)) = sources.look_up(&OwnKeys::of(id), id) else {
@@ -758,6 +761,74 @@ fn the_length_of_a_conflict_is_the_whole_first_data_sources() {
     let scope = QueryScope::new(Some(&sources), &ids, &kept, true);
     assert!(scope.query_lookup(Some(id_x), None).shown().is_err());
     assert!(scope.query_lookup(None, Some(id_x)).conflicted);
+    // The object's scope reads both facts of the one handle: the conflict and the pick by address.
+    let entries = [a, b].map(|bioseq| QueryEntry::new(bioseq, true));
+    let table = table_of(id_x);
+    let binds = scope.binds(&table, &entries, &[Some(0), Some(1)], [id_x]);
+    let conflict = BindAnswer::Conflict {
+        at: 0,
+        by_address: true,
+    };
+    assert_eq!(binds.answer(table.read(id_x).handle), Some(conflict));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// Two handles that share an own key keep an answer each (`Handles`; rows `wkfl3_K1IIS_15p0`,
+/// `wkfl3_K2ISS_15` and `wkfl3_K3IIS_15`, NCBI BLAST+ 2.17.0 rc 0, twice): a local `id 5` and
+/// `str "5"`, and `gb|X.1|` and `gb|X.1|NAME`.
+#[test]
+fn two_handles_of_one_own_key_keep_two_answers() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let pairs = [
+        ["local id 5", "local str \"5\""],
+        [
+            "genbank { accession \"AB000021\", version 1 }",
+            "genbank { name \"NAME\", accession \"AB000021\", version 1 }",
+        ],
+    ];
+    for [one, other] in pairs {
+        let values = bioseq_values(&[&[one, other]]);
+        let bioseq = Bioseq::of(V::new(named::BIOSEQ, &values[0]));
+        let mut table = Handles::default();
+        let entries: Vec<_> = bioseq.ids().map(|id| table.entry(id)).collect();
+        assert_eq!(entries[0].own.keys(), entries[1].own.keys());
+        let [first, second] = [0, 1].map(|at| entries[at].handle);
+        let mut binds = QueryBinds::default();
+        binds.bind(first.unwrap(), BindAnswer::Bound(3));
+        let answers = |binds: &QueryBinds| [first, second].map(|handle| binds.answer(handle));
+        assert_eq!(answers(&binds), [Some(BindAnswer::Bound(3)), None]);
+        binds.bind(second.unwrap(), BindAnswer::Elsewhere);
+        let both = [BindAnswer::Bound(3), BindAnswer::Elsewhere].map(Some);
+        assert_eq!(answers(&binds), both);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+/// The Bioseqs of a data source that a lookup of a Seq-id can find are those with one of its keys,
+/// own or weak, each once and in order (`SourceBioseqs::holders`).
+#[test]
+fn the_holders_of_a_contested_id_are_every_bioseq_with_a_key_of_it() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const UNVERSIONED: &str = "genbank { accession \"AB000021\" }";
+    const S: &str = "local str \"5\"";
+    let values = bioseq_values(&[&[S, G], &[G], &[S], &[UNVERSIONED], &["local str \"6\""]]);
+    let bioseqs: Vec<_> = (values.iter())
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let mut source = SourceBioseqs::default();
+    for (at, &bioseq) in (10..).zip(&bioseqs[..3]) {
+        source.add(at, bioseq);
+    }
+    let holders = |at: usize| {
+        let id = bioseqs[at].ids().next().unwrap();
+        source.holders(&OwnKeys::of(id), id)
+    };
+    assert_eq!(holders(1), [0, 1]);
+    assert_eq!(holders(2), [0, 2]);
+    // By a weak match.
+    assert_eq!(holders(3), [0, 1]);
+    assert!(holders(4).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157

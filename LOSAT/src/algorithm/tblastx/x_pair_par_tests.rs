@@ -3368,7 +3368,12 @@ fn frame_chunks_give_each_frame_its_chunks() {
         ncbi_length: 10,
         overlap_past_list: false,
     };
-    let mut frames = XFrameChunks::with_capacity(3);
+    // A worker's list of the subject before, filled again.
+    let mut frames = XFrameChunks::default();
+    frames.chunks.push(chunk(5));
+    frames.end_frame();
+    frames.clear(3);
+    assert_eq!(frames.len(), 0);
     frames.chunks.extend([chunk(0), chunk(7)]);
     frames.end_frame();
     frames.end_frame();

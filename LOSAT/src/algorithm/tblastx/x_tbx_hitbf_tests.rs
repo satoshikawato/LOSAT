@@ -122,6 +122,7 @@ unsafe fn run_form<C: XCells>(
     width: usize,
     window: i32,
     wordsize: i32,
+    bias: u32,
     rare: impl FnMut(usize, u32, u32),
 ) {
     assert!(pairs.len() >= n + X_PREFETCH_AHEAD);
@@ -129,15 +130,23 @@ unsafe fn run_form<C: XCells>(
     // SAFETY: the caller's bounds, passed on.
     unsafe {
         match form {
-            0 => x_hits_before::<C, false>(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            1 => x_hits_before::<C, true>(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            2 => x_hits_bf_split(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            3 => x_hits_steps::<C, false>(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            4 => x_hits_steps::<C, true>(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            5 => x_hits_bf::<C, true, true>(ptr, pairs, n, cells, width, window, wordsize, 0, rare),
-            _ => {
-                x_hits_bf::<C, false, false>(ptr, pairs, n, cells, width, window, wordsize, 0, rare)
+            0 => {
+                x_hits_before::<C, false>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
             }
+            1 => {
+                x_hits_before::<C, true>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
+            }
+            2 => x_hits_bf_split(ptr, pairs, n, cells, width, window, wordsize, bias, rare),
+            3 => {
+                x_hits_steps::<C, false>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
+            }
+            4 => x_hits_steps::<C, true>(ptr, pairs, n, cells, width, window, wordsize, bias, rare),
+            5 => x_hits_bf::<C, true, true>(
+                ptr, pairs, n, cells, width, window, wordsize, bias, rare,
+            ),
+            _ => x_hits_bf::<C, false, false>(
+                ptr, pairs, n, cells, width, window, wordsize, bias, rare,
+            ),
         }
     }
 }

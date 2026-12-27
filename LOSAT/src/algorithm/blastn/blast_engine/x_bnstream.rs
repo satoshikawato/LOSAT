@@ -27,11 +27,11 @@
 //! hand-over, `handing`, and looks again after it lets go, so that a result stored meanwhile by a
 //! thread that found it held is not left behind). Every thread runs the loop of the helpers
 //! (`Window::participant`): a thread with no item to claim runs a pending job of the pool whatever
-//! `assist` says, else sleeps until the window moves (`Window::sleep`: the thread that hands an
-//! item over wakes it, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup; the
-//! same wait in native builds and in the threaded Wasm module, `nap`), and a thread that finds no
-//! item left leaves the pass (a free worker of the pool). The items, the
-//! window, the order of the hand-over and the values handed over are those of the owner's loop;
+//! `assist` says, else sleeps until the window moves (`Window::sleep`: the thread that hands
+//! items over wakes it, once for a run of results that are there, `Window::wake_for_items`, and the
+//! sleep ends after 20 us, doubling up to 1 ms, without a wakeup; the same wait in native builds
+//! and in the threaded Wasm module, `nap`), and a thread that finds no item left leaves the pass (a
+//! free worker of the pool). The items, the window, the order of the hand-over and the values handed over are those of the owner's loop;
 //! only the thread that calls `hand_over` changes, which was already whichever thread started its
 //! broadcast job first. With `=0` the owner hands over and waits for the next result by spinning
 //! and yielding (`Window::owner`), as before.
@@ -245,6 +245,34 @@ impl<'a, R> Window<'a, R> {
         guard.done = true;
     }
 
+    /// LOSAT_X_BNHANDANY: called by the thread that holds the hand-over after each of its steps:
+    /// wakes the threads that sleep because they found no item to claim (`Claim::Full`), where
+    /// they have one now, or none is left and they leave. `woken` is the item at which it woke them
+    /// last: while that is still the next item, no thread has looked and gone back to sleep since.
+    ///
+    /// While the next result is there too, the hand-over goes on at once and opens the next item
+    /// in a moment, so the threads are woken once for the run (or at half a window), not all of
+    /// them for each of its items. A sleep ends after at most 1 ms by itself, so an item opened
+    /// before a slow `hand_over` waits no longer than that.
+    ///
+    /// Only the holder's steps give a sleeper an item (`handed` moves, `hand_over` lowers the
+    /// waiting bytes; `next` only grows, a search only adds waiting bytes), and a run's last step
+    /// always looks, so a sleeper that is not woken had nothing to claim.
+    fn wake_for_items(&self, woken: &mut Option<usize>) {
+        let next = self.next.load(Ordering::SeqCst);
+        // Only the holder moves `handed`.
+        let handed = self.handed.load(Ordering::SeqCst);
+        if *woken == Some(next) || (next < self.n && !self.has_room(next, handed)) {
+            return;
+        }
+        let open = (handed + self.window).saturating_sub(next);
+        if self.head_is_ready() && open < self.window / 2 {
+            return;
+        }
+        *woken = Some(next);
+        self.wake();
+    }
+
     /// LOSAT_X_BNHANDANY: whether the item at the start of the window has its result stored.
     fn head_is_ready(&self) -> bool {
         let handed = self.handed.load(Ordering::SeqCst);
@@ -280,6 +308,7 @@ impl<'a, R> Window<'a, R> {
             };
             {
                 let mut hand_over = hand_over.lock().unwrap_or_else(|e| e.into_inner());
+                let mut woken = None;
                 loop {
                     // Only the holder moves `handed`.
                     let handed = self.handed.load(Ordering::SeqCst);
@@ -298,12 +327,12 @@ impl<'a, R> Window<'a, R> {
                     self.ready[slot].store(false, Ordering::SeqCst);
                     self.handed.store(handed + 1, Ordering::SeqCst);
                     self.note_source();
-                    self.wake();
+                    self.wake_for_items(&mut woken);
                     (*hand_over)(handed, result);
                     if self.bound.is_some() {
                         // the hand-over may have lowered the waiting bytes
                         self.note_source();
-                        self.wake();
+                        self.wake_for_items(&mut woken);
                     }
                 }
             }

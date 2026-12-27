@@ -137,7 +137,7 @@ Tests cannot cover every input. If you find a difference from NCBI BLAST+ 2.17.0
 Unsupported options stop before searching with an error naming the option instead of silently doing something else:
 
 - **Needs NCBI servers:** `-remote`, `-entrez_query`, `blast_formatter -rid`, and `windowmasker -mk_counts -infmt seqids`.
-- **Not in v0.2.0:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn` (plus binary or XML strategy files); `blast_formatter` archive values not yet written (`UTF8String`, `NULL`, or `OCTET STRING` in `-outfmt 11` request/results or `-outfmt 12` results); `psiblast -phi_pattern` in LOSAT Web (supported on the CLI and in the library).
+- **Not in v0.2.0:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn` (plus binary or XML strategy files); `blast_formatter` archive values not yet written (`UTF8String`, `NULL`, or `OCTET STRING` in `-outfmt 11` request/results or `-outfmt 12` results); `psiblast -phi_pattern` in LOSAT Web (supported on the CLI and in the library; added after v0.2.0, and LOSAT Web runs it now).
 - **NCBI programs not provided:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, and `get_species_taxids.sh`.
 
 Full per-program refusals and deliberate output differences: [What LOSAT refuses](docs/manual/src/refusals.md) • [Differences from NCBI BLAST+](docs/manual/src/differences.md).

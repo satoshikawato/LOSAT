@@ -30,7 +30,7 @@ Unsupported options stop with an error instead of being ignored ([What LOSAT ref
 
 - **Omitted NCBI tools:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, `get_species_taxids.sh`.
 - **NCBI-server options:** `-remote`, `-entrez_query`, `blast_formatter -rid`, `windowmasker -mk_counts -infmt seqids`.
-- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library).
+- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library; added after v0.2.0, and LOSAT Web runs it now).
 
 ## Manual sections
 

@@ -3642,7 +3642,7 @@ fn open_pdbchain(name: &str) -> BlastpDatabase {
         .map(|name| dir.join(name).to_str().unwrap().to_owned())
         .collect();
     BlastpDatabase::open(
-        &paths.join(" "),
+        paths.join(" "),
         &ApplicationSettings::default(),
         "DELTABLAST",
     )
@@ -4404,7 +4404,7 @@ fn a_domain_section_hit_that_the_main_database_serves_counts_its_other_holders()
             .map(|name| db_search.join(name).to_str().unwrap().to_owned())
             .collect();
         BlastpDatabase::open(
-            &paths.join(" "),
+            paths.join(" "),
             &ApplicationSettings::default(),
             "DELTABLAST",
         )

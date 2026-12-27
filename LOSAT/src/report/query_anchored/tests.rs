@@ -2280,7 +2280,8 @@ fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
 // The query's row where the query repeats the Seq-id of an earlier, longer record: the query's
 // record holds its own interval of that record's Bioseq, and the positions past it (of the subject
 // that is the same Bioseq, `Hsps::set_query_bioseq`) are read from the Bioseq that the scope finds
-// for that subject. Without such a subject the row ends with the query's letters.
+// for that subject. Without such a subject the row ends with the query's letters. So are the
+// positions before the interval that `-query_loc` searches (here the second and third letters).
 #[test]
 fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
     struct Repeat;
@@ -2289,7 +2290,8 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
             s_idx == 1
         }
         fn query_letters(&self, _q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
-            out.extend(b"MKV".iter().take(to as usize + 1).skip(from as usize));
+            let interval = crate::report::row_letters::QueryLetters::new(b"KV", None);
+            query_record_letters(interval, 1, from, to, out);
         }
         fn subject_letters(&self, _: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
             assert_eq!(s_idx, 1);
@@ -2317,8 +2319,10 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
         of_query.letters(SeqKey::Query, from, to, &mut out);
         String::from_utf8(out).unwrap()
     };
+    assert_eq!(row(Some(1), 1, 2), "row KV");
     assert_eq!(row(Some(1), 0, 2), "row MKV");
     assert_eq!(row(Some(1), 1, 4), "row KVLA");
     assert_eq!(row(Some(1), 3, 4), "row LA");
     assert_eq!(row(None, 1, 4), "row KV");
+    assert_eq!(row(None, 0, 1), "row ");
 }

@@ -4005,8 +4005,9 @@ impl BatchPrefetch {
     /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
     /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
     /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is line RG-KB's item x73-finds, the
-    /// pull request after X7-3 PR-D (#2070): it passes the finds here, to `CallReads::found` and
-    /// to [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
+    /// pull request after X7-3 PR-D (#2070): it passes the finds here, to `CallReads::found` (as
+    /// TBLASTN's walk has them, `tblastn::database::found_keys`; BLASTX's are made after its walk)
+    /// and to [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
     /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
     /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
     pub(crate) fn prefetch_fails_among<'s>(

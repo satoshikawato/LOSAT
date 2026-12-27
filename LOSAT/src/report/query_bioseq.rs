@@ -2121,9 +2121,10 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
-    /// Only BLASTX's (with RPSTBLASTN's) and TBLASTN's walks load such a sequence for their
-    /// reports (X7-3 PR-D). BLASTP's walk leaves it out (`db_subject::CallReads::found`), as do
-    /// BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found
+    /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D);
+    /// TBLASTN's leaves it out, but its writers still read a throw of the call's record, not of
+    /// their batch's (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
+    /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found
     /// query's letters without a load (line RG-XT item X7-2d,
     /// `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
     /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows

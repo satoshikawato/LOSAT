@@ -2126,9 +2126,9 @@ pub(super) fn reported_subjects(
                     }
                 }
                 // The record in the subject's place: the one of every scope, else its own (the
-                // records of some query batches only are kept apart, `scoped`). `HitLoads::found`
-                // is empty here (`CallReads::default()`), unlike BLASTP's `keep_shown`: a batch
-                // whose scope finds a query for the subject is read through `finds` (`load_seen`).
+                // records of some query batches only are kept apart, `scoped`). A batch whose
+                // scope finds a query for the subject has none (`found_keys`,
+                // `HitLoads::record_scopes`): its reports write that query's record.
                 let place = ScopedSubject::keep(&mut scoped, rank, first, &mut others);
                 let record = match place {
                     Some((bioseq, recount)) => {
@@ -2525,7 +2525,7 @@ fn report_loads(
         call,
         pairwise,
         gapped,
-        ..
+        seen,
     } = reading;
     let format = formats.prefetch.format;
     let titled = |ordinal: usize| match titles.get(&u32::try_from(ordinal).ok()?) {
@@ -2588,7 +2588,7 @@ fn report_loads(
     let loads = hit_loads(
         &database.db,
         hitlists,
-        &prefetch,
+        (&prefetch, seen),
         (after, database.taxdb.calls_before()),
         pairwise_order,
         titled,
@@ -2660,12 +2660,16 @@ fn check_parsed(
 /// the `Hit`s are those that `blast_xml::prepare`'s reports make (the lists with HSPs), or a
 /// pairwise report's reads (`pairwise_reads[query]`, where given). TBLASTN keeps no record of its
 /// loads: the reports are the call's first loads, after `before`, those of the calls before
-/// (`shared::TaxdbRun::calls_before`, `HitLoads::of_call`). The lines of a holder that no report
-/// names are read from `db` (`shared::holder_lines`).
+/// (`shared::TaxdbRun::calls_before`, `HitLoads::of_call`). A subject that the scope of the
+/// reporting query's batch finds as a query (`seen`, `found_keys`) is loaded by none of them. The
+/// lines of a holder that no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads<'p>(
     db: &SeqDb,
     hitlists: &[KappaResultHitList],
-    prefetch: &shared::BatchPrefetch,
+    (prefetch, seen): (
+        &shared::BatchPrefetch,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
     (after, before): (
         crate::report::db_subject::FormatThrow,
         crate::report::db_subject::LoadsBefore,
@@ -2674,6 +2678,10 @@ fn hit_loads<'p>(
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
 ) -> HitLoads {
     let mut pairwise_reads = pairwise_reads.into_iter();
+    let call = crate::report::db_subject::CallReads {
+        found: found_keys(seen, hitlists),
+        ..Default::default()
+    };
     HitLoads::of_call(
         before,
         after,
@@ -2704,11 +2712,36 @@ fn hit_loads<'p>(
                 .max()
                 .unwrap_or(0)
         },
-        (
-            &crate::report::db_subject::CallReads::default(),
-            &|holder| shared::holder_lines(db, holder),
-        ),
+        (&call, &|holder| shared::holder_lines(db, holder)),
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+/// The subjects of the reports of `hitlists` (one for each query, subjects named by ordinal id)
+/// whose Seq-align id the scope of the query's batch finds as a query (`seen`,
+/// `FoundFrom::hides_ordinal`), by report and ordinal id: the walk leaves them out of its loads
+/// (`CallReads::found`), so the ids that a load of one would register for other sequences are not
+/// registered. Empty where no reported subject is found (one test).
+fn found_keys(
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
+    hitlists: &[KappaResultHitList],
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut found = std::collections::HashSet::new();
+    if !seen.any() {
+        return found;
+    }
+    for (query, hitlist) in hitlists.iter().enumerate() {
+        for list in hitlist.lists() {
+            let Ok(ordinal) = u32::try_from(list.oid) else {
+                continue;
+            };
+            if !list.hsps.hsps.is_empty() && seen.hides_ordinal([query], ordinal) {
+                found.insert((query, ordinal as usize));
+            }
+        }
+    }
+    found
 }
 
 impl ReportedSubjects {

@@ -9863,24 +9863,27 @@ fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_t
 
 // Reviews RVPPON M1 and M2: a record of a query that a later one repeats, by the own keys alone or
 // whole: the run is refused where an info has two types, though the second one comes with a batch
-// after both the repeat and the report that shows the record. (The last pair is written by dev as by
-// NCBI; LOSAT refuses it as the others.)
+// after both the repeat and the report that shows the record. A named Seq-id is of no info: a run
+// whose gb ids are all named has none of two types (NCBI writes `emb|KCW99998.1|`).
 #[test]
 fn a_record_of_a_repeated_query_is_refused_where_a_later_batch_brings_the_second_type() {
     let table = || vec![FoundWriter::Table(None)];
     let [x, y] = ["gb|KCW99999.1|", "emb|KCW99998.1|"];
     let named = |id: &str| format!("{id}{x}KCNB");
-    for (record, first, later) in [
-        (x.to_string(), named(""), named("")),
-        (x.to_string(), format!("gi|5|{x}"), "gi|5|".to_string()),
+    let gi_named = || (named("gi|5|"), named(""));
+    let of_ref = (named("ref|NP_000777.1||"), "ref|NP_000777.1|".to_string());
+    for (record, (first, later), nameless) in [
+        (x.to_string(), (named(""), named("")), true),
         (
             x.to_string(),
-            named("ref|NP_000777.1||"),
-            "ref|NP_000777.1|".to_string(),
+            (format!("gi|5|{x}"), "gi|5|".to_string()),
+            true,
         ),
-        (named("gi|5|"), named("gi|5|"), named("")),
+        (x.to_string(), of_ref, true),
+        (format!("gi|5|{x}"), gi_named(), true),
+        (named("gi|5|"), gi_named(), false),
     ] {
-        for (third, refuses) in [(y, true), ("gb|KCW99998.1|", false)] {
+        for (third, refuses) in [(y, nameless), ("gb|KCW99998.1|", false)] {
             let queries = format!(">{first} a\nACGT\n>{later} b\nACGT\n>{third} c\nACG\n");
             let queries = blastn_records(queries.as_bytes());
             let subjects = blastn_records(format!(">{record} s\nACGTT\n").as_bytes());

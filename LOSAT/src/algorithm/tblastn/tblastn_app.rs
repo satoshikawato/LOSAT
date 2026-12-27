@@ -3108,224 +3108,207 @@ fn search(
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
-        // No NCBI counterpart: with the batches not searched ahead (one failed, or the database's
-        // sequences cannot be read), the loop searches them itself, on one pool
-        // (`utils::threading::with_run_pool`) rather than one per batch. A loop that only takes
-        // the reports makes none.
-        let searches_here = x_searched.is_none() && searched_done > 0;
-        let mut each_batch = || -> Result<()> {
-            for (range, batch_input) in ranged_batches
-                .iter()
-                .map(|batch| (batch.searched.clone(), batch.input.clone()))
-                .filter(|(searched, _)| !searched.is_empty() && searched.end <= searched_done)
-            {
-                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:277-280
-                // The batch's search strategy request (`-export_search_strategy`): once its query
-                // factory is made, before any error of the batch is acted on (`x_search_batches` may
-                // have searched it ahead; only the order of the file and of what the run writes
-                // matters, and the file is apart from the reports). Its `EffectiveSearchSpace` option
-                // is the one the batch before left (`note_searched` below). NCBI's posts of the bytes
-                // replaced in it wait for the batch's start (`query_posts` below, or before the
-                // batch's error).
-                if let (Some(strategy), Some(requests)) =
-                    (args.strategy.as_ref(), requests.as_ref())
-                {
-                    requests.write(
-                        strategy,
-                        range.start,
-                        &queries[range.clone()],
-                        query_input.placements.get(range.start),
-                    )?;
-                }
-                let (mut batch_results, batch_lengths, batch_karlin, batch_validity) = {
-                    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:277-291
-                    // Dispatch point: a report searched ahead for this very range is used; otherwise
-                    // run_local_for_report_threads searches the batch here, which is the port of
-                    // CLocalBlast::Run for one batch.
-                    let x_searched_here = match x_searched.as_mut().and_then(Iterator::next) {
-                        Some((x_range, report)) if x_range == range => Ok(report),
-                        _ => run_local_for_report_threads(
-                            &query_seqs[range.clone()],
-                            search_letters,
-                            LocalStageDProfile {
-                                max_intron_length: resolved.max_intron_length,
-                                seg: seg.as_ref(),
-                                soft_masking: resolved.soft_masking,
-                                mask_lowercase: resolved.lcase_masking,
-                                genetic_code: resolved.db_gencode,
-                                expect_value: resolved.evalue,
-                                max_target_seqs: resolved.hitlist_size,
-                                query_records: &whole_records[range.clone()],
-                                query_repeats: (batches.query_scopes.as_ref(), range.start),
-                                subject_set,
-                                engine_positives,
-                                culling_limit: resolved.culling_limit,
-                                best_hit: resolved.best_hit,
-                                subject_besthit: resolved.subject_besthit,
-                                pssm: pssm.as_deref(),
-                                fetch_excluded: reads.of_batch(&range),
-                                query_cov_hsp_perc: resolved.query_cov_hsp_perc,
-                            },
-                            compo_adjust_mode,
-                            resolved.sum_stats,
-                            scoring,
-                            resolved.num_threads,
-                        ),
-                    };
-                    // A read of the database that failed in this
-                    // batch fails it as the check's error would (below); so does NCBI's engine error
-                    // of its setup.
-                    match x_searched_here {
-                        Ok(report) => {
-                            // The batch's set-up has written its `EffectiveSearchSpace` option, which
-                            // the next batch's search strategy request holds.
-                            if let Some(strategy) = args.strategy.as_ref() {
-                                let (_, lengths, _, validity) = &report;
-                                strategy.note_searched(
-                                    range.clone(),
-                                    super::archive::batch_searched_space(
-                                        validity.iter().any(|&valid| valid),
-                                        &lengths.lengths[0],
-                                        &queries[range.start],
-                                        validity[0],
-                                    ),
-                                )?;
-                            }
-                            report
-                        }
-                        // NCBI's setup reads OID 0 before its checks (`BLAST_GapAlignSetUp`, quoted
-                        // at `PsiSearchReadFailure::precedes_setup_checks`): with `-in_pssm` an empty
-                        // database fails the batch before the PSSM's Karlin-Altschul check or the
-                        // average subject length would, as psiblast's
-                        // (`psiblast_stop_at_invalid_query`).
-                        Err(error)
-                            if read_before_setup
-                                && stores_error.is_some()
-                                && error.is::<super::stage_d_pipeline::SetupEngineError>() =>
-                        {
-                            failed = Some((
-                                range,
-                                stores_error
-                                    .take()
-                                    .expect("the database's read failure before the setup"),
-                            ));
-                            break;
-                        }
-                        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-305,351
-                        // `-db`: the first batch whose search reads the sequences (one with a valid
-                        // context searched whole, a split one whose chunks get there) meets the read's
-                        // failure, after the reports of the batches before (for the first batch, the
-                        // outfmt 0 prolog) and the batch's reader messages, where NCBI's `CATCH_ALL`
-                        // ends its loop: a reader error of NCBI's own as NCBI's error (the preliminary
-                        // search's text, or with `-in_pssm` SeqDB's own error,
-                        // `TblastnDatabase::pssm_search_read_failure`), LOSAT's refusal as it is
-                        // (`database::batch_read_error`, as TBLASTX's; before item tbn-unr-fold of line
-                        // RG series D the refusal stopped the run before the batches' reports).
-                        // (The search gives the marker only where the read fails: `stores_error`.)
-                        Err(error)
-                            if error.is::<super::stage_d_pipeline::DatabaseReadReached>() =>
-                        {
-                            let error = stores_error.take().expect("the database's read failure");
-                            failed = Some((
-                                range,
-                                crate::algorithm::common::database::batch_read_error(error),
-                            ));
-                            break;
-                        }
-                        Err(error) => match batch_failure(error) {
-                            Ok(failure) => {
-                                reads.fetched_before_failure(&range);
-                                failed = Some((range, failure));
-                                break;
-                            }
-                            Err(error) => return Err(error),
-                        },
-                    }
-                };
-                // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-                filter_final_hitlists(
-                    &mut batch_results,
-                    &query_seqs[range.clone()],
-                    &resolved,
-                    compo_adjust_mode,
-                    subject_set.sorts_results(),
+        for (range, batch_input) in ranged_batches
+            .iter()
+            .map(|batch| (batch.searched.clone(), batch.input.clone()))
+            .filter(|(searched, _)| !searched.is_empty() && searched.end <= searched_done)
+        {
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:277-280
+            // The batch's search strategy request (`-export_search_strategy`): once its query
+            // factory is made, before any error of the batch is acted on (`x_search_batches` may
+            // have searched it ahead; only the order of the file and of what the run writes
+            // matters, and the file is apart from the reports). Its `EffectiveSearchSpace` option
+            // is the one the batch before left (`note_searched` below). NCBI's posts of the bytes
+            // replaced in it wait for the batch's start (`query_posts` below, or before the
+            // batch's error).
+            if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests.as_ref()) {
+                requests.write(
+                    strategy,
+                    range.start,
+                    &queries[range.clone()],
+                    query_input.placements.get(range.start),
                 )?;
-                // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
-                if let Some(error) = match database {
-                    Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
-                    None => subject_remap_stop(queries, subjects, range.start, &batch_results),
-                } {
-                    failed = Some((range, error));
-                    break;
-                }
-                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-299
-                // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the
-                // batch's search and the read of its titles: a value that NCBI cannot convert fails
-                // the first batch here, before its reports (`app::check_prefetch_environment`).
-                if let Err(error) = app::check_prefetch_environment(outputs.only_archive()) {
-                    failed = Some((range, error));
-                    break;
-                }
-                // LOSAT's refusal of a reported sequence with the id of a query of its scope (line RG
-                // item X7), after NCBI's own errors of the batch (the prefetch environment's error
-                // above comes first); a generated id's refusal waits for the stop of the prefetches.
-                if let Some(database) = database {
-                    let found = FoundCheck {
-                        database,
-                        scopes: batches.query_scopes.as_ref(),
-                        prefetch,
-                        ranged: resolved.query_range.is_some(),
-                        pssm: pssm.as_deref(),
-                        input_records,
-                        titles: &titles,
-                    };
-                    let batch = (range.clone(), batch_input.clone(), &mut outputs.formats[..]);
-                    if let Some(refusal) =
-                        found.check(batch, queries, &batch_results, &mut query_bioseqs)?
-                    {
-                        found_refusal.get_or_insert((range.clone(), refusal));
+            }
+            let (mut batch_results, batch_lengths, batch_karlin, batch_validity) = {
+                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:277-291
+                // Dispatch point: a report searched ahead for this very range is used; otherwise
+                // run_local_for_report_threads searches the batch here, which is the port of
+                // CLocalBlast::Run for one batch.
+                let x_searched_here = match x_searched.as_mut().and_then(Iterator::next) {
+                    Some((x_range, report)) if x_range == range => Ok(report),
+                    _ => run_local_for_report_threads(
+                        &query_seqs[range.clone()],
+                        search_letters,
+                        LocalStageDProfile {
+                            max_intron_length: resolved.max_intron_length,
+                            seg: seg.as_ref(),
+                            soft_masking: resolved.soft_masking,
+                            mask_lowercase: resolved.lcase_masking,
+                            genetic_code: resolved.db_gencode,
+                            expect_value: resolved.evalue,
+                            max_target_seqs: resolved.hitlist_size,
+                            query_records: &whole_records[range.clone()],
+                            query_repeats: (batches.query_scopes.as_ref(), range.start),
+                            subject_set,
+                            engine_positives,
+                            culling_limit: resolved.culling_limit,
+                            best_hit: resolved.best_hit,
+                            subject_besthit: resolved.subject_besthit,
+                            pssm: pssm.as_deref(),
+                            fetch_excluded: reads.of_batch(&range),
+                            query_cov_hsp_perc: resolved.query_cov_hsp_perc,
+                        },
+                        compo_adjust_mode,
+                        resolved.sum_stats,
+                        scoring,
+                        resolved.num_threads,
+                    ),
+                };
+                // A read of the database that failed in this
+                // batch fails it as the check's error would (below); so does NCBI's engine error
+                // of its setup.
+                match x_searched_here {
+                    Ok(report) => {
+                        // The batch's set-up has written its `EffectiveSearchSpace` option, which
+                        // the next batch's search strategy request holds.
+                        if let Some(strategy) = args.strategy.as_ref() {
+                            let (_, lengths, _, validity) = &report;
+                            strategy.note_searched(
+                                range.clone(),
+                                super::archive::batch_searched_space(
+                                    validity.iter().any(|&valid| valid),
+                                    &lengths.lengths[0],
+                                    &queries[range.start],
+                                    validity[0],
+                                ),
+                            )?;
+                        }
+                        report
                     }
-                } else if let Some(found) = subject_found.as_ref() {
-                    // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
-                    if let Err(error) = found.check(
-                        range.clone(),
-                        queries,
-                        &batch_results,
-                        (&batches.query_scopes, &mut *outputs, &resolved.query_range),
-                        &mut query_bioseqs,
-                    ) {
-                        failed = Some((range, error));
+                    // NCBI's setup reads OID 0 before its checks (`BLAST_GapAlignSetUp`, quoted
+                    // at `PsiSearchReadFailure::precedes_setup_checks`): with `-in_pssm` an empty
+                    // database fails the batch before the PSSM's Karlin-Altschul check or the
+                    // average subject length would, as psiblast's
+                    // (`psiblast_stop_at_invalid_query`).
+                    Err(error)
+                        if read_before_setup
+                            && stores_error.is_some()
+                            && error.is::<super::stage_d_pipeline::SetupEngineError>() =>
+                    {
+                        failed = Some((
+                            range,
+                            stores_error
+                                .take()
+                                .expect("the database's read failure before the setup"),
+                        ));
                         break;
                     }
+                    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-305,351
+                    // `-db`: the first batch whose search reads the sequences (one with a valid
+                    // context searched whole, a split one whose chunks get there) meets the read's
+                    // failure, after the reports of the batches before (for the first batch, the
+                    // outfmt 0 prolog) and the batch's reader messages, where NCBI's `CATCH_ALL`
+                    // ends its loop: a reader error of NCBI's own as NCBI's error (the preliminary
+                    // search's text, or with `-in_pssm` SeqDB's own error,
+                    // `TblastnDatabase::pssm_search_read_failure`), LOSAT's refusal as it is
+                    // (`database::batch_read_error`, as TBLASTX's; before item tbn-unr-fold of line
+                    // RG series D the refusal stopped the run before the batches' reports).
+                    // (The search gives the marker only where the read fails: `stores_error`.)
+                    Err(error) if error.is::<super::stage_d_pipeline::DatabaseReadReached>() => {
+                        let error = stores_error.take().expect("the database's read failure");
+                        failed = Some((
+                            range,
+                            crate::algorithm::common::database::batch_read_error(error),
+                        ));
+                        break;
+                    }
+                    Err(error) => match batch_failure(error) {
+                        Ok(failure) => {
+                            reads.fetched_before_failure(&range);
+                            failed = Some((range, failure));
+                            break;
+                        }
+                        Err(error) => return Err(error),
+                    },
                 }
-                results.append(&mut batch_results);
-                if let Some(all_lengths) = &mut lengths {
-                    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301 formats each batch's own
-                    // query-context lengths; retain those values in input order.
-                    all_lengths.lengths.extend(batch_lengths.lengths);
-                    all_lengths.cutoffs.extend(batch_lengths.cutoffs);
-                } else {
-                    lengths = Some(batch_lengths);
+            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+            filter_final_hitlists(
+                &mut batch_results,
+                &query_seqs[range.clone()],
+                &resolved,
+                compo_adjust_mode,
+                subject_set.sorts_results(),
+            )?;
+            // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
+            if let Some(error) = match database {
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
+                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
+            } {
+                failed = Some((range, error));
+                break;
+            }
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-299
+            // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the
+            // batch's search and the read of its titles: a value that NCBI cannot convert fails
+            // the first batch here, before its reports (`app::check_prefetch_environment`).
+            if let Err(error) = app::check_prefetch_environment(outputs.only_archive()) {
+                failed = Some((range, error));
+                break;
+            }
+            // LOSAT's refusal of a reported sequence with the id of a query of its scope (line RG
+            // item X7), after NCBI's own errors of the batch (the prefetch environment's error
+            // above comes first); a generated id's refusal waits for the stop of the prefetches.
+            if let Some(database) = database {
+                let found = FoundCheck {
+                    database,
+                    scopes: batches.query_scopes.as_ref(),
+                    prefetch,
+                    ranged: resolved.query_range.is_some(),
+                    pssm: pssm.as_deref(),
+                    input_records,
+                    titles: &titles,
+                };
+                let batch = (range.clone(), batch_input.clone(), &mut outputs.formats[..]);
+                if let Some(refusal) =
+                    found.check(batch, queries, &batch_results, &mut query_bioseqs)?
+                {
+                    found_refusal.get_or_insert((range.clone(), refusal));
                 }
-                ungapped_karlin.extend(batch_karlin);
-                // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-224:
-                // When `CheckInternalData` returns a nonzero status, each result in this `Run` batch
-                // receives an unsearched ancillary state and null align set.
-                let skipped = batch_validity.iter().all(|&valid| !valid);
-                query_batch_skipped.extend(std::iter::repeat_n(skipped, batch_validity.len()));
-                query_validity.extend(batch_validity);
-                // A held refusal ends the search: NCBI formats this batch before it searches the next,
-                // so only a stop of the prefetches of the batches searched so far comes before it.
-                if found_refusal.is_some() {
+            } else if let Some(found) = subject_found.as_ref() {
+                // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
+                if let Err(error) = found.check(
+                    range.clone(),
+                    queries,
+                    &batch_results,
+                    (&batches.query_scopes, &mut *outputs, &resolved.query_range),
+                    &mut query_bioseqs,
+                ) {
+                    failed = Some((range, error));
                     break;
                 }
             }
-            Ok(())
-        };
-        if searches_here {
-            crate::utils::threading::with_run_pool(resolved.num_threads, "tblastn", each_batch)?;
-        } else {
-            each_batch()?;
+            results.append(&mut batch_results);
+            if let Some(all_lengths) = &mut lengths {
+                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301 formats each batch's own
+                // query-context lengths; retain those values in input order.
+                all_lengths.lengths.extend(batch_lengths.lengths);
+                all_lengths.cutoffs.extend(batch_lengths.cutoffs);
+            } else {
+                lengths = Some(batch_lengths);
+            }
+            ungapped_karlin.extend(batch_karlin);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-224:
+            // When `CheckInternalData` returns a nonzero status, each result in this `Run` batch
+            // receives an unsearched ancillary state and null align set.
+            let skipped = batch_validity.iter().all(|&valid| !valid);
+            query_batch_skipped.extend(std::iter::repeat_n(skipped, batch_validity.len()));
+            query_validity.extend(batch_validity);
+            // A held refusal ends the search: NCBI formats this batch before it searches the next,
+            // so only a stop of the prefetches of the batches searched so far comes before it.
+            if found_refusal.is_some() {
+                break;
+            }
         }
         // A run without a searched query has no parameters of a query set.
         let mut lengths = lengths.unwrap_or(LocalSubjectParameters {

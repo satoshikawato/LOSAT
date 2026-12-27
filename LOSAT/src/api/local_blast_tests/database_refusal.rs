@@ -768,13 +768,14 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                 assert!(report.contains(">AAQ00009.1 weak"), "{report}");
                 for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
-                        if formats.iter().all(|&(_, refuses)| refuses) {
-                            // No format is left for the shared search, which may end with one's
-                            // error: the calls that users make take each format's run alone.
+                        // BLASTX's and TBLASTN's shared search alone still takes the weak query
+                        // for the run's scope in the format beside a refused outfmt 5; the calls
+                        // of the library and LOSAT Web give each format its run alone there.
+                        if other_molecule {
                             assert_owned_formats_as_alone(argv, &formats);
-                            continue;
+                        } else {
+                            assert_formats_as_alone(argv, &formats);
                         }
-                        assert_formats_as_alone(argv, &formats);
                     }
                 }
             });

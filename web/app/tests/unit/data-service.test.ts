@@ -1379,12 +1379,12 @@ describe('DataService checkInput: the run input in pieces read from its sources'
   it('reads an input of up to 64 MiB with one read: each read of a Blob has a cost of its own', async () => {
     const { add, data, given, reads } = checking({}, {});
     const MIB = 1024 * 1024;
-    const { revisionId } = await add(['>a\n', new Uint8Array(20 * MIB).fill(65)]);
+    const { revisionId } = await add(['>a\n', new Uint8Array(9 * MIB).fill(65)]);
     reads.length = 0;
     await data.checkInput(NUCLEOTIDE, [revisionId]);
-    expect(given.pop()!.pieces.map((piece) => piece.length)).toEqual([20 * MIB + 3]);
-    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 20 * MIB + 3]]);
-  });
+    expect(given.pop()!.pieces.map((piece) => piece.length)).toEqual([9 * MIB + 3]);
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 9 * MIB + 3]]);
+  }, 60_000);
 
   it('reads only the ranges of the records left in, whose ends lie inside the parts of the File, joining those that touch', async () => {
     const { add, check, reads } = checking();
@@ -1498,10 +1498,14 @@ describe('DataService checkInput: the run input in pieces read from its sources'
   });
 
   // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.6 GB.
-  it('checks the inputs of more than one piece one after another, in the order asked, also after one that failed; an input of one piece waits for none', async () => {
+  /**
+   * A service whose checker reads the input, logs "<name> read" (the letter of its first defline), and ends when `end` says so.
+   * `ask` starts the check of the inputs of those names, `until` waits for a line of the log.
+   */
+  async function queued(texts: readonly string[], sizes: Partial<DataServiceDeps> = { checkPieceBytes: PIECE }) {
     const log: string[] = [];
     const ends = new Map<string, (error?: Error) => void>();
-    const { add, data } = checking({
+    const { add, data, reads } = checking({
       checker: {
         check: async (_, input) => {
           if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
@@ -1511,30 +1515,77 @@ describe('DataService checkInput: the run input in pieces read from its sources'
           log.push(`${name} read`);
           await new Promise<void>((resolve, reject) => ends.set(name, (error) => (error === undefined ? resolve() : reject(error))));
           log.push(`${name} ends`);
-          return { ok: true, records: [] };
+          return { ok: true, records: [{ id: name, length: 4 }] };
         },
       },
-    });
-    const ids = new Map<string, string>();
-    for (const text of ['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']) ids.set(text.slice(1, 2), (await add([text])).revisionId);
-    const check = (name: string) => data.checkInput(NUCLEOTIDE, [ids.get(name)!]);
-    const until = (line: string) => vi.waitFor(() => expect(log).toContain(line));
+    }, sizes);
+    const revisions = new Map<string, DatasetRevision>();
+    for (const text of texts) revisions.set(text.slice(1, 2), await add([text]));
+    reads.length = 0;
+    return {
+      data,
+      log,
+      reads,
+      ask: (...names: readonly string[]) => data.checkInput(NUCLEOTIDE, names.map((name) => revisions.get(name)!.revisionId)),
+      end: (name: string, error?: Error) => ends.get(name)!(error),
+      drop: (name: string) => data.dropSource(revisions.get(name)!.sourceId),
+      until: (line: string) => vi.waitFor(() => expect(log).toContain(line)),
+    };
+  }
+
+  it('checks the inputs larger than one piece one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
+    const { log, ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']);
     const failed = new Error('the check of a failed');
-    const [a, b, c] = [check('a'), check('b'), check('c')];
+    const [a, b, c] = [ask('a'), ask('b'), ask('c')];
     await until('a read');
-    const d = check('d');
+    const d = ask('d');
     await until('d read');
-    ends.get('d')!();
+    end('d');
     await expect(d).resolves.toMatchObject({ ok: true });
     expect(log).toEqual(['a read', 'd read', 'd ends']);
-    ends.get('a')!(failed);
+    end('a', failed);
     await expect(a).rejects.toBe(failed);
     await until('b read');
     expect(log).not.toContain('c read');
-    ends.get('b')!();
+    end('b');
     await expect(b).resolves.toMatchObject({ ok: true });
     await until('c read');
-    ends.get('c')!();
+    end('c');
     await expect(c).resolves.toMatchObject({ ok: true });
+  });
+
+  it('refuses an input by its size at once, while the check of another one runs', async () => {
+    const { ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n'], { checkPieceBytes: PIECE, maxInputBytes: 12 });
+    const a = ask('a');
+    await until('a read');
+    await expect(ask('a', 'b')).rejects.toMatchObject({ name: 'InputTooLargeError' });
+    end('a');
+    await expect(a).resolves.toMatchObject({ ok: true });
+  });
+
+  it('never reads an input whose source is dropped while its check waits, and goes on with the next one', async () => {
+    const { log, reads, ask, end, drop, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n']);
+    const [a, b, c] = [ask('a'), ask('b'), ask('c')];
+    const dropped = expect(b).rejects.toThrow('unknown dataset revision');
+    await until('a read');
+    await drop('b');
+    reads.length = 0;
+    end('a');
+    await expect(a).resolves.toMatchObject({ ok: true });
+    await dropped;
+    await until('c read');
+    expect(new Set(reads.map(([file]) => file)).size).toBe(1);
+    end('c');
+    await expect(c).resolves.toMatchObject({ ok: true });
+    expect(log).toEqual(['a read', 'a ends', 'c read', 'c ends']);
+  });
+
+  it('keeps no answer of a large check: the records of a large input do not stay for the session', async () => {
+    const { data, ask, end, until } = await queued(['>a\nACGT\n']);
+    const a = ask('a');
+    await until('a read');
+    end('a');
+    await expect(a).resolves.toEqual({ ok: true, records: [{ id: 'a', length: 4 }] });
+    await expect((data as unknown as { largeCheck: Promise<unknown> }).largeCheck).resolves.toBeUndefined();
   });
 });

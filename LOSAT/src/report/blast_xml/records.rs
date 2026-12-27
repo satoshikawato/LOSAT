@@ -267,6 +267,12 @@ impl<'a> XmlHit<'a> {
             lookup_throws: names.lookup_throws.as_ref(),
         }
     }
+
+    /// Whether the lookups of the subject in the HSPs' `try` succeed as the `Hit`'s does: not of
+    /// one whose lookup throws (`lookup_throws`) or whose Bioseq handle is empty (`unloaded`).
+    pub(crate) fn reads_alignment(&self) -> bool {
+        self.lookup_throws.is_none() && !self.unloaded
+    }
 }
 
 /// What NCBI's XML2 and JSON formats do with the taxid of a `Hit` once the taxonomy database has

@@ -932,18 +932,18 @@ impl<'a> HspSink<'a> {
         Self { inner }
     }
 
-    /// Writes one `Hsp` (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339).
+    /// Writes one `Hsp` with its alignment (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339),
+    /// whatever the `Hit`: NCBI looks up both rows of each HSP again.
     pub fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.hsp(hsp)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:114-165
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:130-153
-    /// Writes one `Hsp` of a Seq-align whose query NCBI's scope does not get (a query location
-    /// that no place holds): the `try` that reads the query's and the subject's Bioseq handles
-    /// throws at the query's, so its `catch` writes the Seq-align scores alone
-    /// (`write_caught_hsp`; `hsp` an `XmlHsp::unaligned`), under a `Hit` that is written as
-    /// usual (its subject's reads are not in that `try`).
+    /// Writes one `Hsp` of a Seq-align whose query or subject NCBI's scope does not get: the `try`
+    /// that reads both Bioseq handles throws, so its `catch` writes the Seq-align scores alone
+    /// (`write_caught_hsp`; `hsp` an `XmlHsp::unaligned`), whatever the `Hit` (its own reads are
+    /// not in that `try`).
     pub fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.caught_hsp(hsp)
     }
@@ -952,9 +952,10 @@ impl<'a> HspSink<'a> {
     /// coordinates, frames and rows): not in outfmt 5's `Hit` of a subject whose lookup throws,
     /// nor in the `Hit` of a subject whose Bioseq NCBI's scope does not get (`XmlHit::unloaded`,
     /// outfmt 5, XML2 and JSON), whose HSPs NCBI writes with their Seq-align scores alone
-    /// (`write_caught_hsp`). The program then
-    /// hands each HSP as `XmlHsp::unaligned` (`HspSink::unaligned`), and reads nothing of the
-    /// subject for it (its letters, its rows, the checks of its rows).
+    /// (`write_caught_hsp`). A search program then hands each HSP as `XmlHsp::unaligned`
+    /// (`HspSink::unaligned`), and reads nothing of the subject for it (its letters, its rows, the
+    /// checks of its rows); `blast_formatter` decides each HSP by its own Seq-align's ids
+    /// (`HspMaker::align_hsp` of its `structured`).
     pub fn reads_alignment(&self) -> bool {
         self.inner.reads_alignment()
     }
@@ -972,7 +973,7 @@ impl<'a> HspSink<'a> {
             return Ok(false);
         }
         for hsp in unaligned {
-            self.hsp(&hsp)?;
+            self.caught_hsp(&hsp)?;
         }
         Ok(true)
     }
@@ -1019,7 +1020,7 @@ impl HitWrite for Xml5Hits<'_> {
             // (`SubjectNames::of_unknown`), and of a database sequence whose lookup of its
             // Seq-align id throws (`SubjectNames::of_thrown`) or whose Bioseq the scope does not
             // get (`XmlHit::unloaded`), whose HSPs are the catch's too.
-            let thrown = hit.lookup_throws.is_some() || hit.unloaded;
+            let thrown = !hit.reads_alignment();
             let len = if hit.defline_thrown || thrown {
                 0
             } else {
@@ -1088,8 +1089,8 @@ impl HitWrite for Xml5Hits<'_> {
 }
 
 /// The HSP level of outfmt 5. `thrown`: the `Hit`'s subject's lookup throws
-/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so each HSP's
-/// reads in NCBI's `try` throw too (`write_caught_hsp`).
+/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so the reads of
+/// each HSP of that subject in NCBI's `try` throw too (`HspSink::unaligned`).
 struct Xml5Hsps<'a, 'o> {
     run: &'a XmlRun<'a>,
     masks: &'a [QueryMask],
@@ -1280,10 +1281,6 @@ impl HspWrite for Xml5Hsps<'_, '_> {
 
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.hsps += 1;
-        if self.thrown {
-            write_caught_hsp(&mut *self.hit, self.hsps, hsp, false);
-            return Ok(());
-        }
         let run = self.run;
         let scratch = &mut *self.scratch;
         let counts = count_hsp(

@@ -1873,16 +1873,16 @@ impl Document {
                         }
                     }
                     let hit = XmlHit::of(names, slen);
+                    // The Seq-aligns of the hit's own subject find it unless its lookup throws.
+                    let subject = (subjects.sources.get(*src_idx))
+                        .filter(|_| hit.reads_alignment())
+                        .map(|source| OwnSubject {
+                            source,
+                            length: slen,
+                            na: object_subjects.subject_na(*src_idx),
+                        });
                     sink.hit(&hit, |hsp_sink| {
-                        maker.write_group_hsps(
-                            hsp_sink,
-                            aligns,
-                            rows,
-                            subjects.sources.get(*src_idx),
-                            object_subjects.subject_na(*src_idx),
-                            slen,
-                            &own,
-                        )
+                        maker.write_group_hsps(hsp_sink, aligns, rows, subject, &own)
                     })?;
                     // The report so far is final (NCBI has inserted the `Hit`): it is written with
                     // its posts now, so that no report is held whole.
@@ -4711,16 +4711,10 @@ fn write_held(
         }
         // Each `Hit` is dropped once written.
         for h in hits {
-            let mut hit = XmlHit::of(&h.names, h.slen);
-            // Each HSP says itself whether it is the `catch`'s (`OwnedHsp::caught`).
-            hit.unloaded = false;
+            let hit = XmlHit::of(&h.names, h.slen);
             sink.hit(&hit, |hsp_sink| {
                 for owned in &data.hsps[h.hsps.clone()] {
-                    if owned.caught {
-                        hsp_sink.caught_hsp(&owned.as_xml_hsp(&data))?;
-                    } else {
-                        hsp_sink.hsp(&owned.as_xml_hsp(&data))?;
-                    }
+                    owned.write(hsp_sink, &data)?;
                 }
                 match &h.thrown {
                     Some(exception) => Err(CaughtException(exception.clone()).into()),
@@ -5078,7 +5072,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         let mut tax_note = Vec::new();
         taxonomy.at_names(&names, &mut tax_note)?;
         let lookup_throws = names.lookup_throws.is_some();
-        let reads = !names.unloaded && !lookup_throws;
+        let reads = XmlHit::of(&names, slen).reads_alignment();
         let start = data.hsps.len();
         let mut hit = HeldHit {
             names,
@@ -5108,10 +5102,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
 
     /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of
     /// `hit`), up to the one whose letters raise NCBI's exception that the report catches
-    /// (`CaughtException`, kept as `HeldHit::thrown`); of the subject `subject` (or the
-    /// Seq-align's own of `own`: `own_source`) and the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s HSP where
-    /// NCBI's scope gets no Bioseq for either (no subject; a query of a location that no place holds,
-    /// `QueryEntry::found`).
+    /// (`CaughtException`, kept as `HeldHit::thrown`): of each of the Seq-aligns `aligns` its HSP
+    /// (`align_hsp`).
     fn collect_group_hsps(
         &mut self,
         aligns: &[ReadAlign<'r>],
@@ -5122,26 +5114,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         data: &mut HitData,
     ) -> Result<()> {
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
-            let found = self.query(row).found();
-            let Some(subject) = own_source(own, at, subject).filter(|_| found) else {
-                let scores = align.scores().map_err(read_stop)?;
-                let raw_score = scores.int_score().map_err(read_stop)?;
-                let scores = HspScores {
-                    score: raw_score,
-                    bit_score: scores.bit_score,
-                    evalue: scores.evalue,
-                    alignment_identities: scores.int_num_ident().map_err(read_stop)?,
-                };
-                data.hsps.push(OwnedHsp {
-                    caught: true,
-                    ..OwnedHsp::unaligned(scores)
-                });
-                hit.hsps.end = data.hsps.len();
-                continue;
-            };
             let (kept_rows, kept_ops) = (data.rows.len(), data.ops.len());
-            let OwnSubject { source, length, na } = subject;
-            match self.group_hsp(align, row, source, na, length, data) {
+            match self.align_hsp(align, row, own_source(own, at, subject), data) {
                 Ok(hsp) => {
                     data.hsps.push(hsp);
                     hit.hsps.end = data.hsps.len();
@@ -5163,11 +5137,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         Ok(())
     }
 
-    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source` (`subject_na`,
-    /// `slen`: `group_hsp`; or the Seq-align's own of `own`: `own_source`) and
-    /// the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s where the sink reads no
-    /// alignment, the subject is a Seq-align id that no Bioseq holds (`None`) or the query a
-    /// location that no place holds (`QueryEntry::found`).
+    /// Writes all HSPs of one subject group to `hsp_sink`: of each of the Seq-aligns `aligns` its
+    /// HSP (`align_hsp`), of the query of `rows` and the subject `subject` (or the Seq-align's own
+    /// of `own`: `own_source`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
     fn write_group_hsps(
@@ -5175,47 +5147,41 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
         aligns: &[ReadAlign<'r>],
         rows: &[usize],
-        source: Option<&SubjectSource>,
-        subject_na: bool,
-        slen: SubjectPos,
+        subject: Option<OwnSubject<'_>>,
         own: &[(usize, Option<OwnSubject<'_>>)],
     ) -> Result<()> {
-        let hit = source.filter(|_| hsp_sink.reads_alignment());
-        let hit = hit.map(|source| OwnSubject {
-            source,
-            length: slen,
-            na: subject_na,
-        });
         // Each HSP's rows and edit operations in one store, emptied for the next.
         let mut data = std::mem::take(&mut self.scratch);
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
-            let found = self.query(row).found();
-            // A `Hit` without a subject keeps the `catch`'s HSPs, a later Seq-align's own subject
-            // too (not probed at NCBI, R9-B2).
-            let subject = hit.and(own_source(own, at, hit));
-            let Some(subject) = subject.filter(|_| found) else {
-                let scores = align.scores().map_err(read_stop)?;
-                let raw_score = scores.int_score().map_err(read_stop)?;
-                let hsp = XmlHsp::unaligned(
-                    raw_score,
-                    scores.bit_score,
-                    scores.evalue,
-                    scores.int_num_ident().map_err(read_stop)?,
-                );
-                if found && hit.is_none() {
-                    hsp_sink.hsp(&hsp)?;
-                } else {
-                    hsp_sink.caught_hsp(&hsp)?;
-                }
-                continue;
-            };
             data = data.cleared();
-            let OwnSubject { source, length, na } = subject;
-            let hsp = self.group_hsp(align, row, source, na, length, &mut data)?;
-            hsp_sink.hsp(&hsp.as_xml_hsp(&data))?;
+            let hsp = self.align_hsp(align, row, own_source(own, at, subject), &mut data)?;
+            hsp.write(hsp_sink, &data)?;
         }
         self.scratch = data;
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:131-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:121-153
+    /// The HSP of the Seq-align `align` in every structured format: of the query `row` and the
+    /// subject `subject` that its own lookups find (`group_hsp`), or the `catch`'s where NCBI's
+    /// scope gets no Bioseq for either (`None`; a query of a location that no place holds,
+    /// `QueryEntry::found`), whatever the `Hit`'s lookup found: the `Hit` "Unknown" of a first
+    /// Seq-align whose id finds none shows a later one's alignment (cells `sra_late`,
+    /// `sra_late3`).
+    fn align_hsp(
+        &mut self,
+        align: &ReadAlign<'r>,
+        row: usize,
+        subject: Option<OwnSubject<'_>>,
+        data: &mut HitData,
+    ) -> Result<OwnedHsp> {
+        match subject.filter(|_| self.query(row).found()) {
+            Some(OwnSubject { source, length, na }) => {
+                self.group_hsp(align, row, source, na, length, data)
+            }
+            None => OwnedHsp::of_catch(align),
+        }
     }
 
     /// The query of a Seq-align whose row query (`ScopeBioseqs::row_query`) is `row`.
@@ -5269,15 +5235,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         for (length, (key, declared, what)) in lengths.iter_mut().zip(declared) {
             match self.bioseq_length(key, declared, what)? {
                 Ok(read) => *length = read,
-                Err(_) => {
-                    let identities = scores.int_num_ident().map_err(read_stop)?;
-                    return Ok(OwnedHsp::unaligned(HspScores {
-                        score: raw_score,
-                        bit_score: scores.bit_score,
-                        evalue: scores.evalue,
-                        alignment_identities: identities,
-                    }));
-                }
+                Err(_) => return OwnedHsp::of_catch(align),
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
@@ -5403,15 +5361,45 @@ struct OwnedHsp {
     query_step: i32,
     blastn: bool,
     alignment_identities: i32,
-    /// The Seq-align's query is a location that no place holds (`QueryEntry::found`): the
-    /// report writes the HSP as NCBI's `catch` does (`HspSink::caught_hsp`).
+    /// The HSP is NCBI's `catch`'s (`OwnedHsp::of_catch`), written with its scores alone
+    /// (`HspSink::caught_hsp`).
     caught: bool,
 }
 
 impl OwnedHsp {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:152-165
-    /// An HSP added as is, of its scores only (`XmlHsp::unaligned`): where NCBI's report gets no
-    /// Bioseq or length of its rows (the `catch` of `GetBioseqLength`).
+    /// The HSP of the Seq-align `align` that NCBI adds as is, of its scores only: where the report
+    /// gets no Bioseq or length of its rows (the `catch` of `GetBioseqHandle` and
+    /// `GetBioseqLength`).
+    fn of_catch(align: &ReadAlign<'_>) -> Result<Self> {
+        let scores = align.scores().map_err(read_stop)?;
+        Ok(OwnedHsp {
+            caught: true,
+            ..OwnedHsp::unaligned(HspScores {
+                score: scores.int_score().map_err(read_stop)?,
+                bit_score: scores.bit_score,
+                evalue: scores.evalue,
+                alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+            })
+        })
+    }
+
+    /// Writes the HSP, whose rows and edit operations are in `data`, to `sink`: with its
+    /// alignment or as the `catch`'s.
+    fn write(
+        &self,
+        sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
+        data: &HitData,
+    ) -> Result<()> {
+        let hsp = self.as_xml_hsp(data);
+        if self.caught {
+            sink.caught_hsp(&hsp)
+        } else {
+            sink.hsp(&hsp)
+        }
+    }
+
+    /// An HSP of the scores `scores`, without coordinates, frames or rows (`XmlHsp::unaligned`).
     fn unaligned(scores: HspScores) -> Self {
         OwnedHsp {
             score: scores.score,

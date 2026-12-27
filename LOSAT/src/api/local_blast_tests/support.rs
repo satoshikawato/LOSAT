@@ -591,7 +591,10 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
 /// does not fail in a batch whose scope finds that subject as its query, the last record of the
 /// file `queries` (the second batch, after a query without hits), so the format's receiver holds
 /// nothing and its report is its run's alone; it fails in a later batch of another query, whose
-/// warning the receiver holds, and the format stops as its run alone.
+/// warning the receiver holds, and the format stops as its run alone. There outfmt 0 and 1 beside
+/// outfmt 8 refuse the whole call in the programs whose formats take one throw answer
+/// (`FormatThrow::and`, `ThrowRefusal::Mixed`; of this helper's programs BLASTN, not BLASTP): the
+/// run of outfmt 8 alone goes on, theirs stop (exit status 255 in NCBI BLAST+ 2.17.0).
 pub(super) fn assert_later_prefetch_leaves_found_queries_out(
     program: &str,
     database: &str,
@@ -618,7 +621,17 @@ pub(super) fn assert_later_prefetch_leaves_found_queries_out(
             "-evalue",
             "1e-5",
         ];
-        for outfmt in ["0", "1"] {
+        for outfmt in ["0", "1", "6"] {
+            if program == "blastn" && fails && outfmt != "6" {
+                let (called, ..) = search_refusing_posts(&argv, &[("8", false), (outfmt, true)]);
+                let why = called.expect_err("the formats of one answer refuse the call");
+                assert!(
+                    why.contains("the Seq-align id gnl|PIG|x001, whose lookup in the database")
+                        && why.contains("whose formats NCBI BLAST+ stops at different places"),
+                    "{program}, {name}, outfmt {outfmt}: {why}"
+                );
+                continue;
+            }
             let (refused, later) = assert_receivers_as_alone(&argv, &["8", outfmt]);
             let what = format!("{program}, {name}, outfmt {outfmt}: {refused:?}");
             assert!(

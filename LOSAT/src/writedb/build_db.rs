@@ -494,11 +494,13 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // except in a working directory that NCBI cannot read, where the relative name
 // is found along `BLASTDB` and NCBI's removal takes that database.
 //
-// Not a departure, for both programs: of a database found in another folder
-// than the output's, a volume whose index file the working directory holds too
-// (that of a name without a path separator, or one that an alias file names) is
-// left there, as NCBI's look-up passes over it (seqdbalias.cpp:255-259,
-// :831-859; `OldDbFiles::passed_over`; tests/makeblastdb_long_cwd.rs).
+// Not a departure, for both programs: a volume outside the output's folder
+// whose index file the working directory holds too (that of a name without a
+// path separator, or one that an alias file names) is left, wherever the
+// database was found, as NCBI's look-up passes over it (seqdbalias.cpp:255-259,
+// :831-859; `OldDbFiles::passed_over`; tests/makeblastdb_kept_volumes.rs and
+// tests/makeblastdb_long_cwd.rs). A database outside the output's folder whose
+// name holds a double quote is kept too, as NCBI's look-up does not find it.
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`), of one found outside the output's folder what the program's rule

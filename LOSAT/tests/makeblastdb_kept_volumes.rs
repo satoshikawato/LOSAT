@@ -19,6 +19,9 @@
 //! P1ctl), both leave the old alias file. So do both where the restarts close a cycle of alias
 //! files one of which lies beside the alias file that names it (probe rm of review r2 C-1 of
 //! #2342's docs, 2026-12-25): NCBI's listing ends on its next pass through the cycle at that file.
+//! A volume that the old alias file names in a third folder stays where the working directory holds
+//! one of its name, as in NCBI's run (probes of 2026-12-27, line WQA-LOG, cases samename-mb and
+//! third-mb).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
 //! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-848
@@ -332,6 +335,68 @@ fn a_volume_missing_beside_the_alias_file_but_in_the_working_directory_is_found(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// A new database over an old alias file that names, from the root, the volumes of a database in a
+/// third folder `g`, where the working directory `w` holds volumes of the same names (makeblastdb
+/// 2.17.0, probes of 2026-12-27, line WQA-LOG). Case `third` (third-mb): `-out b/db`, `b/db.pal`
+/// naming `g`'s `db.00`-`db.02`; NCBI takes `w`'s in their place, unlinks those and leaves `g`;
+/// LOSAT leaves `g` as well, and `w`'s (exception #2199-2). Case `samename` (samename-mb):
+/// `-out db`, `w/db.pal` naming `g/db` beside an old volume `db`; NCBI unlinks that volume, the
+/// output's own, and leaves `g`, and so does LOSAT. In both the old alias file goes, the exit
+/// status is 0, and the output's folder holds the new database only. LOSAT removed `g`'s volumes.
+#[test]
+fn a_volume_in_a_third_folder_stays_where_the_working_directory_holds_its_name() {
+    let layout = Layout::new("mkdb-kept-third");
+    for (case, split, named, out) in [
+        (
+            "third",
+            &["-max_file_sz", "1KB"][..],
+            &["db.00", "db.01", "db.02"][..],
+            "b/db",
+        ),
+        ("samename", &[][..], &["db"][..], "db"),
+    ] {
+        let w = layout.root.join(case).join("w");
+        let g = layout.root.join(case).join("g");
+        for (dir, tag) in [(&g, 'A'), (&w, 'O')] {
+            let old = layout.build(dir, tag, "db", "old", split);
+            assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        }
+        let _ = std::fs::remove_file(w.join("db.pal"));
+        let folder = w.join(out).parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&folder).unwrap();
+        let list: String = named
+            .iter()
+            .map(|volume| format!(" \"{}\"", g.join(volume).display()))
+            .collect();
+        std::fs::write(folder.join("db.pal"), format!("TITLE old\nDBLIST{list}\n")).unwrap();
+        let (in_g, in_w) = (file_bytes(&g), file_bytes(&w));
+
+        let output = layout.build(&w, 'C', out, "newC", &[]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned()
+            ),
+            (Some(0), String::new()),
+            "{case}: {stdout}"
+        );
+        let deleted = format!(
+            "\nDeleted existing Protein BLAST database named {}\n",
+            w.join(out).display()
+        );
+        assert!(stdout.contains(&deleted), "{case}: {stdout}");
+        assert!(file_bytes(&g) == in_g, "{case}: the third folder changed");
+        assert_eq!(db_files(&folder), NEW_FILES, "{case}");
+        assert!(
+            folder == w || file_bytes(&w) == in_w,
+            "{case}: the files of the working directory changed"
+        );
+    }
+}
+
 // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// The replacing build of `tag` (`extra`) from `D2` in the layout of probe P-D41OA-TOTr1 case P1
 /// (2026-12-23, item D41OA-B4-RESTART): the old database's `db.00` is missing beside its alias

@@ -730,8 +730,9 @@ pub(crate) enum FoundOutside {
     /// All of its files that NCBI's removal takes: makeblastdb (whose name is from the root,
     /// found by its spelling, except in a working directory that NCBI cannot read, where a
     /// relative name is found along `BLASTDB` and that database is removed, as NCBI removes it,
-    /// but for the volumes that NCBI passes over for the working directory's,
-    /// [`OldDbFiles::passed_over`]).
+    /// but for the volumes outside the output's folder that NCBI passes over for the working
+    /// directory's, [`OldDbFiles::passed_over`]). A name with a space or a double quote NCBI splits
+    /// and does not find, so a database of that name there is kept ([`Self::Split`]).
     Removed,
     // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
     /// Its files in the output's folder; the others are kept ([`OutputFolder::split`]):
@@ -761,22 +762,24 @@ impl<'n> OutputFolder<'n> {
     /// look-up of the name found (`found`, [`find_volume_paths`] along this process's search
     /// path), and whether the program's rule `rule` splits that database as one that lies outside
     /// the folder ([`FoundOutside::Split`], [`Self::split`]). Under [`FoundOutside::Removed`]
-    /// (makeblastdb) it is removed whole wherever the look-up found it, and under
-    /// [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed as NCBI
-    /// removes it ([`Found::by_spelling`]: a name from the root, or one found along the working
-    /// directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no folder is
-    /// read. Else the folders' identities tell (a directory of `BLASTDB` or of the registry's
-    /// entry may also be the output's folder).
+    /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name with a space
+    /// or a double quote, which NCBI's look-up splits (`SeqDB_SplitQuoted`) and so does not find,
+    /// and under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
+    /// as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one found along the
+    /// working directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no
+    /// folder is read. Else the folders' identities tell (a directory of `BLASTDB` or of the
+    /// registry's entry may also be the output's folder).
     pub(crate) fn removing(name: &'n [u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
-        let outside = rule == FoundOutside::Split
+        let splits = rule == FoundOutside::Split || name.iter().any(|&c| matches!(c, b' ' | b'"'));
+        let outside = splits
             && !found.by_spelling
             && !output.compare(folder_of(&path_of_bytes(&found.path))).0;
         (output, outside)
     }
 
-    /// Whether the folder `folder` is this one (`false` where a folder cannot be read), and its
-    /// identity.
+    /// Whether the folder `folder` is this one, by its spelling or its identity (`false` where
+    /// neither tells), and its identity.
     fn compare(&mut self, folder: &Path) -> (bool, Option<FolderIdentity>) {
         let identity = self.ids.of(folder);
         let name = self.name;
@@ -784,7 +787,9 @@ impl<'n> OutputFolder<'n> {
             .folder
             .get_or_insert_with(|| folder_of(&path_of_bytes(&fix_delimiters(name))).to_path_buf());
         let here = self.ids.of(own);
-        (identity.is_some() && identity == here, identity)
+        let same =
+            folder.as_os_str() == own.as_os_str() || (identity.is_some() && identity == here);
+        (same, identity)
     }
 
     /// The volumes and alias files `files` of a database found outside this folder
@@ -858,13 +863,14 @@ impl<'n> OutputFolder<'n> {
     /// directory's own). With nothing restarted the split of the restarted files compares no
     /// folder.
     ///
-    /// Of a database found in another folder than this one, whatever the program's rule, the
-    /// volumes that NCBI's look-up passes over for the working directory's
-    /// ([`OldDbFiles::passed_over`]) are neither removed nor taken for absent: NCBI's removal
-    /// takes the working directory's file names, which where `GetCwd` does not read it are those
-    /// of the root folder (`/db.pin`; LOSAT removes nothing there). The working directory's
-    /// volume of the output's own name is removed then, as NCBI removes it, where `GetCwd` reads
-    /// it. With no volume passed over no folder is compared for this.
+    /// Of the volumes that NCBI's look-up passes over for the working directory's
+    /// ([`OldDbFiles::passed_over`]) only those in this folder, the old database's own, are removed
+    /// (exception #2199-2). The others, in the folder where the search path found the database or
+    /// in a third one that its alias file names, are neither removed nor taken for absent: NCBI
+    /// leaves them. The working directory's volumes that NCBI takes for them are removed where they
+    /// are the output's own (`db`, `db.00` in this folder), as NCBI removes them; not where
+    /// `GetCwd` does not read the working directory (NCBI looks for them in the root folder,
+    /// `/db.pin`). With no volume passed over and no local copy no folder is compared.
     pub(crate) fn removal(
         &mut self,
         listed: OldDbFiles,
@@ -876,18 +882,16 @@ impl<'n> OutputFolder<'n> {
             local_copies,
             passed_over,
             restarted,
-            place,
         } = listed;
-        if !passed_over.is_empty() && !self.compare(folder_of(&path_of_bytes(&place))).0 {
-            files.0.retain(|volume| !passed_over.contains(volume));
-            let name = fix_delimiters(self.name);
-            for local in &local_copies {
-                if base_name(local) == base_name(&name)
-                    && !dir_name(local).is_empty()
-                    && self.compare(folder_of(&path_of_bytes(local))).0
-                {
-                    push_unique(&mut files.0, local.clone());
-                }
+        files.0.retain(|volume| {
+            !passed_over.contains(volume) || self.compare(folder_of(&path_of_bytes(volume))).0
+        });
+        for local in &local_copies {
+            if !dir_name(local).is_empty()
+                && is_volume_of(base_name(local), base_name(&fix_delimiters(self.name)))
+                && self.compare(folder_of(&path_of_bytes(local))).0
+            {
+                push_unique(&mut files.0, local.clone());
             }
         }
         let (mut removed, mut kept) = if outside {
@@ -904,6 +908,12 @@ impl<'n> OutputFolder<'n> {
         }
         kept.0.extend(aside.0);
         for local in local_copies {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+            // Where `GetCwd` does not read the working directory NCBI's removal names the volume in
+            // the root folder (`/db.00.pin`): the working directory's stays and is found again.
+            if dir_name(&local).is_empty() {
+                continue;
+            }
             let file = path_of_bytes(&local);
             let (here, folder) = self.compare(folder_of(&file));
             let (Some(folder), Some(name), false) = (folder, file.file_name(), here) else {
@@ -927,6 +937,17 @@ impl<'n> OutputFolder<'n> {
         }
         (removed, kept)
     }
+}
+
+/// Whether `volume` (a name without its folder) is that of a volume of the database `name`: the
+/// name itself, or the name with a volume number (`db.00`).
+fn is_volume_of(volume: &[u8], name: &[u8]) -> bool {
+    volume.strip_prefix(name).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix(b".")
+                .is_some_and(|number| number.len() >= 2 && number.iter().all(u8::is_ascii_digit))
+    })
 }
 
 /// Where [`SearchPath::find_db`] found a database name, which it hands to its caller's `take`
@@ -1741,7 +1762,8 @@ impl<'a> Noted<'a> {
     }
 }
 
-/// Where the volumes that an alias file names are looked for.
+/// Where the volumes that an alias file names, and that of a top-level name without a path
+/// separator, are looked for.
 #[derive(Clone, Copy)]
 pub(super) enum LocalCopy<'a> {
     /// In the current directory, then in the alias file's (NCBI's rule).
@@ -1845,8 +1867,8 @@ impl Resolver<'_, '_> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
     // Where `CDir::GetCwd` gives the empty string (a path of 4095 bytes or more), NCBI finds the
     // local copy by its name alone, in the working directory, and records it as a file of the
-    // root folder (`NormalizePath("")`, a separator and the name): the open then ends with
-    // "File (/db.pin) not found." `normal_name` gives a search program that name.
+    // root folder (`NormalizePath` of the empty string, a separator and the name): the open then
+    // ends with "File (/db.pin) not found." `normal_name` gives a search program that name.
     // PD-LOSAT-NCBI-DEFECTS exception #2199 (Q-DELDB-LONG2=A, Q-DELDB-LONGCFG=A): where the
     // volume beside the alias file, or the name found, is that same file (`BLASTDB=.`),
     // makeblastdb's open takes it.
@@ -2753,8 +2775,7 @@ fn resolve_one_found<T>(
             skip_local,
         )
         .map(|()| volumes_in_order(root));
-    let mut listed = resolver.noted.map(Noted::into_listed).unwrap_or_default();
-    listed.place = found;
+    let listed = resolver.noted.map(Noted::into_listed).unwrap_or_default();
     Ok((taken, tree, listed))
 }
 
@@ -2815,13 +2836,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   keeps them, and the run's later look-ups take them for absent
 //   (`OutputFolder::removal`), as NCBI's run finds them gone; a volume that is
 //   there only is found, as NCBI finds it, so an alias file that names it is
-//   removed with the volumes beside it. That is the rule for the database
-//   being replaced, in the output's folder. Of a database found in another
-//   folder, which the command line did not name, the volumes that NCBI passes
-//   over for the current directory's (`OldDbFiles::passed_over`: one that an
-//   alias file names, or the database itself for a name without a path
-//   separator) are left as NCBI leaves them, and are there for the run's later
-//   look-ups.
+//   removed with the volumes beside it. That is the rule for the volumes of
+//   the output's folder. A volume outside it that NCBI passes over for the
+//   current directory's (`OldDbFiles::passed_over`: one that an alias file
+//   names, or the database itself for a name without a path separator) is
+//   left as NCBI leaves it, wherever the database was found, and is there for
+//   the run's later look-ups; the current directory's is removed, as NCBI
+//   removes it, where it is the output's own (`db`, `db.00` in the output's
+//   folder).
 // * A volume named in an alias file that is neither in the current directory
 //   nor beside the alias file NCBI restarts along the search path (the
 //   working directory, `BLASTDB`, the registry's `[BLAST] BLASTDB`;
@@ -2903,20 +2925,18 @@ pub(crate) type VolumePaths<T> = (T, Result<OldDbFiles, SeqDbError>);
 /// the alias files that name them and those alias files (`files`), the volumes of the
 /// current directory (paths without extension) that NCBI's removal takes first for volumes that
 /// the alias files name, or for the name itself where it holds no path separator
-/// (`local_copies`), which [`OutputFolder::removal`] keeps (but the one of the output's own name,
-/// where the database found lies in another folder), those of `files` that NCBI passes over for
-/// them (`passed_over`), which it leaves where the database found lies outside the output's
-/// folder, and the volumes and alias files that NCBI's restart of a name along the search path
-/// finds other than by the name's spelling (`restarted`: in a directory of `BLASTDB` or of the
-/// registry's `[BLAST] BLASTDB`), which [`OutputFolder::removal`] keeps outside the output's
-/// folder; `place` is the path where the search path found the name.
+/// (`local_copies`), which [`OutputFolder::removal`] keeps (but the output's own, `db` or `db.00`
+/// in the output's folder), those of `files` that NCBI passes over for them (`passed_over`), which
+/// it leaves outside the output's folder, and the volumes and alias files that NCBI's restart of a
+/// name along the search path finds other than by the name's spelling (`restarted`: in a directory
+/// of `BLASTDB` or of the registry's `[BLAST] BLASTDB`), which it keeps outside the output's
+/// folder.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OldDbFiles {
     pub(crate) files: DbFiles,
     pub(crate) local_copies: Vec<Vec<u8>>,
     pub(crate) passed_over: Vec<Vec<u8>>,
     pub(crate) restarted: DbFiles,
-    pub(crate) place: Vec<u8>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594

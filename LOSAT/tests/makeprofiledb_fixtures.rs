@@ -1329,7 +1329,10 @@ fn makeprofiledb_keeps_a_database_that_only_blastdb_or_the_registry_finds() {
 /// builds the new volumes and their alias file in the working directory and ends with exit status
 /// 0. LOSAT removes the files in the output's folder, as NCBI does, and gives NCBI's bytes and
 /// files there; it keeps the alias file in the folder of `BLASTDB` (PD-LOSAT-NCBI-DEFECTS
-/// exception #2082), which its open of the new alias file does not read.
+/// exception #2082), which its open of the new alias file does not read. The case with a `link`
+/// names the volumes through a symbolic link to the working directory: NCBI takes the working
+/// directory's volume of the name, that very file, and removes it too (probe of 2026-12-27, line
+/// WQA-LOG, case own-link).
 #[cfg(target_os = "linux")]
 #[test]
 fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds() {
@@ -1356,9 +1359,14 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
         "aux", "freq", "loo", "phr", "pin", "psd", "psi", "psq", "rps",
     ];
     let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
-    for (version, old_files) in [("4", &v4[..]), ("5", &v5[..])] {
-        let case = format!("A{version}-f4");
-        let dir = reset_fixture_dir(&format!("split-a{version}"));
+    for (version, old_files, link) in [
+        ("4", &v4[..], ""),
+        ("5", &v5[..], ""),
+        ("4", &v4[..], "/link"),
+    ] {
+        let case = format!("A{version}-f4{link}");
+        let dir = reset_fixture_dir(&format!("split-a{version}{}", link.replace('/', "-")));
+        std::os::unix::fs::symlink(&dir, dir.join("link")).unwrap();
         let blastdb = dir.join("b");
         fs::create_dir(&blastdb).unwrap();
         fs::write(dir.join("l.lst"), b"in/c1.smp\nin/c2.smp\n").unwrap();
@@ -1376,7 +1384,7 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
         made.push("db.pal".to_string());
         assert_eq!(db_files(&dir), made, "{case}");
         let text = fs::read_to_string(dir.join("db.pal")).unwrap();
-        let folder = dir.to_str().unwrap();
+        let folder = format!("{}{link}", dir.to_str().unwrap());
         let rooted = format!("DBLIST \"{folder}/db.00\" \"{folder}/db.01\" ");
         let alias: String = text
             .split_inclusive('\n')

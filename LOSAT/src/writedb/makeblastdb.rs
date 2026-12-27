@@ -1442,11 +1442,14 @@ fn add_asn_and_close(
 // folder (`-out db`): NCBI finds it through that `.`, looks for its volume as
 // `/db.pin` and ends with exit status 2, while LOSAT opens it where the search
 // path found it (exception #2199, Q-DELDB-LONG2=A and Q-DELDB-LONGCFG=A). Where
-// the search path there finds a database of the name in another folder, a
-// second one of `BLASTDB` or one that the removal left, LOSAT ends as NCBI does,
-// with "File (/db.pin) not found." and exit status 2 (`Resolver::local_volume`),
-// and writes no metadata file that describes that database. As the
-// path is one name, the `dbname` of the metadata is its file name.
+// the search path there finds a database of the name in another folder (a
+// second one of `BLASTDB`, or one that the removal left) and the working
+// directory holds a volume of one of its names, LOSAT ends as NCBI does, with
+// "File (/db.pin) not found." and exit status 2 (`Resolver::local_volume`).
+// Where it holds none (one of the two databases has one volume, the other
+// several), both programs open the other folder's database and write a metadata
+// file that describes it. As the path is one name, the `dbname` of the metadata
+// is its file name.
 /// The end of `x_BuildDatabase` after a successful build: resolves the new
 /// database and writes its metadata file.
 fn open_new_database(
@@ -1470,9 +1473,10 @@ fn open_new_database(
     // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
     // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
     // working directory is not read, or the database is not there.
-    let search = || SearchPath::from_environment(registry_blastdb);
     // The files that the removal of the old database kept are absent, as NCBI's removal leaves
-    // them (`BuildDatabase::kept_files`).
+    // them (`BuildDatabase::kept_files`), also where the path is searched for the name.
+    let search =
+        || SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
     let located = match SeqDb::locate_one_name_metadata(
         new_db,
         output_dbname,

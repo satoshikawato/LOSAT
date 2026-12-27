@@ -2283,7 +2283,9 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
 /// (`OldDbFiles::local_copies`), which the run's later look-ups take for absent: a volume's entry
 /// finds the files that NCBI's removal names for it, however the folder is spelled. A local copy
 /// in the output's folder (where the run writes its own volumes) and one that is a volume
-/// removed (the same folder and name, another spelling) are not kept. Of a database found
+/// removed (the same folder and name, another spelling) are not kept. The volumes that NCBI's
+/// removal passes over and the output's own local copies: tests/makeblastdb_kept_volumes.rs, the
+/// working directory that `GetCwd` does not read: tests/makeblastdb_long_cwd.rs. Of a database found
 /// outside the output's folder the split keeps its own files outside it as well.
 #[test]
 fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {

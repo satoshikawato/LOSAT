@@ -7510,7 +7510,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
     // G2: the first query differs: a find of both, named by the first.
     let named = id("lcl|kco1");
     assert_eq!(resolve([b"MKV", b"MKW"]), (vec![4], Some(named.clone())));
-    // ... which `check` refuses: several queries hold the record's id.
+    // ... which `check` refuses: several queries hold the record's id, of other letters.
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -7518,6 +7518,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
+    let record = |item: usize| input.get(item).map(QueryRecordRef::of);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&input, &[false; 2], 0).unwrap();
     let run = SeenRun {

@@ -1069,10 +1069,8 @@ impl FoundShown {
                 .map(|(query, repeat)| (*query, repeat.first_input));
             self.joined.queries = earlier.collect();
         }
-        let shown = |of: fn(&FoundWriter<'_>) -> bool| {
-            writers.is_none_or(|writers| writers.writers.iter().any(of))
-        };
-        self.joined.ids_shown = shown(|writer| writer.shows_found_ids());
+        self.joined.ids_shown = writers
+            .is_none_or(|writers| (writers.writers.iter()).any(FoundWriter::shows_found_ids));
         let anchored = !repeats.is_empty() && writers.is_some_and(FoundWriters::reads_own_bioseq);
         self.joined.own = anchored.then(|| {
             QueryScopes::repeat(Some(scopes), query).map_or(query, |repeat| repeat.first_input)

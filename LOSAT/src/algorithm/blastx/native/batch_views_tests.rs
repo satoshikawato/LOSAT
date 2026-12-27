@@ -36,7 +36,7 @@ fn a_repeats_view_is_its_own_bioseq_where_only_the_ids_differ() {
         let first = HeldRecord::of(&records[0], false);
         set_up_repeat(&mut view, &first, repeat, 0);
         assert_eq!(view.believed(), records[0].believed());
-        assert_eq!(view.query_ref().own, records[1].believed());
+        assert_eq!(view.query_ref().own_ids(), records[1].believed());
         view.query_ref().believed == records[1].believed()
     };
     assert!(own("t\nACGTAC"));

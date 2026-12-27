@@ -9749,6 +9749,50 @@ fn the_hit_records_tell_a_query_from_its_shorter_repeat() {
     assert_eq!(check_of_subject_record(run, pairwise, true), Ok(()));
 }
 
+// Review RVPPOL L4: a query and its repeat that differ (a record under its old and its new defline
+// with another title) are told apart only by a report that shows the part in which they do.
+#[test]
+fn a_query_and_its_repeat_differ_only_where_a_report_shows_it() {
+    use crate::blastinput::app::Program;
+    fn spec(text: &str) -> FoundWriter<'static> {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        let spec = crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastn,
+        );
+        FoundWriter::Table(Some(Box::leak(Box::new(spec.expect("a field list")))))
+    }
+    let run =
+        |later: &str| format!(">gi|77|gb|KCW99999.1|NMA t\nACGT\n>gi|77|gb|KCW99999.1| {later}\n");
+    let [title, letters, length] = ["u\nACGT", "t\nACGA", "t\nACG"].map(run);
+    for (writer, written) in [
+        (FoundWriter::Annots, [true, true, true]),
+        (FoundWriter::Table(None), [true, true, true]),
+        (spec("6 qseqid evalue stitle"), [true, true, true]),
+        (spec("6 slen"), [true, true, false]),
+        (spec("6 sseq"), [true, false, false]),
+        (FoundWriter::Pairwise, [false, false, false]),
+    ] {
+        let verdicts = [&title, &letters, &length].map(|fasta| {
+            let run = ("gb|KCW99999.1|", fasta.as_bytes());
+            check_of_subject_record(run, vec![writer], false).is_ok()
+        });
+        assert_eq!(verdicts, written, "{writer:?}");
+    }
+    let letters_of = |writer: FoundWriter<'_>, program| writer.found_parts_shown(program).letters;
+    // The default fields read the rows' letters but in BLASTN; `qseq` reads the query's alone, but
+    // in TBLASTX.
+    for (program, default, query_row) in [
+        (Program::Blastp, true, false),
+        (Program::Tblastx, true, true),
+        (Program::Blastn, false, false),
+    ] {
+        assert_eq!(letters_of(FoundWriter::Table(None), program), default);
+        assert_eq!(letters_of(spec("6 qseq"), program), query_row);
+    }
+}
+
 // Review RVPPOF G2 (class c): a `-subject` record that several queries' own keys find is not
 // followed where the run mixes the types of one prefix, number of digits and version.
 #[test]

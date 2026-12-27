@@ -237,9 +237,10 @@ impl FastaRecord {
     /// The Seq-ids of the record's own Bioseq in NCBI's scope where the record holds the rest of it
     /// (`fasta_reader::FastaRecord::own_bioseq_ids`).
     fn own_bioseq_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
-        match self.source.as_deref()?.own_alike() {
-            true => self.seq_loc_believed(),
-            false => self.believed(),
+        use crate::blastinput::fasta_reader::RecordParts;
+        match self.source.as_deref()?.own_like() {
+            RecordParts::ALL => self.seq_loc_believed(),
+            _ => self.believed(),
         }
     }
 
@@ -248,7 +249,10 @@ impl FastaRecord {
     pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
         crate::report::query_bioseq::QueryRecordRef {
             believed: self.own_bioseq_ids(),
-            own: self.seq_loc_believed(),
+            own: crate::report::query_bioseq::OwnRecord::of(
+                self.seq_loc_believed(),
+                self.source.as_deref(),
+            ),
             local_id: &self.internal_id,
             title: &self.title,
             length: self.sequence.len(),

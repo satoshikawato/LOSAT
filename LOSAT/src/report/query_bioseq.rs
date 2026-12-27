@@ -33,6 +33,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::fasta_reader::RecordParts;
 use crate::blastinput::query_batch::BatchOfFind;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
@@ -49,12 +50,33 @@ pub struct QueryRecordRef<'r> {
     /// The ids of the query's own record (`FastaRecord::seq_loc_believed`) where `believed` may
     /// hold an earlier record's, as which NCBI reads the query (`query_batch::RepeatQuery`): the
     /// query's own Bioseq has them in NCBI's scope ([`SpanHolders`]). `None`: `believed`.
-    pub own: Option<&'r BelievedIds>,
+    pub own: Option<OwnRecord<'r>>,
     pub local_id: &'r str,
     pub title: &'r [u8],
     pub length: usize,
     pub letters: &'r [u8],
     pub source: Option<ReadSource<'r>>,
+}
+
+/// The record of a query's own ([`QueryRecordRef::own`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnRecord<'r> {
+    pub ids: &'r BelievedIds,
+    /// What it has of the earlier record that the caller holds in its place (`UncutSource::
+    /// own_like`); nothing for a query's own record.
+    pub like: RecordParts,
+}
+
+impl<'r> OwnRecord<'r> {
+    /// The own record of the Seq-ids `ids` (`FastaRecord::seq_loc_believed`) of a query whose
+    /// record's source is `source`.
+    pub(crate) fn of(
+        ids: Option<&'r BelievedIds>,
+        source: Option<&crate::blastinput::fasta_reader::RecordSource>,
+    ) -> Option<Self> {
+        let like = source.map_or_else(Default::default, |source| source.own_like());
+        ids.map(|ids| Self { ids, like })
+    }
 }
 
 /// What a query's Bioseq gives beyond its letters and titles ([`QuerySource`]), with whether a
@@ -84,8 +106,8 @@ struct JoinedQueries {
     /// query-anchored section, whose rows may be others where the sequence is found as it
     /// ([`Picked::own_unsure`]).
     own: Option<usize>,
-    /// Whether a report shows a found query's title, letters or length.
-    record_shown: bool,
+    /// What the reports show of a found query's record beside its Seq-ids.
+    record_shown: RecordParts,
 }
 
 /// The query that NCBI's scope finds for a reported id ([`FoundShown::span_holder`]).
@@ -111,7 +133,7 @@ impl<'r> QueryRecordRef<'r> {
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
             believed: record.own_bioseq_ids(),
-            own: record.seq_loc_believed(),
+            own: OwnRecord::of(record.seq_loc_believed(), record.source.as_deref()),
             local_id: &record.local_id,
             title: &record.title,
             length: record.seq().len(),
@@ -122,12 +144,29 @@ impl<'r> QueryRecordRef<'r> {
 
     /// Whether the record is an earlier one's view of this query (`own`).
     fn reads_as_earlier(self) -> bool {
-        matches!((self.own, self.believed), (Some(own), Some(held)) if !std::ptr::eq(own, held))
+        matches!((self.own, self.believed), (Some(own), Some(held)) if !std::ptr::eq(own.ids, held))
+    }
+
+    /// The Seq-ids of the query's own record.
+    pub(crate) fn own_ids(self) -> Option<&'r BelievedIds> {
+        self.own.map(|own| own.ids).or(self.believed)
     }
 
     /// The Seq-ids that the query's own Bioseq has in NCBI's scope.
     fn scope_ids(self) -> &'r [crate::seqid::model::ParsedSeqId] {
-        (self.own.or(self.believed)).map_or(&[], |believed| &believed.ids)
+        self.own_ids().map_or(&[], |own| &own.ids)
+    }
+
+    /// What the query's own record has of the earlier one `earlier`, whose view the caller may hold
+    /// in its place.
+    fn own_like(self, earlier: Self) -> RecordParts {
+        match self.own.filter(|_| self.reads_as_earlier()) {
+            Some(own) => own.like,
+            None => RecordParts {
+                length: self.length == earlier.length,
+                ..RecordParts::common((self.title, self.letters), (earlier.title, earlier.letters))
+            },
+        }
     }
 
     /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
@@ -1036,13 +1075,11 @@ impl FoundShown {
         self.joined.own = anchored.then(|| {
             QueryScopes::repeat(Some(scopes), query).map_or(query, |repeat| repeat.first_input)
         });
-        // BLASTN's table of the default fields takes its identities from the HSPs, the others' from
-        // the found query's letters.
-        let nucleotide = writers
-            .is_some_and(|writers| writers.program == crate::blastinput::app::Program::Blastn);
-        self.joined.record_shown = self.hit_records
-            || shown(|writer| writer.shows_found_record())
-            || (!nucleotide && shown(|writer| matches!(writer, FoundWriter::Table(_))));
+        // The caller's hit records have the found query's length, and rows of its letters.
+        self.joined.record_shown = match writers.filter(|_| !self.hit_records) {
+            Some(writers) => writers.found_parts_shown(),
+            None => RecordParts::ALL,
+        };
     }
 
     /// The earlier query of the queries of `holders` with an own key of the reported id `id`, where
@@ -1070,14 +1107,6 @@ impl FoundShown {
                 })
                 .collect()
         };
-        // A caller may give a query's own record, or the earlier one's view of it, which hides
-        // its title and letters.
-        let alike = |query: QueryRecordRef<'r>, earlier: QueryRecordRef<'r>| {
-            !query.reads_as_earlier()
-                && query.title == earlier.title
-                && query.length == earlier.length
-                && query.letters.eq_ignore_ascii_case(earlier.letters)
-        };
         let mut first: Option<(usize, Vec<_>)> = None;
         let mut own_unsure = false;
         for &holder in &holders.holders {
@@ -1096,7 +1125,7 @@ impl FoundShown {
             .map(|at| joined.queries[at].1);
             if read_as != Ok(*earlier)
                 || accessions(query) != *held
-                || (joined.record_shown && !alike(query, record(*earlier)?))
+                || !(joined.record_shown).within(query.own_like(record(*earlier)?))
             {
                 return None;
             }
@@ -2093,10 +2122,30 @@ impl FoundWriter<'_> {
         }
     }
 
-    /// Whether the report shows a found query's title or length: every report but the tables of
-    /// the default fields and the Seq-annots.
-    fn shows_found_record(&self) -> bool {
-        !matches!(self, FoundWriter::Table(None) | FoundWriter::Annots)
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1085
+    /// What the report of `program` shows of a found query's record beside its Seq-ids. A table
+    /// shows no title of it (`stitle` is `N/A`), and its letters or its length only by the fields
+    /// that read them: the letters by those that fetch the rows, whose end is the record's, so that
+    /// its length counts with them.
+    fn found_parts_shown(&self, program: crate::blastinput::app::Program) -> RecordParts {
+        use crate::report::tabular::{TabularField, TabularKind};
+        let table = |letters: bool, length: bool| RecordParts {
+            title: false,
+            length: letters || length,
+            letters,
+        };
+        match *self {
+            FoundWriter::Annots => RecordParts::default(),
+            FoundWriter::Table(None) => table(default_tabular_reads_letters(program), false),
+            FoundWriter::Table(Some(spec)) if spec.kind != TabularKind::TaxReport => {
+                let fields = found_fields(spec, program, 1);
+                // TBLASTX's `qseq` translates both rows (`tblastx_rows_throw`).
+                let query_row = program == crate::blastinput::app::Program::Tblastx
+                    && spec.has(TabularField::QuerySeq);
+                table(fields.letters || query_row, fields.length || fields.frames)
+            }
+            _ => RecordParts::ALL,
+        }
     }
 }
 
@@ -2284,6 +2333,22 @@ impl FoundWriters<'_> {
             // The `-subject` archive writes the found query's Bioseq, not a title made of it.
             FoundWriter::Sam { .. } | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
+    }
+
+    /// What the reports show of a found query's record beside its Seq-ids, and psiblast's and
+    /// deltablast's next or saved PSSM reads.
+    fn found_parts_shown(&self) -> RecordParts {
+        let searched = match self.search_reads {
+            SearchReads::None => RecordParts::default(),
+            _ => RecordParts {
+                title: false,
+                length: true,
+                letters: true,
+            },
+        };
+        (self.writers.iter())
+            .map(|writer| writer.found_parts_shown(self.program))
+            .fold(searched, RecordParts::with)
     }
 
     /// Whether a report of the run reads whether a found query is the reporting query's own Bioseq
@@ -4351,18 +4416,15 @@ pub(crate) fn check(
             (named.of_several(), to),
         )
         // A query that NCBI reads as an earlier one, also where the caller holds its own record
-        // (as in `span_holder`), but where that has the earlier one's title and letters.
+        // (as in `span_holder`), but where the reports show nothing by which the two differ.
         .and_then(|picked| {
             own_unsure = picked.own_unsure;
             let holder = picked.holder;
             let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder);
+            let shown = seen.joined.record_shown;
             let alike = |first: usize| {
-                record(holder)
-                    .zip(record(first))
-                    .is_some_and(|(held, first)| {
-                        held.title == first.title
-                            && held.letters.eq_ignore_ascii_case(first.letters)
-                    })
+                (record(holder).zip(record(first)))
+                    .is_some_and(|(held, first)| shown.within(held.own_like(first)))
             };
             match repeat {
                 Some(repeat) if !alike(repeat.first_input) => Err(NotNoted::NoHolder),

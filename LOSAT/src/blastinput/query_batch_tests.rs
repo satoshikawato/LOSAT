@@ -3603,11 +3603,14 @@ fn a_repeated_query_s_view_holds_its_own_bioseq_where_only_the_ids_differ() {
         let mut view = records[1].clone();
         repeat.set_up_view(&mut view, &records[0], false);
         assert_eq!(view.believed(), records[0].believed());
-        view.own_bioseq_ids() == records[1].believed()
+        let like = view.source.as_ref().unwrap().own_like();
+        let whole = view.own_bioseq_ids() == records[1].believed();
+        (whole, [like.title, like.length, like.letters])
     };
-    assert!(own_ids("t\nMKvl"));
-    assert!(!own_ids("t\nMKV"));
-    assert!(!own_ids("u\nMKVL"));
+    assert_eq!(own_ids("t\nMKvl"), (true, [true, true, true]));
+    assert_eq!(own_ids("t\nMKV"), (false, [true, false, false]));
+    assert_eq!(own_ids("t\nMKVI"), (false, [true, true, false]));
+    assert_eq!(own_ids("u\nMKVL"), (false, [false, true, true]));
 }
 
 // Reviews RVPPOE E3 and RVPPOC N4: the records that an input read once keeps for the later ones.

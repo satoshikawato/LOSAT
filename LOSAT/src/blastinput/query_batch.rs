@@ -2207,7 +2207,7 @@ impl SubjectFinds {
         let looks_none_up =
             !mapper && (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::Annots));
         // The Seq-ids of each query at hand, and its Seq-loc id.
-        let ids_of = |item: usize| record(item).and_then(|query| query.own.or(query.believed));
+        let ids_of = |item: usize| record(item).and_then(|query| query.own_ids());
         let best_of = |item: usize| Some(&ids_of(item)?.best);
         let sam = reports(&|writer| matches!(writer, FoundWriter::Sam { .. }));
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
@@ -2640,8 +2640,10 @@ impl RepeatQuery {
     ) {
         let own_runs = record.archive_lowercase_runs();
         let first_letters = first.archive_letters();
-        let alike = record.title == first.title
-            && record.archive_letters().eq_ignore_ascii_case(first_letters);
+        let like = crate::blastinput::fasta_reader::RecordParts::common(
+            (&record.title, record.archive_letters()),
+            (&first.title, first_letters),
+        );
         self.set_up_parts(
             &mut record.title,
             &mut record.sequence,
@@ -2654,8 +2656,8 @@ impl RepeatQuery {
             first_letters,
             own_runs,
         );
-        if let Some(source) = record.source.as_deref_mut().filter(|_| alike) {
-            source.note_own_alike();
+        if let Some(source) = record.source.as_deref_mut() {
+            source.note_own_like(like);
         }
     }
 

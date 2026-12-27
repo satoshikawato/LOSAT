@@ -373,8 +373,9 @@ impl GivenBuild {
 }
 
 /// The key of a `CSeq_id_Handle` (`seqid::mask_handle::mask_handle_key`) in NCBI's places that
-/// [`ScopeWalk`] keeps: 128 bits of the key's bytes (two 64-bit SipHash values), so a run keeps
-/// small keys. Two handles share a key with a chance below 2^-100 per pair.
+/// [`ScopeWalk`] keeps: 128 bits of the key's bytes (two 64-bit values of one SipHash state,
+/// [`handle_key`]), so a run keeps small keys. Two handles share a key with a chance below 2^-100
+/// per pair.
 pub(crate) type HandleKey = u128;
 
 /// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
@@ -591,12 +592,12 @@ fn made_order<'p>(
 pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     use std::hash::{Hash, Hasher};
     crate::seqid::mask_handle::with_handle_key(id, |key| {
-        let mut low = std::hash::DefaultHasher::new();
-        key.hash(&mut low);
-        let mut high = std::hash::DefaultHasher::new();
-        0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
-        key.hash(&mut high);
-        (u128::from(high.finish()) << 64) | u128::from(low.finish())
+        let mut hasher = std::hash::DefaultHasher::new();
+        key.hash(&mut hasher);
+        let low = hasher.finish();
+        // The same state (256 bits) with one word more: the key's bytes are read once.
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut hasher);
+        (u128::from(hasher.finish()) << 64) | u128::from(low)
     })
 }
 
@@ -4226,7 +4227,7 @@ impl ScopeWalk {
     pub fn bulk<'p>(
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
-    ) -> std::collections::HashMap<usize, HitLoad> {
+    ) -> rustc_hash::FxHashMap<usize, HitLoad> {
         self.bulk_in_order(subjects).1
     }
 
@@ -4236,7 +4237,7 @@ impl ScopeWalk {
     pub fn bulk_in_order<'p>(
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
-    ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
+    ) -> (Vec<usize>, rustc_hash::FxHashMap<usize, HitLoad>) {
         self.bulk_keyed(subjects, false)
     }
 
@@ -4260,7 +4261,7 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
         made: bool,
-    ) -> std::collections::HashMap<usize, HitLoad> {
+    ) -> rustc_hash::FxHashMap<usize, HitLoad> {
         self.bulk_keyed(subjects, made).1
     }
 
@@ -4269,7 +4270,7 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
         made: bool,
-    ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
+    ) -> (Vec<usize>, rustc_hash::FxHashMap<usize, HitLoad>) {
         let mut keyed: Vec<BulkEntry<'_>> = subjects
             .into_iter()
             .map(|(key, subject)| {
@@ -4299,8 +4300,9 @@ impl ScopeWalk {
         &mut self,
         keyed: &[BulkEntry<'_>],
         made: bool,
-    ) -> std::collections::HashMap<usize, HitLoad> {
-        let mut answers = std::collections::HashMap::with_capacity(keyed.len());
+    ) -> rustc_hash::FxHashMap<usize, HitLoad> {
+        let mut answers =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(keyed.len(), Default::default());
         // Whether the prefetch's handles are its own, before this bulk loads any; the infos of
         // its ids are made at its first group of ids with one packed number ([`made_order`]).
         let first_scope = made && self.holds_no_handle();
@@ -4709,7 +4711,7 @@ impl ScopeWalk {
     fn bulk_ties(
         &mut self,
         group: &[BulkEntry<'_>],
-        answers: &mut std::collections::HashMap<usize, HitLoad>,
+        answers: &mut rustc_hash::FxHashMap<usize, HitLoad>,
     ) {
         // Target handles that are not yet cached in this scope: only uses touching one of these
         // can move another tie item's answer.
@@ -10803,7 +10805,7 @@ struct CallScopes {
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key.
-    entries: std::collections::HashMap<(u32, usize), ScopeEntry>,
+    entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
     /// The first report and number of the scopes, in order: of a scope that takes its first entry
     /// unnoted (`CallScopes::entry`), and of each scope that the walk enters after a noted one, or
     /// after scope 0 where that holds an entry (`HitLoads::next_scope`), so that none is noted
@@ -10817,32 +10819,66 @@ struct CallScopes {
     /// (`by_making`) the first that a making in it makes (the first that no making made as the
     /// walk entered it, `unmade`: every making of the scope before made its reports there).
     start: u32,
-    /// The subjects of `watched` that a load of the current scope (after the first) read as
-    /// themselves (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
-    /// (`HitLoads::note_shown`), as the walk's `loaded` does for the first scope. The loads that
-    /// `loaded` records alone: a lookup that throws reads nothing (`HitLoads::note_unwritten`).
-    /// Emptied at each scope's entry and dropped as the walk ends; empty where the call is of one
-    /// scope.
-    own: rustc_hash::FxHashSet<usize>,
-    /// The subjects whose own loads `own` records: those of `unsure` after the call's first walk
-    /// (`HitLoads::walk_call` walks it again for them), none in that first walk, so that a walk
-    /// whose loads give no other sequence records no load. Dropped as the walk ends.
-    watched: rustc_hash::FxHashSet<usize>,
-    /// The subjects for which a load of a scope after the first gave another sequence first in
-    /// that scope after a load of the call read them itself, not `watched`: the walk does not
-    /// know whether that load was of the same scope (2a's open point O-6), and the call is walked
-    /// again with these `watched` (`HitLoads::walk_call`). The rule: a holder first in a later
-    /// scope is unsure where the walk's `loaded` holds the subject (every load that `own` would
-    /// record is in `loaded`) and the call's record had no holder written for it before
-    /// (`HitLoads::written`: a written holder tells that no load of the call read the subject
-    /// itself, since `note_own` clears it and an own load before the first holder keeps it from
-    /// being written); a subject shown with one holder in several batches is walked once.
-    unsure: rustc_hash::FxHashSet<usize>,
     /// The subjects that hold an entry in some scope's record (`entries`), so that a subject
     /// without one is told by one lookup ([`HitLoads::record_scopes`], `HitLoads::scopes_of`).
     keyed: rustc_hash::FxHashSet<usize>,
     /// The number of the call's reports (`HitLoads::scope_reports` of the last scope).
     end: u32,
+}
+
+/// The subjects that a load of a call's walk reads, by key, each with the last scope of the walk
+/// (`CallScopes::current`) in which a load read it as itself (`HitLoads::note_own`; `NOT_OWN`:
+/// none did, one gave another sequence or a copy's `Hit` read it). A lookup that throws reads
+/// nothing: such a subject is not among them (`HitLoads::note_unwritten`). So one walk knows
+/// whether a holder that a later scope gives first comes after an own load of the same scope
+/// (`HitLoads::note_shown`; line DBID hlb, 2a's open point O-6) or of one before. Keys are ranks or
+/// ordinal ids, 32 bits, so that an entry is as small as a set's.
+#[derive(Debug, Default)]
+struct LoadedKeys(rustc_hash::FxHashMap<u32, u32>);
+
+impl LoadedKeys {
+    /// No load read the subject as itself.
+    const NOT_OWN: u32 = u32::MAX;
+
+    /// The map's key of `key`.
+    fn id(key: usize) -> u32 {
+        u32::try_from(key).expect("a subject's key is a rank or an ordinal id")
+    }
+
+    /// Room for `count` incoming keys, as [`reserve_keys`] makes it.
+    fn reserve(&mut self, count: usize) {
+        self.0.reserve(match self.0.is_empty() {
+            true => count,
+            false => count.div_ceil(2),
+        });
+    }
+
+    /// A load read `key`, not as itself.
+    fn insert(&mut self, key: usize) {
+        self.0.entry(Self::id(key)).or_insert(Self::NOT_OWN);
+    }
+
+    /// A load of the scope `scope` read `key` as itself.
+    fn insert_own(&mut self, key: usize, scope: u32) {
+        self.0.insert(Self::id(key), scope);
+    }
+
+    /// [`LoadedKeys::insert`] of `keys`.
+    fn extend(&mut self, keys: impl IntoIterator<Item = usize>) {
+        for key in keys {
+            self.insert(key);
+        }
+    }
+
+    /// Whether a load read `key`.
+    fn contains(&self, key: usize) -> bool {
+        self.0.contains_key(&Self::id(key))
+    }
+
+    /// Whether a load of the scope `scope`, the walk's current one, read `key` as itself.
+    fn own_in(&self, key: usize, scope: u32) -> bool {
+        self.0.get(&Self::id(key)) == Some(&scope)
+    }
 }
 
 impl CallScopes {
@@ -10898,9 +10934,6 @@ impl CallScopes {
                     Some(((scope, key(old)?), entry))
                 })
                 .collect(),
-            own: self.own.into_iter().filter_map(&key).collect(),
-            watched: self.watched.into_iter().filter_map(&key).collect(),
-            unsure: self.unsure.into_iter().filter_map(&key).collect(),
             keyed: self.keyed.into_iter().filter_map(&key).collect(),
             ..self
         }
@@ -11086,7 +11119,7 @@ pub struct HitLoads {
     /// (`HitLoads::note_own`), one before is among the walk's loads (`HitLoads::note_shown`), so
     /// that neither the walk nor the call keeps anything per subject that no load shows as
     /// another sequence (review 3 of line DBID hr-2a, M3).
-    written: std::collections::HashMap<usize, Option<(DbSequence, usize)>>,
+    written: rustc_hash::FxHashMap<usize, Option<(DbSequence, usize)>>,
     /// What the description line of a pairwise report writes for a subject whose loads give
     /// another sequence ([`HitLoads::described_line`], `ScopeWalk::display_held`), by key: `None`
     /// where LOSAT does not know the line, or two descriptions give other lines.
@@ -11677,33 +11710,16 @@ impl HitLoads {
             .collect();
         let unordered = matches!(run, FormatThrow::Refused(_))
             && reports.iter().any(|(read, _)| read.one_by_one);
-        let walk_reports = |walk: &mut ScopeWalk, watched| {
-            Self::after_in(
-                &std::cell::Cell::new(false),
-                walk,
-                (run, call, holders),
-                &reports,
-                &parsed,
-                &identities,
-                scopes.then_some(watched),
-            )
-        };
         let mut walk = ScopeWalk::new(before, run.keeps_scope());
-        let mut loads = walk_reports(&mut walk, Default::default());
-        // 2a's open point O-6 (line DBID hlb): where a scope after the first gave another
-        // sequence first for a subject that a load of the call read before, the first walk,
-        // which records no scope's own loads, does not know whether that load was of the same
-        // scope (`CallScopes::unsure`); the same walk again records the own loads of those
-        // subjects alone. A call whose loads give no other sequence is walked once.
-        if !loads.scoped.unsure.is_empty() {
-            let watched = std::mem::take(&mut loads.scoped.unsure);
-            walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
-            loads = walk_reports(&mut walk, watched);
-            debug_assert!(
-                loads.scoped.unsure.is_empty(),
-                "the second walk watches them"
-            );
-        }
+        let loads = Self::after_in(
+            &std::cell::Cell::new(false),
+            &mut walk,
+            (run, call, holders),
+            &reports,
+            &parsed,
+            &identities,
+            scopes,
+        );
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
         let ids =
@@ -11736,15 +11752,13 @@ impl HitLoads {
             &reports,
             &parsed,
             &identities,
-            None,
+            false,
         )
     }
 
-    /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
-    /// `Some`, whose subjects are those whose own loads the scopes after the first record
-    /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
-    /// [`HitLoads::merged`], `HitLoads::of_call`, or the one scope of a `RunLoads` walk,
-    /// `HitLoads::after`).
+    /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `keeps_scopes`,
+    /// else the call's record alone (a caller that reads only [`HitLoads::merged`],
+    /// `HitLoads::of_call`, or the one scope of a `RunLoads` walk, `HitLoads::after`).
     fn after_in<'p>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -11752,7 +11766,7 @@ impl HitLoads {
         reports: &[(ReportRead, ReportKeys)],
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
-        scopes: Option<rustc_hash::FxHashSet<usize>>,
+        keeps_scopes: bool,
     ) -> Self {
         let mut loads = HitLoads {
             scope: if walk.keeps_scope {
@@ -11764,8 +11778,6 @@ impl HitLoads {
             domain: call.domain.clone(),
             ..HitLoads::default()
         };
-        let keeps_scopes = scopes.is_some();
-        loads.scoped.watched = scopes.unwrap_or_default();
         loads.scoped.end = reports.len() as u32;
         loads.scoped.by_making = call.held;
         let run = match run {
@@ -11780,12 +11792,12 @@ impl HitLoads {
             FormatThrow::Unread => None,
         };
         loads.writes_shown = run.is_some();
-        // The subjects that a load reads (as themselves or as another sequence: a subject in
-        // `loaded` before any load gives another sequence for it was read as itself,
+        // The subjects that a load reads (`LoadedKeys`; as themselves or as another sequence: a
+        // subject in `loaded` before any load gives another sequence for it was read as itself,
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
         // copy in another subject's `Hit`, a `Hit` none of whose rows reads its subject, one
         // whose formats end apart after its throw).
-        let mut loaded = rustc_hash::FxHashSet::default();
+        let mut loaded = LoadedKeys::default();
         let mut counted = rustc_hash::FxHashSet::default();
         let mut passed = rustc_hash::FxHashSet::default();
         // The subjects that the scope of a report's batch finds as a query (`CallReads::found`):
@@ -11988,20 +12000,20 @@ impl HitLoads {
                     // (`make_held`, `hand_held_on`).
                     let batch = prefetched.map(|(first, _)| reports[first].0.batch);
                     let cached = !call.held;
-                    reserve_keys(
-                        if cached { &mut loaded } else { &mut counted },
-                        keys.len_hint(),
-                    );
+                    if cached {
+                        loaded.reserve(keys.len_hint());
+                    } else {
+                        reserve_keys(&mut counted, keys.len_hint());
+                    }
                     for key in keys.keys() {
                         if call.found(report, key) {
                             found_keys.insert(key);
                             loads.note_kept_instead(walk, key, parsed(key));
                         } else if !cached {
                             counted.insert(key);
+                        } else if let (Some(batch), Some(subject)) = (batch, parsed(key)) {
+                            loads.note_batch_answer((batch, key, subject), &mut loaded);
                         } else {
-                            if let (Some(batch), Some(subject)) = (batch, parsed(key)) {
-                                loads.note_batch_answer((batch, key, subject), &loaded);
-                            }
                             loaded.insert(key);
                         }
                     }
@@ -12147,8 +12159,7 @@ impl HitLoads {
                     _ => None,
                 };
                 let Some(exception) = exception else {
-                    loads.note_own(first, answer, subject);
-                    loaded.insert(first);
+                    loads.note_own(first, answer, subject, &mut loaded);
                     counted.extend(keys.filter(|&key| key != first));
                     continue;
                 };
@@ -12234,7 +12245,7 @@ impl HitLoads {
         // The makings' loads of the call's found subjects (`HitLoads::made_reads`).
         loads.made_reads.retain(|key| found_keys.contains(key));
         let read = |key: &usize| {
-            loaded.contains(key)
+            loaded.contains(*key)
                 || counted.contains(key)
                 || loads.throws.contains_key(key)
                 || loads.shown.contains_key(key)
@@ -12248,7 +12259,7 @@ impl HitLoads {
         loads.unread = unread;
         // A subject that a load of the call read is not one that the reports load nothing of.
         for (key, every) in &mut loads.made_found {
-            *every &= !loaded.contains(key);
+            *every &= !loaded.contains(*key);
         }
         loads.found_only = found_only;
         loads.note_read_alone(reports, &light_reads);
@@ -12266,9 +12277,6 @@ impl HitLoads {
             .collect();
         if loads.scoped.split {
             loads.note_scope_reads(reports, &light_reads, &loader_holds);
-            // The walk's alone (`note_shown`); `unsure` goes to `walk_call`.
-            loads.scoped.own = Default::default();
-            loads.scoped.watched = Default::default();
         }
         loads
     }
@@ -12323,7 +12331,7 @@ impl HitLoads {
         light: bool,
         subjects: &[Option<usize>],
         parsed: &dyn Fn(usize) -> Option<&'s ParsedSubject>,
-        loaded: &mut rustc_hash::FxHashSet<usize>,
+        loaded: &mut LoadedKeys,
         light_reads: &mut LightReads,
     ) -> bool {
         let range_keys = subjects.iter().flatten().copied();
@@ -12347,10 +12355,10 @@ impl HitLoads {
                 HitLoad::Shown(shown) => {
                     self.show(key, shown);
                     self.note_shown(key, shown, loaded);
+                    loaded.insert(key);
                 }
-                _ => self.note_own(key, answer, subject),
+                _ => self.note_own(key, answer, subject, loaded),
             }
-            loaded.insert(key);
         }
         light_reads.light.extend(range_keys);
         true
@@ -12360,100 +12368,75 @@ impl HitLoads {
     /// report's number; [`HitLoads::prefetched`]) that a report of that batch finds in the scope's
     /// cache for its subject `key` that the prefetch read (it answers each; not one that the
     /// batch's scope finds as a query, [`CallReads::found`]), after the loads `loaded` of the
-    /// reports before: another sequence (`note_shown`), or no answer (`note_own`: the subject
-    /// itself or a throw, which the record keeps as no answer; its own record from a place before
-    /// the lookup too, `HitLoad::Placed`, so that it is noted as the lookup's answer, which
+    /// reports before, which it joins: another sequence (`note_shown`), or no answer (`note_own`:
+    /// the subject itself or a throw, which the record keeps as no answer; its own record from a
+    /// place before the lookup too, `HitLoad::Placed`, so that it is noted as the lookup's answer, which
     /// refuses a subject whose lookup gives another record, none or a failure; where that lookup
     /// would only leave the handle empty, which is no refusal, the answer is `HitLoad::Shown` with
     /// the subject's own sequence, which the record keeps, [`ScopeWalk::answer`]).
     fn note_batch_answer(
         &mut self,
         (batch, key, subject): (Option<usize>, usize, &ParsedSubject),
-        loaded: &rustc_hash::FxHashSet<usize>,
+        loaded: &mut LoadedKeys,
     ) {
         match self.prefetched((batch, key)) {
-            Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
-            _ => self.note_own(key, HitLoad::Loaded, subject),
+            Some(HitLoad::Shown(shown)) => {
+                self.note_shown(key, shown, loaded);
+                loaded.insert(key);
+            }
+            _ => self.note_own(key, HitLoad::Loaded, subject, loaded),
         }
     }
 
     /// A load's answer `shown` for the subject `key` ([`HitLoads::written`]), after the loads
     /// `loaded`: where an earlier one read the subject while no load gave another sequence for
     /// it, it read the subject itself, and no holder is written.
-    fn note_shown(
-        &mut self,
-        key: usize,
-        shown: ShownInstead,
-        loaded: &rustc_hash::FxHashSet<usize>,
-    ) {
+    fn note_shown(&mut self, key: usize, shown: ShownInstead, loaded: &LoadedKeys) {
         let holder = shown.written();
-        let call_entry = self.written.entry(key);
-        // A holder written so far (`Some(Some(_))`): no load of the call before read the subject
-        // itself (`note_own` clears it, and one before the first holder keeps it from being
-        // written), so none of this scope did (`CallScopes::unsure`).
-        let own_before = !matches!(
-            call_entry,
-            std::collections::hash_map::Entry::Occupied(ref entry) if entry.get().is_some()
-        );
-        call_entry
+        self.written
+            .entry(key)
             .and_modify(|written| {
                 if *written != holder {
                     *written = None;
                 }
             })
-            .or_insert_with(|| holder.filter(|_| !loaded.contains(&key)));
-        // The scope's record (`CallScopes`): a load of the scope before that read the subject
-        // itself (`CallScopes::own`); the first scope's is the merged one as it ends.
+            .or_insert_with(|| holder.filter(|_| !loaded.contains(key)));
+        // The scope's record (`CallScopes`): no holder after a load of the same scope that read
+        // the subject itself (`LoadedKeys::own_in`); the first scope's is the merged one as it
+        // ends.
         if self.scoped.split {
-            let records = &mut self.scoped;
-            let own = records.own.contains(&key);
-            let entry = records.entry(key);
-            let first = entry.written.is_none();
+            let own = loaded.own_in(key, self.scoped.current);
+            let entry = self.scoped.entry(key);
             entry.written = Some(match entry.written {
                 Some(written) if written != holder => None,
                 Some(written) => written,
                 None => holder.filter(|_| !own),
             });
-            // A load of the call read the subject itself before, of this scope or of one before:
-            // where the walk did not record the scope's own loads of it, it walks again
-            // (`CallScopes::unsure`, `HitLoads::walk_call`). Only at a scope's first holder.
-            if first
-                && holder.is_some()
-                && !own
-                && own_before
-                && loaded.contains(&key)
-                && !records.watched.contains(&key)
-            {
-                records.unsure.insert(key);
-            }
         }
     }
 
     /// A load whose answer `answer` gives the subject `key` (`subject`) itself (or loads
-    /// nothing), which the walk's `loaded` records: no holder is written for it
-    /// ([`HitLoads::written`], `HitLoads::note_unwritten`, which also notes where its own record
-    /// came from, [`HitLoads::placed`]).
-    fn note_own(&mut self, key: usize, answer: HitLoad, subject: &ParsedSubject) {
-        // The scope's record (`CallScopes::own`): the own loads in a scope after the first of the
-        // subjects `watched`, so that a later load of the same scope that gives another sequence
-        // for the subject writes no holder (`note_shown`), whether or not a load of the call gave
-        // one before (line DBID hlb, 2a's open point O-6: the subject's first such load in the
-        // call can come after its own load in that scope). None in the call's first walk, which
-        // tells the subjects to watch (`CallScopes::unsure`): a walk whose loads give no other
-        // sequence pays a test of two empty tables here (no hash, no heap).
-        if self.scoped.split && self.scoped.watched.contains(&key) {
-            self.scoped.own.insert(key);
-        }
+    /// nothing), which `loaded` records with the walk's scope ([`LoadedKeys`]): no holder is
+    /// written for it, nor for a later load of the same scope that gives another sequence
+    /// ([`HitLoads::written`], [`HitLoads::note_shown`]; `HitLoads::note_unwritten`, which also
+    /// notes where its own record came from, [`HitLoads::placed`]).
+    fn note_own(
+        &mut self,
+        key: usize,
+        answer: HitLoad,
+        subject: &ParsedSubject,
+        loaded: &mut LoadedKeys,
+    ) {
+        loaded.insert_own(key, self.scoped.current);
         self.note_unwritten(key, answer, subject);
     }
 
     /// A load of the subject `key` (`subject`) with the answer `answer` after which no holder is
     /// written for it in the call's record or its scope's ([`HitLoads::written`]): one that gives
     /// the subject itself (`note_own`), or one whose lookup throws (`make_held`, `hand_held_on`),
-    /// which reads nothing: as the walk's `loaded` leaves it out, `CallScopes::own` does, and a
-    /// later load of the scope that gives another sequence writes its holder (as in the first
-    /// scope). Where its lookup gives another record, none or a failure
-    /// ([`ParsedSubject::lookup_gives_other_own`]), whether the load gave its own record from a
+    /// which reads nothing: the walk's `loaded` leaves it out, and a later load of the scope that
+    /// gives another sequence writes its holder. Where its lookup gives another record, none or a
+    /// failure ([`ParsedSubject::lookup_gives_other_own`]), whether the load gave its own record from a
     /// place before the lookup ([`HitLoads::placed`]): a load that gave the lookup's answer
     /// (`HitLoad::Loaded`, `HitLoad::Refused`) leaves it to the lookup's refusal, whatever the
     /// other loads gave.
@@ -12525,7 +12508,6 @@ impl HitLoads {
         } else {
             report as u32
         };
-        records.own.clear();
         if held {
             // The reports of this scope map to it, not to the scope before.
             records.scopes.push((records.start, records.current));
@@ -12600,10 +12582,7 @@ impl HitLoads {
         (run, call): (Option<RunThrow>, &CallReads),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
-        (loaded, passed): (
-            &mut rustc_hash::FxHashSet<usize>,
-            &mut rustc_hash::FxHashSet<usize>,
-        ),
+        (loaded, passed): (&mut LoadedKeys, &mut rustc_hash::FxHashSet<usize>),
     ) {
         // The reports held since the making before are of this scope (`CallScopes::made`).
         self.scoped.made(at);
@@ -12667,7 +12646,7 @@ impl HitLoads {
             };
             let Some(exception) = exception else {
                 if let HeldKey::Key(key) = hit {
-                    self.note_own(key, answer, subject);
+                    self.note_own(key, answer, subject, loaded);
                 }
                 loaded.extend(keys);
                 continue;
@@ -12675,7 +12654,7 @@ impl HitLoads {
             match hit {
                 HeldKey::Key(key) => {
                     // No holder is written where the `Hit`'s load throws (`note_unwritten`, as
-                    // `hand_held_on`'s); `loaded` leaves it out, as `CallScopes::own` does.
+                    // `hand_held_on`'s); `loaded` leaves it out.
                     self.note_unwritten(key, HitLoad::Throws, subject);
                     self.throws.insert(key, exception.clone());
                     passed.extend(keys.into_iter().filter(|&other| other != key));
@@ -12748,10 +12727,7 @@ impl HitLoads {
         (run, call): (Option<RunThrow>, &CallReads),
         walk: &ScopeWalk,
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
-        (loaded, passed): (
-            &rustc_hash::FxHashSet<usize>,
-            &mut rustc_hash::FxHashSet<usize>,
-        ),
+        (loaded, passed): (&LoadedKeys, &mut rustc_hash::FxHashSet<usize>),
     ) -> rustc_hash::FxHashSet<usize> {
         // The reports held since the last making (to the call's end) are of the scope in which
         // the loads here are noted (`CallScopes::made`): the call's last.
@@ -12820,9 +12796,9 @@ impl HitLoads {
                     }
                     // A load that throws writes no holder, as where the call makes the report
                     // (`make_held`). These loads are of the later call's walk (`made`), after every
-                    // scope of the call: `CallScopes::own` leaves them out (`note_unwritten`), and
-                    // the walk's `loaded` takes those that the making reads only after this walk
-                    // (the returned set).
+                    // scope of the call: no own load of one (`note_unwritten`), and the walk's
+                    // `loaded` takes those that the making reads only after this walk (the
+                    // returned set).
                     _ => self.note_unwritten(key, load, subject),
                 }
                 let reads_hit = call.making_reads(None, *hit);
@@ -13069,7 +13045,7 @@ impl HitLoads {
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
         (loaded, passed, counted, found_keys): (
-            &mut rustc_hash::FxHashSet<usize>,
+            &mut LoadedKeys,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
@@ -13234,10 +13210,10 @@ impl HitLoads {
                     counted.extend(copies);
                 }
                 (Some(Read::Loads(answer)), Some((&first, copies))) => {
-                    if let Some(subject) = parsed(first) {
-                        self.note_own(first, answer, subject);
+                    match parsed(first) {
+                        Some(subject) => self.note_own(first, answer, subject, loaded),
+                        None => loaded.insert(first),
                     }
-                    loaded.insert(first);
                     counted.extend(copies);
                 }
                 (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
@@ -14113,7 +14089,7 @@ impl HitLoads {
         loads.show(key, shown);
         loads.note_shown(key, shown, &Default::default());
         loads.next_scope(1);
-        loads.note_own(key, HitLoad::Loaded, own);
+        loads.note_own(key, HitLoad::Loaded, own, &mut Default::default());
         loads.scoped.end = 2;
         loads
     }
@@ -14591,11 +14567,11 @@ fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
     batch: std::ops::Range<usize>,
     call: &CallReads,
-) -> (std::collections::HashSet<usize>, Vec<usize>) {
-    let mut shown = std::collections::HashSet::new();
+) -> (rustc_hash::FxHashSet<usize>, Vec<usize>) {
+    let mut shown = rustc_hash::FxHashSet::default();
     let mut further = Vec::new();
     let any_found = !call.found.is_empty();
-    let mut found = std::collections::HashSet::new();
+    let mut found = rustc_hash::FxHashSet::default();
     for report in batch {
         reserve_keys(&mut shown, reports[report].1.len_hint());
         for key in reports[report].1.keys() {
@@ -14729,7 +14705,7 @@ impl RunLoads {
         &self,
         before: LoadsBefore,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
-    ) -> std::collections::HashMap<usize, HitLoad> {
+    ) -> rustc_hash::FxHashMap<usize, HitLoad> {
         if self.ended.get() {
             return Default::default();
         }

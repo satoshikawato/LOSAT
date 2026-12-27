@@ -1749,35 +1749,58 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
         )
 }
 
-/// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216): eight bytes
-/// at a time where both texts have them (a prefetch sorts its batch's accessions by it,
-/// [`compare_sortable`]), the last eight up to the end of the shorter one.
-pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-    const WORD: usize = std::mem::size_of::<u64>();
-    let word = |text: &[u8], at: usize| {
-        let mut word = [0u8; WORD];
-        word.copy_from_slice(&text[at..at + WORD]);
-        word.make_ascii_lowercase();
-        u64::from_be_bytes(word)
-    };
-    let shared = a.len().min(b.len());
-    if shared < WORD {
-        return (a.iter().map(u8::to_ascii_lowercase)).cmp(b.iter().map(u8::to_ascii_lowercase));
-    }
-    let mut at = 0;
-    loop {
-        let order = word(a, at).cmp(&word(b, at));
-        if order.is_ne() {
-            return order;
+/// The bytes A to Z of `word` in lower case, all eight at once, every other byte as it is
+/// (`u8::to_ascii_lowercase`).
+#[inline(always)]
+fn lower_word(word: u64) -> u64 {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    let low = word & (0x7f * ONES);
+    // The high bit of each byte tells: at least `A`, past `Z`; a byte past ASCII is neither.
+    let from_a = low + (0x80 - u64::from(b'A')) * ONES;
+    let past_z = low + (0x7f - u64::from(b'Z')) * ONES;
+    let upper = (from_a ^ past_z) & !word & (0x80 * ONES);
+    word | (upper >> 2)
+}
+
+/// The first eight bytes of `text` as one big-endian number, whose order is theirs; zeros after
+/// the end of a shorter text.
+#[inline(always)]
+fn first_word(text: &[u8]) -> u64 {
+    match text.first_chunk::<8>() {
+        Some(bytes) => u64::from_be_bytes(*bytes),
+        None => {
+            let word = (text.iter()).fold(0, |word, &byte| word << 8 | u64::from(byte));
+            match text.len() {
+                0 => 0,
+                len => word << (64 - 8 * len),
+            }
         }
-        if at + WORD == shared {
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:198-216
+/// ASCII case-insensitive byte comparison (`NStr::CompareNocase`): only A to Z in either case are
+/// the same letter, a text that starts another comes first. Eight bytes at a time, inlined: a
+/// prefetch sorts its batch's accessions by it ([`compare_sortable`]), most of which are that
+/// short.
+#[inline]
+pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (x, y) = (lower_word(first_word(a)), lower_word(first_word(b)));
+        if x != y {
+            return x.cmp(&y);
+        }
+        // Equal so far: the shorter text, whose end the zeros hide, comes first.
+        if a.len() <= 8 || b.len() <= 8 {
             return a.len().cmp(&b.len());
         }
-        at = (at + WORD).min(shared - WORD);
+        (a, b) = (&a[8..], &b[8..]);
     }
 }
 
 /// Optional ASCII case-insensitive byte comparison (`None` before `Some`).
+#[inline]
 fn cmp_opt_nocase(a: Option<&Vec<u8>>, b: Option<&Vec<u8>>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
@@ -1806,6 +1829,7 @@ fn cmp_object_id_ordered(a: &ObjectId, b: &ObjectId) -> std::cmp::Ordering {
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
 /// `CTextseq_id::Compare`: accession, then version (stopping when both are set), then name.
+#[inline]
 fn cmp_textseq_ordered(a: &TextseqId, b: &TextseqId) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let acc = cmp_opt_nocase(a.accession.as_ref(), b.accession.as_ref());

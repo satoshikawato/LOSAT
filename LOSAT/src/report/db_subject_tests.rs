@@ -2021,7 +2021,7 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.made_later(true).load(&parsed[0]), HitLoad::Throws);
     let mut loads = HitLoads::default();
-    let none = rustc_hash::FxHashSet::default();
+    let none = LoadedKeys::default();
     loads.note_shown(0, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
     assert_eq!(loads.written.get(&0), Some(&Some((h, 1))));
     let mut pending = vec![(HeldKey::Key(0), vec![0])];
@@ -2118,7 +2118,7 @@ fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
     assert_eq!(loads.load(2), HitLoad::Unread);
     // Handed on: the same loads in the later call's walk.
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-    let none = rustc_hash::FxHashSet::default();
+    let none = LoadedKeys::default();
     let handed = |parsed: &[ParsedSubject]| {
         let mut loads = HitLoads::default();
         let mut pending: Vec<_> = (0..3).map(|key| (HeldKey::Key(key), vec![key])).collect();
@@ -6256,23 +6256,23 @@ fn a_subjects_loads_are_placed_only_where_every_load_is() {
     let subjects = placed_subjects();
     let s = &subjects[1];
     let mut loads = HitLoads::default();
-    loads.note_own(0, HitLoad::Placed, s);
-    loads.note_own(0, HitLoad::Placed, s);
+    let mut loaded = LoadedKeys::default();
+    loads.note_own(0, HitLoad::Placed, s, &mut loaded);
+    loads.note_own(0, HitLoad::Placed, s, &mut loaded);
     assert_eq!(loads.load(0), HitLoad::Placed);
-    loads.note_own(1, HitLoad::Placed, s);
-    loads.note_own(1, HitLoad::Loaded, s);
+    loads.note_own(1, HitLoad::Placed, s, &mut loaded);
+    loads.note_own(1, HitLoad::Loaded, s, &mut loaded);
     assert_eq!(loads.load(1), HitLoad::Loaded);
-    loads.note_own(2, HitLoad::Loaded, s);
-    loads.note_own(2, HitLoad::Placed, s);
+    loads.note_own(2, HitLoad::Loaded, s, &mut loaded);
+    loads.note_own(2, HitLoad::Placed, s, &mut loaded);
     assert_eq!(loads.load(2), HitLoad::Loaded);
-    let loaded = rustc_hash::FxHashSet::default();
     let holder = ShownInstead::new(Some(DbSequence::of_unrestricted(0)), ShownBy::Holder, 0);
-    loads.note_own(3, HitLoad::Placed, s);
+    loads.note_own(3, HitLoad::Placed, s, &mut loaded);
     loads.shown.insert(3, holder);
-    loads.note_shown(3, holder, &loaded);
+    loads.note_shown(3, holder, &LoadedKeys::default());
     assert_eq!(loads.load(3), HitLoad::Shown(holder));
     // A subject whose lookup gives itself notes nothing for its own record.
-    loads.note_own(4, HitLoad::Loaded, &subjects[0]);
+    loads.note_own(4, HitLoad::Loaded, &subjects[0], &mut loaded);
     assert!(!loads.placed.contains_key(&4));
 }
 
@@ -6583,7 +6583,7 @@ fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
     let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.made_later(false).load(&c), HitLoad::Throws);
     let h = DbSequence::of_unrestricted(2);
-    let none = rustc_hash::FxHashSet::default();
+    let none = LoadedKeys::default();
     let hand_on = |later_found: &[HeldKey]| {
         let call = CallReads {
             held: true,
@@ -7679,15 +7679,15 @@ fn a_report_takes_no_answer_as_its_batchs_own_load() {
     // takes no answer for a subject that its batch's prefetch read as the subject itself: another
     // sequence writes its holder, and a later batch's load of the subject itself clears it.
     let mut loads = HitLoads::default();
-    let loaded = rustc_hash::FxHashSet::default();
+    let mut loaded = LoadedKeys::default();
     let subject = sequence(vec![gb("AAA00001", 1)], 0);
     let holder = Some((DbSequence::of_unrestricted(1), 0));
     let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
     loads.note_prefetched(Some(1), 0, HitLoad::Shown(shown));
-    loads.note_batch_answer((Some(1), 0, &subject), &loaded);
+    loads.note_batch_answer((Some(1), 0, &subject), &mut loaded);
     assert_eq!(loads.written.get(&0), Some(&holder));
     loads.note_prefetched(Some(2), 0, HitLoad::Loaded);
-    loads.note_batch_answer((Some(2), 0, &subject), &loaded);
+    loads.note_batch_answer((Some(2), 0, &subject), &mut loaded);
     assert_eq!(loads.written.get(&0), Some(&None));
     let batches: Vec<Option<usize>> = loads
         .prefetched_batches(0)
@@ -8423,7 +8423,7 @@ fn an_empty_handle_whose_sequence_another_load_holds_is_shown_as_itself() {
     // The batch's prefetch answer is kept and written.
     let mut loads = HitLoads::default();
     loads.note_prefetched(Some(1), 7, itself);
-    loads.note_batch_answer((Some(1), 7, &subject), &Default::default());
+    loads.note_batch_answer((Some(1), 7, &subject), &mut Default::default());
     assert_eq!(loads.written.get(&7), Some(&Some((b, 0))));
     let record = ParsedSubject::shown_by(&subject, 0, &subject).unwrap();
     assert!(!record.empty_handle());
@@ -11602,7 +11602,7 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     loads.show(0, holder);
     loads.note_shown(0, holder, &Default::default());
     loads.next_scope(1);
-    loads.note_own(0, HitLoad::Loaded, &own_subject());
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut Default::default());
     loads.scoped.end = 2;
     let h = DbSequence::of_unrestricted(1);
     assert_eq!(loads.written_holder_in(0, 0), Some((h, 1)));
@@ -11738,9 +11738,8 @@ fn a_description_line_of_each_scope_is_that_scopes() {
 fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
     let holder = holder_load(1, 1);
     let mut loads = writing_loads();
-    let mut loaded = rustc_hash::FxHashSet::default();
-    loads.note_own(0, HitLoad::Loaded, &own_subject());
-    loaded.insert(0);
+    let mut loaded = LoadedKeys::default();
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
     loads.next_scope(1);
     loads.show(0, holder);
     loads.note_shown(0, holder, &loaded);
@@ -11760,7 +11759,7 @@ fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
     loads.next_scope(2);
     loads.show(0, holder);
     loads.note_shown(0, holder, &loaded);
-    loads.note_own(0, HitLoad::Loaded, &own_subject());
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
     loads.show(0, holder);
     loads.note_shown(0, holder, &loaded);
     loads.scoped.end = 3;
@@ -11771,97 +11770,86 @@ fn a_scopes_holder_is_not_cleared_by_an_own_load_of_an_earlier_scope() {
 
 // (f) O-6 (hlb step 2b-1): in a scope after the first, a load reads subject 0 as itself before
 // one gives it as sequence 1, and no load of the call gave it as another sequence before. The
-// scope does not write the holder, as a call of one scope does not (`note_shown`): its record
-// knows the scope's own load (`CallScopes::own`), not only those of subjects with a holder. The
-// call's first walk records no own load and tells the subject unsure (`CallScopes::unsure`); the
-// second (`HitLoads::walk_call`) records the own loads of that subject (`CallScopes::watched`).
+// scope does not write the holder, as a call of one scope does not (`note_shown`): the walk knows
+// the scope's own load (`LoadedKeys::own_in`), also where a scope before read the subject as
+// itself too (`before`; the last own load counts, not the first: line RG-XT item X7-2g-R3).
 #[test]
 fn an_own_load_before_the_first_holder_in_a_later_scope_keeps_that_scopes_holder_unwritten() {
     let holder = holder_load(1, 1);
-    let mut loaded = rustc_hash::FxHashSet::default();
+    let mut loaded = LoadedKeys::default();
     let mut one = writing_loads();
-    one.note_own(0, HitLoad::Loaded, &own_subject());
-    loaded.insert(0);
+    one.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
     one.show(0, holder);
     one.note_shown(0, holder, &loaded);
     assert!(!one.scoped.split);
     assert_eq!(one.written_holder(0), None);
-    let walk = |watched: &[usize]| {
+    for before in [false, true] {
         let mut loads = writing_loads();
-        loads.scoped.watched = watched.iter().copied().collect();
-        let mut loaded = rustc_hash::FxHashSet::default();
+        let mut loaded = LoadedKeys::default();
+        if before {
+            loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
+        }
         loads.next_scope(1);
-        loads.note_own(0, HitLoad::Loaded, &own_subject());
-        loaded.insert(0);
+        loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
         loads.show(0, holder);
         loads.note_shown(0, holder, &loaded);
         loads.scoped.end = 2;
-        loads
-    };
-    let first = walk(&[]);
-    assert!(first.scoped.own.is_empty());
-    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
-    let loads = walk(&[0]);
-    assert!(loads.scoped.unsure.is_empty());
-    assert_eq!(loads.scope_of(1), 1);
-    assert_eq!(loads.written_holder(0), None);
-    assert_eq!(loads.written_holder_in(1, 0), None);
-    assert!(!loads.writes_shown_records_in(1, 0));
+        assert_eq!(loads.scope_of(1), 1);
+        assert_eq!(loads.written_holder(0), None, "{before}");
+        assert_eq!(loads.written_holder_in(1, 0), None, "{before}");
+        assert!(!loads.writes_shown_records_in(1, 0), "{before}");
+    }
 }
 
 // (f2) The other order of (f)'s loads, as (e): a scope before read subject 0 as itself, and the
-// later scope's first load of it gives sequence 1. The first walk cannot tell this from (f)
-// (`CallScopes::unsure`); the second, which records the later scope's own loads of the subject
-// and finds none, writes the holder there.
+// later scope's first load of it gives sequence 1, which that scope writes. A load of that scope
+// that reads the subject as itself after it clears the scope's holder, and the next scope, whose
+// loads give sequence 1 alone, writes it again.
 #[test]
-fn an_own_load_of_a_scope_before_does_not_keep_the_watched_scopes_holder_unwritten() {
+fn an_own_load_of_a_scope_before_does_not_keep_a_later_scopes_holder_unwritten() {
     let holder = holder_load(1, 1);
-    let walk = |watched: &[usize]| {
-        let mut loads = writing_loads();
-        loads.scoped.watched = watched.iter().copied().collect();
-        let mut loaded = rustc_hash::FxHashSet::default();
-        loads.next_scope(1);
-        loads.note_own(0, HitLoad::Loaded, &own_subject());
-        loaded.insert(0);
-        loads.next_scope(2);
-        loads.show(0, holder);
-        loads.note_shown(0, holder, &loaded);
-        loads.scoped.end = 3;
-        loads
-    };
-    assert_eq!(
-        walk(&[]).scoped.unsure.iter().copied().collect::<Vec<_>>(),
-        [0]
-    );
-    let loads = walk(&[0]);
-    assert!(loads.scoped.unsure.is_empty());
     let h = DbSequence::of_unrestricted(1);
+    let mut loads = writing_loads();
+    let mut loaded = LoadedKeys::default();
+    loads.next_scope(1);
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
+    loads.next_scope(2);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loaded.insert(0);
+    loads.scoped.end = 3;
     assert_eq!(loads.written_holder_in(2, 0), Some((h, 1)));
     assert_eq!(loads.written_holder_in(1, 0), None);
     assert_eq!(loads.written_holder(0), None);
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
+    assert_eq!(loads.written_holder_in(2, 0), None);
+    loads.next_scope(3);
+    loads.show(0, holder);
+    loads.note_shown(0, holder, &loaded);
+    loads.scoped.end = 4;
+    assert_eq!(loads.written_holder_in(3, 0), Some((h, 1)));
+    assert_eq!(loads.written_holder_in(2, 0), None);
 }
 
 // (f3) Review rv1 S1 (line DBID hlb fix 1): a call of several scopes whose loads give no other
-// sequence records none of its own loads (no `CallScopes::own` set, no heap) and keeps no entry;
-// a subject's record is the call's after one lookup (`CallScopes::keyed`).
+// sequence keeps no entry; a subject's record is the call's after one lookup
+// (`CallScopes::keyed`).
 #[test]
-fn a_split_walk_without_holders_records_no_own_load() {
+fn a_split_walk_without_holders_keeps_no_entry() {
     let mut loads = writing_loads();
-    let mut loaded = rustc_hash::FxHashSet::default();
+    let mut loaded = LoadedKeys::default();
     for (report, keys) in [(0, [0, 1]), (1, [0, 2]), (2, [1, 2])] {
         if report > 0 {
             loads.next_scope(report);
         }
         for key in keys {
-            loads.note_own(key, HitLoad::Loaded, &own_subject());
-            loaded.insert(key);
+            loads.note_own(key, HitLoad::Loaded, &own_subject(), &mut loaded);
         }
     }
     loads.scoped.end = 3;
     assert!(loads.scoped.split);
-    assert_eq!(loads.scoped.own.capacity(), 0);
     assert_eq!(loads.scoped.keyed.capacity(), 0);
-    assert!(loads.scoped.entries.is_empty() && loads.scoped.unsure.is_empty());
+    assert!(loads.scoped.entries.is_empty());
     let scopes: Vec<_> = loads
         .record_scopes(1, 0..3)
         .map(|scope| scope.scope())
@@ -11869,31 +11857,31 @@ fn a_split_walk_without_holders_records_no_own_load() {
     assert_eq!(scopes, [None]);
 }
 
-// (f4) Review rv2 N-r2-2 (line DBID hlb fix 2): a lookup that throws reads nothing, so neither the
-// walk's `loaded` nor a scope's own loads keep it (`HitLoads::note_unwritten`, `make_held`'s and
-// `hand_held_on`'s throw): a later load of the scope that gives another sequence writes its
-// holder, in the first scope as in a later one, whether or not the subject is watched.
+// (f4) Review rv2 N-r2-2 (line DBID hlb fix 2): a lookup that throws reads nothing, so the walk's
+// `loaded` does not keep it (`HitLoads::note_unwritten`, `make_held`'s and `hand_held_on`'s
+// throw): a later load of the scope that gives another sequence writes its holder, in the first
+// scope as in a later one, also where a scope before read the subject as itself.
 #[test]
 fn a_throw_before_the_first_holder_of_a_scope_keeps_no_holder_unwritten() {
     let holder = holder_load(1, 1);
     let h = DbSequence::of_unrestricted(1);
-    let loaded = rustc_hash::FxHashSet::default();
     let mut one = writing_loads();
     one.note_unwritten(0, HitLoad::Throws, &own_subject());
     one.show(0, holder);
-    one.note_shown(0, holder, &loaded);
+    one.note_shown(0, holder, &LoadedKeys::default());
     assert_eq!(one.written_holder(0), Some((h, 1)));
-    for watched in [&[][..], &[0]] {
+    for before in [false, true] {
         let mut loads = writing_loads();
-        loads.scoped.watched = watched.iter().copied().collect();
+        let mut loaded = LoadedKeys::default();
+        if before {
+            loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut loaded);
+        }
         loads.next_scope(1);
         loads.note_unwritten(0, HitLoad::Throws, &own_subject());
-        assert!(loads.scoped.own.is_empty());
         loads.show(0, holder);
         loads.note_shown(0, holder, &loaded);
         loads.scoped.end = 2;
-        assert!(loads.scoped.unsure.is_empty());
-        assert_eq!(loads.written_holder_in(1, 0), Some((h, 1)), "{watched:?}");
+        assert_eq!(loads.written_holder_in(1, 0), Some((h, 1)), "{before}");
         // A throw after the holder writes none, as in the call's record.
         loads.note_unwritten(0, HitLoad::Throws, &own_subject());
         assert_eq!(loads.written_holder_in(1, 0), None);
@@ -11901,15 +11889,26 @@ fn a_throw_before_the_first_holder_of_a_scope_keeps_no_holder_unwritten() {
     }
 }
 
+// The subjects that a walk's loads read (`LoadedKeys`): each with the last scope that read it as
+// itself; a read that is not one leaves that scope (a copy's `Hit`, another sequence).
+#[test]
+fn the_loaded_keys_hold_the_last_own_scope() {
+    let mut loaded = LoadedKeys::default();
+    assert!(!loaded.contains(4) && !loaded.own_in(4, 0));
+    loaded.extend([4, 5]);
+    assert!(loaded.contains(4) && loaded.contains(5) && !loaded.own_in(4, 0));
+    loaded.insert_own(4, 0);
+    assert!(loaded.own_in(4, 0) && !loaded.own_in(4, 1) && !loaded.own_in(5, 0));
+    loaded.insert_own(4, 2);
+    loaded.insert(4);
+    assert!(loaded.own_in(4, 2) && !loaded.own_in(4, 0) && loaded.contains(4));
+}
+
 /// The reports `reports` (each a batch and its rows' subjects and identities) of A and B
 /// ([`walk_of_a_and_b_in`]) in a table where a row without identities reads its subject's
-/// length alone (`slen`, `RunThrow::bioseq_rows`: [`ScopeWalk::light`]): the call's walks
-/// (`HitLoads::walk_call`, with the scopes' records) where `watched` is `None`, else its one
-/// walk that records the own loads of the subjects `watched` (`HitLoads::after_in`).
-fn walk_rows_of_a_and_b(
-    reports: &[(usize, &[(usize, usize)])],
-    watched: Option<&[usize]>,
-) -> HitLoads {
+/// length alone (`slen`, `RunThrow::bioseq_rows`: [`ScopeWalk::light`]): the call's walk
+/// (`HitLoads::walk_call`, with the scopes' records).
+fn walk_rows_of_a_and_b(reports: &[(usize, &[(usize, usize)])]) -> HitLoads {
     let a = sequence(vec![gb("AA000001", 1)], 0);
     let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
         .in_database(DbSequence::of_unrestricted(1));
@@ -11939,73 +11938,59 @@ fn walk_rows_of_a_and_b(
             )
         })
         .collect();
-    let Some(watched) = watched else {
-        return HitLoads::walk_call(
-            LoadsBefore::none(),
-            run,
-            reads,
-            parsed,
-            identities,
-            (&CallReads::default(), NO_HOLDER_LINES),
-            (false, true),
-        )
-        .0;
-    };
-    HitLoads::after_in(
-        &std::cell::Cell::new(false),
-        &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
-        (run.into(), &CallReads::default(), NO_HOLDER_LINES),
-        &reads,
+    HitLoads::walk_call(
+        LoadsBefore::none(),
+        run,
+        reads,
         parsed,
         identities,
-        Some(watched.iter().copied().collect()),
+        (&CallReads::default(), NO_HOLDER_LINES),
+        (false, true),
     )
+    .0
 }
 
-// (f5) Review rv2 N-r2-6 (line DBID hlb fix 2): (f) through the call's walks end to end. Batch 0's
-// report reads nothing; in batch 1's scope a row reads A's length alone, which the lookup answers
-// with A itself (no blob loaded in the run, `ScopeWalk::light`), then a report loads B and A,
-// which B's blob gives. The first walk records no own load and tells A unsure; the second
-// records the light read as the scope's own load of A, so the scope writes no holder for A, as
-// a call of one scope does not.
+// (f5) Review rv2 N-r2-6 (line DBID hlb fix 2): (f) through the call's walk end to end. In batch
+// 1's scope a row reads A's length alone, which the lookup answers with A itself (no blob loaded
+// in the scope, `ScopeWalk::light`), then a report loads B and A, which B's blob gives. The light
+// read is the scope's own load of A, so the scope writes no holder for A, as a call of one scope
+// does not; also where batch 0's report read A as itself before (the last own load is batch 1's:
+// line RG-XT item X7-2g-R3).
 #[test]
-fn the_calls_second_walk_keeps_a_later_scopes_holder_unwritten_after_its_own_load() {
-    let reports: [(usize, &[(usize, usize)]); 3] =
-        [(0, &[]), (1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])];
-    let first = walk_rows_of_a_and_b(&reports, Some(&[]));
-    assert!(first.scoped.split);
-    assert!(matches!(first.load_in(2, 0), HitLoad::Shown(_)));
-    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
+fn a_calls_walk_keeps_a_later_scopes_holder_unwritten_after_its_own_load() {
+    for first in [&[][..], &[(0, 0)]] {
+        let reports: [(usize, &[(usize, usize)]); 3] =
+            [(0, first), (1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])];
+        let loads = walk_rows_of_a_and_b(&reports);
+        assert!(loads.scoped.split);
+        assert_eq!(loads.scope_of(2), 1);
+        assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
+        assert_eq!(loads.written_holder_in(2, 0), None, "{first:?}");
+        assert!(!loads.writes_shown_records_in(2, 0));
+    }
+    // Without batch 1's own load, its scope writes the holder after batch 0's own load.
+    let loads = walk_rows_of_a_and_b(&[(0, &[(0, 0)]), (1, &[(1, 5), (0, 5)])]);
     let b = DbSequence::of_unrestricted(1);
     assert_eq!(
-        first.written_holder_in(2, 0).map(|(holder, _)| holder),
+        loads.written_holder_in(1, 0).map(|(holder, _)| holder),
         Some(b)
     );
-    let loads = walk_rows_of_a_and_b(&reports, None);
-    assert_eq!(loads.written_holder_in(2, 0), None);
-    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
-    assert_eq!(loads.scope_of(2), 1);
-    assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
-    assert!(!loads.writes_shown_records_in(2, 0));
+    assert_eq!(loads.written_holder(0), None);
     // The same loads in a call of one scope: no holder (the walk's `loaded`).
-    let one = walk_rows_of_a_and_b(&[(1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])], None);
+    let one = walk_rows_of_a_and_b(&[(1, &[(0, 0)]), (1, &[(1, 5), (0, 5)])]);
     assert!(!one.scoped.split);
     assert_eq!(one.written_holder(0), None);
 }
 
 // (f6) Review rv2 N-r2-1 (line DBID hlb fix 2): A shown with B's holder in two batches, with no
-// load that reads A itself (the call's written holder holds), is not unsure: the call is walked
-// once, and each scope writes the holder.
+// load that reads A itself: each scope and the call write the holder.
 #[test]
-fn a_holder_shown_in_two_batches_is_walked_once() {
-    let reports: [(usize, &[(usize, usize)]); 2] = [(0, &[(1, 5), (0, 5)]), (1, &[(1, 5), (0, 5)])];
-    let first = walk_rows_of_a_and_b(&reports, Some(&[]));
-    assert!(first.scoped.split);
-    assert!(matches!(first.load_in(1, 0), HitLoad::Shown(_)));
-    assert!(first.scoped.unsure.is_empty());
+fn a_holder_shown_in_two_batches_is_written_in_both() {
+    let loads = walk_rows_of_a_and_b(&[(0, &[(1, 5), (0, 5)]), (1, &[(1, 5), (0, 5)])]);
+    assert!(loads.scoped.split);
     let b = DbSequence::of_unrestricted(1);
-    let loads = walk_rows_of_a_and_b(&reports, None);
     for report in 0..2 {
+        assert!(matches!(loads.load_in(report, 0), HitLoad::Shown(_)));
         assert_eq!(
             loads.written_holder_in(report, 0).map(|(holder, _)| holder),
             Some(b)
@@ -12019,10 +12004,9 @@ fn a_holder_shown_in_two_batches_is_walked_once() {
 // batches have the prefetch off: in batch 0's scope query 0's held report loads H, then W, whose
 // Seq-align id H holds weakly (W shown as H). In batch 1's scope (emptied; no blob registered W's
 // id with the loader) query 2's held report loads W alone, whose lookup throws, and query 3's
-// loads H and then W, which H gives. The first walk tells W unsure (loaded in batch 0's scope);
-// the second records the own loads of W in batch 1's scope and finds none: the throw reads
-// nothing (`note_unwritten`), so that scope writes H's holder for W (`CallScopes::own`), as a
-// call of one scope writes it after the same throw.
+// loads H and then W, which H gives. No load of batch 1's scope read W as itself: the throw reads
+// nothing (`note_unwritten`), so that scope writes H's holder for W, as a call of one scope writes
+// it after the same throw.
 #[test]
 fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
     let weak =
@@ -12059,16 +12043,6 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
     // Each held report is made at the next report's arrival, in that report's scope.
     let reports: [(usize, &[usize]); 5] =
         [(0, &[1, 0]), (0, &[]), (1, &[0]), (1, &[1, 0]), (1, &[])];
-    let first = HitLoads::after_in(
-        &std::cell::Cell::new(false),
-        &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
-        (run.into(), &held, NO_HOLDER_LINES),
-        &reads(&reports),
-        parsed,
-        |_, _| 0,
-        Some(Default::default()),
-    );
-    assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
     let (loads, _) = HitLoads::walk_call(
         LoadsBefore::none(),
         run,
@@ -12078,7 +12052,7 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
         (&held, NO_HOLDER_LINES),
         (false, true),
     );
-    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
+    assert!(loads.scoped.split);
     let thrown: Vec<_> = loads
         .made()
         .iter()
@@ -12111,7 +12085,7 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
         (false, true),
     )
     .0;
-    assert!(one.scoped.split && one.scoped.unsure.is_empty());
+    assert!(one.scoped.split);
     let thrown: Vec<_> = one
         .made()
         .iter()
@@ -12159,7 +12133,7 @@ fn a_subjects_record_is_checked_in_each_scope_that_reads_it() {
     loads.show(0, holder);
     loads.note_shown(0, holder, &Default::default());
     loads.next_scope(1);
-    loads.note_own(0, HitLoad::Loaded, &own_subject());
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut Default::default());
     loads.scoped.end = 2;
     assert_eq!(
         record_scopes(&loads, 0, 0..2),
@@ -12175,7 +12149,7 @@ fn a_subjects_record_is_checked_in_each_scope_that_reads_it() {
     loads.show(0, holder);
     loads.note_shown(0, holder, &Default::default());
     loads.next_scope(1);
-    loads.note_own(4, HitLoad::Loaded, &own_subject());
+    loads.note_own(4, HitLoad::Loaded, &own_subject(), &mut Default::default());
     loads.scoped.end = 2;
     assert!(loads.writes_shown_records(0));
     assert_eq!(record_scopes(&loads, 0, 0..2), [(Some(0), Some(h))]);
@@ -12190,7 +12164,7 @@ fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
     loads.show(0, holder);
     loads.note_shown(0, holder, &Default::default());
     loads.next_scope(1);
-    loads.note_own(0, HitLoad::Loaded, &own_subject());
+    loads.note_own(0, HitLoad::Loaded, &own_subject(), &mut Default::default());
     loads.scoped.end = 2;
     let h = DbSequence::of_unrestricted(1);
     let (first, second, call) = (loads.in_report(0), loads.in_report(1), loads.merged());
@@ -12308,7 +12282,7 @@ fn a_call_of_one_scope_keeps_no_scope_record() {
     let kept = walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0])], true);
     for loads in [&one_batch, &kept] {
         assert!(!loads.scoped.split && loads.scoped.entries.is_empty());
-        assert!(loads.scoped.scopes.is_empty() && loads.scoped.own.is_empty());
+        assert!(loads.scoped.scopes.is_empty());
         assert_eq!(loads.scoped.scopes.capacity(), 0);
         assert_eq!((loads.scope_of(0), loads.scope_of(1)), (0, 0));
         assert_eq!(loads.scopes_of(0).collect::<Vec<_>>(), [0]);
@@ -12443,7 +12417,7 @@ fn a_held_report_is_of_the_scope_of_its_making_q12() {
 fn a_held_report_is_of_the_scope_of_its_making_q21() {
     let [h, s, _] = [0, 1, 2].map(DbSequence::of_unrestricted);
     let loads = walk_of_h_s_t(&[(0, &[2, 1, 0]), (1, &[0, 1, 2])], true);
-    assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
+    assert!(loads.scoped.split);
     assert_eq!((loads.scope_of(0), loads.scope_of(1)), (1, 2));
     assert_eq!(
         (loads.scope_reports(1), loads.scope_reports(2)),

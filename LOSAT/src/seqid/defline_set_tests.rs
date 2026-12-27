@@ -863,7 +863,10 @@ fn seq_id_list_replaces_each_ordinal_or_subject_id_and_replaces_an_id_agrees() {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:198-216
 // Line RG-XT item X7-2g-R3 (cost): `cmp_nocase`, eight bytes at a time, gives the order of a
 // comparison byte by byte in lower case: texts of 0 to 20 bytes that differ at each place in a
-// letter, its case, a digit, a byte past ASCII, or their length.
+// letter, its case, a digit, a byte past ASCII, or their length; every pair of bytes at the first
+// place and at the last before and after the eight; and by hand, texts of 7, 8 and 9 letters that
+// are equal but for the case, that start one another, or that differ in a byte beside the letters
+// (only A to Z have two cases).
 #[test]
 fn texts_compare_without_case_as_byte_by_byte() {
     let by_byte = |a: &[u8], b: &[u8]| {
@@ -890,5 +893,45 @@ fn texts_compare_without_case_as_byte_by_byte() {
         }
         let (own, lower) = (&text[..len], text[..len].to_ascii_lowercase());
         assert_eq!(cmp_nocase(own, &lower), std::cmp::Ordering::Equal);
+    }
+    for (x, y) in (0..=u8::MAX).flat_map(|x| (0..=u8::MAX).map(move |y| (x, y))) {
+        for at in [0, 6, 7, 8] {
+            let [mut own, mut other] = [*b"AAQ10000z"; 2];
+            (own[at], other[at]) = (x, y);
+            for len in [at + 1, 9] {
+                let (own, other) = (&own[..len], &other[..len]);
+                assert_eq!(
+                    cmp_nocase(own, other),
+                    by_byte(own, other),
+                    "{own:?} {other:?}"
+                );
+            }
+        }
+    }
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    for (own, other, order) in [
+        ("ABCDEFG", "abcdefg", Equal),
+        ("ABCDEFGH", "abcdefgh", Equal),
+        ("ABCDEFGHI", "abcdefghi", Equal),
+        ("ABCDEFG", "abcdefgh", Less),
+        ("ABCDEFGH", "abcdefg", Greater),
+        ("abcdefgh", "ABCDEFGHI", Less),
+        ("ABCDEFGH", "abcdefg\0", Greater),
+        ("ABCDEFG", "abcdefg\0", Less),
+        ("ABCDEFG@", "abcdefg`", Less),
+        ("ABCDEFG[", "abcdefg{", Less),
+        ("ABCDEFG_", "abcdefgA", Less),
+        ("", "", Equal),
+        ("", "\0", Less),
+    ] {
+        assert_eq!(
+            cmp_nocase(own.as_bytes(), other.as_bytes()),
+            order,
+            "{own} {other}"
+        );
+        assert_eq!(
+            cmp_nocase(other.as_bytes(), own.as_bytes()),
+            order.reverse()
+        );
     }
 }

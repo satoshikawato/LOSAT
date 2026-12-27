@@ -3355,9 +3355,17 @@ fn group_set<'a, 'r, 'db>(
             (Some(_), Some((id, conflicted))) if id == query_id => conflicted,
             (Some(query_scope), _) => {
                 let location = located.then_some(query_id);
+                // A row query of a `-subject` Bioseq in an object of query Bioseqs conflicts
+                // where two copies of it hold the id (`ScopeBioseqs::subject_row`).
+                let of_subject = || {
+                    let query = scope.queries.get(row);
+                    query.is_none_or(|query| query.location().is_some())
+                        && scope.subject_conflict(query_id, query_number).is_some()
+                };
                 let conflicted = query_scope
                     .query_lookup(Some(query_id), location, scope.table())
-                    .conflicted;
+                    .conflicted
+                    || (!located && of_subject());
                 query_before = Some((query_id, conflicted));
                 conflicted
             }

@@ -742,6 +742,13 @@ impl<'r> QueryEntry<'r> {
         }
     }
 
+    /// The query of a row whose query id finds this Bioseq, no query Bioseq of the request
+    /// (`QueryLookups::subject_row`).
+    fn of_row(mut self) -> Self {
+        self.request_bioseq = false;
+        self
+    }
+
     /// The query of the location of the Seq-id `id` whose sequence is this one.
     pub(super) fn at_location(mut self, id: &ParsedSeqId) -> Self {
         self.location = Some(id.clone());
@@ -2191,16 +2198,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return Ok(None);
         };
         Ok(match found {
-            Finds::One(at) => self.located_query(at),
+            Finds::One(at) => self.located_query(at).map(Finds::One),
             Finds::Several => Some(Finds::Several),
         })
     }
 
     /// The query whose location names the `-subject` Bioseq at `at` (`query_of`), of a located
-    /// run's lookups (`queries_holding_keys`, `row_query`).
-    fn located_query(&self, at: usize) -> Option<Finds> {
+    /// run's lookups (`queries_holding_keys`, `subject_row`).
+    fn located_query(&self, at: usize) -> Option<usize> {
         let bioseq = ScopeSequence::Bioseq(self.subjects[at].place());
-        self.query_of.get(&bioseq).map(|&query| Finds::One(query))
+        self.query_of.get(&bioseq).copied()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 2117-2155
@@ -2454,12 +2461,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
     /// The query whose sequence NCBI's scope gives for a row's query id `id`, with the scope's
     /// state of the object's rows before it (`lookups`, the subjects found so far `subjects`):
-    /// the index of the first query of its sequence, or of a database sequence that no query is
-    /// (`QueryLookups::entry`). The scope keeps the sequence it found for an id (its record of
+    /// the index of the first query of its sequence, or of a database sequence or a `-subject`
+    /// Bioseq that no query is (`QueryLookups::entry`). The scope keeps the sequence it found for an id (its record of
     /// the id's handle): a row of the id finds it again. Else it asks its places in order: the
     /// request's query Bioseqs (`queries_holding`, the earlier of two equal ones); the
-    /// database's (`QueryLookups::database`); without a database the `-subject` Bioseqs, which
-    /// hold a query location's sequence; last GenBank's loader, which asks NCBI's servers for
+    /// database's (`QueryLookups::database`); without a database the `-subject` Bioseqs
+    /// ([`Self::subject_row`]), which hold a query location's sequence, also one that an earlier
+    /// object's scope bound the id to; last GenBank's loader, which asks NCBI's servers for
     /// none of an id of `asks_no_server` and gives nothing (a location that no place holds,
     /// `QueryEntry::unresolved`). `number` is the number of `id` in the object's table where the
     /// caller has it ([`Self::entry_of`]).
@@ -2491,11 +2499,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let found = match held {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
-            // A located run's query id that two copies of the `-subject` Bioseqs hold: the
-            // query of the data source's Bioseq, as of its location (`located_in`), whose report
-            // and HSPs are the `catch`'s (`QueryScope::query_lookup`), as of query Bioseqs (cells
-            // `Eb`, `Ew`, `Na` of WKFL3-14h, `LFm` of WKFL3-16f).
-            Err(SubjectMiss::Conflict { source, .. }) => self.located_query(source),
+            // A located run's query id that two copies of the `-subject` Bioseqs hold: none of the
+            // queries' lookups, but the data source's Bioseq (`subject_row`).
+            Err(SubjectMiss::Conflict { .. }) => None,
             Ok(Some(Finds::Several)) => {
                 Some((self.alike_query(&entry, id)).map_or(Finds::Several, Finds::One))
             }
@@ -2516,23 +2522,26 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 Some((name, db)) => {
                     lookups.database(self, id, inputs, (name, db), subjects, Lookup::Handle)?
                 }
-                None => {
-                    match self.with_blockers(|blockers| self.row_ids.finds_with(id, blockers)) {
-                        Some(Finds::One(at)) => at,
-                        None => {
-                            return Err(refused_in(
-                                inputs.format,
-                                "a query id that names none of the request's queries",
-                            ))
-                        }
-                        Some(Finds::Several) => {
-                            return Err(refused_in(
-                                inputs.format,
-                                "a query id that names several query locations of the request",
-                            ))
+                None => match self.subject_row(&entry, id, lookups, inputs)? {
+                    Some(at) => at,
+                    None => {
+                        match self.with_blockers(|blockers| self.row_ids.finds_with(id, blockers)) {
+                            Some(Finds::One(at)) => at,
+                            None => {
+                                return Err(refused_in(
+                                    inputs.format,
+                                    "a query id that names none of the request's queries",
+                                ))
+                            }
+                            Some(Finds::Several) => {
+                                return Err(refused_in(
+                                    inputs.format,
+                                    "a query id that names several query locations of the request",
+                                ))
+                            }
                         }
                     }
-                }
+                },
             },
         };
         if keyed {
@@ -2543,6 +2552,44 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             lookups.last_found = Some((id.clone(), at));
         }
         Ok(at)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
+    /// The query whose sequence is the `-subject` Bioseq that NCBI's scope finds for a row's query
+    /// id `id` (its entry `entry`) that no query data source holds: a row's query id is looked up
+    /// as any Seq-id, so the `-subject` Bioseqs' data source answers after the queries', or the
+    /// handle that an earlier object's lookup bound to one of its Bioseqs
+    /// (`row_subjects_holding`). A query location's of that Bioseq, else a row's query
+    /// (`QueryLookups::subject_row`); `None` where no `-subject` Bioseq holds the id. Of two copies
+    /// ([`SubjectMiss::Conflict`]) the data source's Bioseq, as of its location (`located_in`),
+    /// whose report and HSPs are the `catch`'s (`structured::group_set`; cells `Eb`, `Ew`, `Na`
+    /// of WKFL3-14h, `LFm` of WKFL3-16f). Line RG-F3 item WKF-L3, cells `class_e25_c` (an
+    /// earlier object's location), `k_48` (one object, every format), `j_47` and `f_43` (a
+    /// Seq-id that an earlier object bound to a `-subject` Bioseq), NCBI BLAST+ 2.17.0 rc 0,
+    /// stderr empty, each twice.
+    fn subject_row(
+        &self,
+        entry: &IdEntry,
+        id: &ParsedSeqId,
+        lookups: &mut QueryLookups<'r>,
+        inputs: &ScopeInputs<'_>,
+    ) -> Result<Option<usize>> {
+        let at = match self.row_subjects_holding(entry, id) {
+            Ok(Some(Finds::One(at))) | Err(SubjectMiss::Conflict { source: at, .. }) => at,
+            Ok(None) => return Ok(None),
+            Ok(Some(Finds::Several)) => {
+                return Err(refused_in(
+                    inputs.format,
+                    &format!("a query id that names several -subject Bioseqs, {PICKED_BY_ADDRESS}"),
+                ))
+            }
+            Err(miss) => return Err(refused_in(inputs.format, &miss.words())),
+        };
+        Ok(Some(match self.located_query(at) {
+            Some(query) => query,
+            None => lookups.subject_row(self, at, inputs.believe),
+        }))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2786
@@ -3903,7 +3950,8 @@ fn add_alternative(ids: &mut Vec<ParsedSeqId>, id: ParsedSeqId) {
 /// (`ScopeBioseqs::row_query`): the database sequences it has loaded (each query block's
 /// query, the handle of `GetSeqId` that `x_PrintTabularReport` takes, each subject, by the
 /// prefetch or at its row, and each row's query that the database's loader gives), the query
-/// found for each row's query id, and the rows' queries that no query is.
+/// found for each row's query id, and the rows' queries that no query is (a database's sequences,
+/// or `-subject` Bioseqs).
 pub(super) struct QueryLookups<'r> {
     /// The query found for each row's query id, by the id's handle ([`ScopeHandle`]).
     found: FxHashMap<ScopeHandle, usize>,
@@ -3925,8 +3973,9 @@ pub(super) struct QueryLookups<'r> {
     loaded_ids: ScopeIndex,
     /// How many of the object's subjects (`Subjects::sources`) `loaded` has seen.
     subjects: usize,
-    /// The rows' queries that no query is: database sequences that a row's query id finds,
-    /// each at the index after the queries' and the ones before it (`entry`).
+    /// The rows' queries that no query is: database sequences (`database`) and `-subject`
+    /// Bioseqs (`subject_row`) that a row's query id finds, each at the index after the queries'
+    /// and the ones before it (`entry`).
     rows: Vec<QueryEntry<'r>>,
     /// The index in `rows` of each of their sequences.
     row_of: FxHashMap<ScopeSequence, usize>,
@@ -4127,6 +4176,21 @@ impl<'r> QueryLookups<'r> {
             }
         }
         self.subject_keys = subjects.keys.len();
+    }
+
+    /// The row's query of the `-subject` Bioseq at `at` of the scope `scope`, which no query
+    /// location took (`ScopeBioseqs::subject_row`), of a formatter whose `-parse_deflines` is
+    /// `believe`: one for each such Bioseq (`rows`).
+    fn subject_row(&mut self, scope: &ScopeBioseqs<'_, 'r>, at: usize, believe: bool) -> usize {
+        let bioseq = scope.subjects[at];
+        let rows = &mut self.rows;
+        let row = *(self.row_of)
+            .entry(ScopeSequence::Bioseq(bioseq.place()))
+            .or_insert_with(|| {
+                rows.push(QueryEntry::new(bioseq, believe).of_row());
+                rows.len() - 1
+            });
+        scope.queries.len() + row
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343

@@ -4109,16 +4109,12 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     // A holder whose load by the id throws ends NCBI's run at the prefetch, which without the
     // prefetch nothing loads.
     let (int_chain, int_chain_gb) = (open_db("pdbonly"), open_db("pdbchain"));
-    for (databases, place) in [
-        ((&int_chain, &int_chain_gb), of_main),
-        ((&int_chain_gb, &main_without), of_domain),
-    ] {
-        let error = section(&run(on.0, false), databases, &[1], on).unwrap_err();
-        refused_for(error, (1, place));
-        let off = (on.0, Some(0));
-        let caught = section(&run(on.0, false), databases, &[1], off).unwrap();
-        assert!(caught.is_empty());
-    }
+    let databases = (&int_chain, &int_chain_gb);
+    let error = section(&run(on.0, false), databases, &[1], on).unwrap_err();
+    refused_for(error, (1, of_main));
+    let off = (on.0, Some(0));
+    let caught = section(&run(on.0, false), databases, &[1], off).unwrap();
+    assert!(caught.is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173

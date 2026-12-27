@@ -4254,10 +4254,10 @@ Scheduling (each value computed by one thread with the original function; order 
   A fresh table that `LOSAT_X_MBLUTKEEP` may give a later build of the batch loop (every build of the loop but its last)
   is not advised: a later build of no fewer cells zeroes the whole table, so the advice saves no memory then, and the
   advised regions would stay at 4 KiB pages, which is slower. The later tables can also all be smaller, and then this
-  one can hold the search's peak; so in its regions below half the round touches only what it touched before #2290: the
-  pages of the first chunk's words, and only where that chunk has at least 8 positions per page of the table
-  (`prefault_gate`: 98,304 for 4^12 cells of 3 bytes, the first chunk of 3 threads; 131,072 for cells of 4 bytes, that
-  of 4 threads). A kept table runs no round.
+  one can hold the search's peak; so only the first chunk marks it, and where that chunk has at least 8 positions per
+  page of the table (`prefault_gate`: 98,304 for 4^12 cells of 3 bytes, the first chunk of 3 threads; 131,072 for cells
+  of 4 bytes, that of 4 threads) the round touches the marked pages, as before #2290; with fewer it touches only those
+  in regions marked at half or more. A kept table runs no round.
   Until #2290 that count decided whether the round ran at all, and the round touched every page of the first chunk's
   words: on 300 kb of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the table's 12,289 pages)
   it raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b). The forms tried and not taken are in

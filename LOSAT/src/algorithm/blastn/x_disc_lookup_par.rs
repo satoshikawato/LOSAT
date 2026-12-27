@@ -2030,9 +2030,9 @@ pub(super) struct PrefaultRule {
 /// table's ends too, on marks taken until each region whole inside the table has half of its pages
 /// marked or no chunk is left, and touches every marked page after advising off huge pages the
 /// regions marked below half (`select_advice`). In a fresh table that LOSAT_X_MBLUTKEEP may give a
-/// later build of the batch loop (`x_mb_lookup_once::Kept::Later`) it advises none and touches in
-/// those regions the first chunk's marks, where that chunk has `PREFAULT_MIN_WORDS_PER_PAGE`
-/// positions per page (`later_pages`).
+/// later build of the batch loop (`x_mb_lookup_once::Kept::Later`) it advises none, takes the first
+/// chunk's marks alone, and touches the regions they leave below half only where that chunk has
+/// `PREFAULT_MIN_WORDS_PER_PAGE` positions per page (`later_pages`).
 pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,

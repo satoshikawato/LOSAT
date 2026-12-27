@@ -492,16 +492,16 @@ fn check_prefault(
 }
 
 /// `check_prefault`; with `later`, of a fill whose table a later build may take (`fill_chunked`'s
-/// `kept_later`, `Kept::Later`): nothing is advised, and in a region marked below the half the
-/// round touched the pages (by address) of `later` instead: the first chunk's where the gate holds,
-/// else none.
+/// `kept_later`, `Kept::Later`): the pages (by address) the first chunk writes, and whether
+/// `prefault_gate` holds. Only that chunk was marked, nothing is advised, and the round touched its
+/// pages: all where the gate holds, else those of the regions at the half.
 fn check_prefault_later(
     v: &[u32],
     cells3: Option<usize>,
     stats: &OnceStats,
     positions: usize,
     prefault: bool,
-    later: Option<&BTreeSet<usize>>,
+    later: Option<(&BTreeSet<usize>, bool)>,
 ) -> (usize, usize, usize) {
     let written = match cells3 {
         Some(cells) => super::super::x_mb_narrow::written_pages(v, cells),
@@ -517,6 +517,7 @@ fn check_prefault_later(
     let marked_chunks = stats.marked_chunks;
     if round {
         assert!((1..=stats.chunks).contains(&marked_chunks), "{stats:?}");
+        assert!(later.is_none() || marked_chunks == 1, "{stats:?}");
     } else {
         assert_eq!((stats.touches, marked_chunks), (0, 0), "no round");
     }
@@ -579,17 +580,17 @@ fn check_prefault_later(
         };
         let here = of(&touched);
         let half = at_half(&touched, &region);
-        if round && all_marks {
-            let want = match later {
-                Some(first) if !at_half(&written, &region) => of(first),
-                _ => of(&written),
+        if let (true, Some((first, gate))) = (round, later) {
+            let want = if gate || at_half(first, &region) {
+                of(first)
+            } else {
+                BTreeSet::new()
             };
-            assert_eq!(here, want, "region {r}: touched / expected");
+            assert_eq!(here, want, "region {r}: touched / the first chunk's");
+        } else if round && all_marks {
+            assert_eq!(here, of(&written), "region {r}: touched / written");
         } else if round && !half {
             assert!(!inside, "region {r}: the marks stopped below the half");
-            if let Some(first) = later {
-                assert_eq!(here, of(first), "region {r}: touched / the first chunk's");
-            }
         }
         // (With the advice the round touches every marked page.)
         if advise && !half && !here.is_empty() {
@@ -645,23 +646,15 @@ fn at_half(marks: &BTreeSet<usize>, region: &Range<usize>) -> bool {
     2 * marks.range(region.clone()).count() >= region.len()
 }
 
-/// `later_pages` by its rule: of a region at the half its marks, of the others the first chunk's
-/// where the gate holds, else none.
-fn later_by_hand(
-    marks: &BTreeSet<usize>,
-    first: &BTreeSet<usize>,
-    gate: bool,
-    regions: &[Range<usize>],
-) -> BTreeSet<usize> {
-    let mut pages = BTreeSet::new();
-    for region in regions {
-        if at_half(marks, region) {
-            pages.extend(marks.range(region.clone()));
-        } else if gate {
-            pages.extend(first.range(region.clone()));
-        }
-    }
-    pages
+/// The pages the round touches in a table that a later build may take: the first chunk's (`first`)
+/// where the gate holds, else those of them in the regions at the half (`later_pages`).
+fn later_by_hand(first: &BTreeSet<usize>, gate: bool, regions: &[Range<usize>]) -> BTreeSet<usize> {
+    let touched = regions
+        .iter()
+        .filter(|region| gate || at_half(first, region));
+    touched
+        .flat_map(|region| first.range(region.clone()).copied())
+        .collect()
 }
 
 /// A row of marks: one bit per page of `pages`, those of `marks` set.
@@ -1407,8 +1400,8 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
 // the half (random letters at 12, 5 of its 12 pages marked at the stop). The fill, on a pool of 5
 // threads (the broadcast) and with 5 parts off the pool (the scopes), builds the loop's tables, marks
 // as many chunks, touches the marks at the stop and advises the ranges they give (where
-// `advice_reaches`); a table for a later build (`kept_later`) is touched as `later_by_hand` says and
-// not advised.
+// `advice_reaches`); a table for a later build (`kept_later`) is marked by the first chunk alone,
+// touched as `later_by_hand` says and not advised.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1485,7 +1478,7 @@ fn prefault_marks_stop_once_every_whole_region_is_at_the_half() {
             ends += usize::from(advice(&marks, page) != advice(&whole, page));
             // Dev's gate: 8 positions of the first chunk per 1,024 elements.
             let gate = chunk >= 8 * (cells >> 10);
-            let later = later_by_hand(&marks, &first, gate, &regions);
+            let later = later_by_hand(&first, gate, &regions);
             for (in_pool, kept_later) in
                 [(true, false), (false, false), (true, true), (false, true)]
             {
@@ -1503,7 +1496,8 @@ fn prefault_marks_stop_once_every_whole_region_is_at_the_half() {
                 let table = &block[place];
                 let base = table.as_ptr() as usize / PAGE_BYTES;
                 assert_eq!(stats.broadcast, in_pool, "{what}");
-                assert_eq!(stats.marked_chunks, stop, "{what}");
+                let marked = if kept_later { 1 } else { stop };
+                assert_eq!(stats.marked_chunks, marked, "{what}");
                 let touched = touched_pages(table, &stats);
                 let want = if kept_later { &later } else { &marks };
                 assert!(
@@ -1531,22 +1525,22 @@ fn prefault_marks_stop_once_every_whole_region_is_at_the_half() {
 }
 
 // LOSAT_X_MBLUTPREFAULT on a table that a later build may take (`Kept::Later`): the words write
-// 300, 100, 200 and none of each 512 pages of a 4^12 table in turn, the even pages in the first
-// chunk (of 2 and of 4 threads) and the odd ones after it. A region at the half (300 pages) is
-// touched on all its pages; one below it as before #2290: on the first chunk's pages at 4 threads,
-// whose first chunk passes `prefault_gate`, and not at all at 2 threads, whose does not. Nothing is
-// advised. A table that no build takes is touched on every page written, and the regions of 100 and
-// 200 pages are advised (where `advice_reaches`).
+// 300, 100, 400 and none of each 512 pages of a 4^12 table in turn; the first chunk (of 2 and of 4
+// threads) writes all 300, and the even pages of the 100 and of the 400. Only that chunk is marked.
+// At 4 threads, whose first chunk passes `prefault_gate`, the round touches its pages, as before
+// #2290; at 2 threads, whose does not, those of the regions of 300 only (the 200 even pages of 400
+// are below the half). Nothing is advised. A table that no build takes is marked by every chunk and
+// touched on every page written, and the regions of 100 pages are advised (where `advice_reaches`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn a_table_for_a_later_build_is_touched_below_the_half_as_before() {
-    let share = [300usize, 100, 200, 0];
+    let share = [300usize, 100, 400, 0];
     let (early, late): (Vec<usize>, Vec<usize>) = (0..1usize << 14)
         .filter(|page| page % 512 < share[page / 512 % 4])
-        .partition(|page| page.is_multiple_of(2));
+        .partition(|page| page / 512 % 4 == 0 || page.is_multiple_of(2));
     // A word takes 12 stream positions (`Case::of_cells`).
     let first_words = chunk_positions(4) / 12;
     assert!(early.len() < chunk_positions(2) / 12);
@@ -1578,24 +1572,22 @@ fn a_table_for_a_later_build_is_touched_below_the_half_as_before() {
                 });
                 let table = &block[place];
                 let base = table.as_ptr() as usize / PAGE_BYTES;
-                let first: BTreeSet<usize> = early
-                    .iter()
-                    .filter(|_| gate)
-                    .map(|page| base + page)
-                    .collect();
-                let later = kept_later.then_some(&first);
+                let first: BTreeSet<usize> = early.iter().map(|page| base + page).collect();
+                let later = kept_later.then_some((&first, gate));
                 check_prefault_later(table, None, &stats, positions, true, later);
                 assert_eq!(stats.broadcast, in_pool, "{what}");
-                assert_eq!(stats.marked_chunks, stats.chunks, "{what}");
+                let marked = if kept_later { 1 } else { stats.chunks };
+                assert!(stats.chunks > 1, "{what}");
+                assert_eq!(stats.marked_chunks, marked, "{what}");
                 // The table has 8 regions of each share.
                 let touches = match (kept_later, gate) {
-                    (false, _) => 8 * (300 + 100 + 200),
-                    (true, true) => 8 * (300 + 50 + 100),
+                    (false, _) => 8 * (300 + 100 + 400),
+                    (true, true) => 8 * (300 + 50 + 200),
                     (true, false) => 8 * 300,
                 };
                 assert_eq!(stats.touches, touches, "{what}");
                 let advised = if !kept_later && advice_reaches(table.len()) {
-                    2 * 8
+                    8
                 } else {
                     0
                 };
@@ -1625,7 +1617,6 @@ fn prefault_advises_the_regions_written_below_half() {
         .num_threads(5)
         .build()
         .unwrap();
-    let none = BTreeSet::new();
     for (len, below) in [(8_000usize, true), (24_000, false)] {
         let q: Vec<u8> = (0..len).map(|_| rng.below(4) as u8).collect();
         let c = Case::one(q, 16, 12, false);
@@ -1653,7 +1644,9 @@ fn prefault_advises_the_regions_written_below_half() {
             });
             assert_built(&reference, chain, &b, &what);
             assert_eq!(stats.marked_chunks, stats.chunks, "{what}");
-            let later = kept_later.then_some(&none);
+            // (One chunk, below the gate.)
+            let written = nonzero_pages(&b.hashtable);
+            let later = kept_later.then_some((&written, false));
             let (full, _, _) =
                 check_prefault_later(&b.hashtable, None, &stats, positions, true, later);
             assert_eq!(full, 0, "{what}");
@@ -1717,34 +1710,27 @@ fn prefault_gate_needs_eight_positions_a_page() {
     assert!(prefault_gate(8, 100) && !prefault_gate(7, 100));
 }
 
-// The round's test of a region and the pages of a table for a later build (`every_region_at_half`,
-// `later_pages`), on marks built by hand. A table of 2,600 pages on a 2 MiB boundary: 256 of the
-// pages 0..512 marked (half: all kept), 255 of 512..1,024 (below: the first chunk's 10), none of
-// 1,024..1,536, 64 of 1,536..2,048 (all the first chunk's), all of 2,048..2,560, and 19 of the 40
-// pages of the region at the end (below: the first chunk's 5), then 20 (half). Then random marks,
-// of a share from none to all in each region, for tables at several places: as `at_half` (of the
-// regions whole inside the table, `whole_regions`) and `later_by_hand` say. The stop test
+// The round's test of a region and the pages of a table for a later build whose first chunk is
+// below the gate (`every_region_at_half`, `later_pages`), on marks built by hand. A table of 2,600
+// pages on a 2 MiB boundary: 256 of the pages 0..512 marked (half: kept), 255 of 512..1,024 (below:
+// none kept), none of 1,024..1,536, 64 of 1,536..2,048 (none kept), all of 2,048..2,560, and 19 of
+// the 40 pages of the region at the end (below: none kept), then 20 (half). Then random marks, of a
+// share from none to all in each region, for tables at several places: as `at_half` (of the regions
+// whole inside the table, `whole_regions`) and `later_by_hand` say. The stop test
 // (`every_region_at_half`) does not count the region at the table's end: it holds with no page of it
 // marked, also where that region is one page (a table of 2,049 pages).
 #[test]
-fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
+fn later_pages_keeps_the_regions_at_the_half() {
     let set = |ranges: &[Range<usize>]| -> BTreeSet<usize> {
         ranges.iter().flat_map(Range::clone).collect()
     };
-    let (len, base) = (2_600usize << PAGE_ELEMS_SHIFT, 512 * 1000);
-    let later = |marks: &BTreeSet<usize>, first: &BTreeSet<usize>, gate: bool| {
-        let (marks, first) = (row_of(marks, 2_600), row_of(first, 2_600));
-        pages_in(&later_pages(&marks, &first, gate, 0, len, base))
-    };
-    let first = set(&[0..10, 512..522, 1536..1600, 2048..2060, 2560..2565]);
+    let base = 512 * 1000;
+    let later =
+        |marks: &BTreeSet<usize>| pages_in(&later_pages(&row_of(marks, 2_600), 2_600, base));
     let marks = set(&[0..256, 512..767, 1536..1600, 2048..2560, 2560..2579]);
-    assert_eq!(
-        later(&marks, &first, true),
-        set(&[0..256, 512..522, 1536..1600, 2048..2560, 2560..2565])
-    );
-    assert_eq!(later(&marks, &first, false), set(&[0..256, 2048..2560]));
+    assert_eq!(later(&marks), set(&[0..256, 2048..2560]));
     let marks = set(&[0..256, 512..767, 1536..1600, 2048..2560, 2560..2580]);
-    assert_eq!(later(&marks, &first, false), set(&[0..256, 2048..2580]));
+    assert_eq!(later(&marks), set(&[0..256, 2048..2580]));
     let halves = set(&[
         0..256,
         700..956,
@@ -1780,31 +1766,21 @@ fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
         let regions = regions_by_hand(pages, base);
         let inside = whole_regions(&regions);
         for round in 0..40 {
-            let (mut marks, mut first) = (BTreeSet::new(), BTreeSet::new());
+            let mut marks = BTreeSet::new();
             for region in &regions {
-                // Of 8: the pages marked, and of them those the first chunk marks.
-                let (marked, early) = (rng.below(9), rng.below(9));
-                for page in region.clone() {
-                    if rng.below(8) < marked {
-                        marks.insert(page);
-                        if rng.below(8) < early {
-                            first.insert(page);
-                        }
-                    }
-                }
+                // Of 8: the pages marked.
+                let marked = rng.below(9);
+                marks.extend(region.clone().filter(|_| rng.below(8) < marked));
             }
             let what = format!("page {page} offset {offset} len {len} round {round}");
-            let (row, first_row) = (row_of(&marks, pages), row_of(&first, pages));
+            let row = row_of(&marks, pages);
             assert_eq!(
                 every_region_at_half(&row, pages, base),
                 inside.iter().all(|region| at_half(&marks, region)),
                 "{what}"
             );
-            for gate in [true, false] {
-                let got = pages_in(&later_pages(&row, &first_row, gate, offset, len, base));
-                let want = later_by_hand(&marks, &first, gate, &regions);
-                assert_eq!(got, want, "{what} gate {gate}");
-            }
+            let got = pages_in(&later_pages(&row, pages, base));
+            assert_eq!(got, later_by_hand(&marks, false, &regions), "{what}");
         }
     }
 }

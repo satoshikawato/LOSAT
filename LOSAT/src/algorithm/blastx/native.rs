@@ -1191,7 +1191,7 @@ pub(super) struct ReportedAsks {
 impl ReportedAsks {
     /// Whether the batch's reports, or its prefetch where it reads the subjects (`fetches`: it is
     /// on and does not throw at an unranged row first), resolve the subjects' Seq-align ids in
-    /// NCBI's scope (`ReportedSubjects::for_batch`'s `resolves_subjects`).
+    /// NCBI's scope, so that the finds of its queries are checked.
     fn resolves_subjects(&self, fetches: bool) -> bool {
         self.tabular_reads
             || self.pairwise
@@ -1571,8 +1571,6 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             shown: Default::default(),
             taxdb: false,
             // No record is loaded.
-            loads_found: false,
-            load_texts: false,
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
@@ -1964,7 +1962,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                can_show: !ranged && !database.loads_write_texts(),
+                can_show: !ranged,
                 known: known.clone(),
                 record: &record,
                 skipped: &skipped,
@@ -1972,11 +1970,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk leaves a found sequence out (`CallReads::found`), but the texts of its
-                // reports' reads (`ReportedSubjects::fetch_by_query`) do not ask the finds: LOSAT's
-                // refusal stays where such a load writes a text (`check`, line RG item X7-3).
-                loads_found: true,
-                load_texts: database.loads_write_texts(),
                 // A nucleotide query is never compared with the protein sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
                 other_batches: None,

@@ -831,8 +831,6 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         writers: None,
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -2894,8 +2892,6 @@ fn the_check_of_a_generated_find() {
             writers: Some(&writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: &compare,
             other_batches: None,
         };
@@ -3006,8 +3002,6 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
             writers: Some(&writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: &compare,
             other_batches: None,
         };
@@ -3093,8 +3087,6 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             writers: writers.as_ref(),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: NOT_COMPARED,
             other_batches: None,
         };
@@ -3237,8 +3229,6 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
                     writers: Some(writers),
                     shown: Default::default(),
                     taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
                     found: &compare,
                     other_batches: None,
                 };
@@ -3527,13 +3517,12 @@ fn parsed_queries(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
-// Review 1 of line RG item X7-2a-2, N1: `SeenRun::loads_found` is false where the run's walks load
-// nothing of a sequence that the scope finds as a query (BLASTP, BLASTN, TBLASTX: step 0), so
-// `check` notes such a sequence whose load would post the warning of a UTF8String header, and one
-// found by a generated id whose load would write the taxonomy database's texts; where the run keeps
-// the refusal of such a load (`true`: BLASTX, TBLASTN, RPSTBLASTN) each keeps it.
+// No program loads anything of a sequence that the scope finds as a query (review 1 of line RG item
+// X7-2a-2, N1), so `check` notes such a sequence whose load would post the warning of a UTF8String
+// header, and one with a taxid found by a generated id, whose load would write the texts of a
+// damaged taxonomy database.
 #[test]
-fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
+fn a_found_sequence_whose_load_would_write_a_text_is_noted() {
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::{
         index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
@@ -3551,7 +3540,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         alone: false,
         split: false,
     };
-    let run = |loads_found| SeenRun {
+    let run = SeenRun {
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -3560,8 +3549,6 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         writers: Some(&writers),
         shown: Default::default(),
         taxdb: true,
-        loads_found,
-        load_texts: true,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -3576,41 +3563,26 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(3)));
     let make = || index_of_generated_ids(["Query_1"]);
     let taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
-    for loads_found in [true, false] {
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            &utf8,
-            Named::Database(&oid),
-            (0, 1),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &run(loads_found),
-            "BLASTP",
-        )
-        .map_err(|refusal| refusal.to_string());
-        match loads_found {
-            true => assert!(checked.unwrap_err().contains("has the Seq-id of")),
-            false => assert_eq!(checked, Ok(())),
-        }
-        assert_eq!(seen.finds_in(0..1, 1), !loads_found);
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
+    for (subject, queries) in [
+        (&utf8, BatchQueries::Shown(&scopes)),
+        (
             &taxid,
+            BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
+        ),
+    ] {
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            subject,
             Named::Database(&oid),
             (0, 1),
             &hsps,
-            &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
-            &run(loads_found),
+            &queries,
+            &run,
             "BLASTP",
         )
         .map_err(|refusal| refusal.to_string());
-        match loads_found {
-            true => assert!(checked.unwrap_err().contains(LOAD_EFFECT)),
-            false => assert_eq!(checked, Ok(())),
-        }
-        // A generated find is noted before what its reports do is asked.
+        assert_eq!(checked, Ok(()));
         assert!(seen.finds_in(0..1, 1));
     }
 }
@@ -3660,13 +3632,12 @@ fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
     let plain = db_record(&[("gnl|PIG|x001", "record", None)]);
     assert!(plain.lookup_throws().is_none());
     let cases = [
-        (FoundWriter::Pairwise, &thrown, true),
-        (FoundWriter::Anchored, &thrown, true),
-        (FoundWriter::Annots, &thrown, true),
-        (FoundWriter::Pairwise, &thrown, false),
-        (FoundWriter::Pairwise, &plain, true),
+        (FoundWriter::Pairwise, &thrown),
+        (FoundWriter::Anchored, &thrown),
+        (FoundWriter::Annots, &thrown),
+        (FoundWriter::Pairwise, &plain),
     ];
-    for (writer, subject, loads_found) in cases {
+    for (writer, subject) in cases {
         let writers = writers(writer);
         let run = SeenRun {
             can_show: true,
@@ -3677,8 +3648,6 @@ fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
             writers: Some(&writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found,
-            load_texts: false,
             found: NOT_COMPARED,
             other_batches: None,
         };
@@ -3695,9 +3664,8 @@ fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
             "BLASTX",
         )
         .map_err(|refusal| refusal.to_string());
-        let case = format!("{writer:?} loads_found={loads_found}");
-        assert_eq!(checked, Ok(()), "{case}");
-        assert!(seen.finds_in(0..1, 1), "{case}");
+        assert_eq!(checked, Ok(()), "{writer:?}");
+        assert!(seen.finds_in(0..1, 1), "{writer:?}");
     }
     // psiblast's and deltablast's too, whose next or saved PSSM takes the found query's letters
     // (rows `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0`).
@@ -3720,15 +3688,10 @@ fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
                 writers: Some(&writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: true,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             };
-            assert!(
-                run.shows() && run.loads_found,
-                "{search_reads:?} {writer:?}"
-            );
+            assert!(run.shows(), "{search_reads:?} {writer:?}");
             let mut seen = FoundShown::default();
             let checked = check(
                 &mut seen,
@@ -3757,8 +3720,6 @@ fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
         writers: Some(&writers),
         shown: Default::default(),
         taxdb: false,
-        loads_found: true,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -3838,8 +3799,6 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         writers: Some(&xml),
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -4081,8 +4040,6 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         writers,
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -4264,8 +4221,6 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
             writers: Some(&writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: NOT_COMPARED,
             other_batches: None,
         };
@@ -4404,8 +4359,6 @@ fn a_split_walk_refuses_where_a_later_batchs_own_id_query_takes_the_first_lookup
                 writers: Some(&writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             },
@@ -4482,8 +4435,6 @@ fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
                 writers: Some(&writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             },
@@ -4569,8 +4520,6 @@ fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_it
                 writers: Some(&writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             },
@@ -4691,8 +4640,6 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                     writers: Some(&writers),
                     shown: Default::default(),
                     taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
                     found: NOT_COMPARED,
                     other_batches: Some(OtherBatches {
                         record: &other,
@@ -4877,8 +4824,6 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: NOT_COMPARED,
             other_batches: None,
         };
@@ -4937,8 +4882,6 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 writers: Some(call),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             };
@@ -4988,8 +4931,6 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: NOT_COMPARED,
             other_batches: None,
         };
@@ -6816,8 +6757,6 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         writers: None,
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -6922,8 +6861,6 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         writers: Some(&writers),
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -7389,8 +7326,6 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         writers: Some(&writers),
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -8078,8 +8013,6 @@ mod each_format_alone {
                     writers: Some(writers),
                     shown: Default::default(),
                     taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
                     found: NOT_COMPARED,
                     other_batches: None,
                 };
@@ -8155,8 +8088,6 @@ mod each_format_alone {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             };
@@ -8855,8 +8786,6 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
                 writers,
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             },
@@ -8997,8 +8926,6 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
         writers: Some(&table),
         shown: Default::default(),
         taxdb: false,
-        loads_found: false,
-        load_texts: false,
         found: NOT_COMPARED,
         other_batches: None,
     };
@@ -9116,8 +9043,6 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: later.then_some(OtherBatches {
                     record,
@@ -9249,8 +9174,6 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                 writers: Some(&xml),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: Some(OtherBatches {
                     record: &other,
@@ -9364,8 +9287,6 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: other.then_some(OtherBatches {
                     record: &held,
@@ -9462,8 +9383,6 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
                 writers: Some(&writers),
                 shown: Default::default(),
                 taxdb: false,
-                loads_found: false,
-                load_texts: false,
                 found: NOT_COMPARED,
                 other_batches: None,
             },

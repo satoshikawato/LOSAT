@@ -6485,9 +6485,8 @@ impl ParsedSubject {
     /// scope finds a query for the subject (it loads nothing of it then): a taxid where the run's
     /// loads write the taxonomy database's texts (`load_texts`,
     /// `common::database::TaxdbRun::loads_write_texts`), or the warning of a UTF8String header
-    /// that its lookup reads (`scope_utf8_read`): the two loads of a sequence found by a generated
-    /// id that `query_bioseq::check` refuses (`LOAD_EFFECT`, where its reports load it), and
-    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch`).
+    /// that its lookup reads (`scope_utf8_read`): the loads that a batch's prefetch leaves out
+    /// (`common::database::batch_prefetch`).
     pub fn load_writes_text(&self, load_texts: bool) -> bool {
         (load_texts && self.first_source_taxid().is_some()) || self.scope_utf8_read().is_some()
     }

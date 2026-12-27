@@ -1970,8 +1970,6 @@ impl SubjectFound {
                 shown: Default::default(),
                 taxdb: false,
                 // No record is loaded.
-                loads_found: false,
-                load_texts: false,
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
                 other_batches: None,
@@ -2170,7 +2168,7 @@ impl FoundCheck<'_> {
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                can_show: !self.ranged && !database.loads_write_texts(),
+                can_show: !self.ranged,
                 known: known.clone(),
                 record: &record,
                 skipped: &skipped,
@@ -2178,10 +2176,6 @@ impl FoundCheck<'_> {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
-                // stays where that load writes a text (`check`, line RG item X7-3).
-                loads_found: true,
-                load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
                 other_batches: None,

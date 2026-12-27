@@ -9827,9 +9827,6 @@ fn check_batch_found_queries(
             writers: Some(writers),
             shown: Default::default(),
             taxdb: database.taxdb_found(),
-            // The walk leaves a found sequence out (`CallReads::found`).
-            loads_found: false,
-            load_texts: database.loads_write_texts(),
             found: &found,
             other_batches: Some(other_batches),
         };
@@ -10051,8 +10048,6 @@ fn check_batch_subject_finds(
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };

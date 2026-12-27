@@ -260,12 +260,6 @@ impl BlastxDatabase {
         )
     }
 
-    /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
-    /// (`shared::TaxdbRun::loads_write_texts`).
-    pub(crate) fn loads_write_texts(&self) -> bool {
-        self.taxdb.loads_write_texts(&self.db)
-    }
-
     /// NCBI's warning of a failed prefetch, which names the running application `app`
     /// (`shared::prefetch_warning`).
     pub(crate) fn prefetch_warning(&self, app: &str) -> Vec<u8> {
@@ -1251,24 +1245,23 @@ impl ReportedSubjects {
             // The record, letters and title that the reports write: the subject's, or those of
             // its holder (`shown_records`).
             let written = parsed.get(&oid).map(|subject| {
-                crate::report::shown_bioseq::Written::of(
-                    shown_records.get(&oid),
-                    (ordinal, subject),
-                    || loads.load_seen(oid, found).0,
-                )
+                let (load, spared) = loads.load_seen(oid, found);
+                let holder = shown_records.get(&oid);
+                let written =
+                    crate::report::shown_bioseq::Written::of(holder, (ordinal, subject), || load);
+                (written, spared)
             });
-            let read_oid = written.map_or(oid, |written| written.ordinal as usize);
+            let read_oid = written.map_or(oid, |(written, _)| written.ordinal as usize);
             let title = match written {
-                Some(written) if written.held => Arc::from(written.record.first_title()),
+                Some((written, _)) if written.held => Arc::from(written.record.first_title()),
                 _ => title,
             };
-            if let Some(written) = written {
+            if let Some((written, spared)) = written {
                 let (subject, load) = (written.record, written.load);
                 // A query of the batch's scope takes the subject's place (`found`, or
                 // `ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
                 let seen_by_scope = written.seen_by_scope(
-                    loads.load_seen(oid, found).1
-                        || parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
+                    spared || parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
                 );
                 if reports && reads {
                     subject

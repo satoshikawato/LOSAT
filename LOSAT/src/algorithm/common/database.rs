@@ -3771,9 +3771,8 @@ impl BatchPrefetch {
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
-    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for the
-    /// programs that pass no finds, with its open case), asked of the ranges that prefetch. A query
-    /// of no range is taken both as prefetched and as read one by one.
+    /// ([`BatchPrefetch::prefetch_fails_in`]), asked of the ranges that prefetch. A query of no
+    /// range is taken both as prefetched and as read one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
         queries: usize,
@@ -10446,12 +10445,7 @@ impl TaxdbRun {
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
     /// prefetch ([`batch_prefetch`]) and its reports' loads follow (and psiblast's and
-    /// deltablast's PSSM reads, line RG-XT item X7-2d); BLASTX, TBLASTN and RPSTBLASTN
-    /// (`report::query_bioseq::SeenRun::loads_found`) keep LOSAT's
-    /// refusal of it (`report::query_bioseq::check`: of a
-    /// generated id, its `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as
-    /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
-    /// prefetch.
+    /// deltablast's PSSM reads, line RG-XT item X7-2d).
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db).has_texts() || self.load_throws(db)
     }
@@ -12210,7 +12204,7 @@ pub(crate) fn subject_read_texts<'s>(
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
 ///   `loads`, the query's report's loads, `HitLoads::in_report`, where the call is of several
-///   batches: BLASTP's; else the call's record, `HitLoads::merged`), so subjects after a throwing
+///   batches: BLASTP's, TBLASTN's; else the call's record, `HitLoads::merged`), so subjects after a throwing
 ///   `Hit` in that query do not perform phantom taxonomy/slot loads even if a later query reaches
 ///   them.
 pub(crate) fn one_by_one_query_reads<P>(
@@ -13337,8 +13331,7 @@ fn prefetch_selection<'s>(
     // prefetch does where its match misses; where it matches, the load is X7-2a-2's step 0: review
     // 1 of line XT item X7-2a-1, B1) and whose load would write a text
     // (`ParsedSubject::load_writes_text`): that query is the one NCBI's scope finds, which loads
-    // nothing of the sequence (for a generated id such a sequence is refused at its batch's
-    // reports, after this prefetch's texts: line RG item X7-1r). The key of a name-only text Seq-id
+    // nothing of the sequence (line RG item X7-1r). The key of a name-only text Seq-id
     // holds neither its alternative nor its release (line RG item X7-1w).
     // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
     // those of the list, and a stopping one that a query may take is refused
@@ -13346,9 +13339,8 @@ fn prefetch_selection<'s>(
     // such a subject asks. Not one predicate with `PrefetchQueries::hides` (line RG item X7-2a-2):
     // that one leaves out, before `stops` is decided, every find noted for the batch and the
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
-    // this one acts on the subjects left (no find noted, as in the programs without
-    // `PrefetchQueries::finding`, such as BLASTX and TBLASTN), after `stops`, and only on a load
-    // that would write a text.
+    // this one acts on the subjects left (no find noted for the batch), after `stops`, and only on
+    // a load that would write a text.
     let load_texts = std::cell::OnceCell::new();
     let query_scope = std::cell::OnceCell::new();
     let taken_by_query = |subject: &PrefetchSubject<'_>| {

@@ -12614,9 +12614,7 @@ fn finding_after_drop<'f, 't>(
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
 /// Resolves database subjects whose Seq-align id matches a `-parse_deflines` query Bioseq in the
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
-/// `can_show`: the call's own-id finds can be written (no `-query_loc` range); `load_texts`: a
-/// load of a sequence with a taxid writes the taxonomy database's texts
-/// (`BlastpDatabase::loads_write_texts`; `SeenRun::load_texts`).
+/// `can_show`: the call's own-id finds can be written (no `-query_loc` range).
 /// Each format of the call is judged as its command line alone (`query_bioseq::per_format`, line
 /// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone;
 /// where every format has then failed alone, the call ends (`FormatsAllFailed`). `prefetch_limit`
@@ -12632,7 +12630,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     args: &ResolvedBlastpArgs,
     (requested_formats, refusals): (&[BlastpReport], &mut R),
     (batch_scopes, prefetch_limit): (report_prep::BatchScopes<'_>, Option<i32>),
-    (can_show, load_texts): (bool, bool),
+    can_show: bool,
 ) -> Result<()> {
     let reports = batch_scopes.reports;
     let query_batches = batch_scopes.query_batches;
@@ -12739,10 +12737,6 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            // Nothing loads a found sequence: neither the reports nor a next or saved PSSM, which
-            // reads the found query's letters (line RG-XT item X7-2d, `PssmReads::after_reads`).
-            loads_found: false,
-            load_texts,
             // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: Some(other_batches),
@@ -12801,7 +12795,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// ordinal) is one of them, with its record `records_parsed`: as `resolve_seen_queries` checks a
 /// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
 /// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
-/// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
+/// and the found letters read by the rows
 /// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
 /// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
 /// format of the call is judged as its command line alone (`query_bioseq::per_format`, line RG
@@ -12867,8 +12861,6 @@ fn check_subject_finds(
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
@@ -14294,10 +14286,7 @@ fn call_share(
         args,
         (&searched.requested_formats, &mut refusals),
         (batch_scopes, prefetch_limit),
-        (
-            ranges.query_input.range_length.is_none(),
-            database.loads_write_texts(),
-        ),
+        ranges.query_input.range_length.is_none(),
     )
     .is_ok();
     if noted {
@@ -14523,10 +14512,7 @@ fn prefetch_call<'a>(
             &args,
             (&requested_formats, &mut outputs.formats[..]),
             (batch_scopes, prefetch_limit),
-            (
-                ranges.query_input.range_length.is_none(),
-                database.is_some_and(database::BlastpDatabase::loads_write_texts),
-            ),
+            ranges.query_input.range_length.is_none(),
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);

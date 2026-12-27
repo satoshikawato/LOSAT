@@ -646,10 +646,8 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTP, TBLASTX and BLASTN write the same
-// (their prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
-// find, still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`).
+// (`found.<program>.txt`), an empty standard error. Every program writes the same: its prefetch
+// leaves the found sequence out (`common::database::batch_prefetch`).
 #[test]
 fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
     for (program, db, query) in [
@@ -694,16 +692,6 @@ fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if matches!(program, "blastx" | "tblastn") {
-            assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
-            assert!(output.stdout.is_empty(), "{program}");
-            assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
-            assert!(
-                stderr.contains("has the Seq-id lcl|Query_1"),
-                "{program}: {stderr}"
-            );
-            continue;
-        }
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
         assert!(stderr.is_empty(), "{program}: {stderr}");

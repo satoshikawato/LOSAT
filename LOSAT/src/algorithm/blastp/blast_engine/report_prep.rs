@@ -4546,7 +4546,6 @@ struct GeneratedIdCheck<'p, 'a, 'o> {
     titles: &'p database::ListedTitles<'a>,
     writers: crate::report::query_bioseq::FoundWriters<'static>,
     taxdb: bool,
-    load_texts: bool,
     compares: bool,
     /// The letters of the sequence compared last: the check runs HSP by HSP (review 2 of X7-1,
     /// N2), and a sequence's HSPs are checked one after another.
@@ -4562,7 +4561,6 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
         let format_plans = prep.format_plans;
         let writers = BlastpReport::found_writers(args, format_plans, prep.reports.psi_round);
         let taxdb = database.is_some_and(database::BlastpDatabase::taxdb_found);
-        let load_texts = database.is_some_and(database::BlastpDatabase::loads_write_texts);
         // The found query's record is compared with the sequence where it is a FASTA query's (not
         // the PSSM's of `-in_pssm`): the scope's records are the input records, whole under
         // `-query_loc` too, as NCBI's reader adds the whole record to its scope and searches its
@@ -4573,7 +4571,6 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             titles,
             writers,
             taxdb,
-            load_texts,
             compares,
             letters: std::cell::RefCell::new(None),
         })
@@ -4637,14 +4634,6 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             writers: Some(writers),
             shown: Default::default(),
             taxdb: self.taxdb,
-            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496
-            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
-            // Nothing loads a found sequence: not the reports' reads and the batches' prefetches
-            // (step 0 of line RG item X7-2a-2, `CallReads::found`, `PrefetchQueries::finding`),
-            // nor the next or saved PSSM of psiblast and deltablast, which reads the found
-            // query's letters (line RG-XT item X7-2d, `PssmReads::after_reads`).
-            loads_found: false,
-            load_texts: self.load_texts,
             found: &found,
             other_batches: None,
         };

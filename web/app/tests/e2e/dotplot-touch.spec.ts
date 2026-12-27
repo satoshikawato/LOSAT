@@ -13,6 +13,7 @@ import { expect, type CDPSession, type Locator, type Page } from '@playwright/te
 import { test, withStepTime } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { RUN_END_TIMEOUT, chooseRun, openParameters, openSearch, paste, program, showDotPlot, submit, task, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
@@ -337,8 +338,7 @@ test.describe('a phone', () => {
     ...Object.keys(AIMED).flatMap((name) => CHANGES.map((one) => [name, one] as const)),
     ['the Graphic Summary', AT_TOP] as const,
   ]) {
-    test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, async ({ page }) => {
-      test.skip(BUILD_HAS_ENGINE, "the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive");
+    test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, fakeEngineOnly("the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive"), async ({ page }) => {
       // The third subject's text is made from the run's archive (the FakeEngine's outfmt 0 holds two). Its job and the reads
       // of what it made are held: the notice's Cancel leaves as the job ends, and its words say how the making ended once
       // the reads are made. One of the two comes while the pointer rests on the row.

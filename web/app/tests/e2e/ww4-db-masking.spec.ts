@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
+import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
 import { GI_MASK_INPUTS, GI_MASK_MAKEBLASTDB, giMaskQuery, treeOf } from './support/makeblastdb-native';
 import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
@@ -361,10 +362,9 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
 });
 
 test.describe('WW4l GI masks of a database in a folder', () => {
-  test('puts the folder of the GI masks on BLASTDB in the command, also for a GI mask named with ".." from it, and runs both', async ({
+  test('puts the folder of the GI masks on BLASTDB in the command, also for a GI mask named with ".." from it, and runs both', fakeEngineOnly('stub database files: the real engine searches a made one in "finds the GI masks of a database in a folder …"'), async ({
     page,
   }) => {
-    test.skip(ENGINE !== undefined, 'stub database files: the real engine searches a made one in "finds the GI masks of a database in a folder …"');
     await withTempWorkDir('losat-ww4l-fake-', async (work) => {
       const write = (name: string, text: string) => {
         mkdirSync(dirname(join(work, name)), { recursive: true });

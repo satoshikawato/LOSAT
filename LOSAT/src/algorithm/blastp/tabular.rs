@@ -1090,6 +1090,7 @@ pub(super) fn write_blastp_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     write_report(writer, warnings, &queries, &report)?;
     Ok(())
@@ -1215,6 +1216,7 @@ pub(super) fn write_phi_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     let report = match no_statistics {
         Some(cause) => report.with_unsearched_cause(cause),

@@ -1442,12 +1442,13 @@ impl SubjectFinds {
             };
             shown.first_added(queries, id, read.end, record)
         };
-        let found = |subject: &crate::report::db_subject::ParsedSubject| {
-            queries.record_found(subject.reported_keys())
+        let found = |subject: &'s crate::report::db_subject::ParsedSubject| {
+            let keys = subject.reported_keys();
+            (keys, queries.record_found(keys))
         };
         let finds = || {
             (subjects.clone().into_iter())
-                .filter_map(|(_, subject)| Some((subject, found(subject)?)))
+                .filter_map(|(_, subject)| Some((subject, found(subject).1?)))
         };
         // Whether LOSAT shows a find as NCBI does. One query found by the accession and version that it
         // shares with the record is not the one that NCBI's scope takes where the record's id matches
@@ -1484,9 +1485,8 @@ impl SubjectFinds {
                 })
         };
         for (index, subject) in subjects {
-            let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
-            let found = found(subject);
+            let (keys, found) = found(subject);
             let unseen = found.is_none();
             if unseen && read.start > 0 {
                 continue;

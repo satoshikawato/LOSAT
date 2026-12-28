@@ -151,12 +151,12 @@ test('Run LOSAT on the makeblastdb tab waits for one download that fails, and sa
 test('a server that is gone for three seconds in the middle of the engine file does not end the download', async ({ page, site }) => {
   // The limit and the pauses as they are: the requests that find no server are 2 and 8 seconds apart.
   const serial = engineFile('serial');
-  site.silent.add(serial.path);
+  site.stalled.add(serial.path);
   await page.goto(`${site.origin}/`);
-  // The page has its own files by now; it asks for the other module after this one.
-  await expect(form(page)).toHaveText(words('no data yet'), { timeout: 20_000 });
-  site.outage = { path: serial.path, ms: 3000 };
-  site.release(serial.path);
+  // The half has come before the connection breaks: a browser drops what it had not handed on by then. The page has its own
+  // files by now, and asks for the other module after this one.
+  await expect(form(page)).toHaveText(half(serial.size), { timeout: 20_000 });
+  await site.goneFor(3000);
   await expect(form(page)).toHaveText(`${half(serial.size)}, asked again`, { timeout: 20_000 });
   await described(page, 'search-panel', 'ready');
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);

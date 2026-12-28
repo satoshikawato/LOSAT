@@ -118,8 +118,6 @@ export class DeployedSite {
   readonly stalledOnce = new Set<string>();
   /** The paths whose requests get no answer at all, until the browser ends them or `release`. */
   readonly silent = new Set<string>();
-  /** The server goes away in the middle of the next transfer of `path`, and comes back by itself after `ms`. */
-  outage: { readonly path: string; readonly ms: number } | undefined;
   /** What ends the transfers that stand still and the requests that wait for an answer, by path. */
   private readonly waiting = new Map<string, (() => void)[]>();
   /** The `Range` of each request that had one, in order. */
@@ -183,6 +181,14 @@ export class DeployedSite {
     });
   }
 
+  /** The server goes away, with every connection, and is back after `ms`; what stood still or waited is not held any more. */
+  async goneFor(ms: number): Promise<void> {
+    for (const held of [this.stalled, this.stalledOnce, this.silent, this.waiting]) held.clear();
+    await this.stop();
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await this.start();
+  }
+
   private answer(path: string, etagHeld: string | undefined, range: string | undefined, response: ServerResponse): void {
     const rules = parseHeadersFile(readFileSync(join(this.dist, HEADERS), 'utf8'));
     const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path, rules) };
@@ -211,11 +217,7 @@ export class DeployedSite {
     headers['Content-Length'] = String(body.length);
     response.writeHead(headers['Content-Range'] === undefined ? 200 : 206, headers);
     const half = Math.floor(body.length / 2);
-    if (this.outage?.path === path) {
-      const { ms } = this.outage;
-      this.outage = undefined;
-      response.write(body.subarray(0, half), () => void this.stop().then(() => setTimeout(() => void this.start(), ms)));
-    } else if (this.cut.has(path)) response.write(body.subarray(0, half), () => response.destroy());
+    if (this.cut.has(path)) response.write(body.subarray(0, half), () => response.destroy());
     else if (this.stalled.has(path) || this.stalledOnce.has(path)) {
       if (this.stalledOnce.delete(path)) this.silent.add(path);
       response.write(body.subarray(0, half));

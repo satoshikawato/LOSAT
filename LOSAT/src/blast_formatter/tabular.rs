@@ -3456,6 +3456,13 @@ fn loaded_match<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     }
 }
 
+/// Whether the own keys of `id`, for which LOSAT takes the `-subject` Bioseq `at`, find another
+/// one, by another handle.
+fn passes_own_key(scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) -> bool {
+    let own = scope.subject_ids.finds_itself(&OwnKeys::of(id));
+    matches!(own, Some(Finds::One(held)) if held != at)
+}
+
 /// LOSAT's refusal of an id for which NCBI's scope finds a loaded Bioseq that is not LOSAT's
 /// (`Subjects::refuse_loaded_match`, `Subjects::end_query`).
 fn loaded_match_refusal(formats: FormatsName) -> anyhow::Error {
@@ -4149,6 +4156,10 @@ pub(super) struct Subjects<'db> {
     /// Whether a sort changes a hit whose Seq-aligns name two `-subject` Bioseqs
     /// (`note_joined_in_sort`).
     joined_in_sort: bool,
+    /// Whether LOSAT takes for an id found another `-subject` Bioseq than the one that the id's own
+    /// key finds by another handle (`note_copied`, `index_apart`): the better match `gb|AB000013.2|` for
+    /// `gb|AB000013|LOCN`, not `gb|AB000013|`.
+    passed_own_key: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -4307,6 +4318,13 @@ impl<'db> Subjects<'db> {
                  -subject Bioseqs hold a subject id of the report",
             ));
         }
+        if self.joined_in_sort && self.passed_own_key {
+            return Err(refused_in(
+                formats,
+                "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id \
+                 of the report matches several -subject Bioseqs",
+            ));
+        }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
         for (key_at, when) in further {
             let (id, index) = &self.keys[key_at];
@@ -4455,8 +4473,13 @@ impl<'db> Subjects<'db> {
     /// Adds to `copied` those of the ids found since its last call that several `-subject` Bioseqs
     /// of other bytes hold: a Bioseq equal to an earlier one is not in the index
     /// (`ScopeIndex::add_first_unless_repeated`), and gives the report nothing else than that one.
+    /// Notes also in `passed_own_key` those for which LOSAT takes another Bioseq than their own
+    /// key's.
     fn note_copied(&mut self, scope: &ScopeBioseqs<'_, '_>) {
-        for (id, _) in &self.keys[self.copied_upto..] {
+        for (id, index) in &self.keys[self.copied_upto..] {
+            if let SubjectSource::Bioseq(at) = self.sources[*index] {
+                self.passed_own_key |= passes_own_key(scope, id, at);
+            }
             match FoundKey::of(id).filter(|_| scope.several_hold(id)) {
                 Some(key) => {
                     self.copied.insert(key);
@@ -4470,7 +4493,7 @@ impl<'db> Subjects<'db> {
     /// Notes a hit whose Seq-aligns name two `-subject` Bioseqs under a sort that heads it with the
     /// other Bioseq, or splits it, in NCBI: LOSAT writes it as without the sort. The
     /// report is refused at the query's end (`end_query`) where it also finds an id that several
-    /// `-subject` Bioseqs hold.
+    /// `-subject` Bioseqs hold, or one that passes the Bioseq of its own key (`passed_own_key`).
     pub(super) fn note_joined_in_sort(&mut self) {
         self.joined_in_sort = true;
     }
@@ -4849,6 +4872,9 @@ impl<'db> Subjects<'db> {
         };
         self.unread_at.insert(id.clone(), index);
         self.found_copies = self.found_copies || scope.finds_copies(id);
+        if let SubjectSource::Bioseq(at) = self.sources[index] {
+            self.passed_own_key |= passes_own_key(scope, id, at);
+        }
         Ok(index)
     }
 

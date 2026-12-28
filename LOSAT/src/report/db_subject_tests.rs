@@ -4489,10 +4489,11 @@ fn a_joined_hit_loads_each_of_its_subjects() {
         loads(skips, &joined, 2, 2),
         (vec![L, L, L, T, T, L], vec![0, 5, 1, 2, 3, 4])
     );
-    // The description lines alone: the first subject of each hit (its copy counts as it).
+    // The description lines alone: the first subject of each hit. NCBI takes a line from the
+    // Seq-align that comes first in the hit's order and reads no later one, a copy (1) neither.
     assert_eq!(
         loads(skips, &joined, 2, 0),
-        (vec![L, L, U, U, U, L], vec![0, 5])
+        (vec![L, U, U, U, U, L], vec![0, 5])
     );
     // Outfmt 1 to 4: the later subject that throws ends the run, before the next hit loads.
     assert_eq!(
@@ -4586,11 +4587,21 @@ fn an_id_of_two_databases_in_one_hit_shows_the_first_databases_record_for_each()
             }
         }
     }
-    // The description line alone: the first subject's record, also after a copy that no load
-    // reads: the later subject joins the line's record, not the copy's own.
+    // The description line alone (`db.sh1ids.*.line.*`): NCBI reads the first subject only. Every
+    // later one, a copy too, is shown as the line's record; the record itself, where the line is
+    // the copy's, is read by nothing and needs nothing in its place.
     let line = loads(skips, &[0, 1, 2], 1, 0);
     assert_eq!(line.load(0), HitLoad::Loaded);
-    assert_eq!(shown_as(line.load(2)), Some(holder));
+    assert_eq!(
+        [1, 2].map(|key| shown_as(line.load(key))),
+        [Some(holder); 2]
+    );
+    let line = loads(skips, &[1, 0, 2], 1, 0);
+    assert_eq!(
+        [1, 2].map(|key| shown_as(line.load(key))),
+        [Some(holder); 2]
+    );
+    assert_eq!(line.load(0), HitLoad::Unread);
 }
 
 // Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with

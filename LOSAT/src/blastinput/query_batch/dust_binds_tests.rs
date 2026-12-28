@@ -407,28 +407,39 @@ fn the_warnings_know_the_earlier_batches_handles() {
 // #2186 joined with #2244, fuzz case rblans 233 (row `db.ppn.bn.subdustkept.sub.loc.b1.f6.reject`): a
 // `-query_loc` range's reports tell no find of a `-subject` record, so DUST's bind of the record's id
 // may come after a report that found another query for it, which NCBI keeps: the later query of the
-// id is one whose reading LOSAT does not know. Without a range, or a look-up, DUST's bind stands.
+// id is one whose reading LOSAT does not know. Without a range, or a look-up, DUST's bind stands; a
+// later record that the range skips is not read (fuzz case qs2 45).
 #[test]
 fn dusts_bind_does_not_tell_the_reading_of_a_later_query_where_no_find_is_told() {
-    let batches = [
-        &b">gb|ZZZ91010.1|KCNA a\nACGTACGTCG\n"[..],
-        b">gb|ZZZ91010.1|KCNB b\nACGTAAAACG\n",
-        b">gb|ZZZ91010.1| c\nACGTACGTC\n",
-    ]
-    .map(nucleotides);
+    let batches = |last: &'static [u8]| {
+        [
+            &b">gb|ZZZ91010.1|KCNA a\nACGTACGTCG\n"[..],
+            b">gb|ZZZ91010.1|KCNB b\nACGTAAAACG\n",
+            last,
+        ]
+        .map(nucleotides)
+    };
     let bare = id("gb|ZZZ91010.1|");
     let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 9 };
-    for (range, looks_up, later) in [
-        (None, true, None),
-        (Some(range), true, Some(2)),
-        (Some(range), false, None),
+    let (searched, skipped) = (
+        batches(b">gb|ZZZ91010.1| c\nACGTACGTC\n"),
+        batches(b">gb|ZZZ91010.1| skipped\nACGTACGTC\n>lcl|o d\nACGTACGTC\n"),
+    );
+    for (batches, range, looks_up, later) in [
+        (&searched, None, true, None),
+        (&searched, Some(range), true, Some(2)),
+        (&searched, Some(range), false, None),
+        (&skipped, Some(range), true, None),
     ] {
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
             .with_batch_starts(true)
             .with_query_range(range)
             .with_record_finds(true, looks_up, false);
-        assert_eq!(read(&mut scopes, &batches).1, None);
-        let best = |item: usize| Some(&batches[item][0].believed()?.best);
-        assert_eq!(scopes.later_own_handle(&bare, &best), later);
+        assert_eq!(read(&mut scopes, batches).1, None);
+        let run = batches.concat();
+        let best = |item: usize| Some(&run[item].believed()?.best);
+        assert_eq!(scopes.later_read_by_report(&bare, &best), later);
+        // DUST's own find, of an id that no report looks up, stands (fuzz case dust2 49).
+        assert_eq!(scopes.later_own_handle(&bare, &best), None);
     }
 }

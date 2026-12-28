@@ -4472,6 +4472,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qnn_twonames.fna`'s queries itself (row `db.qlo.bn.sub.names.ver.f17sq`).
   `qnn_twonames_skip.fna`: `gb|AAQ00004.1|NMZ skipped` (10 bases, which `-query_loc 15-500` skips), then those records (rows
   `db.qlo.bn.sub.names.skip.{f0,f17}`).
+- `qnn_dustver.fna`: `gb|AAQ00004.1|NMX first, masked` (bases 91-240 of `sn_sevdver.fa` and thirty `AT`),
+  `gb|AAQ00004.1| second` (bases 301-450), then `rep last` (bases 201-350), in query batches of one: DUST binds the
+  record's second ID to the first query, as which NCBI reads the second (row `db.qlo.bn.sub.dustver.f6`).
+  `qnn_dustver_skip.fna`: its first query, `gb|AAQ00004.1| skipped` (10 bases, which `-query_loc 15-500` skips), then
+  `rep last`: no query is read by the record's second ID (rows `db.qlo.bn.sub.dustver.skip.{f0,f17sq}`).
 - `sn_name.fa`, `sp_name.fa`: the letters of `sn_sevd.fa` and `sp_sevd.fa` as `>gi|5|gb||NMX subj named`, a record whose
   display ID is a name. `qnn_twonames_rev.fna`, `qpp_twonames_rev.faa`: `rep`, `gb|AAQ00004.1|NMX first` (`KCW91004`;
   random letters), then `gb|AAQ00004.1| second` with bases 101-300 (residues 21-80) of the record, in query batches of one:

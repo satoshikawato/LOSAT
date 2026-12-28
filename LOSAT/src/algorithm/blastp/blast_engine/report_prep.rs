@@ -1592,15 +1592,11 @@ pub(super) fn prefetch_reported_subjects(
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
     let makes_first =
         call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db;
-    let on_failure = if makes_first {
-        Some(crate::algorithm::blastp::held_report::WalkOnFailure {
-            made: hit_loads.made(),
-            records: &made_records,
-            carried: made_first_walk,
-        })
-    } else {
-        None
-    };
+    let on_failure = makes_first.then(|| crate::algorithm::blastp::held_report::WalkOnFailure {
+        made: hit_loads.made(),
+        records: &made_records,
+        carried: made_first_walk,
+    });
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {

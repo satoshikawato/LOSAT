@@ -4341,8 +4341,12 @@ pub(super) struct SubjectKeys<'a> {
 /// What [`SubjectKeys::letters`] reads of the found queries ([`SubjectKeys::found`]).
 #[derive(Clone, Copy)]
 pub(super) enum FoundReads<'a> {
-    /// The finds of the call's queries, whose letters the PSSM reads.
-    Letters(crate::report::query_bioseq::FoundFrom<'a>),
+    /// The finds of the call's queries, whose letters the PSSM reads, and where the Seq-aligns of
+    /// `-subject_loc`'s intervals start in them (`Placements::remap_offset`).
+    Letters(
+        crate::report::query_bioseq::FoundFrom<'a>,
+        (&'a seq_range::Placements, &'a seq_range::KeptSearched),
+    ),
     /// The finds of a call whose found Bioseqs' letters LOSAT does not hold as NCBI's: a PSSM
     /// read of one is refused.
     Refused(crate::report::query_bioseq::FoundFrom<'a>),
@@ -4352,10 +4356,11 @@ pub(super) enum FoundReads<'a> {
 }
 
 impl<'a> FoundReads<'a> {
-    /// The reads of the finds `found` of a call of `args`.
+    /// The reads of the finds `found` of a call of `args` with the intervals of `ranges`.
     pub(super) fn of(
         args: &ResolvedBlastpArgs,
         found: crate::report::query_bioseq::FoundFrom<'a>,
+        ranges: &BlastpRanges<'a>,
     ) -> Self {
         let lower_case_pssm = args.psi_search.as_deref().is_some_and(|psi| {
             matches!(
@@ -4368,7 +4373,7 @@ impl<'a> FoundReads<'a> {
         if lower_case_pssm {
             FoundReads::Refused(found)
         } else {
-            FoundReads::Letters(found)
+            FoundReads::Letters(found, (ranges.subject_placements, ranges.subject_kept))
         }
     }
 }
@@ -4421,13 +4426,14 @@ impl<'a> SubjectKeys<'a> {
     /// The letters of the query whose Bioseq NCBI's scope finds for the Seq-align id of subject
     /// `s_idx` in the scope of the call's query `query` (`found`), in NCBIstdaa as the query's
     /// Bioseq holds them (`report::shown_bioseq::FoundBioseq::letters`: its record's letters in
-    /// upper case); `None` where the scope finds no query for it. LOSAT refuses a read of a found
-    /// query whose letters it does not hold as NCBI's Bioseq does (`FoundReads::Refused`, a find
-    /// whose Bioseq it did not make).
+    /// upper case), from where the Seq-aligns of `-subject_loc`'s interval start in it, as the
+    /// reports read it; `None` where the scope finds no query for it. LOSAT refuses a read of a
+    /// found query whose letters it does not hold as NCBI's Bioseq does (`FoundReads::Refused`, a
+    /// find whose Bioseq it did not make).
     fn found_letters(&self, query: usize, s_idx: u32) -> Result<Option<Vec<u8>>> {
-        let (found, letters) = match self.found {
-            FoundReads::Letters(found) => (found, true),
-            FoundReads::Refused(found) => (found, false),
+        let (found, starts) = match self.found {
+            FoundReads::Letters(found, starts) => (found, Some(starts)),
+            FoundReads::Refused(found) => (found, None),
             FoundReads::Keys => return Ok(None),
         };
         // The finds are numbered by the subjects' ordinal ids: a database's, or a `-subject`
@@ -4438,11 +4444,15 @@ impl<'a> SubjectKeys<'a> {
         };
         match found.read_by_id(query, ordinal) {
             None => Ok(None),
-            Some(_) if !letters => bail!(
+            Some(_) if starts.is_none() => bail!(
                 "a subject whose Seq-align id NCBI BLAST+'s scope finds as the PSSM query of -in_pssm, whose letters in lower case NCBI BLAST+'s PSSM reads as that query's Bioseq holds them, is not supported by LOSAT's PSIBLAST"
             ),
             Some(Some(bioseq)) if bioseq.letters().len() == bioseq.length() => {
-                Ok(Some(ncbistdaa_letters(bioseq.letters())))
+                let start = starts.map_or(0, |(placements, kept)| {
+                    placements.remap_offset(kept, query, s_idx as usize)
+                });
+                let letters = bioseq.letters().get(start..).unwrap_or_default();
+                Ok(Some(ncbistdaa_letters(letters)))
             }
             Some(_) => {
                 bail!("LOSAT internal error: subject {s_idx} of the PSSM is found as a query whose letters LOSAT does not hold")
@@ -4708,7 +4718,7 @@ impl PssmMaking<'_> {
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
-        let keys = self.keys(database, reads, None, FoundReads::of(args, found));
+        let keys = self.keys(database, reads, None, FoundReads::of(args, found, ranges));
         if let (Some(aligns), Some(request)) = (&self.files, args.psi_pssm.as_ref()) {
             *files = Some(super::psiblast_pssms(
                 args,
@@ -4811,7 +4821,12 @@ impl PssmMaking<'_> {
         ),
         formats: Vec<usize>,
     ) {
-        let keys = self.keys(database, reads, Some(held), FoundReads::of(args, found));
+        let keys = self.keys(
+            database,
+            reads,
+            Some(held),
+            FoundReads::of(args, found, ranges),
+        );
         if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
             if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
                 outcome

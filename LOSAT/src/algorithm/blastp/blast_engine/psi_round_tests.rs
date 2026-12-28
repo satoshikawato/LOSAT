@@ -407,14 +407,33 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
             .letters(subjects, 0, s_idx)
             .map(|letters| letters.map(Cow::into_owned))
     };
+    let whole = seq_range::Placements::default();
+    let whole = (&whole, seq_range::KeptSearched::none());
     assert_eq!(
-        read(FoundReads::Letters(found), 0).unwrap(),
+        read(FoundReads::Letters(found, whole), 0).unwrap(),
         Some(ncbistdaa_letters(b"ACDEFG"))
     );
     assert_eq!(
-        read(FoundReads::Letters(found), 1).unwrap(),
+        read(FoundReads::Letters(found, whole), 1).unwrap(),
         Some(ncbistdaa_letters(b"RSTV"))
     );
+    // `-subject_loc` from the third letter: the Seq-align's range in the found query's Bioseq
+    // starts there (review RVR3FY Y2), but for a pair that the remap keeps at the interval's
+    // coordinates; nothing is left to read of a query that ends before.
+    let from = |offset| seq_range::Placements(vec![RecordPlacement { offset, length: 9 }]);
+    let (third, past) = (from(2), from(8));
+    let kept = seq_range::KeptSearched::of(vec![(0, 0)]);
+    let moved = seq_range::KeptSearched::none();
+    for (starts, letters) in [
+        ((&third, moved), &b"DEFG"[..]),
+        ((&third, &kept), b"ACDEFG"),
+        ((&past, moved), b""),
+    ] {
+        assert_eq!(
+            read(FoundReads::Letters(found, starts), 0).unwrap(),
+            Some(ncbistdaa_letters(letters))
+        );
+    }
     assert_eq!(
         read(FoundReads::Keys, 0).unwrap(),
         Some(ncbistdaa_letters(b"KLMNPQ"))

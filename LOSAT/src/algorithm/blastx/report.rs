@@ -390,6 +390,20 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// The records that NCBI's scope finds in the places of the reported subjects, by the reader
+    /// batch's query and the subject's rank or index (`report::pairwise::ReportedFinds`): a
+    /// database's (`ReportedSubjects::reported_finds`) or a `-subject` record's (its query,
+    /// `native::check_subject_finds`, or the record whose title was made,
+    /// `RecordsParsed::made_title_finds`).
+    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
+        match self {
+            ShownSubjects::Database { reported, .. } => reported.reported_finds(),
+            ShownSubjects::Fasta { parsed, seen, .. } => {
+                crate::report::pairwise::ReportedFinds::new(*seen, None, &parsed.subjects)
+            }
+        }
+    }
+
     /// The taxonomy database's messages of the query `ordinal`'s own fetches, which follow its
     /// warnings where `PRE_FETCH_SEQS_LIMIT` turned its batch's prefetch off
     /// (`ReportedSubjects::fetch_by_query`); empty otherwise.
@@ -463,6 +477,24 @@ pub(crate) struct RecordTabularIds {
     pub(crate) all_ids: Vec<crate::report::tabular::DeflineIds>,
 }
 
+/// The queries of the results `batches` in order, each with its batch's results.
+fn queries_of(batches: &[BatchResults]) -> Vec<(&BatchResults, usize)> {
+    let queries = |batch: &'_ BatchResults| 0..batch.queries.len();
+    batches
+        .iter()
+        .flat_map(|batch| queries(batch).map(move |query| (batch, query)))
+        .collect()
+}
+
+/// The subjects with HSPs of the queries `queries` (`queries_of`), in the order of their lists.
+fn hits_of<'q>(queries: &'q [(&BatchResults, usize)]) -> impl Iterator<Item = usize> + 'q {
+    queries
+        .iter()
+        .flat_map(|&(batch, query)| batch.queries[query].iter())
+        .filter(|list| !list.hsps.is_empty())
+        .map(|list| list.oid)
+}
+
 impl RecordsParsed {
     /// The archive's listing of the run's `-subject` records (`with_listing`).
     pub(crate) fn archive_listing(&self) -> &crate::report::db_subject::ArchiveListing {
@@ -491,7 +523,7 @@ impl RecordsParsed {
     /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
     pub(super) fn refuse_weak_records(
         &self,
-        (queries_read, subjects): (&[FastaRecord], &[FastaRecord]),
+        subjects: &[FastaRecord],
         options: &ResolvedOptions,
         batches: &[BatchResults],
         prefetch: &super::native::BatchPrefetch,
@@ -508,35 +540,14 @@ impl RecordsParsed {
         // The lists in the reports' order (`BatchResults::put_in_report_order`): the reads in
         // NCBI's order (`db_subject::SeqAlignReads`).
         debug_assert!(batches.iter().all(|batch| batch.in_report_order));
-        let with_hits = || {
-            batches
-                .iter()
-                .flat_map(|batch| batch.queries.iter().flatten())
-                .filter(|list| !list.hsps.is_empty())
-                .map(|list| list.oid)
-        };
+        let queries = queries_of(batches);
         let one_by_one = prefetch.loads_one_by_one();
-        // The batch's queries, each with its batch's results.
-        let queries: Vec<(&BatchResults, usize)> = batches
-            .iter()
-            .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
-            .collect();
-        let read_order = |at: usize, reading| {
-            let (batch, query): (&BatchResults, usize) = queries[at];
-            super::database::pairwise_read_order(
-                batch.shown_lists(query, options),
-                batch.prepared.original_lengths[query],
-                options.gapped,
-                |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
-                reading,
-            )
-        };
         let reads = crate::report::db_subject::SeqAlignReads::of_batch(
             options.pairwise_reading(),
             one_by_one,
             0..queries.len(),
-            with_hits(),
-            read_order,
+            hits_of(&queries),
+            |at, reading| self.read_order(queries[at], options, reading),
         );
         let mut hits = self.hits.borrow_mut();
         let hits = hits.format(report);
@@ -548,38 +559,92 @@ impl RecordsParsed {
             [(one_by_one, reads)],
             options.app.name(),
         )?;
-        // The records found in another's place by the titles of the earlier batches.
-        if let (Some(by), Some(titles)) = (
-            crate::report::made_titles::TitledBy::of(i32::from(options.outfmt)),
-            hits.titles.format(0, || {
-                crate::report::made_titles::MadeTitles::of(
-                    subjects.iter().map(FastaRecord::ids_and_title),
-                    true,
-                )
-            }),
-        ) {
-            let hits_of = |at: std::ops::Range<usize>| {
-                queries[at]
-                    .iter()
-                    .flat_map(|&(batch, query)| batch.queries[query].iter())
-                    .filter(|list| !list.hsps.is_empty())
-                    .map(|list| list.oid)
-            };
-            let titled = by.records(0..queries.len(), hits_of, |at| {
-                let reading = options.pairwise_reading();
-                read_order(at, reading.expect("a pairwise report has its reading"))
-            })?;
-            titles.refuse_batch(
-                by,
-                queries_read.iter().map(FastaRecord::ids_and_title),
-                with_hits(),
-                titled,
-                true,
-                options.app.name(),
-            )?;
-        }
-        hits.add(with_hits());
+        hits.add(hits_of(&queries));
         Ok(())
+    }
+
+    /// The records that outfmt 0 to 4 of the format `options` read for the query `query` of
+    /// `batch`, in NCBI's order (`database::pairwise_read_order`, as the pairwise report of the run
+    /// reads them, `reading`).
+    fn read_order(
+        &self,
+        (batch, query): (&BatchResults, usize),
+        options: &ResolvedOptions,
+        reading: crate::report::pairwise::PairwiseReading,
+    ) -> Result<crate::report::db_subject::PairwiseReads> {
+        super::database::pairwise_read_order(
+            batch.shown_lists(query, options),
+            batch.prepared.original_lengths[query],
+            options.gapped,
+            |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
+            reading,
+        )
+    }
+
+    /// The finds `seen` of a reader batch (`native::check_subject_finds`) with the `-subject`
+    /// records in whose place NCBI's scope gives the record whose title an earlier batch's report
+    /// made (`made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
+    /// `made_title_finds`: of the batch's queries `queries`, the first of them the run's query
+    /// `first`, whose results `batches` are in the reports' order (`sort_lists`), for each of the
+    /// run's formats `formats`. Nothing without `-parse_deflines`.
+    pub(super) fn made_title_finds(
+        &self,
+        seen: &mut crate::report::query_bioseq::FoundShown,
+        (queries, first, subjects): (&[FastaRecord], usize, &[FastaRecord]),
+        batches: &[BatchResults],
+        formats: &[ResolvedOptions],
+        refusals: &mut (impl crate::report::query_bioseq::FormatRefusals + ?Sized),
+    ) -> Result<()> {
+        use crate::report::made_titles::{FormatFinds, MadeTitles};
+        if self.subjects.is_empty() {
+            return Ok(());
+        }
+        debug_assert!(batches.iter().all(|batch| batch.in_report_order));
+        let read = queries_of(batches);
+        let mut finds = Vec::with_capacity(formats.len());
+        for (index, options) in formats.iter().enumerate() {
+            if refusals.refused(index) {
+                finds.push(FormatFinds::default());
+                continue;
+            }
+            finds.push(self.hits.borrow_mut().format(index).titles.call_finds(
+                (0, options.outfmt.to_string()),
+                || MadeTitles::of(subjects.iter().map(FastaRecord::ids_and_title), true),
+                (std::iter::once(0..queries.len()), |at: usize| {
+                    queries[at].ids_and_title()
+                }),
+                |queries| hits_of(&read[queries]),
+                |at| {
+                    let reading = options.pairwise_reading();
+                    let reading = reading.expect("a pairwise report has its reading");
+                    self.read_order(read[at], options, reading)
+                },
+                (true, options.app.name()),
+            )?);
+        }
+        if finds.iter().all(|format| format.finds.is_empty()) {
+            return Ok(());
+        }
+        let reported = |queries: std::ops::Range<usize>, subject: usize| {
+            let with_subject = read[queries.clone()].iter().zip(queries);
+            with_subject
+                .filter(|(query, _)| hits_of(std::slice::from_ref(query)).any(|oid| oid == subject))
+                .filter_map(|(_, query)| Some((first + query, u32::try_from(subject).ok()?)))
+                .collect()
+        };
+        let record = |subject: usize| {
+            let record = subjects.get(subject)?;
+            let letters = record.archive_letters();
+            Some(crate::report::query_bioseq::QueryRecordRef {
+                believed: record.believed(),
+                local_id: &record.internal_id,
+                title: &record.title,
+                length: letters.len(),
+                letters,
+                source: None,
+            })
+        };
+        seen.note_made_titles(finds, refusals, reported, record, true)
     }
 
     /// The subject of record `index` as outfmt 0 shows it, `None` for one shown as a record read
@@ -920,7 +985,7 @@ pub(super) fn render_queries_with(
     if let (ShownSubjects::Fasta { parsed, .. }, Some(prefetch)) = (shown, &prefetch) {
         if !parsed.subjects.is_empty()
             && !writes(parsed.refuse_weak_records(
-                (queries, subjects),
+                subjects,
                 options,
                 batches,
                 prefetch,
@@ -1299,10 +1364,7 @@ fn write_pairwise(
     // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once;
     // a reported sequence whose Bioseq NCBI's scope finds as a query reads that query's
     // (`found`, `ReportedFinds`, line RG item X7-3).
-    let finds = match shown {
-        ShownSubjects::Database { reported, .. } => reported.reported_finds(),
-        ShownSubjects::Fasta { .. } => Default::default(),
-    };
+    let finds = shown.reported_finds();
     let anchored = (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
         super::anchored::AnchoredSequences {
             queries,
@@ -1411,17 +1473,14 @@ fn write_pairwise(
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported database
 /// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (query, subject
 /// index), ascending: those of the one owner, `report::pairwise::ReportedFinds::records`, of the
-/// pairs of `hits` (each by its query Bioseq's molecule). Empty for a subject set and where the
-/// scope finds and describes none, which costs one test.
+/// pairs of `hits` (each by its Bioseq's molecule). Empty where the scope finds and describes none,
+/// which costs one test.
 fn found_records(
     shown: &ShownSubjects<'_>,
     hits: &[crate::report::pairwise::PairwiseHit],
     show_gis: bool,
 ) -> Vec<crate::report::pairwise::FoundRecord> {
-    let ShownSubjects::Database { reported, .. } = shown else {
-        return Vec::new();
-    };
-    reported.reported_finds().records(
+    shown.reported_finds().records(
         hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)),
         show_gis,
     )
@@ -1445,6 +1504,7 @@ pub(super) fn pairwise_hits(
     use crate::common::Hit;
     use crate::report::pairwise::{PairwiseHit, SumN};
     let mut hits = Vec::new();
+    let finds = shown.reported_finds();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for batch in batches {
@@ -1467,15 +1527,15 @@ pub(super) fn pairwise_hits(
                 // its Seq-align id (`ReportedSubjects::seen_of`, line RG item X7-3): its rows read
                 // that query's letters, nucleotides as they are in the protein row's place (`-`
                 // past their end), whose identities and positives the counts recount, and
-                // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`).
-                let found = match shown {
-                    ShownSubjects::Database { reported, .. } => {
-                        reported.seen_of(absolute, list.oid)
-                    }
-                    ShownSubjects::Fasta { .. } => None,
-                };
+                // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`). A `-subject`
+                // record in whose place the scope gives another reads that one's, whole where
+                // `-subject_loc` cut both: the HSPs' offsets count from the interval's start.
+                let found = finds.of(absolute, list.oid);
                 let (subject_letters, subject_length) = match found {
-                    Some(found) => (found.letters(), found.length()),
+                    Some(found) => (
+                        found.letters_from(subject.placement().offset),
+                        found.length(),
+                    ),
                     None => (&subject.sequence[..], subject.placement().length),
                 };
                 // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask

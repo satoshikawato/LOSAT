@@ -143,10 +143,14 @@ impl ReportSequences for AnchoredSequences<'_> {
                 oids[s_idx as usize],
                 out,
             ),
-            SeqalignSubjects::Records => {
-                let subject = &self.subjects[s_idx as usize];
-                seq_id_label(subject.believed(), subject.seq_id(), self.show_gis, out);
-            }
+            // The record found in a `-subject` record's place, as a database's, else its own ids.
+            SeqalignSubjects::Records => match self.found.record(q_idx, s_idx) {
+                Some(record) => record.anchored_label(out),
+                None => {
+                    let subject = &self.subjects[s_idx as usize];
+                    seq_id_label(subject.believed(), subject.seq_id(), self.show_gis, out);
+                }
+            },
         }
     }
 

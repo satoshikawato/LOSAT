@@ -280,8 +280,11 @@ fn run_inner(
         for record in &mut subjects {
             let (from, to_exclusive) =
                 crate::blastinput::seq_range::record_cut(range, record.sequence.len())?;
+            // A record with Seq-ids: another's rows read it past its interval where NCBI's scope
+            // finds it in that one's place (`report::RecordsParsed::made_title_finds`).
             let keep_whole = archive.is_some()
                 || strategy.is_some()
+                || record.believed().is_some()
                 || (shows_lower_case && !record.lowercase_masks.is_empty());
             record.cut_in_place(from, to_exclusive, keep_whole);
         }
@@ -1036,7 +1039,7 @@ fn run_inner(
                 let numbered_scopes = held_scopes
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before));
-                let found = check_subject_finds(
+                let mut found = check_subject_finds(
                     &subject_finds,
                     (&records_parsed.subjects, subject_records.as_ref()),
                     results,
@@ -1048,6 +1051,17 @@ fn run_inner(
                     ),
                 )
                 .inspect_err(drop_held)?;
+                // The records in whose place the scope gives one whose title was made before.
+                report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
+                records_parsed
+                    .made_title_finds(
+                        &mut found,
+                        (queries, queries_before, &subjects),
+                        results,
+                        std::slice::from_ref(&options),
+                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+                    )
+                    .inspect_err(drop_held)?;
                 report::render_queries(
                     writer,
                     diagnostics,

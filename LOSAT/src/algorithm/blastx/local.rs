@@ -142,6 +142,7 @@ fn search_records(
             // (`x_soft_subject::x_set_subject_row_masks`), and the archive's Bioseqs.
             let keep_whole = archive.is_some()
                 || args.strategy.is_some()
+                || subject.believed().is_some()
                 || (args.lcase_masking && !subject.lowercase_masks.is_empty());
             subject.cut_in_place(from, to_exclusive, keep_whole);
         }
@@ -1098,7 +1099,7 @@ fn write_run(
             .zip(refusals.iter())
             .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
         let checks_finds = !archive_alone || query_range.is_some();
-        let found = match shown {
+        let mut found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(
                     &batch_finds,
@@ -1114,6 +1115,16 @@ fn write_run(
             }
             _ => Default::default(),
         };
+        // The records in whose place the scope gives one whose title was made before.
+        if let (ShownSubjects::Fasta { parsed, .. }, None) = (shown, database) {
+            parsed.made_title_finds(
+                &mut found,
+                (queries, queries_before, subjects),
+                results,
+                resolved,
+                &mut *refusals,
+            )?;
+        }
         let shown = shown.with_seen(found.numbered_from(queries_before));
         let hits = match made_hits {
             true => Some(

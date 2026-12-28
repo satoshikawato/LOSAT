@@ -273,7 +273,7 @@ fn subject_names(
 /// `(query_from, query_to)` as the Seq-align has them, lower first.
 fn xml_rows(
     hsp: &Hsp,
-    subject: &FastaRecord,
+    subject_letters: &[u8],
     query: &FastaRecord,
     code: &crate::utils::genetic_code::GeneticCode,
     qrow: &mut Vec<u8>,
@@ -303,7 +303,7 @@ fn xml_rows(
                 b'-'
             });
             srow.push(if consume_s {
-                crate::report::row_letters::shown_subject_letter(&subject.sequence, si, b'-')
+                crate::report::row_letters::shown_subject_letter(subject_letters, si, b'-')
             } else {
                 b'-'
             });
@@ -1696,6 +1696,13 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     buf.clear();
     let mut texts: Vec<QueryText> = Vec::new();
     let mut subject_cache: HashMap<usize, HitNames> = HashMap::new();
+    // The names of the records found in the places of `-subject` records, by (the reader batch's
+    // query, the record's index); a database's `Hit`s show their own sequences.
+    let mut found_cache: HashMap<(usize, usize), HitNames> = HashMap::new();
+    let finds = match shown {
+        ShownSubjects::Fasta { .. } => shown.reported_finds(),
+        ShownSubjects::Database { .. } => Default::default(),
+    };
     // What the reports do at the `Hit` of each subject (`HitLoads`, the one answer of the batch:
     // a subject whose `Hit` throws, one that no report loads); a subject set's are all loaded.
     let every_loaded = crate::report::db_subject::HitLoads::default();
@@ -1753,6 +1760,15 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             };
             texts.push(text);
             for list in lists.iter().filter(|list| reported(list, options.gapped)) {
+                let ordinal = batch.query_ordinal + qidx;
+                if let Some(bioseq) = finds.of(ordinal, list.oid) {
+                    let names = SubjectNames::of_bioseq_record(&bioseq.record, bioseq.protein())
+                        .map_err(|refusal| {
+                            refuse(refusal, "a subject title", options.app.name())
+                        })?;
+                    found_cache.insert((ordinal, list.oid), HitNames::Names(Box::new(names)));
+                    continue;
+                }
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     subject_cache.entry(list.oid)
                 {
@@ -1872,14 +1888,18 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 let title_decodes = shown.title_decodes();
                 for range in hits {
                     let first = lists[range.start].oid;
-                    let names = subject_cache
-                        .get(&first)
-                        .context("names of a subject with hits")?
-                        .names()?;
-                    let hit = XmlHit::of(
-                        names,
-                        i64::from(i32::try_from(subjects[first].placement().length)?),
-                    );
+                    let found = finds.of(ordinal, first);
+                    let names = match found {
+                        Some(_) => found_cache.get(&(ordinal, first)),
+                        None => subject_cache.get(&first),
+                    }
+                    .context("names of a subject with hits")?
+                    .names()?;
+                    let length = match found {
+                        Some(found) => found.length(),
+                        None => subjects[first].placement().length,
+                    };
+                    let hit = XmlHit::of(names, i64::from(i32::try_from(length)?));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time.
@@ -1897,6 +1917,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         {
                             let subject = &subjects[list.oid];
                             let subject_offset = subject.placement().offset as i32;
+                            let subject_letters = match finds.of(ordinal, list.oid) {
+                                Some(found) => found.letters_from(subject.placement().offset),
+                                None => &subject.sequence[..],
+                            };
                             for hsp in list
                                 .hsps
                                 .iter()
@@ -1936,8 +1960,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                 }
                                 // The Seq-align's endpoints, lower first: the minus frame's
                                 // outfmt 6 order is not the XML's.
-                                let (query_from, query_to) =
-                                    xml_rows(hsp, subject, query, &code, &mut qrow, &mut srow)?;
+                                let (query_from, query_to) = xml_rows(
+                                    hsp,
+                                    subject_letters,
+                                    query,
+                                    &code,
+                                    &mut qrow,
+                                    &mut srow,
+                                )?;
                                 let (query_from, query_to) = (
                                     query_from + place.offset as i32,
                                     query_to + place.offset as i32,

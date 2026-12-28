@@ -66,7 +66,7 @@ Effective search space used: 89300
 
 Query= AAQ00004.1 one title
 
-Length=150
+Length=200
 
 
 ***** No hits found *****
@@ -80,7 +80,7 @@ Gapped
 Lambda      K        H
     1.28    0.460    0.850 
 
-Effective search space used: 65800
+Effective search space used: 89300
 
 
   Database: sn_sevd.fa

@@ -1000,19 +1000,20 @@ class NotRunTests(unittest.TestCase):
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
-        # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells (O2 and O3, blastp and psiblast) run the lists whose
-        # throw answers give two record sets, with a table in a later set.
+        # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,
+        # with a table in a later set. The cells of the split records (O2 and O3) are run without prefetch; other cells
+        # of the family (PHI-BLAST's reports, -subject records) may search with it.
         cases, _ = diff.manifest_cases({}, set(diff.PROGRAMS))
         hlb = [case for case in cases if case.stem.startswith("db.hlb.")]
-        self.assertEqual({case.program for case in hlb}, {"blastp", "psiblast"})
-        for shape in ("multidb/xpP", "multidb/s95pP"):
-            self.assertTrue(any(shape in " ".join(case.argv) for case in hlb), shape)
+        split = {"blastp": ("multidb/xpP", "multidb/s95pP"), "psiblast": ("multidb/xpP", "multidb/s95pP")}
+        self.assertEqual({case.program for case in hlb}, set(split))
+        for program, shapes in split.items():
+            for shape in shapes:
+                self.assertTrue(any(case.program == program and shape in " ".join(case.argv)
+                                    and case.env.get("PRE_FETCH_SEQS_LIMIT") == "1" for case in hlb), (program, shape))
         for case in hlb:
             for one in diff.RECORD_SET_LISTS:
                 self.assertIn(one, case.lists, case.stem)
-            # The rows db.hlb.px.* (PHI-BLAST's reports, item hlb-phiout) search with prefetch.
-            if not case.stem.startswith("db.hlb.px."):
-                self.assertIn("PRE_FETCH_SEQS_LIMIT", case.env, case.stem)
         self.assertTrue(all(one not in case.lists for case in cases if not case.stem.startswith("db.hlb.")
                             for one in diff.RECORD_SET_LISTS[2:]))
 

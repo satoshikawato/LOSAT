@@ -8425,10 +8425,12 @@ impl RecordLookups {
 /// (`refuse_weak_batches`, `refuse_weak_reads`), whose rule is in order (`refuse_batch_reads`: a
 /// read finds the records held before it, never one read after it). Each program makes it from
 /// the hit lists that its writers write, after its last step that orders or cuts them
-/// (`SeqAlignReads::of_batch`), never in another order than its reports': line DBID item
-/// s7wk-pscut, combined review B1 (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): tblastx's sorted
-/// (query, subject) pairs and blastn's hit lists before their final sort gave the file's order,
-/// and the in-order rule wrote a weakly found record's bytes where NCBI shows the other.
+/// (`SeqAlignReads::of_batch`; blastp, psiblast and deltablast by each format's reads, whose
+/// pairwise ones are in the writer's order, `report_prep::RecordReads::format_loads`), never in
+/// another order than its reports': line DBID item s7wk-pscut, combined review B1
+/// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): tblastx's sorted (query, subject) pairs and blastn's
+/// hit lists before their final sort gave the file's order, and the in-order rule wrote a weakly
+/// found record's bytes where NCBI shows the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeqAlignReads(Vec<usize>);
 

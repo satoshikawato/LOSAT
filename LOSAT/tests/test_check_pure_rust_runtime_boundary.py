@@ -202,6 +202,20 @@ fn launch() {
             script.write_text(source + '\nfn extra() { cc::Build::new(); }\n')
             self.assertIn("build.native_code", {f.rule for f in boundary._scan_build_scripts(root)})
 
+    def test_the_reviewed_script_of_the_fuzz_targets_is_exact(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "fuzz/build.rs").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "LOSAT/fuzz/build.rs"
+            script.parent.mkdir(parents=True)
+            script.write_text(source)
+            self.assertFalse(boundary._scan_build_scripts(root))
+            script.write_text(source + "\n")
+            self.assertTrue(boundary._scan_build_scripts(root))
+            script.unlink()
+            (root / "LOSAT/build.rs").write_text(source)  # the pin holds at its own path only
+            self.assertTrue(boundary._scan_build_scripts(root))
+
     def test_renamed_native_dependency_is_detected_with_renamed_direct_call(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

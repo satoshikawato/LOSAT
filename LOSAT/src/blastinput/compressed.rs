@@ -15,6 +15,12 @@
 //! not start with a gzip header is read as a zlib stream (RFC 1950), up to that stream's end.
 //! NCBI's makeblastdb reads only the first bzip2 stream and the first zstd frame and drops the
 //! rest without a message; LOSAT reads them all (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception).
+//! A `.bz2` or `.zst` file whose first stream or frame is cut short gives what makeblastdb reads
+//! of it: its data ends where the file ends, with the bytes that makeblastdb's decoder gave out up
+//! to there in the calls of its 16 KiB reads (`NcbiReads`; `Bzip2Streams`, `StreamCalls`). A later
+//! stream or frame cut short, of which makeblastdb reads nothing, gives its bytes by the same rule,
+//! read from its own start as makeblastdb reads a file that starts with it (`PD-LOSAT-NCBI-DEFECTS`,
+//! exception 7).
 //!
 //! Each format has one decoder that is fed the file's bytes in pieces (`Inflater`, in the shape
 //! of NCBI's `CCompressionProcessor::Process` and `Finish`): the reader of the command line
@@ -56,11 +62,13 @@ impl Compression {
     }
 
     /// A reader of the inflated bytes of `input`: every member, stream or frame, one after the
-    /// other. A fault of the compressed data (not this format, cut short, an empty file) is an
-    /// error of the read that meets it; for gzip, that is what makeblastdb fails on
-    /// (`GzipMembers`), and a file that is neither gzip nor zlib data fails at the first read.
-    /// The reader runs this format's `Inflater` on blocks of `input` (`PullInflater`,
-    /// `read_block`).
+    /// other. A fault of the compressed data (not this format, an empty file, or cut short where
+    /// makeblastdb's decompressor fails: `.gz`, `GzipMembers`) is an error of the read that meets
+    /// it, and a file that is neither gzip nor zlib data fails at the first read; a bzip2 or zstd
+    /// file whose first stream or frame is cut short gives the bytes makeblastdb reads of it, a
+    /// later one by the same rule (`PD-LOSAT-NCBI-DEFECTS`, exception 7; `Bzip2Streams`,
+    /// `StreamCalls`). The reader runs this format's `Inflater` on blocks of `input`
+    /// (`PullInflater`, `read_block`).
     pub fn decoder<'a>(self, input: impl Read + 'a) -> Box<dyn Read + 'a> {
         Box::new(PullInflater {
             source: io::BufReader::with_capacity(self.read_block(), input),
@@ -76,8 +84,8 @@ impl Compression {
     /// output of each read does not hang on the size, which only says when a whole block is at
     /// hand. A gzip read does hang on it where the data is damaged (an `inflate()` call that
     /// fails gives none of its output, so the size decides how many inflated bytes reach the
-    /// reader before the error), and bzip2 reads through `BZIP2_WINDOW` windows, which are the
-    /// same at any multiple of 8 KiB; both keep the size they had.
+    /// reader before the error), and bzip2 makes makeblastdb's calls on blocks of any size
+    /// (`Bzip2Streams`); both keep the size they had.
     fn read_block(self) -> usize {
         match self {
             Compression::Gzip | Compression::Bzip2 => 1 << 16,
@@ -100,8 +108,8 @@ impl Compression {
     }
 
     /// LOSAT's sentence for the file `name` (with this format's suffix) whose bytes are not this
-    /// format, or are cut short: `fault` is the error of the inflater (line GZ, DECISIONS 5;
-    /// for `.gz`: where makeblastdb's decompressor fails, `GzipMembers`). The command line puts
+    /// format, or are cut short where makeblastdb's decompressor fails (`.gz`, `GzipMembers`):
+    /// `fault` is the error of the inflater (line GZ, DECISIONS 5). The command line puts
     /// the option before it (`-query: `, `-subject: `, `-in: `).
     pub fn not_data(self, name: &str, fault: &str) -> String {
         format!(
@@ -683,30 +691,57 @@ impl GzipMembers {
     }
 }
 
-/// The capacity of the `BufReader` through which `bzip2::read::MultiBzDecoder` reads its source
-/// (`BufReader::new`, std's `DEFAULT_BUF_SIZE`).
-const BZIP2_WINDOW: usize = 8 * 1024;
-
 /// The streams of a `.bz2` file, one after the other, as pbzip2 and `cat a.bz2 b.bz2` write
-/// them: the loop of bzip2 0.6.1's `bufread::MultiBzDecoder` (`BzDecoder` with `multi`), which
-/// the command line ran before the inflaters were pushed (`read::MultiBzDecoder`, through a
-/// `BufReader` of `BZIP2_WINDOW` bytes, kept here as `window`), on the same
-/// `bzip2::Decompress` (libbz2-rs-sys, a Rust port of libbzip2).
+/// them, on `bzip2::Decompress` (libbz2-rs-sys, a Rust port of libbzip2), called as makeblastdb's
+/// `CDecompressIStream` calls libbzip2 (`NcbiReads`): each call gets the rest of the file's
+/// 16 KiB read under way and room for 16 KiB of output, 1 byte less after the first output; the end
+/// of the file ends the data without a call. libbzip2 gives a block's output only once it has decoded
+/// the block's last symbol, and takes no input before it has given all of it out; so a file cut
+/// short gives the output of every block whose last symbol lies before the cut, but where the file
+/// ends with the byte of that symbol: that block then gives only what the room of the call that took
+/// the byte held, after what the call first gave of the block before. A file that ends in a stream's
+/// header or block header gives nothing more, and a stream's trailer is checked only where the file
+/// holds it whole; damaged data (another magic number, a block's CRC, a data error) fails the read.
 ///
-/// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:795-824
+/// libbzip2 is a machine that waits at each point either for input or for room, so a call can be
+/// made in parts (`Bzip2Call`), each from the caller's own `input` into its own `out`: where `input`
+/// ends inside the read, the call goes on with the next piece, and where `out` is smaller than the
+/// room, with the next `out`. The parts take and give what the one call does (where the call
+/// fails, the parts before the fault are given), no byte is copied on the way, and nothing is
+/// written that the caller does not ask for.
+///
+/// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841 (`Process`: one call of
+/// `BZ2_bzDecompress`, `BZ_STREAM_END` ends the data, any other result than `BZ_OK` fails),
+/// 858-872 (`Finish`: the end of the data, without a call of libbzip2)
 /// makeblastdb's `CBZip2Decompressor` ends the data at the first stream's end; LOSAT reads the
-/// streams after it (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception; line GZ, DECISIONS 9).
+/// streams after it (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception; line GZ, DECISIONS 9), each
+/// with a new decoder and from its own start, as makeblastdb reads a file that starts with it: the
+/// 16 KiB reads and the room of the first output begin again there, as at a later zstd frame
+/// (`StreamCalls`).
 ///
-/// bzip2 0.6.1 reference: src/bufread.rs:178-221 (`impl<R: BufRead> Read for BzDecoder<R>`)
+/// bzip2 0.6.1 reference: src/bufread.rs:178-221 (`impl<R: BufRead> Read for BzDecoder<R>`: a new
+/// `Decompress` at a stream's end where more input follows)
 /// (bzip2's notice and the MIT License: THIRD_PARTY_NOTICES, section 7 (bzip2).)
 struct Bzip2Streams {
     data: bzip2::Decompress,
-    /// The stream ended (`done`): a new one starts where more input follows.
+    /// The stream ended (`Status::StreamEnd`): a new one starts where more input follows.
     done: bool,
-    /// The bytes of the `BufReader`'s buffer, given to the decompressor from `window_at`; it is
-    /// filled again (with up to `BZIP2_WINDOW` bytes) only when it is empty.
-    window: Vec<u8>,
-    window_at: usize,
+    /// makeblastdb's reads of the current stream: the bytes the decoder has taken, from the
+    /// stream's start, and whether a call has given output.
+    reads: NcbiReads,
+    /// The call under way; `None` between calls.
+    call: Option<Bzip2Call>,
+}
+
+/// What is left of one of makeblastdb's calls of libbzip2 after its parts so far.
+#[derive(Clone, Copy)]
+struct Bzip2Call {
+    /// The bytes of the 16 KiB read that the decoder has not taken (the file may end before them).
+    read: usize,
+    /// The room for output.
+    room: usize,
+    /// The last part filled its `out`: the decoder may hold more, which it gives without input.
+    full: bool,
 }
 
 impl Bzip2Streams {
@@ -714,55 +749,81 @@ impl Bzip2Streams {
         Self {
             data: bzip2::Decompress::new(false),
             done: false,
-            window: Vec::with_capacity(BZIP2_WINDOW),
-            window_at: 0,
+            reads: NcbiReads::default(),
+            call: None,
         }
     }
 
-    /// One `Inflater::step` of a `.bz2` file: the loop of `BzDecoder::read`, up to the first
-    /// output, the end of the last stream, or the end of `input` (all of it taken). An empty
-    /// window at the end of the input is the end of the source (`input.is_empty()`).
+    /// One part of `call`: the decoder's call and its account; the bytes taken and given. Never
+    /// inlined: it holds libbz2-rs-sys's loop that writes and checks each output byte, whose
+    /// registers would otherwise hang on the code around it (1.5 to 3.4 instructions more a byte
+    /// as the decoder's call alone and inside `Inflater::step`).
+    #[inline(never)]
+    fn part(
+        &mut self,
+        call: &mut Bzip2Call,
+        input: &[u8],
+        out: &mut [u8],
+    ) -> io::Result<(usize, usize)> {
+        let len = call.read.min(input.len());
+        let part = call.room.min(out.len());
+        let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
+        let status = self
+            .data
+            .decompress(&input[..len], &mut out[..part])
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let consumed = (self.data.total_in() - before_in) as usize;
+        let produced = (self.data.total_out() - before_out) as usize;
+        self.done = status == bzip2::Status::StreamEnd;
+        if !self.done && len > 0 && part > 0 && consumed == 0 && produced == 0 {
+            // A part given input and room that neither takes nor gives (`Inflater::step`,
+            // `STALLED`).
+            return Err(io::Error::new(io::ErrorKind::InvalidData, STALLED));
+        }
+        self.reads.call(consumed as u64, produced as u64);
+        call.read -= consumed;
+        call.room -= produced;
+        call.full = produced == part && call.room > 0;
+        // The call goes on where the decoder waits for room that `out` did not have, or for the
+        // bytes of the read that follow `input`.
+        let goes_on = call.full || (consumed == len && call.read > 0);
+        self.call = (!self.done && goes_on).then_some(*call);
+        Ok((consumed, produced))
+    }
+
+    /// One `Inflater::step` of a `.bz2` file: the parts of the decoder's calls up to the first
+    /// output, the end of the file or the end of `input` (all of it taken).
     fn step(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let mut taken = 0;
         loop {
-            if self.window_at == self.window.len() {
-                let count = BZIP2_WINDOW.min(input.len() - taken);
-                if count == 0 && !at_end {
-                    return Ok(Progress::more(taken));
+            if taken == input.len() && !self.call.is_some_and(|call| call.full) {
+                // At the end of the file makeblastdb's `Finish` ends the data, and what the
+                // decoder still holds is not given out.
+                return Ok(if at_end {
+                    Progress::ended(taken)
+                } else {
+                    Progress::more(taken)
+                });
+            }
+            let mut call = match self.call {
+                Some(call) => call,
+                None => {
+                    if self.done {
+                        self.data = bzip2::Decompress::new(false);
+                        self.done = false;
+                        self.reads = NcbiReads::default();
+                    }
+                    Bzip2Call {
+                        read: self.reads.read_rest() as usize,
+                        room: self.reads.room() as usize,
+                        full: false,
+                    }
                 }
-                self.window.clear();
-                self.window.extend_from_slice(&input[taken..taken + count]);
-                self.window_at = 0;
-                taken += count;
-            }
-            let window = &self.window[self.window_at..];
-            if self.done {
-                if window.is_empty() {
-                    return Ok(Progress::ended(taken));
-                }
-                self.data = bzip2::Decompress::new(false);
-                self.done = false;
-            }
-            let before_out = self.data.total_out();
-            let before_in = self.data.total_in();
-            let ret = self.data.decompress(window, out);
-            let read = (self.data.total_out() - before_out) as usize;
-            let consumed = (self.data.total_in() - before_in) as usize;
-            let remaining = window.len() - consumed;
-            self.window_at += consumed;
-
-            let ret = ret.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-            if ret == bzip2::Status::StreamEnd {
-                self.done = true;
-            } else if consumed == 0 && remaining == 0 && read == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "decompression not finished but EOF reached",
-                ));
-            }
-
-            if read > 0 {
-                return Ok(Progress::written(taken, read));
+            };
+            let (consumed, produced) = self.part(&mut call, &input[taken..], out)?;
+            taken += consumed;
+            if produced > 0 {
+                return Ok(Progress::written(taken, produced));
             }
         }
     }
@@ -1312,10 +1373,53 @@ fn walk_frame(frame: &[u8], mut end: usize, mut last: bool) -> Option<(usize, bo
 }
 
 /// LOSAT: the size of each read of makeblastdb's `CCompressionStreambuf` on the file, and of the
-/// buffer into which its decoder writes (`kCompressionDefaultBufSize`, 16 KiB): `StreamCalls`.
+/// buffer into which its decoder writes (`kCompressionDefaultBufSize`, 16 KiB): `NcbiReads`.
 ///
 /// NCBI reference (598d8ae6): c++/include/util/compress/compress.hpp:110-111
-const NCBI_CHUNK: u64 = 16 * 1024;
+pub(crate) const NCBI_CHUNK: u64 = 16 * 1024;
+
+/// LOSAT: the shape of makeblastdb's reads of a compressed `-in` file, the one owner of it for
+/// every format whose decoder LOSAT drives as makeblastdb's stream does (zstd's `StreamCalls`,
+/// `Bzip2Streams`). A read takes the next 16 KiB (`NCBI_CHUNK`), at the offsets k * 16 KiB from the
+/// start of the stream or frame (the first starts the file; each later one is read as a first one
+/// from its own start), and each call of the decoder gets what is left of them; the next read is
+/// made only once the decoder has taken all of the last one, and the end of the file ends the data
+/// without a call of the decoder (`Finish` of `CBZip2Decompressor` and of `CZstdDecompressor`). The
+/// first call that gives output has 16 KiB of room, every later one 1 byte less, which the stream
+/// keeps for its put-back.
+///
+/// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NcbiReads {
+    /// The bytes that the decoder has taken, from the start of the stream or frame.
+    pos: u64,
+    /// A call has given output: each later call has 1 byte less room.
+    given: bool,
+}
+
+impl NcbiReads {
+    /// The room for output of the next call.
+    fn room(self) -> u64 {
+        NCBI_CHUNK - u64::from(self.given)
+    }
+
+    /// The bytes from `pos` to the end of the read that holds it: the rest of the read
+    /// under way, or a whole read where the decoder has taken all of the last one.
+    fn read_rest(self) -> u64 {
+        NCBI_CHUNK - self.pos % NCBI_CHUNK
+    }
+
+    /// The decoder has taken part of a read, not all of it: the next call gets the rest of it.
+    fn inside_read(self) -> bool {
+        !self.pos.is_multiple_of(NCBI_CHUNK)
+    }
+
+    /// A call took `len` bytes of the file and gave `out` bytes.
+    fn call(&mut self, len: u64, out: u64) {
+        self.pos += len;
+        self.given |= out > 0;
+    }
+}
 
 /// LOSAT: makeblastdb's calls of libzstd on a zstd file, as far as they decide how many of the
 /// decoded bytes libzstd has given out when the file ends: the one owner of that count for every
@@ -1324,9 +1428,7 @@ const NCBI_CHUNK: u64 = 16 * 1024;
 /// libzstd), so a file cut short gives what libzstd gave out before; libzstd keeps back
 /// (`pending`) what it decoded and had no room for, until a later call that is given input.
 ///
-/// A read takes the next 16 KiB (`NCBI_CHUNK`), at the offsets k * 16 KiB from the frame's start
-/// (`pos`), and each call gets what is left of them; the first call that gives output has 16 KiB
-/// of room, every later one 1 byte less, which the stream keeps for its put-back. makeblastdb
+/// The reads and the rooms are those of `NcbiReads`, from the frame's start. makeblastdb
 /// reads the file's first frame only, from the start of the file; LOSAT reads every later frame
 /// (`PD-LOSAT-NCBI-DEFECTS`, exception 7) as a first frame from its own start, as it reads a frame
 /// in one pass (`ZSTD_ONE_PASS_LIMIT`).
@@ -1347,14 +1449,13 @@ const NCBI_CHUNK: u64 = 16 * 1024;
 /// stream's buffer and given out first, no input taken before)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct StreamCalls {
-    /// The bytes of the frame that libzstd has taken, from its start.
-    pos: u64,
+    /// The bytes of the frame that libzstd has taken, from its start, and whether a call has
+    /// given output.
+    reads: NcbiReads,
     /// The decoded bytes that libzstd holds and has not given out.
     pending: u64,
     /// The room for output left to the call under way; `None` between calls.
     room: Option<u64>,
-    /// A call has given output: each later call has 1 byte less room.
-    given: bool,
 }
 
 impl StreamCalls {
@@ -1362,11 +1463,11 @@ impl StreamCalls {
     /// as many calls as give out what libzstd holds.
     fn open(&mut self) {
         loop {
-            let room = self.room.get_or_insert(NCBI_CHUNK - u64::from(self.given));
+            let room = self.room.get_or_insert(self.reads.room());
             let out = self.pending.min(*room);
             *room -= out;
             self.pending -= out;
-            self.given |= out > 0;
+            self.reads.call(0, out);
             if self.pending == 0 {
                 return;
             }
@@ -1374,15 +1475,15 @@ impl StreamCalls {
         }
     }
 
-    /// `out` bytes decoded by the call under way, from the bytes up to `pos`: what has no room
+    /// `out` bytes decoded by the call under way, from the bytes it has taken: what has no room
     /// is held back, and the call ends there or at the end of the 16 KiB it was given.
     fn give(&mut self, out: u64) {
         let mut room = self.room.unwrap_or_default();
         let given = out.min(room);
         room -= given;
         self.pending = out - given;
-        self.given |= given > 0;
-        self.room = (self.pending == 0 && !self.pos.is_multiple_of(NCBI_CHUNK)).then_some(room);
+        self.reads.call(0, given);
+        self.room = (self.pending == 0 && self.reads.inside_read()).then_some(room);
     }
 
     /// A unit of `len` bytes that libzstd takes whole before it decodes `out` bytes from it. A
@@ -1390,11 +1491,11 @@ impl StreamCalls {
     /// it, with the room of a new call.
     fn whole(&mut self, len: u64, out: u64) {
         self.open();
-        if self.pos % NCBI_CHUNK + len > NCBI_CHUNK {
+        if len > self.reads.read_rest() {
             self.room = None;
             self.open();
         }
-        self.pos += len;
+        self.reads.call(len, 0);
         self.give(out);
     }
 
@@ -1402,8 +1503,8 @@ impl StreamCalls {
     fn stream(&mut self, mut len: u64) {
         while len > 0 {
             self.open();
-            let count = len.min(NCBI_CHUNK - self.pos % NCBI_CHUNK);
-            self.pos += count;
+            let count = len.min(self.reads.read_rest());
+            self.reads.call(count, 0);
             len -= count;
             self.give(count);
         }
@@ -2074,7 +2175,7 @@ impl ZstdFrames {
             let checksum = self.checksum;
             // A block of the file starts where `calls` stands, after the blocks taken before it.
             let limit = if self.state == ZstdState::Blocks {
-                self.limit(self.calls.pos, self.over)
+                self.limit(self.calls.reads.pos, self.over)
             } else {
                 BlockLimit::OWN
             };

@@ -10,8 +10,8 @@
 //! least one) and `fresh=` builds that add up to the search's builds (`[TIMING] x_mb_lookup_build:
 //! builds=`), at 4 threads (zeroing and fill on the pool) and at one thread; the prefault round of
 //! `LOSAT_X_MBLUTPREFAULT` runs only on the fresh tables (`prefault_rounds=` of `[TIMING]
-//! x_mb_lookup_once` equals `fresh=` where every first chunk is dense enough, and the builds
-//! without the switch); no line with
+//! x_mb_lookup_once` equals `fresh=`, and the builds without the switch: every fresh table of
+//! 4^12 cells holds whole 2 MiB regions); no line with
 //! `LOSAT_X_MBLUTKEEP=0`, kept builds with `LOSAT_X_MBLUTONCE=0` and `LOSAT_X_MBFILL=0` (the
 //! original fill loops). That the bytes equal NCBI's is the business of the blastn fixtures.
 //!
@@ -245,10 +245,9 @@ fn blastn_two_stage_tables_go_through_the_keep() {
     check("blastn", &middles(5_000));
 }
 
-// The prefault round of `LOSAT_X_MBLUTPREFAULT` runs on the fresh table only: at 8 threads every
-// first chunk of these genomes is dense enough for it (chunks of 262,144 positions, which each
-// genome fills with its two strands, against 131,072 for 4^12 cells), so it runs in every build
-// without the switch and in the fresh one with it.
+// The prefault round of `LOSAT_X_MBLUTPREFAULT` runs on the fresh table only: every fresh table
+// of 4^12 cells holds whole 2 MiB regions (512 pages), where the round runs, so it runs in every
+// build without the switch and in the fresh one with it.
 #[test]
 fn megablast_runs_the_prefault_round_on_fresh_tables_only() {
     let genomes = genomes();

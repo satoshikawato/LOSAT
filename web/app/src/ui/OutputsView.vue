@@ -68,7 +68,15 @@ const chosenKey = ref<string>();
 const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
 /** The words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
 const edited = ref<OutfmtWords>();
-watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.value = undefined));
+/**
+ * What is typed in the Delimiter box, until the box is left or its text is taken (`change`): the page is drawn again while it
+ * is typed (an output made or read), and Vue then writes the box's `:value` into it, in place of a text that it was not told of.
+ */
+const typedDelimiter = ref<string>();
+watch([() => props.run.snapshot.runId, () => choice.value?.key], () => {
+  edited.value = undefined;
+  typedDelimiter.value = undefined;
+});
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
 /**
@@ -85,6 +93,11 @@ const words = computed(() => outfmtWords(value.value, fields.value));
 const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtChoices(-1) : outfmtChoices(words.value?.number ?? -1)));
 function change(next: Partial<OutfmtWords>): void {
   if (words.value !== undefined) edited.value = { ...words.value, ...next };
+}
+/** The text of the Delimiter box becomes the format's delimiter: the box then shows it as the value has it. */
+function takeDelimiter(text: string): void {
+  typedDelimiter.value = undefined;
+  change({ delimiter: text.trim() });
 }
 /** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`) as the engine reads them (`outfmtWords`), in its order. */
 const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
@@ -254,9 +267,11 @@ watch(
           type="text"
           spellcheck="false"
           autocomplete="off"
-          :value="words.delimiter"
+          :value="typedDelimiter ?? words.delimiter"
           data-testid="output-delimiter"
-          @change="change({ delimiter: ($event.target as HTMLInputElement).value.trim() })"
+          @input="typedDelimiter = ($event.target as HTMLInputElement).value"
+          @change="takeDelimiter(($event.target as HTMLInputElement).value)"
+          @blur="typedDelimiter = undefined"
         />
       </div>
       <div v-if="configure.tags && words" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">

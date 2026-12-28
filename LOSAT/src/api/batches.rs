@@ -176,6 +176,10 @@ impl FormatObserver for BatchObserver {
         self.parts.round_begin(query, round);
     }
 
+    fn round_again(&mut self, nth: usize) {
+        self.parts.round_again(nth);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }
@@ -677,9 +681,9 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
-                // The command line checks the PSSM files of all its queries once, after its
-                // prologs and before its first query batch's request and reports: the first batch
-                // checks the run's, where the command line does.
+                // The command line checks the PSSM files of all its queries once, before its first
+                // query batch is searched (`check_psiblast_pssm_files`): the first batch checks the
+                // run's, where the command line does.
                 args.pssm_check = if self.searched_one {
                     PssmCheckScope::Checked
                 } else {

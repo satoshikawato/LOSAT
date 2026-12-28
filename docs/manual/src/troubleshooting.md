@@ -12,13 +12,14 @@ See [System requirements](installation.md#system-requirements) for the OS and ru
 losat: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found (required by losat)
 ```
 
-The pre-built Linux archive requires glibc 2.34 or later (for example, Rocky Linux 9 or Debian 12). On older systems such as Rocky Linux 8, Ubuntu 20.04 and Debian 11, `losat` prints one such line for each glibc version that is missing (`GLIBC_2.32`, `GLIBC_2.33`, ...) and exits with status 1.
+This message comes from the pre-built v0.2.0 Linux archive, which requires glibc 2.34 or later (for example, Rocky Linux 9 or Debian 12), or from a `losat` that was built from source on a newer Linux system than this one. On older systems such as Rocky Linux 8, Ubuntu 20.04 and Debian 11, `losat` prints one such line for each glibc version that is missing (`GLIBC_2.32`, `GLIBC_2.33`, ...) and exits with status 1.
 
-Use one of these alternatives instead of the release archive ([System requirements](installation.md#system-requirements) gives the glibc version that Bioconda and `pylosat` need):
+Use one of these instead ([System requirements](installation.md#system-requirements) gives the glibc version each download needs):
 
+- Use the Linux archive of v0.2.1 or later, which needs glibc 2.17 or later (for example, CentOS 7, Rocky Linux 8, Ubuntu 20.04 and Debian 11; [Pre-built release files](installation.md#pre-built-release-files)).
 - Install `losat` from [Bioconda](installation.md#bioconda).
-- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later and a linker ([Build from source](installation.md#build-from-source)).
-- With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command. The system Python of the three systems above is older: see [Python older than 3.10](#python-older-than-310).
+- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later (not 1.97.0) and a linker ([Build from source](installation.md#build-from-source)).
+- With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command. The system Python of Rocky Linux 8, Ubuntu 20.04 and Debian 11 is older: see [Python older than 3.10](#python-older-than-310).
 
 ### Alpine Linux: `sh: losat: not found`
 
@@ -36,9 +37,9 @@ apk add gcompat libgcc
 
 ### Windows: missing `VCRUNTIME140.dll`
 
-The Windows release binary `losat.exe` needs `VCRUNTIME140.dll`, which the Microsoft Visual C++ Redistributable installs; without that file Windows cannot start it.
+The v0.2.0 Windows release archive and a `losat.exe` built by `cargo install losat` or from a v0.2.0 checkout of the repository need `VCRUNTIME140.dll`, which the Microsoft Visual C++ Redistributable installs; without that file Windows cannot start `losat.exe`. A build from a checkout of v0.2.1 or later (`cargo build --release` in `LOSAT/`, `x86_64` MSVC toolchain) does not need that file.
 
-Install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again.
+If you downloaded the v0.2.0 archive, use the Windows archive of v0.2.1 or later ([Pre-built release files](installation.md#pre-built-release-files)), or install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again. If you built `losat.exe` yourself, install that redistributable and run `losat.exe` again.
 
 ## `pip install pylosat` fails
 

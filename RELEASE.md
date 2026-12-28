@@ -1,6 +1,9 @@
 # Release Procedure
 
-> **Active release (v0.2.0):** Release criteria, platform scope, and execution order for v0.2.0 live in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and the [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and tag instructions below are retained as historical v0.1.0 reference only.
+> **The next release (v0.2.1 on) starts at the [release checklist](#release-checklist).** The scope,
+> platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and the
+> [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and tag
+> instructions below are a historical reference only.
 
 This file is the short entry point for publishing LOSAT releases. Historical v0.1.0 gate references:
 
@@ -19,6 +22,62 @@ moves the entries, newest first, into the release's list of changes
 `docs/release/<version>-changes.md`, adds the section `## [<version>] - <date>` below
 `## [Unreleased]` in `CHANGELOG.md` with the line that links that list, and deletes the files),
 write the release's summary above that line, and commit the changes.
+
+## Release checklist
+
+For every release from v0.2.1 on. The release's own test plan says which checks its candidate needs;
+these are the steps around them.
+
+1. In `dev`, before the promotion: the new version in the files that carry it (the table's rows
+   "step 1"). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are
+   from the promotion to the tag.
+2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
+   the tag ("Publish" below).
+3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes
+   nothing but documents: the release record, `CHANGELOG.md` and the pages (the table's rows "step
+   3"). `SECURITY.md` waits for step 7. The files at the tag can never be corrected, so the record's
+   status line does not say that the release is not published yet. It is
+
+   `Status: the record as of the tag; the publication and later corrections are in
+   [the record on main](https://github.com/satoshikawato/LOSAT/blob/main/docs/release/vX.Y.Z.md).`
+
+   on one line.
+4. When the maintainer gives the word for the release, the release session tags the release source
+   that the release's files were built from (`$source` in "Release source" below), checks the tag,
+   pushes it, and prepares the release as a draft. In a checkout of the commit of `main` that is
+   released:
+
+   ```bash
+   git tag -a vX.Y.Z -m "LOSAT vX.Y.Z" "$source"
+   python3 -I scripts/check_release_texts.py --new-tag vX.Y.Z
+   git push origin vX.Y.Z
+   gh release create vX.Y.Z --draft --verify-tag --title "LOSAT vX.Y.Z" --notes-file <notes> <files>
+   ```
+
+   The tag is annotated. Check it before the push: nobody can move or delete a pushed tag `v*` (the
+   repository's ruleset "release tags"). `v0.2.0` is the one lightweight tag, and it stays as it is.
+5. The maintainer opens the draft release and publishes it.
+6. PyPI, then crates.io ("Publish" below).
+7. The same day, after both uploads of step 6 have passed (a fix that the PyPI upload needs goes
+   into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only), one pull
+   request into `main` writes the publication into the texts of the table: the status line
+   (`published on GitHub on <date>`, the tag, the commit of `main`, which is the tag's parent), the
+   date in `CHANGELOG.md`, and the version in `SECURITY.md`. Then `main` is merged into `dev`
+   (`CONTRIBUTING.md`, "Changes that go to `main` first").
+8. `gh workflow run main-release-state.yml --ref main` passes. It runs `scripts/check_release_texts.py`,
+   which compares the texts with the newest published release; the same run repeats every day.
+
+Dates are the maintainer's, in Japan time.
+
+| Text | What it says | Written by |
+| --- | --- | --- |
+| `LOSAT/Cargo.toml` | the version that every other file follows | release session, step 1 |
+| `python/Cargo.toml`, `CITATION.cff`, `web/packages/losat/package.json`, `web/app/package.json` (`losat`), `packaging/bioconda/meta.yaml.template` | the version of `LOSAT/Cargo.toml` | release session, step 1, in the same commit |
+| `LOSAT/Cargo.lock`, `python/Cargo.lock`, `web/adapter/Cargo.lock`, `web/package-lock.json` | the same version, for LOSAT's own packages | `cargo` and `npm`, step 1, in the same commit |
+| `docs/release/vX.Y.Z.md`, line `Status:` | at the tag, the line of step 3; then published, date, tag, commit of `main` | release session, steps 3 and 7 |
+| `CHANGELOG.md` | the section `## [vX.Y.Z] - <date>` | `scripts/changelog_fragments.py collect`, step 3; the date again in step 7 |
+| `README.md`, `LOSAT/README.md` (the page on crates.io), `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
+| `SECURITY.md` | the published version and the supported minor version | release session, step 7 |
 
 ## v0.2.0
 
@@ -149,8 +208,7 @@ git push origin "$source:refs/heads/release-source/v<version>"
    candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
    certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
    included, from the candidate.
-3. The tag goes on that head: `git tag -a v<version> -m "LOSAT v<version>" "$source"`, then
-   `git push origin v<version>`. After that the branch can be deleted.
+3. The tag goes on that head as in "Release checklist", step 4. After that the branch can be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it
 again: `python3 scripts/release_source.py verify v<version>`, run on the tag, fails when the tag's
@@ -195,7 +253,8 @@ commit, whose crate names that commit and so differs from the release's. Publish
 then needs a change of the byte comparison (for example leaving `.cargo_vcs_info.json` out of it),
 which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
 into `main` that changes `.github/` only: make the release source of `main`'s new head, tag it
-`v<version>-<n>`, and start the PyPI run on that tag. It passes while that source outside `.github/`
+`v<version>-<n>` (`scripts/check_release_texts.py --new-tag` checks it before the push), and start
+the PyPI run on that tag. It passes while that source outside `.github/`
 is still that of the tag `v<version>`.
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`

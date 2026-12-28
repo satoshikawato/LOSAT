@@ -1329,7 +1329,10 @@ fn makeprofiledb_keeps_a_database_that_only_blastdb_or_the_registry_finds() {
 /// builds the new volumes and their alias file in the working directory and ends with exit status
 /// 0. LOSAT removes the files in the output's folder, as NCBI does, and gives NCBI's bytes and
 /// files there; it keeps the alias file in the folder of `BLASTDB` (PD-LOSAT-NCBI-DEFECTS
-/// exception #2082), which its open of the new alias file does not read.
+/// exception #2082), which its open of the new alias file does not read. The case with a `link`
+/// names the volumes through a symbolic link to the working directory: NCBI takes the working
+/// directory's volume of the name, that very file, and removes it too (probe of 2026-12-27, line
+/// WQA-LOG, case own-link).
 #[cfg(target_os = "linux")]
 #[test]
 fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds() {
@@ -1356,9 +1359,14 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
         "aux", "freq", "loo", "phr", "pin", "psd", "psi", "psq", "rps",
     ];
     let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
-    for (version, old_files) in [("4", &v4[..]), ("5", &v5[..])] {
-        let case = format!("A{version}-f4");
-        let dir = reset_fixture_dir(&format!("split-a{version}"));
+    for (version, old_files, link) in [
+        ("4", &v4[..], ""),
+        ("5", &v5[..], ""),
+        ("4", &v4[..], "/link"),
+    ] {
+        let case = format!("A{version}-f4{link}");
+        let dir = reset_fixture_dir(&format!("split-a{version}{}", link.replace('/', "-")));
+        std::os::unix::fs::symlink(&dir, dir.join("link")).unwrap();
         let blastdb = dir.join("b");
         fs::create_dir(&blastdb).unwrap();
         fs::write(dir.join("l.lst"), b"in/c1.smp\nin/c2.smp\n").unwrap();
@@ -1376,7 +1384,7 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
         made.push("db.pal".to_string());
         assert_eq!(db_files(&dir), made, "{case}");
         let text = fs::read_to_string(dir.join("db.pal")).unwrap();
-        let folder = dir.to_str().unwrap();
+        let folder = format!("{}{link}", dir.to_str().unwrap());
         let rooted = format!("DBLIST \"{folder}/db.00\" \"{folder}/db.01\" ");
         let alias: String = text
             .split_inclusive('\n')
@@ -1884,6 +1892,73 @@ fn makeprofiledb_keeps_what_the_restart_of_a_missing_volume_finds_along_blastdb(
         }
         let _ = fs::remove_dir_all(&top);
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-MKPDB=A)
+/// makeprofiledb with `-out 'a"b'` over an old alias file `a"b.pal` that names the profile database
+/// `nr`, of another folder `g` or beside the alias file (makeprofiledb 2.17.0, probes of
+/// 2026-12-27, line WQA-LOG, cases quote-mp and same-quote-mp). NCBI's removal splits the name,
+/// finds nothing and so leaves `nr` and the old alias file, writes no line and ends with exit
+/// status 0. LOSAT leaves `nr` as well; it removes the old alias file, the output's own, and writes
+/// the line (exception #2199). LOSAT removed the `.phr`, `.pin` and `.psq` files of `nr`.
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_leaves_another_database_where_its_output_name_has_a_double_quote() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let dir = reset_fixture_dir("replaced-split-other");
+    let list = dir.join("l.lst");
+    fs::write(&list, format!("{}\n", dir.join("in/c1.smp").display())).unwrap();
+    let build = |cwd: &Path, out: &str| {
+        command(losat, cwd)
+            .args(["makeprofiledb", "-in", list.to_str().unwrap(), "-out", out])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let extensions = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
+    for (case, folder) in [("quote-mp", "g"), ("same-quote-mp", "w")] {
+        let [g, w] = [folder, "w"].map(|name| dir.join(case).join(name));
+        fs::create_dir_all(&g).unwrap();
+        fs::create_dir_all(&w).unwrap();
+        let old = build(&g, "nr");
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        let files = named(&["nr"], extensions);
+        let bytes = || files.iter().map(|name| fs::read(g.join(name)).ok());
+        let before: Vec<_> = bytes().collect();
+        assert!(before.iter().all(Option::is_some), "{case}");
+        let nr = if g == w {
+            PathBuf::from("nr")
+        } else {
+            g.join("nr")
+        };
+        let alias = format!("TITLE old\nDBLIST \"{}\"\n", nr.display());
+        fs::write(w.join("a\"b.pal"), alias).unwrap();
+
+        let output = build(&w, "a\"b");
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                String::new(),
+            ),
+            "{case}"
+        );
+        assert!(
+            bytes().collect::<Vec<_>>() == before,
+            "{case}: the other database changed"
+        );
+        let mut names = file_names(&w);
+        names.retain(|name| !name.starts_with("nr."));
+        assert_eq!(names, named(&["a\"b"], extensions), "{case}");
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333

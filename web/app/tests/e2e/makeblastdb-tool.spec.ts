@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
 import {
   asNative,
@@ -324,8 +325,7 @@ test('makeblastdb run: the status says how much of the input the run has read, w
   expect(told.filter((text) => text.includes('input read'))).toEqual([]);
 });
 
-test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_data in makeblastdb)", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the fake engine masks without counts; the real engine's hand-over is the test \"real engine: WindowMasker's mask data …\"");
+test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_data in makeblastdb)", fakeEngineOnly("the fake engine masks without counts; the real engine's hand-over is the test \"real engine: WindowMasker's mask data …\""), async ({ page }) => {
   await openSearch(page);
   await openToolTab(page, 'windowmasker');
   await page.getByTestId('wm-stage-mask').check();

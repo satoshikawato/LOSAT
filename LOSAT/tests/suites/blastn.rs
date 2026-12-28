@@ -40,6 +40,8 @@ mod blastn_diag_lv;
 mod blastn_disc_lookup_par;
 #[path = "../blastn_dp32.rs"]
 mod blastn_dp32;
+#[path = "../blastn_dp_ntso.rs"]
+mod blastn_dp_ntso;
 #[path = "../blastn_ext_first.rs"]
 mod blastn_ext_first;
 #[path = "../blastn_few_subj.rs"]
@@ -96,12 +98,16 @@ mod blastn_seed_piece;
 mod blastn_sort_in_place;
 #[path = "../blastn_strand.rs"]
 mod blastn_strand;
+#[path = "../blastn_subject_pack_par.rs"]
+mod blastn_subject_pack_par;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]
 mod blastn_subject_stream;
 #[path = "../blastn_tab_par.rs"]
 mod blastn_tab_par;
+#[path = "../blastn_ungapped_db.rs"]
+mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
 #[path = "../blastn_xml_stream.rs"]

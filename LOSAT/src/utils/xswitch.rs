@@ -120,7 +120,7 @@ use std::ops::RangeInclusive;
 /// bounded window while the threads search, `blastn/blast_engine/x_bnstream.rs`) was added after
 /// the change as a switch that is off unless set and joined the set once it was verified and timed
 /// with it on.
-/// `LOSAT_X_TBXNEXT` (the threads of TBLASTX's parallel subject loop take the next subject when
+/// `LOSAT_X_TBXNEXT` (the threads of TBLASTX's subject loop take the next subject when
 /// they are free, `tblastx/x_subject_next.rs`) and `LOSAT_X_TBXFRAMES` (a TBLASTX subject's frames
 /// made when they are read and freed when they are no longer read, `tblastx/subjects.rs`) were
 /// added after the change as switches that are off unless set and joined the set together once
@@ -341,6 +341,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNHITGROUP",
     "LOSAT_X_BNHLGROW",
     "LOSAT_X_BNMAPPED",
+    "LOSAT_X_BNPACKPAR",
     "LOSAT_X_BNPOPCNT",
     "LOSAT_X_BNPVONCE",
     "LOSAT_X_BNQGANY",
@@ -430,6 +431,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_DPEMASK",
     "LOSAT_X_DPNEON2",
     "LOSAT_X_DPNIBBLE",
+    "LOSAT_X_DPNTSO",
     "LOSAT_X_DUSTREG",
     "LOSAT_X_FOLDLEAN",
     "LOSAT_X_GREEDYROWFUSE",

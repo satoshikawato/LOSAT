@@ -1789,14 +1789,10 @@ pub(super) fn print_object(
         tblastx,
     };
     let counts = &formatting.counts;
-    let descriptions = if matrix_only {
-        0
-    } else {
-        counts.num_descriptions
-    };
+    let descriptions = counts.num_descriptions * usize::from(!matrix_only);
     let shown = (descriptions, counts.num_alignments);
-    let read = (order, view != PairwiseView::Pairwise);
-    let aligns = report_aligns(inputs, (sets, alignments), shown, read);
+    let read_order = (order, view != PairwiseView::Pairwise);
+    let aligns = report_aligns(inputs, (sets, alignments), shown, read_order);
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,

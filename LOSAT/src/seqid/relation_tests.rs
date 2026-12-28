@@ -2394,7 +2394,7 @@ fn handle_ranks_follow_the_first_seq_id_of_each_record() {
     let places = |entry| (1..5000).filter(move |nth| takes_outgrown_list(*nth, entry));
     let of_subjects: Vec<usize> = places(32).take(6).collect();
     assert_eq!(of_subjects, [4, 66, 130, 131, 258, 259]);
-    assert_eq!(places(32).last(), Some(2050 + 25));
+    assert_eq!(places(32).next_back(), Some(2050 + 25));
     let of_queries: Vec<usize> = places(8).take(4).collect();
     assert_eq!(of_queries, [10, 258, 514, 515]);
 }

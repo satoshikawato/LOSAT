@@ -9058,6 +9058,7 @@ fn first_local_lookups<'i>(
             descriptions,
             alignments,
             order,
+            ..
         } = plan.rows
         {
             let Some(aligns) = order.of_set(set) else {

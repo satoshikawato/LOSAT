@@ -8183,9 +8183,9 @@ fn reads_by_batch(
 }
 
 // Line RG-XT item qloc-ownid, P4 (decision (i)(b) of the lead, 2026-12-27): a repeat of a query is
-// read for the pairs that NCBI keeps apart (`RepeatsRead::apart`) at its own batch alone, also by a
-// search whose queries a read before it has read (BLASTX's outfmt 5 and 13 to 16): not every repeat
-// of the run at every batch.
+// not read again for its find, also by a search whose queries a read before it has read (BLASTX's
+// outfmt 5 and 13 to 16): each resolution reads the queries that its finds name, and in the first
+// read the batch's own for their keys, not every query of the run at every batch.
 #[test]
 fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     const BATCHES: usize = 12;
@@ -8199,10 +8199,8 @@ fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     assert_eq!(reads.len(), 2 * BATCHES);
     for (at, &(found, asked)) in reads.iter().enumerate() {
         let (search, batch) = (at / BATCHES, at % BATCHES);
-        // The records of the batches so far, each with the query that it names; the repeat and the
-        // query that it repeats; and in the first read, the batch's queries for their keys.
         let of_keys = if search == 0 { 2 } else { 0 };
-        assert_eq!((found, asked), (batch + 1, batch + 1 + 2 + of_keys), "{at}");
+        assert_eq!((found, asked), (batch + 1, batch + 1 + of_keys), "{at}");
     }
 }
 

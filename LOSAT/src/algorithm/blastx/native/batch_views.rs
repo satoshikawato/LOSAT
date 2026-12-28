@@ -299,11 +299,8 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
             .as_ref()
             .map(|(defline, believed)| (*defline, believed.as_ref())),
         || std::borrow::Cow::Owned(first.whole_letters()),
-        runs,
+        (runs, apart),
     );
-    if let Some(source) = view.source.as_deref_mut().filter(|_| same_letters) {
-        source.mark_apart(apart);
-    }
     if repeat.past_end.is_none() {
         set_up_around(view, first, around);
     } else {

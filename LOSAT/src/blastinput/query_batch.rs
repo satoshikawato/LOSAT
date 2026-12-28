@@ -2031,11 +2031,8 @@ impl RepeatQuery {
             record.source.as_deref_mut(),
             first.source.as_deref(),
             first_letters,
-            own_runs,
+            (own_runs, apart),
         );
-        if let Some(source) = record.source.as_deref_mut().filter(|_| same_letters) {
-            source.mark_apart(apart);
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1102-1134 (the request's
@@ -2045,20 +2042,21 @@ impl RepeatQuery {
     /// and where the reader keeps the deflines (the archive's and the search strategy's Bioseqs,
     /// `ReaderConfig::with_defline`) its letters, which the archive's Bioseq of the query holds
     /// (`FastaRecord::archive_letters`, the scope's Bioseq for the id), with the lower-case runs
-    /// of the query's own record (`own_runs`, whole record: `RecordSource::own_runs`), which
-    /// NCBI's reader masks for `-lcase_masking` (the archive's and the request's `LCaseMask`). The
+    /// of the query's own record (`own`, whole record: `RecordSource::own_runs`), which
+    /// NCBI's reader masks for `-lcase_masking` (the archive's and the request's `LCaseMask`), and
+    /// what the query's record had of the earlier one's (`Apart::of`). The
     /// one producer of these for every program's records.
     pub(crate) fn set_up_source(
         source: Option<&mut crate::blastinput::fasta_reader::RecordSource>,
         first: Option<&crate::blastinput::fasta_reader::RecordSource>,
         first_letters: &[u8],
-        own_runs: Vec<(i32, i32)>,
+        own: (Vec<(i32, i32)>, Apart),
     ) {
         Self::set_up_source_of(
             source,
             first.map(|first| (first.defline.as_slice(), first.believed.as_ref())),
             || std::borrow::Cow::Borrowed(first_letters),
-            own_runs,
+            own,
         );
     }
 
@@ -2082,7 +2080,7 @@ impl RepeatQuery {
             Option<&std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
         )>,
         first_letters: impl FnOnce() -> std::borrow::Cow<'l, [u8]>,
-        own_runs: Vec<(i32, i32)>,
+        (own_runs, apart): (Vec<(i32, i32)>, Apart),
     ) {
         let (Some(source), Some((defline, believed))) = (source, first) else {
             return;
@@ -2090,7 +2088,7 @@ impl RepeatQuery {
         defline.clone_into(&mut source.defline);
         let own_ids = std::mem::replace(&mut source.believed, believed.cloned());
         source.set_own_ids(own_ids);
-        source.mark_apart(Apart::Yes);
+        source.mark_apart(apart);
         if !defline.is_empty() {
             source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }

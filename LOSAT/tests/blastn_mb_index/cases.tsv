@@ -246,3 +246,7 @@ oo_i_n_batch	makembindex -input first3.fa -iformat fasta -old_style_index true -
 oo_i_vn_v_comments	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=1 CHUNK_SIZE=1100 -query vn_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 7
 oo_i1_list_vnv	makembindex -input first1.fa -iformat fasta -old_style_index true -output o1 -nmer 8 ; makeblastdb -in db.fa -dbtype nucl -parse_seqids -out vp	CHUNK_SIZE=1100 -query v_n_v.fa -use_index true -db vp -index_name o1 -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt
 oo_i1_list_vv	makembindex -input first1.fa -iformat fasta -old_style_index true -output o1 -nmer 8 ; makeblastdb -in db.fa -dbtype nucl -parse_seqids -out vp	CHUNK_SIZE=1100 -query v_v.fa -use_index true -db vp -index_name o1 -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt
+# A soft mask of an indexed volume that ends past its sequence: OID 4 of hm (2,500 bases), its one mask [2032, 2040) changed to
+# [4000, 4100) in hm.nac (little-endian) and hm.nab (big-endian), which leaves [0, 4000) to a scan. The index's hits are taken
+# without a scan of the volume, so NCBI and LOSAT search it; without the index LOSAT refuses the database.
+hm_soft_past_i	makembindex -input hm -nmer 8 ; put hm.nac 156 4000 ; put hm.nac 160 4100 ; put hm.nab 156 2685337600 ; put hm.nab 160 68157440	-query qhm.fa -outfmt 6 -use_index true -db hm -db_soft_mask 11

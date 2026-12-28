@@ -415,23 +415,29 @@ impl<'h> QueryGroup<'h> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
     /// The subjects (the earlier's, the later's) of each two HSPs that follow each other in a part
-    /// of psiblast's two-part table and stand on two lines of it (`two_part_lines`).
+    /// of psiblast's two-part table and stand on two lines of it (`two_part_lines`), and those of
+    /// each line that shows several.
     pub(crate) fn part_neighbours(
         &self,
         num_descriptions: usize,
         found_before: &[bool],
         joins: impl Fn(u32, u32) -> bool,
-    ) -> Vec<(u32, u32)> {
-        two_part_lines(
+    ) -> PartLines {
+        let parts = two_part_lines(
             self.hsps().map(|(shown, hit)| (shown, hit.hit.s_idx)),
             num_descriptions,
             |&own| found_before.get(own as usize).copied().unwrap_or(false),
             |&before, &own| before == own || joins(before, own),
-        )
-        .iter()
-        .flat_map(|part| part.windows(2))
-        .filter_map(|lines| Some((*lines[0].1.last()?, *lines[1].1.first()?)))
-        .collect()
+        );
+        let neighbours = (parts.iter())
+            .flat_map(|part| part.windows(2))
+            .filter_map(|lines| Some((*lines[0].1.last()?, *lines[1].1.first()?)))
+            .collect();
+        let lines = (parts.into_iter().flatten())
+            .map(|(_, owns)| each_once(owns))
+            .filter(|owns| owns.len() > 1)
+            .collect();
+        (neighbours, lines)
     }
 
     /// The subjects with alignments (the first `num_alignments`).
@@ -676,7 +682,8 @@ impl<'h> QueryGroup<'h> {
     /// [`Self::sort`] do the rows (`sort_group`, the one answer to which hits the sort joins); the first
     /// error of `apart`. Of those, only the pairs whose first hit is one of the first
     /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
-    /// line's into that line while their ids match, and a hit of several copies is one line.
+    /// line's into that line while their ids match, and a hit of several copies is one line. And
+    /// `members` of the own subjects of each of those hits, sorted and joined, that shows several.
     /// Nothing is read (or allocated) where the sort sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
@@ -684,6 +691,7 @@ impl<'h> QueryGroup<'h> {
         joins: impl Fn(u32, u32) -> bool,
         (joining, tblastx): (super::pairwise::JoiningSort, bool),
         mut apart: impl FnMut(u32, u32) -> Result<(), E>,
+        mut members: impl FnMut(&[u32]) -> Result<(), E>,
     ) -> Result<(), E> {
         let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
@@ -694,7 +702,7 @@ impl<'h> QueryGroup<'h> {
         let mut refused = Ok(());
         // The number of the hit that `before` ends, from 1.
         let mut hit = 1;
-        sort_group(
+        let sorted = sort_group(
             &order,
             &grouped,
             |_, _, (_, hit)| scores(hit),
@@ -712,8 +720,49 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         );
-        refused
+        refused?;
+        let Some(sorted) = sorted else {
+            return Ok(());
+        };
+        let mut owns: Vec<u32> = Vec::new();
+        let mut hit = 0;
+        for (place, &group) in sorted.hits.iter().enumerate() {
+            if sorted.joined.binary_search(&place).is_err() {
+                if owns.len() > 1 {
+                    members(&owns)?;
+                }
+                owns.clear();
+                hit += 1;
+                if hit > shown {
+                    return Ok(());
+                }
+            }
+            for &(own, _) in &grouped[&order[group]] {
+                if !owns.contains(&own) {
+                    owns.push(own);
+                }
+            }
+        }
+        if owns.len() > 1 {
+            members(&owns)?;
+        }
+        Ok(())
     }
+}
+
+/// `QueryGroup::part_neighbours`: the subjects of each two lines of a part that follow each other,
+/// and those of each line that shows several.
+pub(crate) type PartLines = (Vec<(u32, u32)>, Vec<Vec<u32>>);
+
+/// `subjects`, each once, in their order.
+fn each_once(subjects: Vec<u32>) -> Vec<u32> {
+    let mut once: Vec<u32> = Vec::new();
+    for subject in subjects {
+        if !once.contains(&subject) {
+            once.push(subject);
+        }
+    }
+    once
 }
 
 /// The writer's reads of the rows of one query (`rows`, all of the query `q_idx`, in the order of

@@ -4663,10 +4663,7 @@ fn check_answer_reports(
     let shown_records = titles.check_parsed_reports(
         (database, prep.reports.x_run_queries.is_some()),
         reported_lists,
-        (
-            format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-            joined.any(),
-        ),
+        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),

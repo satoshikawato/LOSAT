@@ -716,6 +716,13 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
                     Ok(())
                 }
             },
+            |owns| {
+                // The hits that show two subjects: 3 and 4 alone match.
+                let mut owns = owns.to_vec();
+                owns.sort_unstable();
+                assert_eq!((copies, owns), (true, vec![3, 4]));
+                Ok(())
+            },
         );
         (asked, refused)
     };

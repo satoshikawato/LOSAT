@@ -6238,12 +6238,19 @@ fn refuse_joined_hits<'a>(
             crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
         })
     };
+    // A hit that `JoinedMembers` refuses is named by the two whose ids match.
+    let in_pair = |refused: Option<(u32, u32)>, a: Hit<'_>, b: Hit<'_>| {
+        refused.and(a.zip(b)).map(|((a, _), (b, _))| (a, b))
+    };
     // The first subject of the hit that the formats of `by_first` show, and whether it is
     // `previous`: then one comparison answers for both.
     let mut first: Hit<'_> = None;
     let mut previous: Hit<'_> = None;
     let mut one = true;
     let mut matched = false;
+    // The hits of `previous` and of `first`.
+    let mut hit_of_previous = JoinedMembers::default();
+    let mut hit_of_first = JoinedMembers::default();
     // The number of the hit of `previous`, from 1 (0 before the first).
     let mut hit = 0;
     for subject in subjects {
@@ -6260,7 +6267,10 @@ fn refuse_joined_hits<'a>(
         };
         let before = previous.filter(|_| matches && joined.by_previous);
         let shown_by = first.filter(|_| in_hit && joined.by_first);
-        let apart = joined_apart(before, subject).or_else(|| joined_apart(shown_by, subject));
+        let apart = joined_apart(before, subject)
+            .or_else(|| joined_apart(shown_by, subject))
+            .or_else(|| in_pair(hit_of_previous.follow(before, subject), before, subject))
+            .or_else(|| in_pair(hit_of_first.follow(shown_by, subject), shown_by, subject));
         if let Some((before, ordinal)) = apart {
             let follows = previous.is_some_and(|(previous, _)| previous == before);
             // Only the formats of `by_first` join a subject that matches the hit's first alone, and
@@ -6331,19 +6341,104 @@ fn refuse_sorted_joined_hits<'a, T>(
             None => Ok(()),
         }
         },
+        |keys| {
+            refuse_unmatched_members(
+                keys.iter().filter_map(|&key| subject(key)),
+                (query, "one hit", " as -sorthits and -sorthsps sort them"),
+                (oids, program),
+            )
+        },
     )
+}
+
+/// LOSAT's refusal of the subjects `members` that a report of query `query` shows in one hit or on
+/// one line (`place`, `order`) where two of them have ids that do not match each other
+/// (`JoinedMembers`).
+fn refuse_unmatched_members<'a>(
+    members: impl IntoIterator<Item = (u32, &'a crate::report::db_subject::ParsedSubject)>,
+    (query, place, order): (usize, &str, &str),
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()> {
+    let mut hit = JoinedMembers::default();
+    let mut previous = None;
+    for subject in members {
+        if let Some((before, ordinal)) = hit.follow(previous, Some(subject)) {
+            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
+                "database sequences {} and {} are in {place} of query {}{order}, since NCBI BLAST+ takes each one's Seq-align id and that of a third sequence there for one sequence, but not their own two; this is not supported by LOSAT's {program}",
+                oids.oid(before),
+                oids.oid(ordinal),
+                query + 1
+            ))));
+        }
+        previous = Some(subject);
+    }
+    Ok(())
+}
+
+/// The subjects that the reports show in one hit, where one of them is joined by the ids alone
+/// (`report::db_subject::joined_by_id_alone`). Such a subject can match two whose ids do not match
+/// each other (`gb|X|` matches `gb|X.1|` and `gb|X.2|`); NCBI's hit is then no one group: its sorts
+/// split it, and its query-anchored rows are each sequence's own. LOSAT refuses that hit. Copies of
+/// one record always match each other, so a hit of copies alone asks nothing.
+#[derive(Default)]
+struct JoinedMembers<'a> {
+    members: Vec<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+}
+
+impl<'a> JoinedMembers<'a> {
+    /// Takes `subject`, which a report shows in the hit of `before` (a member, or the hit's first
+    /// subject; `None`: `subject` begins a hit). Returns the ordinal ids of a member whose id does
+    /// not match `subject`'s and of `subject`, where the hit has a subject joined by its id alone.
+    fn follow(
+        &mut self,
+        before: Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+        subject: Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+    ) -> Option<(u32, u32)> {
+        let Some((before, (ordinal, subject))) = before.zip(subject) else {
+            self.members.clear();
+            return None;
+        };
+        if self.members.is_empty() {
+            self.members.push(before);
+        }
+        let by_id = subject.is_joined_by_id();
+        let marked = by_id || (self.members.iter()).any(|(_, member)| member.is_joined_by_id());
+        let unmatched = (self.members.iter())
+            .find(|(_, member)| {
+                marked
+                    && !crate::report::db_subject::joined_in_reports(
+                        member.alignment_id(),
+                        subject.alignment_id(),
+                    )
+            })
+            .map(|&(member, _)| (member, ordinal));
+        // A copy of a member tells nothing new.
+        if !(self.members.iter()).any(|(_, member)| {
+            member.is_joined_by_id() == by_id && member.alignment_id() == subject.alignment_id()
+        }) {
+            self.members.push((ordinal, subject));
+        }
+        unmatched
+    }
 }
 
 /// LOSAT's refusal of two parsed subjects of query `query` that follow each other in a part of
 /// psiblast's two-part table alone and whose Seq-align ids match, but that LOSAT does not join
 /// (`joined_apart`): NCBI shows them on one line. `pairs`: the ordinal id and the parsed subject
-/// of each two HSPs that follow each other in a part, on two lines (`QueryGroup::part_neighbours`).
-pub(crate) fn refuse_apart_lines<'a>(
+/// of each two HSPs that follow each other in a part, on two lines, and `lines` those of each line
+/// that shows several (`QueryGroup::part_neighbours`), whose ids all have to match.
+pub(crate) fn refuse_apart_lines<'a, L>(
     query: usize,
-    pairs: impl IntoIterator<Item = [Option<(u32, &'a crate::report::db_subject::ParsedSubject)>; 2]>,
+    (pairs, lines): (
+        impl IntoIterator<Item = [Option<(u32, &'a crate::report::db_subject::ParsedSubject)>; 2]>,
+        impl IntoIterator<Item = L>,
+    ),
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
-) -> Result<()> {
+) -> Result<()>
+where
+    L: IntoIterator<Item = (u32, &'a crate::report::db_subject::ParsedSubject)>,
+{
     match pairs.into_iter().find_map(|[before, own]| joined_apart(before, own)) {
         Some((before, ordinal)) => Err(anyhow::Error::new(ParsedRefusal::of(format!(
             "database sequences {} and {} follow each other in a part of the description table of query {} (the sequences found again, or the new ones) and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show them on one line there) but are not copies of one record; this is not supported by LOSAT's {program}",
@@ -6351,7 +6446,10 @@ pub(crate) fn refuse_apart_lines<'a>(
             oids.oid(ordinal),
             query + 1
         )))),
-        None => Ok(()),
+        None => lines.into_iter().try_for_each(|line| {
+            let order = " in a part of its description table";
+            refuse_unmatched_members(line, (query, "one line", order), (oids, program))
+        }),
     }
 }
 
@@ -7240,28 +7338,6 @@ impl<'d> ShownHolders<'d> {
             }
         };
         Ok(Some(bioseq))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-    // (cited at `report::db_subject::joined_in_reports`)
-    /// The record by which the reports join the subject `ordinal` (with the record `subject`) that
-    /// the scope of every one of them finds as a query, where that is the record of the holder
-    /// that the lookup of its Seq-align id gives (`ParsedSubject::joining_holder`), as
-    /// [`ShownHolders::shown`] gives it where a report loads the subject. NCBI joins by the ids
-    /// and reads nothing of either sequence there, so the join must not depend on whether another
-    /// query batch of the call loads the subject. `None`: the subject's own.
-    pub(crate) fn joined_as(
-        &self,
-        ordinal: u32,
-        subject: &crate::report::db_subject::ParsedSubject,
-    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
-        let Some((holder, line)) = subject.joining_holder() else {
-            return Ok(None);
-        };
-        let record = self.holder_record(holder)?;
-        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
-            .map(Some)
-            .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))
     }
 
     /// Whether a report of the run writes a value that differs between the holder's record

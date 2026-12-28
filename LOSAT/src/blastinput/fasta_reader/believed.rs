@@ -107,8 +107,8 @@ impl BelievedIds {
         Self::with_alignment_id(ids, first, strand)
     }
 
-    /// The ids of a database sequence whose definition lines have the ids `ids` and whose Seq-align
-    /// id is `best`, as a scope that loaded it has them (`seqid::scope_log::ScopeLog::load`).
+    /// The ids of a database sequence's Bioseq, whose definition line has the ids `ids` and whose
+    /// Seq-align id is `best`, as a scope that loaded it has them (`seqid::scope_log::LoadedIds`).
     pub(crate) fn of_sequence(ids: Vec<ParsedSeqId>, best: ParsedSeqId) -> Self {
         Self::with_alignment_id(ids, best, SeqLocStrand::Both)
     }

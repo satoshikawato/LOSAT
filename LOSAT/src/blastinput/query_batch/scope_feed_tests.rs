@@ -562,3 +562,88 @@ fn a_repeat_by_another_id_is_played_too() {
         assert_eq!(found.warnings, line.repeat(2), "{outfmt}");
     }
 }
+
+// A record that is a query is left out of the log where no other record has an id or an accession of
+// it: another form or version of the accession, a GI alone, a repeat, or other letters keep it in.
+#[test]
+fn a_record_that_a_query_is_needs_no_log_where_no_other_has_its_ids() {
+    let own = |queries: &[Case], subjects: &[Case]| {
+        let (queries, subjects) = (records(queries), records(subjects));
+        let id_scope = IdScope::new();
+        for (records, role) in [(&queries, "query"), (&subjects, "subject")] {
+            for record in records {
+                let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
+                id_scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
+            }
+        }
+        let asks = DustAsks {
+            masks: None,
+            masks_wait: true,
+            requested: false,
+            archive: false,
+            earlier: &|_, _| Vec::new(),
+            subjects: &subjects,
+            id_scope: Some(&id_scope),
+            orders: &[],
+            loaded: &none_loaded,
+        };
+        let ids = || queries.iter().filter_map(FastaRecord::believed_shared);
+        let own = super::own_links(&asks, &ids);
+        let is_own = |record: &FastaRecord| super::of_own(&own, &record.believed().unwrap().ids);
+        subjects.iter().map(is_own).collect::<Vec<bool>>()
+    };
+    let (a, b) = ("gb|KCW99999.1|", "gi|7|gb|KCW99998.1|KCNA");
+    let whole = |ids: &str| titled(ids, 60, &[]);
+    let both = [whole(a), whole(b)];
+    assert_eq!(own(&both, &both), [true, true]);
+    assert_eq!(own(&both, &[titled(a, 64, &[]), whole(b)]), [false, true]);
+    assert_eq!(own(&both[..1], &both), [true, false]);
+    for other in ["emb|KCW99999.1|KCNB", "gb|KCW99999.2|", "gb|KCW99999|"] {
+        let three = [whole(a), whole(b), whole(other)];
+        assert_eq!(own(&three, &both), [false, true], "{other}");
+        assert_eq!(own(&both, &three), [false, true, false], "{other}");
+    }
+    let with_gi = [whole(a), whole(b), whole("gi|7")];
+    assert_eq!(own(&with_gi, &both), [true, false]);
+    let repeated = [whole(a), whole(b), whole(a)];
+    assert_eq!(own(&repeated, &both), [false, true]);
+}
+
+// Review RVS3 B and C: a search of a file against itself. The report of the batch before looks both
+// records up: DUST's synonyms of the first record then bind the second no more, and each query is
+// itself. A repeat of a query that is a record's copy is read as that query.
+#[test]
+fn the_queries_of_a_self_search_stay_themselves_after_a_report_looked_their_records_up() {
+    let masked = Case {
+        masked: true,
+        ..titled("gb|KCW99999.1|", 60, &[])
+    };
+    let named = titled("gb|KCW99999.1|KCNA", 55, &[]);
+    let run = |queries: &[Case], subjects: &[Case]| {
+        read(&Run {
+            outfmts: &[6],
+            subject: true,
+            dust: true,
+            batch_size: 1,
+            range: None,
+            queries,
+            subjects,
+        })
+    };
+    let copies = [masked.clone(), named.clone()];
+    let line = "Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[gb|KCW99999.1|]: id \
+        gb|KCW99999.1|KCNA is resolved to another Bioseq[gb|KCW99999.1|KCNA]\n";
+    for (hits, read, warnings) in [(&[0, 1][..], [0, 1, 2], line), (&[], [0, 1, 1], "")] {
+        let first = titled("lcl|a", 70, hits);
+        let found = run(&[first, masked.clone(), named.clone()], &copies);
+        assert_eq!((found.queries, found.refused), (read.to_vec(), None));
+        assert_eq!(found.warnings, warnings);
+    }
+    let first = titled("lcl|a", 70, &[0]);
+    let other = |length: usize| titled("gb|KCW88888.1|", length, &[]);
+    let found = run(
+        &[first, masked.clone(), masked.clone(), other(64)],
+        &[masked, other(68)],
+    );
+    assert_eq!((found.queries, found.refused), (vec![0, 1, 1, 3], None));
+}

@@ -27,6 +27,8 @@
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1809, 2935-2969, 3136-3205
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-939
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:51-110
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1372, 1441-1465
 
 use std::sync::Arc;
 
@@ -48,6 +50,23 @@ pub(crate) enum Taken {
     Record(u32),
     /// The loaded database sequence with this ordinal id.
     Sequence(u32),
+}
+
+/// What a scope holds of a database sequence that it loaded.
+#[derive(Clone, Debug)]
+pub(crate) struct LoadedIds {
+    /// Those of its Bioseq: of the definition line that has the Seq-id asked for.
+    pub(crate) bioseq: Arc<BelievedIds>,
+    /// Those of its other lines, which make their handles alone.
+    pub(crate) other: Vec<ParsedSeqId>,
+}
+
+impl From<Arc<BelievedIds>> for LoadedIds {
+    /// Of a sequence of one definition line.
+    fn from(bioseq: Arc<BelievedIds>) -> Self {
+        let other = Vec::new();
+        Self { bioseq, other }
+    }
 }
 
 /// A source of a scope's records, in the order in which a lookup asks them ([`SOURCES`]). Two
@@ -193,6 +212,9 @@ pub(crate) struct ScopeLog {
     binds: bool,
     /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
     told_queries: Vec<usize>,
+    /// The queries that the readers read as themselves though the scope has them as another record of
+    /// the same contents ([`Self::note_copy`]).
+    copies: FxHashSet<usize>,
     /// The queries whose synonyms are, or may be, asked after the batch ([`Self::defer`]), each with
     /// the record that its lookup took.
     deferred: Vec<(Option<usize>, Taken)>,
@@ -250,15 +272,19 @@ impl ScopeLog {
     }
 
     /// The database sequence `taken` with the ids `ids` is loaded: those without a version make
-    /// their infos, and the log holds it where it covers an accession of it.
-    pub(crate) fn load(&mut self, taken: Taken, ids: &Arc<BelievedIds>) {
+    /// their infos, and the log holds it where it covers an accession of its Bioseq.
+    pub(crate) fn load(&mut self, taken: Taken, ids: &LoadedIds) {
         let mut covered = false;
-        for form in ids.ids.iter().filter_map(form_of) {
+        for form in ids.bioseq.ids.iter().filter_map(form_of) {
             self.note_made(&form, self.batch);
             covered |= self.follows(&form);
         }
+        for form in ids.other.iter().filter_map(form_of) {
+            self.note_made(&form, self.batch);
+            self.exists(&form);
+        }
         if covered {
-            self.add(taken, ids, false);
+            self.add(taken, &ids.bioseq, false);
         }
     }
 
@@ -569,6 +595,17 @@ impl ScopeLog {
         } else if held.answer == told.answer {
             held.told = true;
         }
+    }
+
+    /// The query `query` is read as itself, though its lookup took another record: one of the same ids,
+    /// title and letters. So is each later query that repeats it.
+    pub(crate) fn note_copy(&mut self, query: usize) {
+        self.copies.insert(query);
+    }
+
+    /// Whether the query `query` is one of [`Self::note_copy`].
+    pub(crate) fn is_copy(&self, query: usize) -> bool {
+        self.copies.contains(&query)
     }
 
     /// The queries of the finds told since the last call that the log did not hold: their ids are

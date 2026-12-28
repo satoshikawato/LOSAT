@@ -404,11 +404,7 @@ impl QueryScopes {
                 }
                 numbers = self.repeats_of(&firsts);
             }
-            for &index in new
-                .iter()
-                .filter_map(|key| feed.subjects.get(key))
-                .flatten()
-            {
+            for index in new.iter().flat_map(|key| feed.records_of(key)) {
                 let ids = asks.subjects[index as usize].believed();
                 if let Some(ids) = ids.filter(|_| subjects.insert(index)) {
                     wanted.extend(links_of(&ids.ids));
@@ -683,9 +679,8 @@ impl QueryScopes {
             alone
         };
         let shares = |scope: &QueryScope| scope.index.shares_kinds();
-        if forms & MATCH_FORMS_ACCESSION != MATCH_FORMS_ACCESSION
-            && !(earlier.is_none() && counted.scope.as_ref().is_some_and(shares) && loaded_alone())
-        {
+        let alone = forms & MATCH_FORMS_ACCESSION == MATCH_FORMS_ACCESSION;
+        if !alone && !(earlier.is_none() && counted.scope.as_ref().is_some_and(shares)) {
             return several;
         }
         if earlier.is_some() && self.versions_before.is_none() {
@@ -718,6 +713,10 @@ impl QueryScopes {
             if held || first != version {
                 several.insert(accession);
             }
+        }
+        // The sequences loaded are asked last: a run may have many.
+        if !alone && !several.is_empty() && !loaded_alone() {
+            several.clear();
         }
         several
     }
@@ -841,7 +840,14 @@ impl QueryScopes {
                 Some(Answer::Of(taken @ (Taken::Record(_) | Taken::Sequence(_))))
                     if own_record && self.is_record(log, taken, &records[peer.place], asks) =>
                 {
+                    log.note_copy(own);
                     taken
+                }
+                // Its synonyms were asked for there.
+                Some(Answer::Of(Taken::Record(_) | Taken::Sequence(_)))
+                    if !own_record && log.is_copy(own) =>
+                {
+                    return Dusted::No;
                 }
                 Some(
                     untold @ (Answer::Of(Taken::Record(_) | Taken::Sequence(_)) | Answer::Untold),

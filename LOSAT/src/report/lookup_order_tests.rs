@@ -81,7 +81,7 @@ fn asked(
     (lines, alignments): (Described, Described),
 ) -> String {
     let mut log = log_of(call.subject);
-    let ids = |ordinal: u32| Some(believed(RECORDS[ordinal as usize]));
+    let ids = |ordinal: u32| Some(believed(RECORDS[ordinal as usize]).into());
     let hits = |index: u32| Hit {
         subject: match call.subject {
             true => Taken::Record(index),

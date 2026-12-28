@@ -26,14 +26,11 @@
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-187
 // NCBI reference (598d8ae6): c++/src/objmgr/scope.cpp:425 (`x_GetAccVer`)
 
-use std::sync::Arc;
-
 use crate::algorithm::common::database::PrefetchFormat;
 use crate::blastinput::app::ReportFormat;
-use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::query_bioseq::Described;
 use crate::seqid::rank::{find_best, text_score};
-use crate::seqid::scope_log::{Answer, ScopeLog, Taken};
+use crate::seqid::scope_log::{Answer, LoadedIds, ScopeLog, Taken};
 use crate::seqid::ParsedSeqId;
 
 /// What the reports of an `-outfmt` ask the scope for each query's result.
@@ -222,7 +219,7 @@ pub(crate) fn set_up<'i, N: Copy>(
 }
 
 /// The ids of a database sequence by its ordinal id, as the scope has them once it is loaded.
-pub(crate) type SequenceIds<'i> = dyn Fn(u32) -> Option<Arc<BelievedIds>> + 'i;
+pub(crate) type SequenceIds<'i> = dyn Fn(u32) -> Option<LoadedIds> + 'i;
 
 /// The reports of a run in one `-outfmt`, as they ask its scope batch by batch.
 #[derive(Clone, Debug)]
@@ -421,7 +418,10 @@ fn load(log: &mut ScopeLog, subject: Taken, ids: &SequenceIds<'_>) {
         return;
     }
     if let Some(ids) = ids(ordinal) {
-        if !matches!(log.peek(&ids.best), Some(Answer::Of(Taken::Query(_)))) {
+        if !matches!(
+            log.peek(&ids.bioseq.best),
+            Some(Answer::Of(Taken::Query(_)))
+        ) {
             log.load(subject, &ids);
         }
     }
@@ -431,7 +431,7 @@ fn load(log: &mut ScopeLog, subject: Taken, ids: &SequenceIds<'_>) {
 fn align_id(log: &ScopeLog, subject: Taken, ids: &SequenceIds<'_>) -> Option<ParsedSeqId> {
     best_id(log, subject).or_else(|| match subject {
         // A sequence that a query is found for.
-        Taken::Sequence(ordinal) => Some(ids(ordinal)?.best.clone()),
+        Taken::Sequence(ordinal) => Some(ids(ordinal)?.bioseq.best.clone()),
         _ => None,
     })
 }

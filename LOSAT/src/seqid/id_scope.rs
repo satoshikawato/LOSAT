@@ -197,8 +197,12 @@ struct RoleIds {
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
     weak: FxHashSet<u64>,
-    /// Whether an id was added that has an accession without a version ([`IdScope::binds_query`]).
+    /// Whether an id was added that has an accession without a version ([`IdScope::binds_query`]),
+    /// and one that has one with it.
     versionless: bool,
+    versioned: bool,
+    /// Whether two ids added share an accession, or a name ([`IdScope::queries_share`]).
+    shares: bool,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -301,11 +305,25 @@ impl IdScope {
             for &key in &keys {
                 own.own.entry(key).or_insert(mark);
             }
-            own.weak.extend(weak.iter().copied());
-            own.versionless |= (id.textseq())
-                .is_some_and(|text| text.version.is_none() && text.accession.is_some());
+            for &key in &weak {
+                own.shares |= !own.weak.insert(key);
+            }
+            if let Some(text) = id.textseq().filter(|text| text.accession.is_some()) {
+                match text.version {
+                    None => own.versionless = true,
+                    Some(_) => own.versioned = true,
+                }
+                own.shares |= own.versionless
+                    && own.versioned
+                    && version_key(id, false).is_some_and(|other| own.weak.contains(&other));
+            }
         }
         collision
+    }
+
+    /// Whether two ids of the queries share an accession, whatever their versions, or a name.
+    pub(crate) fn queries_share(&self) -> bool {
+        self.lock().roles[0].shares
     }
 
     /// Whether one of the `-subject` records `records` (its ids, and whether it has a title of its

@@ -1,4 +1,4 @@
-use super::{Answer, ScopeLog, Taken};
+use super::{Answer, LoadedIds, ScopeLog, Taken};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::seqid::mask_handle::AccessionForm;
 use std::sync::Arc;
@@ -208,7 +208,7 @@ fn a_sequence_is_found_last_and_a_title_made_binds_the_synonyms() {
     let best = |id: &str| believed(id).best.clone();
     let mut log = beside("lcl|s", named);
     let sequence = believed("gb|KCW99999.1|KCNB|gb|KCW55555|");
-    log.load(Taken::Sequence(7), &sequence);
+    log.load(Taken::Sequence(7), &sequence.clone().into());
     assert!(log.holds(Taken::Sequence(7)) && log.follows_sequence(&sequence.ids));
     assert!(!log.follows_sequence(&believed("lcl|x").ids));
     assert_eq!(
@@ -218,8 +218,17 @@ fn a_sequence_is_found_last_and_a_title_made_binds_the_synonyms() {
     );
     assert_eq!(shown(log.peek(&best("gb|KCW55555|"))), "-", "not followed");
     let mut log = beside("lcl|s", "gb|KCW99999.2|");
-    log.load(Taken::Sequence(7), &believed(named));
+    log.load(Taken::Sequence(7), &believed(named).into());
     assert_eq!(shown(log.look_up(&best(named))), "d7");
+    // The ids of another definition line exist, and are none of its Bioseq's.
+    let mut merged = beside("lcl|s", "gb|KCW99999.2|");
+    let ids = LoadedIds {
+        bioseq: believed("gb|KCW88888.1|"),
+        other: believed(named).ids.clone(),
+    };
+    merged.load(Taken::Sequence(7), &ids);
+    assert!(!merged.holds(Taken::Sequence(7)));
+    assert_eq!(shown(merged.look_up(&best(named))), "-");
     log.title(Taken::Sequence(7), true);
     assert_eq!(
         shown(log.look_up(&best(bare))),

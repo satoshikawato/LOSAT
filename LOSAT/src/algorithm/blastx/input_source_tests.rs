@@ -838,9 +838,10 @@ fn a_batch_holds_no_letter_outside_the_intervals() {
             hold_skipped: false,
             batch_size: 100,
             count: None,
+            scopes: None,
             blank_batch: true,
         };
-        let mut deliver = |records: &[FastaRecord]| -> Result<()> {
+        let mut deliver = |records: &[FastaRecord], _: Option<CountedBatch>| -> Result<()> {
             batches.push(records.to_vec());
             Ok(())
         };

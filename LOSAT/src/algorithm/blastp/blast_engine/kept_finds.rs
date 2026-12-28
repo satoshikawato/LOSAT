@@ -405,7 +405,7 @@ impl Settling<'_> {
             self.args,
             (&call.requested_formats, &mut refusals[..]),
             (batch_scopes, limit),
-            (true, self.database.loads_write_texts()),
+            self.database.loads_write_texts(),
         );
         titles.restore_seen(seen);
         call.titles = Some(titles.held());

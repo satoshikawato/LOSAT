@@ -1312,6 +1312,7 @@ impl FoundShown {
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
     ) -> Result<Picked, NotNoted> {
+        use crate::seqid::relation::Found;
         let first = span.start;
         let held = (&record, skipped);
         let look_up = |index: &crate::seqid::relation::QueryIndex| {

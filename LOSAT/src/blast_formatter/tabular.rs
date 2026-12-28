@@ -79,8 +79,8 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{
-    compare, compare_ordered, ordered_key, tabular_id, DeflineSet, DisplayDefline, MatchIndex, Sic,
-    TabularId,
+    compare, compare_ordered, match_keys_hashed, ordered_key, tabular_id, DeflineSet,
+    DisplayDefline, MatchIndex, Sic, TabularId,
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -90,8 +90,9 @@ use crate::seqid::mask_handle::{
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_handle_alone, found_by_name_alone, index_keys, loaded_find,
-    matching_ids, met_keys, takes_outgrown_list, weak_keys, weak_match_choice_in, AddedHandles,
-    HandleRanks, LoadedFind, NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
+    match_form, matching_ids, met_keys, takes_outgrown_list, weak_keys, weak_match_choice_in,
+    AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys, MATCH_FORMS_ACCESSION,
+    MATCH_FORMS_PDB, PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1558,8 +1559,8 @@ pub(super) fn scope_index(
 /// Bioseqs `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes
 /// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
 /// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); those that may lie in
-/// the memory of an outgrown list have none (`relation::takes_outgrown_list`: 8 bytes a query, 32
-/// a `-subject` Bioseq), nor have those of the 2nd `-subject` Bioseq after 2 queries and of the
+/// the memory of an outgrown list have their place at most (`relation::takes_outgrown_list`: 8
+/// bytes a query, 32 a `-subject` Bioseq), and so have those of the 2nd `-subject` Bioseq after 2 queries and of the
 /// 1st after 3 where a query made the record of another `-subject` Seq-id: NCBI BLAST+ 2.17.0 put
 /// them before the queries' records in some malloc settings and after them in others. A query
 /// location's Seq-id makes no record there (`CBlastSearchQuery` keeps the location,
@@ -1666,7 +1667,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     ranks: OnceCell<Arc<HandleRanks>>,
     /// The type of the first id of each family of packed accessions of the request
     /// ([`Self::first_of_another_type`], which makes it at its first question).
-    first_types: OnceCell<FxHashMap<PackedGenbankFamily, u8>>,
+    /// At `-outfmt 5` with several objects from the start ([`LoaderRun::note_packed_types`]).
+    first_types: OnceCell<Rc<PackedTypes>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -2145,7 +2147,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             tied: TiedSubjects::default(),
             added_handles: Default::default(),
             ranks: (loaders.object_ranks()).map_or_else(OnceCell::new, OnceCell::from),
-            first_types: OnceCell::new(),
+            first_types: (loaders.packed_types()).map_or_else(OnceCell::new, OnceCell::from),
             handles: handles.map(RefCell::new),
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
@@ -2837,7 +2839,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return false;
         };
         let types = self.first_types.get_or_init(|| {
-            let mut types = FxHashMap::default();
+            let mut types = PackedTypes::default();
             let queries = request_bioseqs(self.queries);
             for id in queries
                 .chain(self.subjects.iter().copied())
@@ -2847,7 +2849,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
                     types.entry(family).or_insert(id.alternative());
                 }
             }
-            types
+            Rc::new(types)
         });
         types
             .get(&family)
@@ -2867,26 +2869,30 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// the untitled one's own or one that its id matches by the accession). Every rule of `risk_of`
     /// must lie within it.
     fn binds_possible(&self) -> bool {
-        let indexes = [&self.subject_ids, &self.query_ids];
-        let names_alone = || indexes.iter().any(|index| index.holds_name_alone());
-        let possible = |bioseq: Bioseq<'_>, places: [Option<usize>; 2]| {
-            let shared = |id| {
-                (indexes.iter().zip(places)).any(|(index, place)| index.related_beyond(id, place))
-            };
+        let obj1 = self.obj1_ids.as_ref().map(|obj1| &obj1.index);
+        let indexes = [Some(&self.subject_ids), Some(&self.query_ids), obj1];
+        let indexes = || indexes.into_iter().flatten();
+        let names_alone = || indexes().any(ScopeIndex::holds_name_alone);
+        // A query of object 1 counts as related to itself.
+        let possible = |bioseq: Bioseq<'_>, places: [Option<usize>; 3]| {
+            let shared =
+                |id| (indexes().zip(places)).any(|(index, place)| index.related_beyond(id, place));
             (bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some()))
                 || (untitled(bioseq) && (names_alone() || bioseq.ids().any(shared)))
         };
         let mut subjects = self.subjects.iter().enumerate();
-        subjects.any(|(at, &subject)| possible(subject, [Some(at), None]))
+        subjects.any(|(at, &subject)| possible(subject, [Some(at), None, None]))
             || self.queries.iter().enumerate().any(|(at, query)| {
                 !query.request_bioseq
-                    || (query.bioseq()).is_none_or(|bioseq| possible(bioseq, [None, Some(at)]))
+                    || (query.bioseq())
+                        .is_none_or(|bioseq| possible(bioseq, [None, Some(at), None]))
             })
     }
 
     /// Whether [`Self::finds_alike`] can hold for the plan `plan`, told by the ids alone, without
     /// the lookups. It cannot where each Bioseq of the request has one id, no two share a key
-    /// ([`met_keys`]), none is held by a name alone, no Seq-id with a name finds a Bioseq by its
+    /// (`ScopeIndex::shares_key`) or match in two forms ([`match_form`]: an accession with and
+    /// without a version, a PDB molecule with and without a chain), none is held by a name alone, no Seq-id with a name finds a Bioseq by its
     /// accession and another by its name, and, where the report joins hits that do not follow
     /// each other, no two runs of Seq-aligns share a key.
     fn alike_possible(&self, plan: &PrefetchAligns<'_, '_>) -> bool {
@@ -2894,12 +2900,37 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return false;
         }
         let indexes = [&self.subject_ids, &self.query_ids, &self.location_ids];
-        let mut bioseqs = (self.subjects.iter().copied())
-            .chain(self.queries.iter().filter_map(|query| query.bioseq()));
+        let bioseqs = || {
+            (self.subjects.iter().copied())
+                .chain(self.queries.iter().filter_map(|query| query.bioseq()))
+        };
+        let mut forms = 0;
         if (indexes.iter()).any(|index| index.holds_name_alone() || index.shares_key())
-            || bioseqs.any(|bioseq| bioseq.ids().nth(1).is_some())
+            || bioseqs().any(|bioseq| {
+                let mut ids = bioseq.ids();
+                forms |= ids.next().map_or(0, match_form);
+                ids.next().is_some()
+            })
         {
             return true;
+        }
+        if [MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB]
+            .iter()
+            .any(|kind| (forms & kind).count_ones() > 1)
+        {
+            let mut met: FxHashMap<u64, u8> = FxHashMap::default();
+            let mut in_two_forms = false;
+            for id in bioseqs().flat_map(Bioseq::ids) {
+                let form = match_form(id);
+                match_keys_hashed::<FxHasher>(id, |key| {
+                    let seen = met.entry(key).or_insert(0);
+                    in_two_forms |= *seen & !form != 0;
+                    *seen |= form;
+                });
+            }
+            if in_two_forms {
+                return true;
+            }
         }
         let several_by_name = |id: &ParsedSeqId| match id.textseq() {
             Some(text) if text.name.is_some() => {
@@ -4332,6 +4363,9 @@ pub(super) struct LoaderRun {
     /// The ranks of the records that the first object's request made, which XML2/JSON's one
     /// scope keeps for the objects after it (`keep_first_ranks`).
     first_ranks: OnceCell<Arc<HandleRanks>>,
+    /// The types of the packed accessions' records that NCBI holds in the current object of an
+    /// `-outfmt 5` document, and those of its first object ([`Self::note_packed_types`]).
+    packed_types: std::cell::RefCell<Option<[Rc<PackedTypes>; 2]>>,
     /// Whether the current object's report read a subject's Bioseq in a way that builds the
     /// classes of the definition lines ([`Self::subjects_read`]).
     subjects_read: std::cell::Cell<bool>,
@@ -4341,6 +4375,9 @@ pub(super) struct LoaderRun {
     /// Whether a further read of a subject changes neither ([`Self::reads_noted`]).
     reads_noted: std::cell::Cell<bool>,
 }
+
+/// The type (`ParsedSeqId::alternative`) of the record of each family of packed accessions.
+type PackedTypes = FxHashMap<PackedGenbankFamily, u8>;
 
 impl LoaderRun {
     /// The start of an archive object: the loads of the object before become earlier ones, a
@@ -4407,6 +4444,40 @@ impl LoaderRun {
     /// BLAST+ 2.17.0 rc 0, each twice; [`Self::object_ranks`]).
     pub(super) fn keep_first_ranks(&self, queries: &Queries, subjects: &[Bioseq<'_>]) {
         (self.first_ranks).get_or_init(|| Arc::new(request_ranks(queries.bioseqs(), subjects)));
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:477-488
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:220-236, 1161-1185
+    /// Notes the ids of the request's Bioseqs `bioseqs` (queries, then `-subject` Bioseqs) of an
+    /// object of an `-outfmt 5` document of several objects. A packed accession's record keeps
+    /// the type of the Seq-id that made it while a handle holds it: the first object's to the
+    /// end (the formatter's scope), a later object's until the object after it has made its query
+    /// Bioseqs (`queries.Reset(x_ExtractQueries())`), which take the record again.
+    pub(super) fn note_packed_types<'i>(&self, bioseqs: impl Iterator<Item = Bioseq<'i>>) {
+        if !self.several_objects() {
+            return;
+        }
+        let mut held = self.packed_types.borrow_mut();
+        let mut types = (held.as_ref())
+            .map_or_else(PackedTypes::default, |[_, first]| PackedTypes::clone(first));
+        for id in bioseqs.flat_map(Bioseq::ids) {
+            if let Some(family) = packed_genbank_family(id) {
+                let before = held.as_ref().and_then(|[last, _]| last.get(&family));
+                let made = before.copied().unwrap_or(id.alternative());
+                types.entry(family).or_insert(made);
+            }
+        }
+        let types = Rc::new(types);
+        let first = held.as_ref().map_or(&types, |[_, first]| first).clone();
+        *held = Some([types, first]);
+    }
+
+    /// The types noted for the current object ([`Self::note_packed_types`]).
+    fn packed_types(&self) -> Option<Rc<PackedTypes>> {
+        self.packed_types
+            .borrow()
+            .as_ref()
+            .map(|[types, _]| Rc::clone(types))
     }
 
     /// The ranks that order the handles of the object begun last from its start: `None` in the

@@ -2269,6 +2269,7 @@ fn group_picks_end_where_some_order_of_the_group_ends() {
             order,
         },
         rank: None,
+        at_most: false,
         item: 0,
         sure: true,
     };
@@ -2375,8 +2376,7 @@ fn handle_ranks_follow_the_first_seq_id_of_each_record() {
         handles.finds(&sought, blockers, &HandleRanks::default(), ids_of),
         Some(Finds::Several)
     );
-    // The 4th `-subject` Bioseq's first record may lie in freed memory: no rank, and the 5th's
-    // has the next one; a record made before keeps its rank.
+    // The 4th `-subject` Bioseq's first record may lie in freed memory: its rank at most.
     let mut ranks = HandleRanks::default();
     let made = [
         "lcl|a",
@@ -2390,7 +2390,19 @@ fn handle_ranks_follow_the_first_seq_id_of_each_record() {
         ranks.add_bioseq(&ids, !takes_outgrown_list(nth, 32));
     }
     let ranked = made.map(|text| ranks.rank(&id(text)));
-    assert_eq!(ranked, [None, Some(0), Some(1), None, Some(3)]);
+    assert_eq!(ranked, [None, Some(0), Some(1), Some(2), Some(3)]);
+    let at_most = made.map(|text| ranks.at_most(&id(text)));
+    assert_eq!(at_most, [false, false, false, true, false]);
+    // Two picks by where it lies; one where a record made after it ends the walk.
+    let held = ["emb|P12345.1|", "tpg|P12345.1|"].map(id);
+    let tie = [(&held[0], 0), (&held[1], 1)];
+    assert_eq!(weak_match_choice_in(&tie, &ranks), None);
+    let last = id("sp|P12345.1|");
+    ranks.add(&last);
+    assert_eq!(
+        weak_match_choice_in(&[tie[0], tie[1], (&last, 2)], &ranks),
+        Some(2)
+    );
     let places = |entry| (1..5000).filter(move |nth| takes_outgrown_list(*nth, entry));
     let of_subjects: Vec<usize> = places(32).take(6).collect();
     assert_eq!(of_subjects, [4, 66, 130, 131, 258, 259]);

@@ -1910,11 +1910,6 @@ impl FoundShown {
         }
     }
 
-    /// Notes the reports of the walk (`hidden`).
-    fn note_hidden(&mut self, writers: Option<&FoundWriters<'_>>) {
-        self.hidden = writers.map_or_else(Default::default, FoundWriters::hidden_parts);
-    }
-
     /// Whether the scope holds several queries that DUST masks, of which one may bind an id of
     /// another's again ([`check_dusted_archive`]).
     pub(crate) fn dusts_several(&self) -> bool {
@@ -4711,15 +4706,15 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub skipped: Option<SkippedOf<'s, 'r>>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
-    /// The verdict of [`SeenRun::shows`] for this run's writers, asked at the first found pair
-    /// that reaches this run value and read at the others (once per run value: once per walk,
+    /// The verdict of [`SeenRun::shows`] for this run's writers, with what they do not show, asked at
+    /// the first found pair that reaches this run value and read at the others (once per run value: once per walk,
     /// once per batch in blastp, once per found pair for each part of a split walk), as each
     /// program asked it once per walk before the verdict had one owner (review rv2011d N4 of
     /// line RG-KB): `Default::default()` (not
     /// asked) in a walk's run; blastp's run of one batch of the walk, of the walk's writers,
     /// starts from a clone of the walk's (asked at most once per batch); [`check`]'s run of each
     /// scope's part of the writers (`FoundWriters::split`) asks its own.
-    pub shown: std::cell::OnceCell<bool>,
+    pub shown: std::cell::OnceCell<WalkVerdict>,
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
@@ -4742,6 +4737,15 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// and TBLASTN's queries, of the other molecule, are never a database sequence's own record)
     /// or the check keeps LOSAT's refusal of such a find.
     pub other_batches: Option<OtherBatches<'s, 'r>>,
+}
+
+/// What the reports of a walk decide alike for every found pair ([`SeenRun::shown`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WalkVerdict {
+    /// [`SeenRun::shows`].
+    shows: bool,
+    /// [`FoundWriters::hidden_parts`]; none hidden without writers.
+    hidden: HiddenParts,
 }
 
 /// `SeenRun::other_batches`: what `check` reads of a query of another batch than the one that
@@ -4798,9 +4802,16 @@ impl SeenRun<'_, '_> {
     /// ([`SeenRun::shown`]): once per walk, once per batch in blastp, once per found pair for each
     /// part of a split walk.
     fn shows(&self) -> bool {
-        *self
-            .shown
-            .get_or_init(|| self.can_show && self.writers.is_none_or(FoundWriters::shows_shown))
+        self.verdict().shows
+    }
+
+    fn verdict(&self) -> WalkVerdict {
+        *self.shown.get_or_init(|| WalkVerdict {
+            shows: self.can_show && self.writers.is_none_or(FoundWriters::shows_shown),
+            hidden: self
+                .writers
+                .map_or_else(Default::default, FoundWriters::hidden_parts),
+        })
     }
 }
 
@@ -5324,7 +5335,7 @@ pub(crate) fn check(
         {
             return Err(NotNoted::NoHolder);
         }
-        seen.note_hidden(run.writers);
+        seen.hidden = run.verdict().hidden;
         seen.note_found(
             (query, repeat),
             ordinal,
@@ -5481,7 +5492,7 @@ fn check_display_find(
     let found = finds.display_found(keys);
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
     if found.is_some() {
-        seen.note_hidden(Some(writers));
+        seen.hidden = run.verdict().hidden;
     }
     // SAM wrote every database sequence itself before in a search without a range: what LOSAT does
     // not tell of its display id stays so.

@@ -2424,3 +2424,147 @@ fn the_query_offset_is_recovered_from_the_coordinate() {
         }
     }
 }
+
+/// PROBE (LOSAT_SPDBP128): every arm of the 128-bit cell test, with and without the branch-free
+/// test for the hits one by one, against the per-hit test: cells of every size to 40 and longer
+/// ones, of `i32` and `u16` hits, entries at every edge, later cells on what earlier cells and
+/// their calls wrote, and calls that end at exactly the cell's word (flag 1, `last_hit = s +
+/// diag_offset`): the same calls in the same order and the same table bits.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[test]
+fn the_128_bit_arms_equal_the_per_hit_test() {
+    fn run<H: XHit>(
+        arm: Option<u8>,
+        bf: Option<XHitBf>,
+        entries: &mut [DiagStruct],
+        mask: i32,
+        test: XDiagTest,
+        cells: &[(i32, Vec<i32>)],
+        hit: fn(i32) -> H,
+    ) -> (Vec<Call>, usize) {
+        let mut calls = Vec::new();
+        let mut here = 0;
+        let mut table = XDiagTable::new(entries, mask);
+        let mut candidate = |q: i32, s: i32, last_hit: i32, diff: i32, entry: &mut DiagStruct| {
+            calls.push((q, s, last_hit, diff, entry.raw_bits()));
+            if q % 3 == 0 {
+                // An extension to the right that ends at exactly this word.
+                entry.set_raw_bits(
+                    0x8000_0000 | (s.wrapping_add(test.diag_offset) as u32 & X_LAST_HIT_MASK),
+                );
+                here += 1;
+            } else {
+                extend(q, s, entry, test.diag_offset);
+            }
+        };
+        for (s, hits) in cells {
+            let hits: Vec<H> = hits.iter().copied().map(hit).collect();
+            match arm {
+                None => x_cell_per_hit(&hits, *s, &mut table, test, &mut candidate),
+                // SAFETY: the CPU has SSSE3, SSE4.1 and POPCNT (checked by the test).
+                Some(arm) => unsafe {
+                    x_cell_w128_arm_test(arm, &hits, *s, &mut table, test, bf, &mut candidate)
+                },
+            }
+        }
+        (calls, here)
+    }
+    assert!(x_cross128_available());
+    let mut seed = 0x128a_u64;
+    let size = 2048usize;
+    let mask = (size - 1) as i32;
+    let (mut calls, mut ends_here) = (0, 0);
+    // With `bf` the tables a scan leaves (as `the_branch_free_per_hit_loop_equals...`), without it
+    // any entries.
+    for with_bf in [false, true] {
+        for (window, word_size) in [(40, 3), (16, 2), (4, 3), (2, 1), (1, 0)] {
+            let length = 5_000usize;
+            let most = ((1i64 << 30) - 2 * i64::from(window) - length as i64 - 1) as i32;
+            let offsets: Vec<i32> = if with_bf {
+                vec![window, 1_000, i32::MAX / 4, most]
+            } else {
+                DIAG_OFFSETS.to_vec()
+            };
+            for diag_offset in offsets {
+                let bf = if with_bf {
+                    match XHitBf::new(diag_offset, length, window, word_size) {
+                        None => continue,
+                        bf => bf,
+                    }
+                } else {
+                    None
+                };
+                for n in (0..=40).chain([64, 333, 1024]) {
+                    let test = XDiagTest {
+                        diag_offset,
+                        window,
+                        word_size,
+                        prefetch: 0,
+                    };
+                    let s0 = (next(&mut seed) % 4000) as i32;
+                    let (lowest, highest) = (-window, diag_offset.wrapping_add(length as i32 - 1));
+                    let entries: Vec<DiagStruct> = (0..size)
+                        .map(|_| {
+                            let r = next(&mut seed);
+                            let back = (next(&mut seed) % (window as u32 + 20)) as i32 - 8;
+                            let near = s0.wrapping_add(diag_offset).wrapping_sub(back);
+                            let raw = if with_bf {
+                                let last = if r.is_multiple_of(4) {
+                                    lowest
+                                        + (next(&mut seed) % (highest - lowest + 1) as u32) as i32
+                                } else {
+                                    near.clamp(lowest, highest)
+                                };
+                                (if r % 4 == 1 { 0x8000_0000 } else { 0 })
+                                    | (last as u32 & X_LAST_HIT_MASK)
+                            } else if r.is_multiple_of(4) {
+                                (next(&mut seed) as u32) ^ ((next(&mut seed) as u32) << 16)
+                            } else {
+                                (if r % 4 == 1 { 0x8000_0000 } else { 0 })
+                                    | (near as u32 & X_LAST_HIT_MASK)
+                            };
+                            entry_of(raw)
+                        })
+                        .collect();
+                    let cells: Vec<(i32, Vec<i32>)> = [0, 1, 1, 3, 10, 41]
+                        .iter()
+                        .map(|&step| {
+                            let base = (next(&mut seed) % 3) as i32 * 7;
+                            (s0 + step, distinct_offsets(&mut seed, size, n, base))
+                        })
+                        .collect();
+                    let mut reference = entries.clone();
+                    let (expected, here) =
+                        run(None, None, &mut reference, mask, test, &cells, |q| q);
+                    calls += expected.len();
+                    ends_here += here;
+                    for arm in 0..=5 {
+                        for wide in [true, false] {
+                            let mut got = entries.clone();
+                            let (got_calls, _) = if wide {
+                                run(Some(arm), bf, &mut got, mask, test, &cells, |q| q)
+                            } else {
+                                run(Some(arm), bf, &mut got, mask, test, &cells, |q| q as u16)
+                            };
+                            let what = format!("arm {arm} n {n} bf {with_bf} wide {wide} {test:?}");
+                            assert_eq!(got_calls, expected, "{what}: candidate calls");
+                            let at = got
+                                .iter()
+                                .zip(&reference)
+                                .position(|(a, b)| a.raw_bits() != b.raw_bits());
+                            assert!(at.is_none(), "{what}: entry {at:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        calls > 10_000 && ends_here > 1_000,
+        "{calls} calls, {ends_here} end here"
+    );
+}

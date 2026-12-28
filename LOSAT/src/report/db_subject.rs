@@ -11230,7 +11230,7 @@ struct CallScopes {
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
-    /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
+    /// over it rewrites or tests an entry by its own value (`join_rows`, `renamed`'s keys are
     /// distinct, `HitLoads::note_scope_reads`) or collects its keys in a set
     /// (`HitLoads::next_scope`).
     entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
@@ -11336,8 +11336,25 @@ impl CallScopes {
         }
     }
 
-    /// [`HitLoads::join_copies`] in the current scope's record.
-    fn join_copies(&mut self, key: usize, row: usize) {
+    /// [`HitLoads::note_row`] in the current scope's record.
+    fn note_row(&mut self, key: usize, row: Option<usize>) {
+        let current = self.current;
+        let noted = self
+            .entries
+            .get(&(current, key))
+            .and_then(|entry| entry.row);
+        match (noted, row) {
+            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_in(current, row));
+                self.entry(key).row = Some(row);
+            }
+        }
+    }
+
+    /// [`HitLoads::join_rows`] in the current scope's record.
+    fn join_rows(&mut self, key: usize, row: usize) {
         let current = self.current;
         let refused = |key: usize| {
             self.entries
@@ -11523,7 +11540,7 @@ pub struct HitLoads {
     /// The subject whose row of outfmt 1 to 4 a subject's HSPs join where its loads give a Bioseq
     /// that another row has (another sequence's, or a copy's of its record), by key
     /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does. Its order
-    /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
+    /// reaches nothing: each walk over it rewrites a row by its own value (`join_rows`), fills
     /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
     rows: rustc_hash::FxHashMap<usize, Option<usize>>,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
@@ -14287,11 +14304,11 @@ impl HitLoads {
     /// loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one `other` for
     /// every subject of that Bioseq, whose first in a section holds the row there,
     /// `pairwise::HitRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI does (no
-    /// one row of that Bioseq, or a subject that joins another row in one query or batch than in
-    /// another): only a subject whose loads give another sequence (its own record, which an earlier
+    /// one row of that Bioseq): only a subject whose loads give another sequence (its own record, which an earlier
     /// load of the run holds, is an own row, [`AnchoredRow::of_shown`]), which the programs refuse
     /// before any report (`common::database::ShownHolders::shown`, `ParsedSubject::shown_reason`);
-    /// a copy that loads its own record joins its rows of every query ([`HitLoads::note_row`]).
+    /// the rows that a subject takes in several queries are one Bioseq's and join
+    /// ([`HitLoads::note_row`], [`HitLoads::join_copies`]).
     pub fn anchored_row(&self, key: usize) -> Option<Option<usize>> {
         self.rows.get(&key).copied()
     }
@@ -14425,29 +14442,25 @@ impl HitLoads {
         (one_handle && by_line).then_some(first)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
     /// One query's answer `row` for the subject `key` whose load gives another sequence
-    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it): where two
-    /// queries give other rows, `None`.
+    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it). Where
+    /// another query gave it another row, both are of one Bioseq, the holder's: a query that shows
+    /// the holder names the row by it, one that does not by its first held subject, so the two
+    /// join as a copy's do ([`HitLoads::join_rows`]). A subject for which two loads give two
+    /// Bioseqs has no written holder ([`HitLoads::note_shown`]) and is refused whatever its row.
+    /// `None`, a row that LOSAT does not name, stays.
     fn note_row(&mut self, key: usize, row: Option<usize>) {
-        let scope_row = row
-            .filter(|_| self.scoped.split)
-            .map(|row| self.scoped.row_in(self.scoped.current, row));
-        let row = row.map(|row| self.row_of(row));
-        self.rows
-            .entry(key)
-            .and_modify(|rows| {
-                if *rows != row {
-                    *rows = None;
-                }
-            })
-            .or_insert(row);
         if self.scoped.split {
-            let entry = self.scoped.entry(key);
-            entry.row = Some(match entry.row {
-                Some(rows) if rows != scope_row => None,
-                Some(rows) => rows,
-                None => scope_row,
-            });
+            self.scoped.note_row(key, row);
+        }
+        match (self.rows.get(&key), row) {
+            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_of(row));
+                self.rows.insert(key, row);
+            }
         }
     }
 
@@ -14458,12 +14471,18 @@ impl HitLoads {
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
     /// `pairwise::HitRows::row`). So a copy's row is always one that LOSAT names. The
-    /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
+    /// scope's record joins them apart from the call's ([`CallScopes::join_rows`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
         if self.scoped.split {
-            self.scoped.join_copies(key, row);
+            self.scoped.join_rows(key, row);
         }
+        self.join_rows(key, row);
+    }
+
+    /// The call's record of the rows of the subjects `key` and `row`, which are of one Bioseq,
+    /// joined: every subject of the later of the two takes the earlier.
+    fn join_rows(&mut self, key: usize, row: usize) {
         if [key, row]
             .iter()
             .any(|key| self.rows.get(key) == Some(&None))

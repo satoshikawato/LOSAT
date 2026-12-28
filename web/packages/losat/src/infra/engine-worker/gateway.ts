@@ -23,6 +23,7 @@
 // giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import { toError } from '../../domain/failure.js';
+import { isUnread } from '../../domain/unread.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
@@ -568,7 +569,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ended: false,
       started: false,
     };
-    worker.onmessage = (event: MessageEvent<EngineEvent>) => this.receive(generation, event.data);
+    const unread = () => this.fail(generation, new Error('The browser could not pass a message from the part of LOSAT that runs searches, which can happen when memory runs out'));
+    worker.onmessage = (event: MessageEvent<EngineEvent | null>) => (isUnread(event.data) ? unread() : this.receive(generation, event.data));
     worker.onerror = (event) => {
       event.preventDefault();
       // A script that could not be loaded gives an error event without a message in Chromium, Firefox and WebKit, and the
@@ -580,7 +582,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
           : new UnavailableError(ENGINE_NOT_STARTED),
       );
     };
-    worker.onmessageerror = () => this.fail(generation, new Error('The engine worker sent a message that could not be read'));
+    worker.onmessageerror = unread;
     // A thread that stopped or did not start fails the search (signals.ts); the wait ends with the generation (end).
     void generation.signals?.nextFault().then((fault) => {
       if (fault !== undefined) this.fail(generation, new Error(fault.message));
@@ -609,6 +611,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private receive(generation: Generation, event: EngineEvent): void {
+    if (event.type === 'unread') {
+      this.fail(generation, new Error('The browser could not pass a message to the part of LOSAT that runs searches, which can happen when memory runs out'));
+      return;
+    }
     if (!('generation' in event) || event.generation !== generation.id) return;
     if (event.type === 'life') {
       // The worker holds its lock now, and no preparation or search of it has started: the page may wait for the lock,

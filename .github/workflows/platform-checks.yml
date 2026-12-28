@@ -184,8 +184,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.outputs_matrix) }}
     runs-on: ${{ matrix.runner }}
-    # The release build of python-wheels.yml's job `wheel` runs as long here, and the cases follow: 72 minutes
-    # on macos-15-intel on 2026-12-25 (run 51804576034).
+    # On macos-15-intel the job took 73 minutes on 2026-12-25 (run 51804576034): the release build 62,
+    # the cases 9. A slow runner takes longer (python-wheels.yml, job `wheel`, has the times).
     timeout-minutes: 150
     steps:
       # Fixtures are compared byte for byte; keep Git for Windows from turning them into CRLF.
@@ -271,7 +271,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.tests_matrix) }}
     runs-on: ${{ matrix.runner }}
-    # The unit tests (`lib`) on macOS x64 took 136 minutes on 2026-12-27, 107 of them the build
+    # The unit tests (`lib`) on macOS x64 took 137 minutes on 2026-12-27, 108 of them the build
     # (run 52180194253, limit 150).
     timeout-minutes: 240
     env:

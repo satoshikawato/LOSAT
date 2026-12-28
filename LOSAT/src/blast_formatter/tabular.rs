@@ -1558,11 +1558,12 @@ pub(super) fn scope_index(
 /// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
 /// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); those that may lie in
 /// the memory of an outgrown list have none (`relation::takes_outgrown_list`: 8 bytes a query, 32
-/// a `-subject` Bioseq), nor have those of the 2nd `-subject` Bioseq after 2 queries and of the 1st
-/// after 3 where a query made the record of another `-subject` Seq-id: NCBI BLAST+ 2.17.0 put them before the queries'
-/// records in some malloc settings and after them in others. A query location's
-/// Seq-id makes no record there (`CBlastSearchQuery` keeps the location, [`request_bioseqs`]);
-/// its lookups make one later, which no Bioseq holds, unless a `-subject` Bioseq's add made it:
+/// a `-subject` Bioseq), nor have those of the 2nd `-subject` Bioseq after 2 queries and of the
+/// 1st after 3 where a query made the record of another `-subject` Seq-id: NCBI BLAST+ 2.17.0 put
+/// them before the queries' records in some malloc settings and after them in others. A query
+/// location's Seq-id makes no record there (`CBlastSearchQuery` keeps the location,
+/// [`request_bioseqs`]); its lookups make one later, which no Bioseq holds, unless a `-subject`
+/// Bioseq's add made it:
 /// so it ranks no handle that a lookup takes (line RG-F3 item WKF-L3, review 1 M1: cells
 /// `LxU_gp`, `LxU_pg`). The one producer of the ranks, of the run's first object's request alone:
 /// made by the first walk of that object that needs them (`ScopeBioseqs::handle_ranks`,

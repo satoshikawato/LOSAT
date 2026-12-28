@@ -1095,7 +1095,7 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         ("tblastx", "NNN", genes, &["Q1"; 6][..]),
         ("blastx", "GG", protein, &["Q1"]),
     ] {
-        let case = Case {
+        let mut case = Case {
             program,
             options: SCOPED_TBLASTN.1,
             outfmt: "6 qseqid",
@@ -1105,6 +1105,11 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         };
         let second = [own("y0 f", filler), own("Q1 cleanD", aligned)];
         let name = format!("found_title_{program}");
+        check_two_volumes(&name, &case, &second, rows, (0, 17, "zeroQ?QZP"), None);
+        // The same from the run's second batch.
+        case.environment = &[("BATCH_SIZE", "1")];
+        case.queries = vec![">j\nAAAAAAAAAAAA\n".into(), format!(">Q1\n{genes}\n")];
+        let name = format!("found_title_second_{program}");
         check_two_volumes(&name, &case, &second, rows, (0, 17, "zeroQ?QZP"), None);
     }
     // The query has the Seq-align id of a subject of two ids, not its display id.

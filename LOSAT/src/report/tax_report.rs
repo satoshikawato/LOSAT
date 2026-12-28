@@ -509,15 +509,15 @@ impl HolderTaxLines {
 /// (`SeenRecords::of`). A query's Bioseq: such a subject's one line is the query record's
 /// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw. A batch holder: its
 /// lines are the holder's; the batch's scope already holds it (its own read earlier in the batch
-/// loaded it, and the subject's Seq-align id matches it weakly), or an earlier load of the run (of this
-/// batch or one before) registered a record that holds the subject's id, its own or another's, so
-/// the subject's read finds it and reads its definition lines (`Step::Read`); that read throws
-/// where every load that looks a positive taxid up throws and the holder's does, and meets a line without a Seq-id where the
-/// holder's walk does. Either way its Seq-align id, which `same` compares, and its name in LOSAT's
-/// refusals are its own (taxFormat.cpp:989-993 compares the Seq-aligns' ids), and so are the keys
-/// of its reads (`Step::Read`'s subject, whose texts `ReadCursor::subject_read` and
-/// `query_warnings::TitleDecodes::write_read` write). For a holder these give NCBI's texts
-/// because LOSAT refuses the holder pairs whose load texts differ
+/// loaded it, and the subject's Seq-align id matches it weakly), or an earlier load of the run (of
+/// this batch or one before) registered a record that holds the subject's id, its own or another's,
+/// so the subject's read finds it and reads its definition lines (`Step::Read`); that read throws
+/// where every load that looks a positive taxid up throws and the holder's does, and meets a line
+/// without a Seq-id where the holder's walk does. Either way its Seq-align id, which `same`
+/// compares, and its name in LOSAT's refusals are its own (taxFormat.cpp:989-993 compares the
+/// Seq-aligns' ids), and so are the keys of its reads (`Step::Read`'s subject, whose texts
+/// `ReadCursor::subject_read` and `query_warnings::TitleDecodes::write_read` write). For a holder
+/// these give NCBI's texts because LOSAT refuses the holder pairs whose load texts differ
 /// (`common::database::ShownHolders::shown`) and, in a database with parsed Seq-ids, the titles
 /// with a byte outside ' ' to '~' (`common::database::check_reported_title`).
 struct SeenSubjects<'s, 'q> {

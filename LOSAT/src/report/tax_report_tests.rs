@@ -316,14 +316,6 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
-/// A database sequence with a definition line without a Seq-id (x1 OID6 of line RG D1c-1c-b:
-/// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
-/// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
-/// shown, so its row comes once, with its first HSP's scores (approved exception 39 of
-/// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
-/// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
-/// forms follow the same rule.
 /// The Seq-ids of a RefSeq protein `accession`.1.
 fn refseq(accession: &str) -> Vec<crate::seqid::ParsedSeqId> {
     vec![crate::seqid::ParsedSeqId::Other(
@@ -356,6 +348,14 @@ fn parsed_subject(
     crate::report::db_subject::ParsedSubject::new(set).unwrap()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+/// A database sequence with a definition line without a Seq-id (x1 OID6 of line RG D1c-1c-b:
+/// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
+/// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
+/// shown, so its row comes once, with its first HSP's scores (approved exception 39 of
+/// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
+/// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
+/// forms follow the same rule.
 #[test]
 fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     let subject = |lines| Some(std::sync::Arc::new(parsed_subject(lines)));

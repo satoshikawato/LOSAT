@@ -88,9 +88,6 @@ pub struct ParsedSubject {
     /// Seq-id of the Seq-align id's handle, but no definition line does as the load reads the
     /// ids (`HandleLookup::Throws`, `bioseq_load_throws`).
     load_throws: bool,
-    /// Whether deltablast's domain database (`-show_domain_hits`) gives a length for the
-    /// Seq-align id, whose load throws ([`ParsedSubject::length_by_domain`]).
-    domain_length: bool,
     /// The sequence of the database that this subject is (`in_database`; `None` for a `-subject`
     /// record), by which the run's loads name it ([`ScopeWalk`]).
     sequence: Option<DbSequence>,
@@ -332,6 +329,11 @@ pub struct ScopeResolution {
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
+    /// Whether the lookup of deltablast's domain database (`-show_domain_hits`), asked before
+    /// `-db`'s, gives a length for the Seq-align id, whose load throws
+    /// ([`ParsedSubject::length_by_domain`]). Here, not a field of the subject, whose size it
+    /// would grow.
+    pub domain_length: bool,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
@@ -5160,7 +5162,6 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
             load_throws: lookup == Some(HandleLookup::Throws),
-            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5210,7 +5211,6 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
             load_throws: false,
-            domain_length: false,
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
@@ -5357,7 +5357,6 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
             load_throws: false,
-            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5412,7 +5411,6 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
             load_throws: false,
-            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -6081,7 +6079,7 @@ impl ParsedSubject {
     /// ([`ParsedSubject::length_by_domain`]). What a report writes and whether it goes on after
     /// the throw follow it (`RunThrow::end`); a lookup's throw else throws again at the length.
     pub fn throw_keeps_length(&self) -> bool {
-        self.domain_length || self.bioseq_load_throws()
+        self.resolution.domain_length || self.bioseq_load_throws()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -6117,7 +6115,7 @@ impl ParsedSubject {
     /// database's ([`ParsedSubject::throw_keeps_length`]).
     pub fn length_by_domain(&self) -> Self {
         let mut subject = self.clone();
-        subject.domain_length = true;
+        subject.resolution.domain_length = true;
         subject
     }
 

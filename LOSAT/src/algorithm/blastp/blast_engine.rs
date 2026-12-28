@@ -14813,15 +14813,7 @@ fn prefetch_call<'a>(
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
 
     let pairwise_hits = pairwise_hits.map(std::sync::Arc::new);
-    // The library's records name a database's sequences through this event.
-    if let (Some(titles), Some(database), true, Some(observer)) = (
-        listed_titles.as_ref(),
-        database,
-        outputs.hits.is_some(),
-        outputs.observer.as_deref_mut(),
-    ) {
-        observer.database_subjects(titles.library_subjects(database)?);
-    }
+    report_database_subjects(listed_titles.as_ref(), database, outputs)?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
     let output_format_start = blastp_timing_start(timing_enabled);
@@ -15481,6 +15473,28 @@ fn prefetch_call<'a>(
         set_writes,
     };
     Ok(Some((searched, prefetched)))
+}
+
+/// The library's records name a database's sequences through this event.
+///
+/// No NCBI counterpart: it is LOSAT's own event to its library's observer.
+fn report_database_subjects(
+    titles: Option<&database::ListedTitles<'_>>,
+    database: Option<&database::BlastpDatabase>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if let (Some(titles), Some(database), true, Some(observer)) = (
+        titles,
+        database,
+        outputs.hits.is_some(),
+        outputs.observer.as_deref_mut(),
+    ) {
+        observer.database_subjects(
+            titles.library_subjects(database)?,
+            database.seqdb().is_restricted(),
+        );
+    }
+    Ok(())
 }
 
 /// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),

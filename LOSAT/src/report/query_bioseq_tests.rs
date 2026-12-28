@@ -11188,6 +11188,8 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
             (table(), "1", "1"),
             (sam(), "!", "1"),
             (FoundWriter::Annots, "1", "1"),
+            // It lists no sequence without a taxid.
+            (FoundWriter::TaxReport, "1", "1"),
             (FoundWriter::Pairwise, "!", "!"),
         ] {
             assert_eq!(of(second, &one, writer, false, false), apart, "{one}");
@@ -11239,6 +11241,9 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
     let batches = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
     assert_eq!(last(batches, table(), false), "!");
     assert_eq!(last(batches, table(), true), "0");
+    let named = || fields("6 qseqid saccver");
+    assert_eq!(last(batches, named(), true), "!");
+    assert_eq!(last(batches, FoundWriter::TaxReport, true), "!");
     let batches = "gi|7|gb|KCW91010.1|KCNB gi|7|gb|KCW91010.1|KCNA";
     assert_eq!(last(batches, table(), false), "0");
 }

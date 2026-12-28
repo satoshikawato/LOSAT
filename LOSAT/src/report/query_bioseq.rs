@@ -338,21 +338,24 @@ pub struct FoundShown {
     ranged: rustc_hash::FxHashMap<(u64, u32), Option<(usize, usize)>>,
 }
 
-/// What no report of a walk shows of a query and of the query that its scope finds for a reported
-/// sequence ([`FoundWriters::hidden_parts`]): two queries of one accession and version that differ
-/// in a hidden part alone give the same bytes.
+/// What no report of a walk shows ([`FoundWriters::hidden_parts`]) of the query that its scope finds
+/// for a reported sequence: two queries of one accession and version that differ in a hidden part
+/// alone give the same bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HiddenParts {
-    /// The title, and the ids beyond an accession and its version.
+    /// The found query's title, and its ids beyond an accession and its version.
     names: bool,
-    /// The length and the letters of the found one.
+    /// The found query's length and letters.
     letters: bool,
+    /// The names, as `names`, of the reporting query.
+    reporter: bool,
 }
 
 impl HiddenParts {
     const ALL: Self = Self {
         names: true,
         letters: true,
+        reporter: true,
     };
 }
 
@@ -1261,8 +1264,8 @@ impl FoundShown {
     /// finds that query by the later one's own id too, as LOSAT does. So where the range skips the
     /// later one. Where the reports show nothing that tells the queries apart ([`HiddenParts`]), it is
     /// written, and of several of which LOSAT does not tell which one NCBI takes the first
-    /// ([`Self::alike_holder`]); but not for a query that is itself searched in an earlier one's
-    /// letters ([`Self::searched_as_other`]).
+    /// ([`Self::alike_holder`]); but not for a query that is itself shown as an earlier one
+    /// ([`Self::is_shown_as_other`]).
     ///
     /// Gives the query noted, as [`Self::span_holder`] numbers it.
     #[allow(clippy::too_many_arguments)]
@@ -1324,7 +1327,7 @@ impl FoundShown {
         });
         if first_added
             && (apart || alike.is_some())
-            && self.searched_as_other(query, (span.clone(), known.clone()), held)
+            && self.is_shown_as_other(query, (span.clone(), known.clone()), held)
         {
             made = Err(NotNoted::NoHolder);
         }
@@ -1427,10 +1430,10 @@ impl FoundShown {
         first.map(|(holder, _)| holder)
     }
 
-    /// Whether LOSAT searches the query `query` of `span` in other letters than NCBI does: those of
-    /// an earlier query that it reads it as a repeat of, where NCBI finds a Bioseq of its own for the
-    /// id of its Seq-loc ([`Apart::Yes`]).
-    fn searched_as_other<'r>(
+    /// Whether the reports show the query `query` of `span` with other letters, or another name, than
+    /// NCBI's: those of an earlier query that LOSAT reads it as a repeat of, where NCBI finds a Bioseq
+    /// of its own for the id of its Seq-loc ([`Apart`]).
+    fn is_shown_as_other<'r>(
         &mut self,
         query: usize,
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
@@ -1440,7 +1443,13 @@ impl FoundShown {
         ),
     ) -> bool {
         let own = (held.0)(query).and_then(|query| query.believed);
-        let Some(own) = own.filter(|own| own.apart == Apart::Yes) else {
+        let reporter_hidden = self.hidden.reporter;
+        let other = |own: &&BelievedIds| match own.apart {
+            Apart::No | Apart::SameRecord => false,
+            Apart::SameLetters => !reporter_hidden,
+            Apart::Yes => true,
+        };
+        let Some(own) = own.filter(other) else {
             return false;
         };
         let Ok(holders) = self.span_holders(span, known, held) else {
@@ -2176,7 +2185,7 @@ impl FoundShown {
         let apart = match found.believed.map_or(Apart::No, |own| own.apart) {
             Apart::No | Apart::SameRecord => false,
             Apart::SameLetters => !self.hidden.names,
-            Apart::Yes => self.hidden != HiddenParts::ALL,
+            Apart::Yes => !(self.hidden.names && self.hidden.letters),
         };
         if apart || !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
@@ -3131,37 +3140,43 @@ impl FoundWriters<'_> {
         })
     }
 
-    /// What no writer in `self` shows of a query and of the query that the scope finds for a reported
-    /// sequence ([`HiddenParts`]). The default fields of the tables (`None`) are those of outfmt 7
-    /// too, whose comments show the query's title: as in every run before, LOSAT shows the earlier
-    /// query's there.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1000
+    /// What no writer in `self` shows of a found query and of the reporting one ([`HiddenParts`]). The
+    /// organism report lists no sequence without a taxid, as a found query is. The default fields of
+    /// the tables (`None`) are those of outfmt 7 too, whose comments show the reporting query's title:
+    /// as in every run before, LOSAT shows there the title of the query that it repeats.
     fn hidden_parts(&self) -> HiddenParts {
         use crate::report::tabular::{TabularField::*, TabularKind};
-        const NAMES: &[crate::report::tabular::TabularField] = &[
-            QuerySeqId,
-            QueryGi,
+        const FOUND: &[crate::report::tabular::TabularField] = &[
             SubjectSeqId,
             SubjectAllSeqIds,
             SubjectGi,
             SubjectAllGis,
             SubjectAllAccessions,
         ];
+        let organisms = HiddenParts {
+            reporter: false,
+            ..HiddenParts::ALL
+        };
         let of = |writer: &FoundWriter<'_>| match *writer {
             FoundWriter::Annots => HiddenParts::ALL,
+            FoundWriter::TaxReport => organisms,
             FoundWriter::Sam { .. } => HiddenParts {
-                names: true,
                 letters: false,
+                ..HiddenParts::ALL
             },
             FoundWriter::Table(None) => HiddenParts {
-                names: true,
                 letters: self.program == crate::blastinput::app::Program::Blastn,
+                ..HiddenParts::ALL
             },
+            FoundWriter::Table(Some(spec)) if spec.kind == TabularKind::TaxReport => organisms,
             FoundWriter::Table(Some(spec)) => {
-                let shown = matches!(spec.kind, TabularKind::Commented | TabularKind::TaxReport);
                 let fields = found_fields(spec, self.program, 1);
                 HiddenParts {
-                    names: !shown && !spec.has_any(NAMES),
+                    names: !spec.has_any(FOUND),
                     letters: !(fields.length || fields.frames || fields.letters || fields.throws),
+                    reporter: spec.kind != TabularKind::Commented
+                        && !spec.has_any(&[QuerySeqId, QueryGi]),
                 }
             }
             _ => HiddenParts::default(),
@@ -3170,6 +3185,7 @@ impl FoundWriters<'_> {
         for writer in self.writers.iter().map(of) {
             hidden.names &= writer.names;
             hidden.letters &= writer.letters;
+            hidden.reporter &= writer.reporter;
         }
         hidden
     }

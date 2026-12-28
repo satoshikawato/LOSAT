@@ -602,19 +602,28 @@ fn ncbi_handle_table() {
     }
 }
 
-/// `handle_hash` tells no two ids of one handle apart, and here every two of different handles but
-/// `giim` ids of one number, whose handles the ids before them decide.
+/// Two ids of one handle have a value hash in common (`relation::for_each_value_hash`), by which
+/// blast_formatter's check of a Bioseq that holds one Seq-id twice leaves the others out.
 #[test]
-fn the_handle_hash_of_one_handle_is_one() {
+fn two_ids_of_one_handle_share_a_value_hash() {
+    let hashes = |id: &P| {
+        let mut all = Vec::new();
+        crate::seqid::relation::for_each_value_hash(id, |hash| all.push(hash));
+        all
+    };
+    let mut apart = 0;
     for (name, mask, db, _) in table() {
         let one = match (mask_handle_key(&mask), mask_handle_key(&db)) {
             (Ok(Some(mask)), Ok(Some(db))) => mask == db,
             (Err(mask), Err(db)) => mask == db,
             _ => false,
         };
-        let (mask, db) = (handle_hash(&mask), handle_hash(&db));
-        assert_eq!(mask.is_some() && mask == db, one, "{name}");
+        let db = hashes(&db);
+        let common = hashes(&mask).iter().any(|hash| db.contains(hash));
+        assert!(common || !one, "{name}");
+        apart += usize::from(!common);
     }
+    assert!(apart > 0);
 }
 
 #[test]

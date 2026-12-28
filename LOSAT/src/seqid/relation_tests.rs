@@ -936,7 +936,6 @@ fn an_id_that_finds_another_shares_a_value_with_it() {
         "lcl|a_local_id_of_24_letters",
         "lcl|A_LOCAL_ID_OF_24_LETTERS",
         "lcl|a_local_id_of_24_letter5",
-        "lcl|",
         "gi|5",
         "gi|6",
         "bbs|5",
@@ -946,7 +945,10 @@ fn an_id_that_finds_another_shares_a_value_with_it() {
         "pdb|1ABC|",
     ]
     .iter()
-    .filter_map(|text| seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}))
+    .map(|text| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {})
+            .unwrap_or_else(|_| panic!("{text}"))
+    })
     .collect();
     for number in [5, -5, 0, 1_234_567_890, i32::MIN] {
         let text = number.to_string();
@@ -957,6 +959,7 @@ fn an_id_that_finds_another_shares_a_value_with_it() {
             general(tag(&text)),
         ]);
     }
+    ids.push(ParsedSeqId::Local(tag("")));
     ids.extend(["05", "+5", "99999999999", "abc", "ABC"].map(|text| general(tag(text))));
     for number in [b"123".to_vec(), b"a123".to_vec(), b"A123".to_vec()] {
         ids.push(patent(b"US", PatentNumber::Number(number.clone())));

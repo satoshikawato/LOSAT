@@ -513,7 +513,10 @@ impl PlannedQuery<'_> {
         parsed: &[Option<Arc<ParsedSubject>>],
         out: &mut Vec<(u32, ParsedSeqId)>,
     ) {
-        if !self.ids_shared && !self.ids_differ && !self.runs_differ(parsed) {
+        if !self.ids_shared
+            && !self.ids_differ
+            && !self.runs_differ(parsed.iter().map(Option::as_deref))
+        {
             if !out.is_empty() {
                 out.clear();
             }
@@ -539,12 +542,11 @@ impl PlannedQuery<'_> {
     /// sequence without parsed Seq-ids has no parsed subject here: its only id is
     /// `gnl|BL_ORD_ID|<oid>`, which the line already names. One compare per run; the later
     /// Seq-aligns of a run are `ids_differ`'s.
-    fn runs_differ(&self, parsed: &[Option<Arc<ParsedSubject>>]) -> bool {
-        self.run_ids.iter().zip(parsed).any(|(&id, subject)| {
-            subject
-                .as_deref()
-                .is_some_and(|subject| !subject.is_alignment_id(id))
-        })
+    fn runs_differ<'s>(&self, parsed: impl Iterator<Item = Option<&'s ParsedSubject>>) -> bool {
+        self.run_ids
+            .iter()
+            .zip(parsed)
+            .any(|(&id, subject)| subject.is_some_and(|subject| !subject.is_alignment_id(id)))
     }
 
     fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
@@ -564,19 +566,23 @@ impl PlannedQuery<'_> {
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
     /// first Seq-align's id shows it: `run_parsed`), by which the writers join following
     /// subjects in one hit (`db_subject::rank_joins_in_hit`), under the "use this seqid" lists of
-    /// its hit (`under_lists`). Where a hit
-    /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
-    /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
-    /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
-    /// give.
+    /// its hit (`under_lists`). Where a hit shows the Seq-aligns of other `-subject` Bioseqs or
+    /// one Bioseq is the subject of several hits (`hits_by_runs`), or another id than the
+    /// subject's own found a run (`runs_differ`), each subject is that of its hit
+    /// ([`ParsedSubject::in_hit`]): the hits are the runs of matching Seq-align ids, which the
+    /// subjects' own ids do not give (NCBI BLAST+ 2.17.0 shows two hits where `-sorthits 2` puts
+    /// `gb|AB000013.2|` next to `lcl|s0`, whose Bioseq's own id is `gb|AB000013|`).
     fn subjects_parsed<'s>(
         &'s self,
         shown: &'s [SourceShown],
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        let own = |&source: &u32| shown[source as usize].parsed.as_deref();
+        let by_runs =
+            self.hits_by_runs || self.hits > 1 && self.runs_differ(self.runs.iter().map(own));
         self.runs.iter().enumerate().map(move |(at, &source)| {
             let parsed =
                 self.under_lists(at, run_parsed(&shown[source as usize], self.run_ids[at])?);
-            if !self.hits_by_runs {
+            if !by_runs {
                 return Some(parsed);
             }
             let hit = match at.checked_sub(self.hits) {

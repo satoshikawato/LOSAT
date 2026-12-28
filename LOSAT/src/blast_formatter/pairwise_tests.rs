@@ -979,12 +979,29 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     let other = make(b"AB000012");
     // Sources 0 and 1 are copies of one database record, which the writer shows in one hit.
     let shown = vec![shown_of(Arc::clone(&copy)), shown_of(copy), shown_of(other)];
+    let own = |at: usize| shown[at].parsed.as_ref().unwrap().alignment_id().clone();
+    let (copy_id, other_id) = (own(0), own(2));
     // Runs of the sources 0 and 2: two hits, as NCBI's.
-    let apart = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
+    let mut apart = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
+    apart.run_ids = vec![&copy_id, &other_id];
     assert!(refuse_writer_groups(&[apart], &shown).is_ok());
-    // Runs of the copies 0 and 1 follow each other: the writer joins them, NCBI does not.
-    let copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    // Runs of the copies 0 and 1 follow each other, each found by its own id: the writer joins
+    // them.
+    let mut copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    copies.run_ids = vec![&copy_id, &copy_id];
+    let hits_of = |plan: &PlannedQuery<'_>, order: [usize; 2]| {
+        let parsed: Vec<_> = plan.subjects_parsed(&shown).collect();
+        rank_joins_in_hit(&parsed, order[0], order[1])
+    };
+    assert!(hits_of(&copies, [0, 1]));
     assert!(refuse_writer_groups(&[copies], &shown).is_err());
+    // The second copy found by another id (`RUN_ID`), which does not match the first's: two hits,
+    // as NCBI's, whichever a sort puts first (archive rs138 of line WQA-AR, `-sorthits 2`).
+    let mut further = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    further.run_ids[0] = &copy_id;
+    assert!(!further.hits_by_runs);
+    assert!(!hits_of(&further, [0, 1]) && !hits_of(&further, [1, 0]));
+    assert!(refuse_writer_groups(&[further], &shown).is_ok());
     // Two runs of the source 0 (ids of one Bioseq that do not match) follow each other: two hits,
     // as NCBI's, which the writer keeps apart by their hits (`hits_by_runs`).
     let one_bioseq = plan_of(vec![0, 1], vec![0, 0], 2, Vec::new());
@@ -2392,15 +2409,18 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     );
     let gi = Some(Arc::new(ParsedSubject::no_bioseq(ParsedSeqId::Gi(1))));
     let mut plan = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    let differ = |plan: &PlannedQuery<'_>, parsed: &[&Option<Arc<ParsedSubject>>]| {
+        plan.runs_differ(parsed.iter().map(|subject| subject.as_deref()))
+    };
     // Each run's first id (`RUN_ID`, gi 1) is its subject's, or the subject has no parsed id.
-    assert!(!plan.runs_differ(&[gi.clone(), gi.clone()]));
-    assert!(!plan.runs_differ(&[gi.clone(), None]));
+    assert!(!differ(&plan, &[&gi, &gi]));
+    assert!(!differ(&plan, &[&gi, &None]));
     // The run 1 of the record found by its best id: the same text.
     plan.run_ids[1] = &AB;
-    assert!(!plan.runs_differ(&[gi.clone(), record.clone()]));
+    assert!(!differ(&plan, &[&gi, &record]));
     // Found by its other id.
     plan.run_ids[1] = &NM;
-    assert!(plan.runs_differ(&[gi, record]));
+    assert!(differ(&plan, &[&gi, &record]));
 }
 
 // Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was

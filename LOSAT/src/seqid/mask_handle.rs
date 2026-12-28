@@ -148,39 +148,6 @@ impl KeySink for StackKeyBuf {
     }
 }
 
-/// The 64-bit hash (FNV-1a) of the key bytes that it is given, which it does not keep: a function
-/// of the bytes alone, not of how the calls divide them.
-struct KeyHash(u64);
-
-impl KeySink for KeyHash {
-    #[inline]
-    fn push(&mut self, byte: u8) {
-        self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-    }
-
-    #[inline]
-    fn extend_from_slice(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.push(byte);
-        }
-    }
-}
-
-// No NCBI counterpart: a filter before the keys are made.
-/// A hash of the handle of `id`, made without its key's bytes: ids of one handle have one hash
-/// (`giim` ids of one number too, which may share a handle: [`TreeHandle::Giim`]), so ids of
-/// different hashes have different handles; the keys ([`mask_handle_key`]) decide of ids of one
-/// hash. `None`: a handle that no other Seq-id has (`mask_handle_key` gives `Ok(None)`).
-pub(crate) fn handle_hash(id: &ParsedSeqId) -> Option<u64> {
-    let mut hash = KeyHash(0xcbf2_9ce4_8422_2325);
-    match mask_handle_key_into_sink(id, &mut hash) {
-        Ok(false) => return None,
-        Ok(true) => {}
-        Err(TreeHandle::Giim { id }) => hash.extend_from_slice(&id.to_le_bytes()),
-    }
-    Some(hash.0)
-}
-
 /// Borrowed `Object-id` tag for encoding a `local` or `general` handle key without cloning.
 #[derive(Clone, Copy)]
 pub(crate) enum ObjectTagRef<'a> {

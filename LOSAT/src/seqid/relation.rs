@@ -39,7 +39,7 @@ use super::mask_handle::{
     handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
     with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
-use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
+use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1065-1070
@@ -829,6 +829,160 @@ impl WeakHolders {
         }
         WeakHolders(all)
     }
+}
+
+// No NCBI counterpart: a filter before the keys of a scope's ids are made.
+/// The values that two ids of a scope have ([`for_each_value_hash`]), as sorted hashes: an id whose
+/// values are not among them is found by no other id of the scope and finds none, itself (an own
+/// key, `defline_set::scope_keys`) or weakly ([`weak_keys`]), so its Bioseq needs no
+/// [`ScopeIndex`]. The hashes only leave ids out: two ids of one hash are told apart by the index.
+pub(crate) struct SharedValues(Vec<u64>);
+
+impl SharedValues {
+    /// Of all the ids `ids` of a scope.
+    pub(crate) fn of<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> Self {
+        let mut all = Vec::new();
+        for id in ids {
+            for_each_value_hash(id, |hash| all.push(hash));
+        }
+        keep_repeated(&mut all);
+        SharedValues(all)
+    }
+
+    /// Whether no two ids share a value.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether another id of the scope may have a value of `id`, one of its ids.
+    pub(crate) fn repeat(&self, id: &ParsedSeqId) -> bool {
+        let mut held = false;
+        for_each_value_hash(id, |hash| held |= self.0.binary_search(&hash).is_ok());
+        held
+    }
+}
+
+/// Leaves of `hashes` those that occur twice, each once, sorted. One bit for each hash met and one
+/// for each met again leave out most of the others, so that only the few left are sorted.
+fn keep_repeated(hashes: &mut Vec<u64>) {
+    // 32 to 64 bits for each hash, in two sets of one word array: `met` even, `again` odd words.
+    let words = hashes.len().div_ceil(2).next_power_of_two();
+    let at = |hash: u64| {
+        let bit = hash as usize & (words * 64 - 1);
+        (bit / 64 * 2, 1u64 << (bit % 64))
+    };
+    let mut bits = vec![0u64; words * 2];
+    for &hash in hashes.iter() {
+        let (word, bit) = at(hash);
+        bits[word + 1] |= bits[word] & bit;
+        bits[word] |= bit;
+    }
+    hashes.retain(|&hash| {
+        let (word, bit) = at(hash);
+        bits[word + 1] & bit != 0
+    });
+    hashes.sort_unstable();
+    let mut last = None;
+    let mut kept = None;
+    hashes.retain(|&hash| {
+        let repeats = last == Some(hash) && kept != Some(hash);
+        last = Some(hash);
+        if repeats {
+            kept = last;
+        }
+        repeats
+    });
+}
+
+/// Calls `emit` with a hash of each value of `id` by which NCBI's scope can match it to another id:
+/// two ids of which one finds the other, by an own key (`defline_set::scope_keys`) or weakly
+/// ([`weak_keys`]), have a hash in common; ids that do not match can have one too. A text Seq-id
+/// gives its accession and its name, hashed alike, since a `pir` or `prf` accession alone finds a
+/// name (`only_name_lookup`), once where the two are one, and neither its version, release nor
+/// alternative; every other id one hash of its alternative and its values. Two ids of one handle
+/// (`mask_handle_key`), and two `giim` ids of one number, have a hash in common too. Letters are hashed without their case and a number of
+/// an object id as its digits, the form of an equal `str`.
+pub(crate) fn for_each_value_hash(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    if let Some(text) = id.textseq() {
+        let mut before = None;
+        for value in [&text.accession, &text.name].into_iter().flatten() {
+            let mut hasher = FxHasher::default();
+            hash_caseless(&mut hasher, value);
+            let hash = Some(hasher.finish());
+            if hash != before {
+                hash.into_iter().for_each(&mut emit);
+            }
+            before = hash;
+        }
+        return;
+    }
+    let mut hasher = FxHasher::default();
+    hasher.write_u8(id.alternative());
+    match id {
+        ParsedSeqId::Local(tag) => hash_tag(&mut hasher, tag),
+        ParsedSeqId::General(dbtag) => {
+            hash_caseless(&mut hasher, &dbtag.db);
+            hash_tag(&mut hasher, &dbtag.tag);
+        }
+        ParsedSeqId::Patent(patent) => {
+            let (PatentNumber::Number(number) | PatentNumber::AppNumber(number)) = &patent.cit.id;
+            hash_caseless(&mut hasher, &patent.cit.country);
+            hash_caseless(&mut hasher, number);
+            hasher.write_i32(patent.seqid);
+        }
+        ParsedSeqId::Pdb(pdb) => hash_caseless(&mut hasher, &pdb.mol),
+        ParsedSeqId::Gibbsq(number) | ParsedSeqId::Gibbmt(number) => hasher.write_i32(*number),
+        ParsedSeqId::Giim(giim) => hasher.write_i32(giim.id),
+        ParsedSeqId::Gi(gi) => hasher.write_i64(*gi),
+        // The text Seq-ids, above.
+        _ => {}
+    }
+    emit(hasher.finish());
+}
+
+/// Hashes the object id `tag` for [`for_each_value_hash`]: `id 5` as `str "5"`, which an own key
+/// takes for one (`defline_set::object_id_number`: a `str` without leading zeros or a `+`).
+fn hash_tag(hasher: &mut FxHasher, tag: &ObjectId) {
+    use std::io::Write as _;
+    match tag {
+        ObjectId::Id(number) => {
+            let mut digits = [0u8; 11];
+            let mut rest = &mut digits[..];
+            // The 11 bytes of `i32::MIN` are the most.
+            let _ = write!(rest, "{number}");
+            let left = rest.len();
+            hash_caseless(hasher, &digits[..11 - left]);
+        }
+        ObjectId::Str(text) => hash_caseless(hasher, text),
+    }
+}
+
+/// Hashes `text` for [`for_each_value_hash`] in words of 8 bytes, the last one of the last 8 (a
+/// shorter text in one word), without the bit that tells the case of a letter (some other bytes are then one, too).
+fn hash_caseless(hasher: &mut FxHasher, text: &[u8]) {
+    const CASE: u64 = u64::from_ne_bytes([0x20; 8]);
+    let mut word = |bytes: [u8; 8]| hasher.write_u64(u64::from_ne_bytes(bytes) & !CASE);
+    let mut rest = text;
+    while let Some((bytes, after)) = rest.split_first_chunk::<8>() {
+        word(*bytes);
+        rest = after;
+    }
+    if !rest.is_empty() {
+        match (
+            text.last_chunk::<8>(),
+            text.first_chunk::<4>(),
+            text.last_chunk::<4>(),
+        ) {
+            (Some(bytes), ..) => word(*bytes),
+            (None, Some(&[a, b, c, d]), Some(&[e, f, g, h])) => word([a, b, c, d, e, f, g, h]),
+            // 1 to 3 bytes.
+            _ => {
+                let [first, middle, last] = [0, text.len() / 2, text.len() - 1].map(|at| text[at]);
+                word([first, middle, last, 0, 0, 0, 0, 0]);
+            }
+        }
+    }
+    hasher.write_usize(text.len());
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by

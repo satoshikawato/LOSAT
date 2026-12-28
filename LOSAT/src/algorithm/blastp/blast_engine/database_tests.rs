@@ -3363,6 +3363,65 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1434-1475
+/// An id without a version read one by one shows the highest version that NCBI's scope has loaded
+/// of its accession (`LoaderAnswers::version_joins`): the domain hit `gb|AB600003.3|` joins `-db`'s
+/// `gb|AB600003|`, which the domain database's lookup answers by `gb|AB600003.1|`, in either order
+/// of the asks. Not where the batch's prefetch asks for it (a blob for each id), but where NCBI
+/// makes that report in the epilog's scope; nor the sequence that answers it, another accession,
+/// two ids with versions, or a version that `-db` gave (rows `db.fqb.o3.dl.copy.dc.*`).
+#[test]
+fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
+    let (bare, first, third) = (
+        test_id(b"gb|AB600003|"),
+        test_id(b"gb|AB600003.1|"),
+        test_id(b"gb|AB600003.3|"),
+    );
+    let other = test_id(b"gb|AB600004.3|");
+    let section = loader_ask(true, true, 1, false);
+    for (prefetched, last, joins) in [
+        (false, LastReport::InBatch, true),
+        (true, LastReport::InBatch, false),
+        (true, LastReport::NextBatch, true),
+    ] {
+        let main = LoaderAsk {
+            last_report: last == LastReport::NextBatch,
+            ..loader_ask(false, true, 0, prefetched)
+        };
+        let section = LoaderAsk {
+            last_report: main.last_report,
+            ..section
+        };
+        let answers = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, last);
+            answers
+        };
+        let case = format!("{prefetched} {last:?}");
+        let mut one = answers();
+        let main_db = loader_ask(false, false, 1, prefetched);
+        assert_eq!(one.version_joins(&other, [&other], section), None);
+        let mut db_first = answers();
+        assert_eq!(db_first.version_joins(&third, [], main_db), None);
+        assert_eq!(db_first.version_joins(&bare, [&first], main), None);
+        assert_eq!(one.version_joins(&third, [&third], section), None);
+        assert_eq!(one.version_joins(&first, [&first], main), None, "{case}");
+        assert_eq!(
+            one.version_joins(&bare, [&first], main),
+            joins.then_some(section),
+            "{case}"
+        );
+        let mut one = answers();
+        assert_eq!(one.version_joins(&bare, [&first], main), None, "{case}");
+        assert_eq!(one.version_joins(&bare, [&first], main), None, "{case}");
+        assert_eq!(
+            one.version_joins(&third, [&third], section),
+            joins.then_some(main),
+            "{case}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418

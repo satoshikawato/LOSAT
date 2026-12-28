@@ -197,6 +197,11 @@ that ends a pdb key is the low byte of the stored chain (`GetChain()` cast to `c
 each hit's sequence up by.
 The key lines have the same length, so `.psi` (the first key of each page) does not change.
 
+`pdbcopya` to `pdbcopyd` (line PS, PS-FQB-O3; version 5) hold `q_norm0.faa`'s letters in two swapped parts
+(`swapped_letters`), so that each record has two alignments: `gb|AB600003.1|` then `gb|AB609998.1|`; `gb|AB600003.1|`
+again; `gb|AB600003|`; and `gb|AB600003.3|`. `pdbdualdomn` holds `gb|AB600003.1|`: in `-db "pdbcopya pdbcopyb"` its sequence answers two
+hits with another between them (rows `db.fqb.o3.dl.copy.*`).
+
 `pdbdualu` and `pdbdualdomnu` (line PS, PS-FQB-O3) are `pdbdual` and `pdbdualdomn` with one title stored as a
 UTF8String, whose read makes NCBI post its warning (803.10): `first` in the first, `dom notkept` in the second. They are
 copies of the two databases' files (without `.pjs`, which names them) with that title's tag byte changed (UTF8_TITLES;
@@ -435,15 +440,24 @@ DATABASES = {
     "pdbdualdomnu": False,
     "pdbv5ids": False,
     "pdbv5noids": False,
+    "pdbcopya": False,
+    "pdbcopyb": False,
+    "pdbcopyc": False,
+    "pdbcopyd": False,
 }
 
 # The copies with a UTF8String title: name -> (the database copied, the title).
 UTF8_TITLES = {"pdbdualu": ("pdbdual", b"first"), "pdbdualdomnu": ("pdbdualdomn", b"dom notkept")}
 
-# The version 5 databases: name -> (FASTA line, the k of `record_letters`, None for X's letters).
+# The version 5 databases: name -> (FASTA line, the k of `record_letters`, None for X's letters, "swap" for
+# `swapped_letters`).
 V5_DATABASES = {
     "pdbv5ids": [("pdb|1AB1|A v5 dual letters", 1), ("gb|AB600003.1| after", 2)],
     "pdbv5noids": [("plain1 other", None)],
+    "pdbcopya": [("gb|AB600003.1| copy", "swap"), ("gb|AB609998.1| between", "swap")],
+    "pdbcopyb": [("gb|AB600003.1| copy", "swap")],
+    "pdbcopyc": [("gb|AB600003| bare", "swap")],
+    "pdbcopyd": [("gb|AB600003.3| third", "swap")],
 }
 
 # `pdbdualdom` and `pdbdualdoms` (line PS, PS-FQB-O3): DELTABLAST domain databases of DUALDOM, one profile per
@@ -784,6 +798,13 @@ def record_letters(seq, k):
     return "".join(changed)
 
 
+def swapped_letters(seq):
+    """`q_norm0.faa`'s letters in two parts, the second before the first with 40 unrelated letters between: two
+    alignments that no gap joins, so two Seq-aligns of one subject."""
+    query = record_letters(seq, 0)
+    return query[110:] + alt_letters(40, 4343) + query[:105]
+
+
 def main(ncbi_bin, names):
     work = os.path.join(HERE, "work")
     os.makedirs(work, exist_ok=True)
@@ -902,9 +923,10 @@ def main(ncbi_bin, names):
         if db in V5_DATABASES:
             with open(fasta, "w") as f:
                 for line, k in V5_DATABASES[db]:
-                    f.write(f">{line}\n" + (alt_x if k is None else record_letters(seq, k)) + "\n")
+                    f.write(f">{line}\n" + (alt_x if k is None else swapped_letters(seq) if k == "swap"
+                                            else record_letters(seq, k)) + "\n")
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-title", db, "-out",
-                            os.path.join(HERE, db)] + (["-parse_seqids"] if db == "pdbv5ids" else []),
+                            os.path.join(HERE, db)] + (["-parse_seqids"] if db != "pdbv5noids" else []),
                            check=True, env=env, stdout=subprocess.DEVNULL)
             continue
         if db in DUALDOM_DATABASES:

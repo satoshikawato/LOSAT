@@ -3351,6 +3351,11 @@ posts its warning (803.10) once in a run and goes on as without it.
 `make_pdbchain.py`) are version 5 databases, the first with Seq-ids (`pdb|1AB1|A`, `gb|AB600003.1|`), the second, one
 sequence, without: searched together, the lookup of an accession fails (`DB contains no accession info.`), unless a
 domain database, asked first with `-show_domain_hits`, serves the id or throws for it; `pdbdualdomn` gives only its length.
+`pdbchain/pdbcopya` to `pdbchain/pdbcopyd` (line PS, PS-FQB-O3, 2026-12-28; rows `db.fqb.o3.dl.copy.*`;
+`make_pdbchain.py`) are version 5 databases of `q_norm0.faa`'s letters in two swapped parts, two alignments a record:
+`gb|AB600003.1|` and `gb|AB609998.1|`; `gb|AB600003.1|`; `gb|AB600003|`; `gb|AB600003.3|`. With `-show_domain_hits` and
+`pdbdualdomn`, whose `gb|AB600003.1|` answers the first and the third id, `-outfmt` 1 to 4 show which hits NCBI takes for
+one sequence: those of one id, and read one by one also `gb|AB600003|`'s.
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's

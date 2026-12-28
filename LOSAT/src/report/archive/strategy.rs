@@ -549,11 +549,23 @@ impl HeldSink {
 
     // No NCBI counterpart: see `CallStrategy`.
     /// Drops the held requests whose batches' first queries pass `through`: the run alone of a
-    /// call's first format writes them (`CallStrategy`).
-    fn drop_through(&mut self, through: impl Fn(usize) -> bool) {
+    /// call's first format writes them and posts their replaced bytes (`CallStrategy`). The run's
+    /// archive `archive`, which goes on without that format, saves those posts here, as its own
+    /// run alone makes them.
+    fn drop_through(
+        &mut self,
+        through: impl Fn(usize) -> bool,
+        archive: Option<&ArchiveHandle>,
+    ) -> std::io::Result<()> {
         while self.requests.front().is_some_and(|(at, _)| through(*at)) {
-            self.requests.pop_front();
+            let Some((_, HeldRequest::Complete(encoded) | HeldRequest::Partial(encoded))) =
+                self.requests.pop_front()
+            else {
+                break;
+            };
+            emit_strategy_posts(&encoded.posts, None, &mut std::io::sink(), archive)?;
         }
+        Ok(())
     }
 }
 
@@ -573,8 +585,7 @@ impl Shared {
             return hook_lock(&self.held).write_through(through, diagnostics, archive);
         };
         if call.first_ends_alone() {
-            hook_lock(&self.held).drop_through(through);
-            return Ok(());
+            return hook_lock(&self.held).drop_through(through, archive);
         }
         if !self.writes_through(&through) {
             return Ok(());

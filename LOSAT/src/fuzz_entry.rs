@@ -388,6 +388,7 @@ const PSSM: &str = "tests/fixtures/pssm";
 const PROFILES: &str = "tests/fixtures/makeprofiledb/in";
 const STRATEGIES: &str = "tests/fixtures/strategy/import/ss";
 const ARCHIVES: &str = "tests/blast_formatter/in";
+const ARCHIVES_FROM: &str = "tests/blast_formatter";
 const RPSBPROC: &str = "tests/fixtures/rpsbproc/arch";
 const ENTRIES: &str = "tests/fixtures/asn1/makeblastdb/in";
 const MASKS: &str = "tests/seqdb/mask_parse";
@@ -467,6 +468,12 @@ fn archive() -> OneFile {
     fn format_of(number: usize) -> u8 {
         ((number + number / FORMATS.len()) % FORMATS.len()) as u8
     }
+    // Half of the archives name their database by its path from this directory. The process stays in
+    // its own, where libFuzzer finds the corpus.
+    std::env::set_var(
+        "BLASTDB",
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(ARCHIVES_FROM),
+    );
     OneFile {
         head: 1,
         read: |head, file, trace| match head[0] % (RPSBPROC_HEAD + 1) {
@@ -476,7 +483,7 @@ fn archive() -> OneFile {
         describe: |head| match head[0] % (RPSBPROC_HEAD + 1) {
             RPSBPROC_HEAD => "rpsbproc -i FILE".to_string(),
             format => format!(
-                "blast_formatter -archive FILE -outfmt {}",
+                "BLASTDB=LOSAT/{ARCHIVES_FROM} blast_formatter -archive FILE -outfmt {}",
                 FORMATS[usize::from(format)]
             ),
         },

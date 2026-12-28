@@ -108,17 +108,18 @@ fn damaged_pssm_files_never_panic() {
     );
 }
 
-/// One archive in each format of `blast_formatter::exercise_tests::FORMATS`.
+/// One archive in each format of `blast_formatter::exercise_tests::FORMATS`, each with its subject
+/// sequences in it: a database that an archive names is not found from the tests' directory.
 #[test]
 fn damaged_archives_never_panic() {
     sweep(
         &[
-            ("fixtures/archive_read/blastn_multi.bin", 0),
-            ("fixtures/archive_read/blastn_multi.bin", 1),
-            ("fixtures/archive_read/blastn_multi.bin", 2),
-            ("fixtures/archive_read/blastn_multi.asn", 3),
-            ("fixtures/archive_read/blastn_multi.asn", 4),
-            ("fixtures/archive_read/blastn_multi.asn", 5),
+            ("blast_formatter/in/bn.asnb", 0),
+            ("blast_formatter/in/6hd_la_b.asn", 1),
+            ("blast_formatter/in/bn.asnb", 2),
+            ("blast_formatter/in/c_n_4na.asn", 3),
+            ("blast_formatter/in/bn.asn", 4),
+            ("blast_formatter/in/6hd_la_b.asn", 5),
         ],
         crate::blast_formatter::exercise_tests::format_archive_as,
     );

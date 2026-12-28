@@ -1791,7 +1791,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
 /// the headings and not, which agree), where its
 /// Seq-align id is `ids[s]` (`None`: its load throws, `HeadingStarts::Never`) and its heading
 /// starts `starts[s]`; two ids match where `compare` finds them the same, as
-/// `PairwiseConfig::seq_align_ids_match` asks.
+/// `pairwise::seq_align_ids_match` asks.
 fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> Vec<bool> {
     use crate::seqid::defline_set::{compare, Sic};
     let hits: Vec<PairwiseHit> = (0..ids.len())

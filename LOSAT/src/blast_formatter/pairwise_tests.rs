@@ -1343,14 +1343,17 @@ fn seq_align_ids_match_compares_each_hsp_s_own_id() {
         seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
         ..Default::default()
     };
+    let matching = |config: &crate::report::pairwise::PairwiseConfig, a, b| {
+        crate::report::pairwise::seq_align_ids_match(&config.seq_align_ids, a, b)
+    };
     // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`.
-    assert!(config.seq_align_ids_match(0, 1));
-    assert!(config.seq_align_ids_match(1, 2));
-    assert!(config.seq_align_ids_match(2, 5));
-    assert!(!config.seq_align_ids_match(1, 3));
-    assert!(!config.seq_align_ids_match(5, 0));
+    assert!(matching(&config, 0, 1));
+    assert!(matching(&config, 1, 2));
+    assert!(matching(&config, 2, 5));
+    assert!(!matching(&config, 1, 3));
+    assert!(!matching(&config, 5, 0));
     // No ids (every search, and a query whose ids cannot match): no HSP continues another.
-    assert!(!crate::report::pairwise::PairwiseConfig::default().seq_align_ids_match(0, 0));
+    assert!(!matching(&Default::default(), 0, 0));
 }
 
 #[test]

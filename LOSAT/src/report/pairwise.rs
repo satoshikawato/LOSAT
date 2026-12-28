@@ -216,13 +216,6 @@ impl PairwiseConfig {
         &self.unlettered_segments[from..to]
     }
 
-    /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
-    /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
-    /// has none.
-    pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
-        seq_align_ids_match(&self.seq_align_ids, a, b)
-    }
-
     /// How the query's hits are read again after a sort (`QuerySections::reread`).
     pub(crate) fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
         use super::x_pairwise_par::SortReread;

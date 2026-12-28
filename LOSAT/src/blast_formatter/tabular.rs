@@ -2833,6 +2833,75 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             .is_some_and(|&first| first != id.alternative())
     }
 
+    /// Whether the object's lookups after the prefetch's are still to be made
+    /// ([`Self::subject_scope`]).
+    fn awaits_replay(&self) -> bool {
+        self.due.is_some() && self.subject_scope.get().is_none()
+    }
+
+    /// Whether the request can hold what [`SubjectScope::risk_of`] looks for, told by its Bioseqs'
+    /// ids alone: a PDB id with a release date ([`SubjectScope::dates_mix`]), or an [`untitled`]
+    /// Bioseq of which another Bioseq shares a handle or an accession, or that a request with an id
+    /// of a name alone holds ([`SubjectScope::titles_bind`]: a handle that gives another Bioseq is
+    /// the untitled one's own or one that its id matches by the accession). Every rule of `risk_of`
+    /// must lie within it.
+    fn binds_possible(&self) -> bool {
+        let indexes = [&self.subject_ids, &self.query_ids];
+        let names_alone = || indexes.iter().any(|index| index.holds_name_alone());
+        let possible = |bioseq: Bioseq<'_>, places: [Option<usize>; 2]| {
+            let shared = |id| {
+                (indexes.iter().zip(places)).any(|(index, place)| index.related_beyond(id, place))
+            };
+            (bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some()))
+                || (untitled(bioseq) && (names_alone() || bioseq.ids().any(shared)))
+        };
+        let mut subjects = self.subjects.iter().enumerate();
+        subjects.any(|(at, &subject)| possible(subject, [Some(at), None]))
+            || self.queries.iter().enumerate().any(|(at, query)| {
+                !query.request_bioseq
+                    || (query.bioseq()).is_none_or(|bioseq| possible(bioseq, [None, Some(at)]))
+            })
+    }
+
+    /// Whether [`SubjectScope::sam_names`] surely gives each Seq-id of the Seq-aligns `aligns` as
+    /// its own name, without the lookups that give the names: every Seq-id is an accession with a
+    /// version, or one that at most one query Bioseq and one `-subject` Bioseq of the request can
+    /// match, whatever was looked up before, and whose name each of them gives as itself.
+    pub(super) fn sam_named_alike(&self, aligns: &[ReadAlign<'_>]) -> bool {
+        let itself = |id: &ParsedSeqId| {
+            if is_acc_ver(id) {
+                return true;
+            }
+            if matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Giim(_)) || asks_name_blockers(id) {
+                return false;
+            }
+            let own = OwnKeys::of(id);
+            let held = |index: &ScopeIndex| index.held_by_any_key(&own, id, NameBlockers::Unknown);
+            let gives = |bioseq: Option<Bioseq<'_>>| {
+                bioseq.is_some_and(|bioseq| forced_accession(id, bioseq.ids()) == id)
+            };
+            (match held(&self.query_ids) {
+                None => true,
+                Some(Finds::One(at)) => gives(self.queries[at].bioseq()),
+                Some(Finds::Several) => false,
+            }) && match held(&self.subject_ids) {
+                None => true,
+                Some(Finds::One(at)) => gives(Some(self.subjects[at])),
+                Some(Finds::Several) => false,
+            }
+        };
+        self.awaits_replay()
+            && [0, 1].into_iter().all(|row| {
+                let mut last = None;
+                aligns.iter().all(|align| {
+                    let Ok(id) = align.seq_id(row) else {
+                        return false;
+                    };
+                    last.replace(id) == Some(id) || itself(id)
+                })
+            })
+    }
+
     /// The names of the two Seq-ids of the object's Seq-align `at` in the SAM report, the query's
     /// first ([`SubjectScope::sam_names`]); `None` where the object has no scope of `-subject`
     /// Bioseqs, or the scope's lookups ended before the Seq-align's result set.
@@ -2945,7 +3014,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// NCBI's lookups find ([`SubjectScope::note_risk`]) and its input alone, without the order of
     /// those lookups, does not tell which Bioseq each Seq-id names ([`Self::finds_alike`]). Line
     /// RG-F3 item WKF-L3, review 18 H-2.
+    /// Where no Bioseq of the request can be such a case ([`Self::binds_possible`]) the lookups
+    /// that no reader asked are not made for the question.
     pub(super) fn refused_binds(&self) -> Option<&'static str> {
+        if self.awaits_replay() && !self.binds_possible() {
+            return None;
+        }
         let risk = self.subject_scope()?.risk.as_ref()?;
         self.finds_alike(risk).then_some(risk.why)
     }

@@ -268,8 +268,10 @@ pub(super) fn print_object(
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
         // Where the object's scope found the names of the set's records, they stand for the ids.
+        // Ids that are their own names stand for themselves, without the scope's lookups.
+        let own_names = scope.sam_named_alike(&all);
         let names_of = |at| scope.sam_names(first + at);
-        let scope_names = names_of(0).is_some();
+        let scope_names = own_names || names_of(0).is_some();
         if scope_names {
             // NCBI's formatter makes the handles of the Seq-aligns' own ids too.
             let ids = |row| all.iter().filter_map(move |align| align.seq_id(row).ok());
@@ -294,7 +296,8 @@ pub(super) fn print_object(
             }
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
-            let [id, subject_id] = match names_of(at) {
+            let names = if own_names { None } else { names_of(at) };
+            let [id, subject_id] = match names {
                 Some([Some(name), Some(subject_name)]) => [name, subject_name],
                 Some(_) => return Err(refused(NAMED_OTHERWISE)),
                 None => [id, subject_id],

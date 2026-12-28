@@ -1000,6 +1000,26 @@ impl ScopeIndex {
         self.only_name_trees
     }
 
+    /// Whether a Bioseq with a name and no accession was added.
+    pub(crate) fn holds_name_alone(&self) -> bool {
+        self.name_kinds & 1 != 0
+    }
+
+    /// Whether a Bioseq other than `item` has a key of `id` as the index notes it
+    /// ([`index_keys`]), or its accession with the other kind of version.
+    pub(crate) fn related_beyond(&self, id: &ParsedSeqId, item: Option<usize>) -> bool {
+        let mut beyond = false;
+        let mut ask = |key| {
+            beyond |= (self.get(key))
+                .is_some_and(|held| held & 1 == 1 || Some((held >> 1) as usize) != item);
+        };
+        index_keys(id, &mut ask);
+        if let Some((_, other)) = version_keys(id) {
+            ask(other);
+        }
+        beyond
+    }
+
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession
     /// presence (`!accession`), whatever its release.
     pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {

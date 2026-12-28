@@ -2363,7 +2363,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of matching subject ids that the sort",
+        losat_err: "would show in other hits than NCBI",
     },
     RefusedRow {
         program: "blast_formatter",

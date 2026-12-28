@@ -76,9 +76,9 @@ impl TblastnDatabase {
         self
     }
 
-    /// Whether the search looks its subjects' names up (`SeqDb::set_looks_names_up`).
-    pub(super) fn looking_names_up(mut self, looks_names_up: bool) -> Self {
-        self.db.set_looks_names_up(looks_names_up);
+    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    pub(super) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
+        self.db.set_reads_tax_names(reads_tax_names);
         self
     }
 

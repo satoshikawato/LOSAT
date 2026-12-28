@@ -5532,16 +5532,16 @@ fn open_search_database(
                     diagnostics_archive,
                 ),
             )?
-            .showing_gis(args.show_gis)
-            .looking_names_up(
+            .reading_tax_names(
                 args.psiblast_pssm
                     .as_ref()
                     .map_or(
-                        crate::algorithm::common::database::NameLookups::NONE,
-                        |pssm| pssm.name_lookups(resolved.archive_after_prefetch()),
+                        crate::algorithm::common::database::TaxNameReads::NONE,
+                        |pssm| pssm.tax_name_reads(resolved.archive_after_prefetch()),
                     )
-                    .of_search(outputs.formats.iter().map(|format| format.outfmt)),
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
             )
+            .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,

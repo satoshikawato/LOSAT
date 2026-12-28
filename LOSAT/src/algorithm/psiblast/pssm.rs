@@ -270,14 +270,14 @@ impl PsiblastPssmOptions {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
-    // `NameLookups::of_format`)
+    // `TaxNameReads::of_format`)
     /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
     /// `ResolvedBlastpArgs::archive_after_prefetch`).
-    pub(crate) fn name_lookups(
+    pub(crate) fn tax_name_reads(
         &self,
         archive_after_prefetch: bool,
-    ) -> crate::algorithm::common::database::NameLookups {
-        crate::algorithm::common::database::NameLookups {
+    ) -> crate::algorithm::common::database::TaxNameReads {
+        crate::algorithm::common::database::TaxNameReads {
             archive_after_prefetch,
             one_round: self.rounds.is_none_or(|rounds| rounds == 1),
             save_last: self.save_pssm_after_last_round,

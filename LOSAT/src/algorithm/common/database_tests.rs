@@ -444,20 +444,20 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 #[test]
 fn names_are_looked_up_where_the_search_loads_its_subjects() {
     const ALL: Option<i32> = Some(i32::MAX);
-    let none = NameLookups::NONE;
-    let psiblast = NameLookups {
+    let none = TaxNameReads::NONE;
+    let psiblast = TaxNameReads {
         archive_after_prefetch: true,
         ..none
     };
-    let rounds = |lookups| NameLookups {
+    let rounds = |lookups| TaxNameReads {
         one_round: false,
         ..lookups
     };
-    let save_last = NameLookups {
+    let save_last = TaxNameReads {
         save_last: true,
         ..psiblast
     };
-    let phi = NameLookups {
+    let phi = TaxNameReads {
         phi: true,
         ..psiblast
     };
@@ -509,9 +509,9 @@ fn names_are_looked_up_where_the_search_loads_its_subjects() {
         }
     }
     // The engines' question: any format of the call; a call without formats looks up.
-    assert!(!none.of_search([&b"11"[..], b"8"]));
-    assert!(none.of_search([&b"11"[..], b"6 qseqid"]));
-    assert!(none.of_search([]));
+    assert!(!none.of_formats([&b"11"[..], b"8"]));
+    assert!(none.of_formats([&b"11"[..], b"6 qseqid"]));
+    assert!(none.of_formats([]));
 }
 
 // Line DBID dlz-thr-f0: a batch's prefetch fails at a reported subject whose lookup throws on its

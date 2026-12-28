@@ -3489,11 +3489,11 @@ impl PrefetchFormat {
 }
 
 /// What of a search but its format decides whether it looks the names of its subjects' taxids up:
-/// the options of `psiblast` and `deltablast` ([`NameLookups::NONE`] for every other program). The
-/// one rule ([`NameLookups::of_format`]), of the engines ([`NameLookups::of_search`]) and of
+/// the options of `psiblast` and `deltablast` ([`TaxNameReads::NONE`] for every other program). The
+/// one rule ([`TaxNameReads::of_format`]), of the engines ([`TaxNameReads::of_formats`]) and of
 /// `-logfile`'s refusal (`seqdb::DbUse`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NameLookups {
+pub(crate) struct TaxNameReads {
     /// `PrefetchFormat::of`'s: `psiblast`. (`deltablast`'s application calls the prefetch before
     /// it writes the archive only with other rounds than one, which look the names up anyway.)
     pub(crate) archive_after_prefetch: bool,
@@ -3505,7 +3505,7 @@ pub(crate) struct NameLookups {
     pub(crate) phi: bool,
 }
 
-impl NameLookups {
+impl TaxNameReads {
     pub(crate) const NONE: Self = Self {
         archive_after_prefetch: false,
         one_round: true,
@@ -3537,10 +3537,10 @@ impl NameLookups {
     }
 
     /// Whether a search that writes the formats `outfmts` (their `-outfmt` values) looks its
-    /// subjects' names up (`SeqDb::set_looks_names_up`): any of them does. A call without formats
+    /// subjects' names up (`SeqDb::set_reads_tax_names`): any of them does. A call without formats
     /// (a library call's hit lists, `deltablast`'s domain search) and a format that does not
     /// parse, which the call refuses, leave the look-up on.
-    pub(crate) fn of_search<'o>(self, outfmts: impl IntoIterator<Item = &'o [u8]>) -> bool {
+    pub(crate) fn of_formats<'o>(self, outfmts: impl IntoIterator<Item = &'o [u8]>) -> bool {
         let limit = prefetch_seqs_limit();
         let mut outfmts = outfmts.into_iter().peekable();
         outfmts.peek().is_none()

@@ -1406,11 +1406,11 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
-            .showing_gis(args.show_gis)
-            .looking_names_up(
-                crate::algorithm::common::database::NameLookups::NONE
-                    .of_search(outputs.formats.iter().map(|format| format.outfmt)),
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
             )
+            .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,

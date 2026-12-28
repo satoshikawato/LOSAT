@@ -40,7 +40,7 @@
 //! The taxonomy files are looked for along the search path, the working directory first: NCBI's
 //! taxonomy name database (`taxdb.bti`, then the `taxdb.btd` beside the one found) by every run
 //! whose reading of a database looks taxonomy names up (a search that loads its subjects:
-//! `NameLookups::of_format`, a tool that writes or checks definition lines, `blastdbcmd` where its
+//! `TaxNameReads::of_format`, a tool that writes or checks definition lines, `blastdbcmd` where its
 //! mode prints the names) and by a search whose organism report looks every taxid up without one;
 //! `taxdb.bti` alone by a `-subject` search whose plural names look every taxid up
 //! ([`TaxonomyRead`]); and `taxonomy4blast.sqlite3` by a run that widens the taxonomy filter of
@@ -66,7 +66,7 @@ use std::ffi::OsStr;
 use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
 use super::SeqType;
-use crate::algorithm::common::database::NameLookups;
+use crate::algorithm::common::database::TaxNameReads;
 use crate::blast_formatter::{DatabaseReads, ProgramType, SubjectReads};
 use crate::blastinput::app::FormatChoice;
 
@@ -526,7 +526,7 @@ pub(crate) struct DbUse {
     db_given: bool,
     /// Reading the database looks for NCBI's taxonomy name database (the native open trace): a
     /// search's subjects (`-db`, a strategy's database; `SeqDb::taxdb_found`) where the search
-    /// loads them (`NameLookups::of_format`, [`DbUse::resolved`]), a tool that reads the
+    /// loads them (`TaxNameReads::of_format`, [`DbUse::resolved`]), a tool that reads the
     /// sequences in OID order (their definition lines), `blastdbcheck`, and `blastdbcmd`'s
     /// `-tax_info` and retrieval of the names (`OutputReads::tax_names`, [`DbUse::resolved`]); not
     /// BLASTN's `-filtering_db`, `deltablast`'s domain database, makeblastdb's copy,
@@ -541,8 +541,8 @@ pub(crate) struct DbUse {
     /// the index ([`TaxonomyRead`]).
     report_taxonomy: TaxonomyRead,
     /// What of a search's options but its `-outfmt` decides whether it looks its subjects' names
-    /// up ([`DbUse::looks_names_up`]).
-    lookups: NameLookups,
+    /// up ([`DbUse::reads_tax_names`]).
+    lookups: TaxNameReads,
     /// `-no_taxid_expansion`: a taxonomy filter keeps its own taxids, and the run does not look
     /// for `taxonomy4blast.sqlite3`.
     no_taxid_expansion: bool,
@@ -590,7 +590,7 @@ impl DbUse {
         db_given: false,
         taxonomy: TaxonomyRead::Names,
         report_taxonomy: TaxonomyRead::None,
-        lookups: NameLookups::NONE,
+        lookups: TaxNameReads::NONE,
         no_taxid_expansion: false,
         in_search: false,
         shows_domain_hits: false,
@@ -671,9 +671,9 @@ impl DbUse {
         match program {
             "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx" | "deltablast" => Self::SEARCH,
             "psiblast" => Self {
-                lookups: NameLookups {
+                lookups: TaxNameReads {
                     archive_after_prefetch: true,
-                    ..NameLookups::NONE
+                    ..TaxNameReads::NONE
                 },
                 ..Self::SEARCH
             },
@@ -908,12 +908,12 @@ impl DbUse {
     /// ask of each sequence, the taxonomy's names among them, and widens `-taxids` and
     /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); a search
     /// that ends at NCBI's XInclude error ([`DbUse::ending_at_xinclude`]) or that looks no name
-    /// up ([`DbUse::looks_names_up`]); this use for any other program.
+    /// up ([`DbUse::reads_tax_names`]); this use for any other program.
     pub(super) fn resolved(self) -> Self {
         let request = match self.reader {
             Reader::BlastDbCmd(request) => request,
             Reader::Search(_) if self.ends_at_xinclude() => return self.ending_at_xinclude(),
-            Reader::Search(report) if !self.looks_names_up(report.reads()) => {
+            Reader::Search(report) if !self.reads_tax_names(report.reads()) => {
                 return Self {
                     taxonomy: TaxonomyRead::None,
                     ..self
@@ -1000,9 +1000,9 @@ impl DbUse {
     }
 
     /// Whether the search of the report `report` looks the names of its subjects up
-    /// (`NameLookups::of_format`, the engines' rule, at the run's `PRE_FETCH_SEQS_LIMIT`): one of a
+    /// (`TaxNameReads::of_format`, the engines' rule, at the run's `PRE_FETCH_SEQS_LIMIT`): one of a
     /// format that does not read, which ends the run, as if it did.
-    fn looks_names_up(self, report: SearchReport) -> bool {
+    fn reads_tax_names(self, report: SearchReport) -> bool {
         let limit = crate::algorithm::common::database::prefetch_seqs_limit();
         report
             .outfmt

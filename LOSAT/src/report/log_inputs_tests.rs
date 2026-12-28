@@ -2670,7 +2670,7 @@ fn the_filtering_database_looks_for_no_taxonomy_names() {
 }
 
 // Line WQA D35, item E2: the options of a `-db` search give the refusal the engines' rule
-// (`NameLookups::of_format`, whose table is `common::database`'s test; NCBI 2.17.0's traces
+// (`TaxNameReads::of_format`, whose table is `common::database`'s test; NCBI 2.17.0's traces
 // `bp-8`, `bp-11`, `psi-11-it1`, `psi-11-it0`, `psi-11-it2`, `psi-11-it1-save`, `psi-11-phi`,
 // `psi-8-phi`, `dl-11-it1` and `dl-11-it2`).
 #[test]

@@ -1920,7 +1920,7 @@ pub struct SeqDb {
     /// `-show_gis` of the search that reads the headers for its reports.
     reports_show_gis: bool,
     /// Whether the run looks the names of the subjects' taxids up (`SeqDb::taxdb_found`).
-    looks_names_up: bool,
+    reads_tax_names: bool,
     /// Whether the database was opened with a positive list (`SeqDb::restrict`).
     positive_list: bool,
     /// `SeqDb::list_taxids`.
@@ -2770,9 +2770,9 @@ impl SeqDb {
     /// Whether `taxdb.bti` is found on the search path the database was opened with
     /// (`SeqDB_ResolveDbPath` of `"taxdb.bti"`, data4xml2format.cpp:x_InitCommon): NCBI's XML2 and
     /// JSON formats then write the scientific name of a taxid. False, and no file looked for, in a
-    /// run that looks no name up (`SeqDb::set_looks_names_up`).
+    /// run that looks no name up (`SeqDb::set_reads_tax_names`).
     pub fn taxdb_found(&self) -> bool {
-        self.looks_names_up
+        self.reads_tax_names
             && self
                 .search_path
                 .as_ref()
@@ -2780,10 +2780,10 @@ impl SeqDb {
     }
 
     /// Sets whether the run looks the names of the subjects' taxids up in NCBI's taxonomy name
-    /// database (`common::database::NameLookups::of_search`; it does until this says otherwise):
+    /// database (`common::database::TaxNameReads::of_formats`; it does until this says otherwise):
     /// before the first `taxdb_found`, whose answer a run keeps.
-    pub(crate) fn set_looks_names_up(&mut self, looks_names_up: bool) {
-        self.looks_names_up = looks_names_up;
+    pub(crate) fn set_reads_tax_names(&mut self, reads_tax_names: bool) {
+        self.reads_tax_names = reads_tax_names;
     }
 
     /// Whether the reports of the search show the headers it reads with `-show_gis`.
@@ -3590,7 +3590,7 @@ impl SeqDb {
             search_path: None,
             taxdb: OnceLock::new(),
             reports_show_gis: false,
-            looks_names_up: true,
+            reads_tax_names: true,
             positive_list: false,
             list_taxids: Vec::new(),
             list_gis: Vec::new(),

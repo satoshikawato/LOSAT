@@ -318,10 +318,10 @@ pub(super) fn open_database(
         &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive),
         program,
     )?
-    .showing_gis(args.show_gis)
-    .looking_names_up(
-        crate::algorithm::common::database::NameLookups::NONE.of_search([outfmt_bytes]),
+    .reading_tax_names(
+        crate::algorithm::common::database::TaxNameReads::NONE.of_formats([outfmt_bytes]),
     )
+    .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
     .keeping_scope(
         keeps_scope,

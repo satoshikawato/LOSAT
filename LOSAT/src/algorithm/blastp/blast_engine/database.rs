@@ -4753,7 +4753,7 @@ impl ListedTitles<'_> {
     /// (`prefetch`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
     /// (`SeqDb::replaced_titles`), where the loads are noted for a later call of the run that meets
-    /// one (`SeqDb::note_prefetch`; `later_reads`: `ResolvedBlastpArgs::later_title_reads`).
+    /// one (`SeqDb::note_prefetch`; `later_reads`: `BlastpArgs::one_query_batch`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,

@@ -2404,7 +2404,7 @@ fn call_title_posts(
             )
         }),
         title_reads == crate::algorithm::common::database::TitleReads::Prefetched,
-        prep.args.later_title_reads(),
+        prep.args.one_query_batch,
     )?;
     // Made where the database has a title that posts (`shared::title_decodes`); each row asks
     // whether its read posts (`TabularWriter::title_posts`).

@@ -368,7 +368,8 @@ impl PsiblastArgs {
             db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
-            // Every call of psiblast notes its loads (`ResolvedBlastpArgs::later_title_reads`).
+            // psiblast's calls note no loads: their titles are read as `TitleReads::Reports`
+            // (`TitleReads::of_outfmts`).
             one_query_batch: false,
             batch_scope: self.batch_scope.clone(),
             psiblast_pssm: Some(crate::algorithm::psiblast::pssm::PsiblastPssmOptions {

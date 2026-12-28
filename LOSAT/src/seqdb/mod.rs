@@ -6078,9 +6078,9 @@ impl SeqDb {
     /// [`SeqDb::batch_blobs`] of a batch before the first title that posts (`replaced_titles`),
     /// which asks for no answer: the subjects of its Seq-aligns `reads` (repeats allowed), which
     /// its prefetch loads. A later batch whose title posts then finds them as NCBI's caches hold
-    /// them. The batches of BLASTP's calls come here where a later call of the run reads titles
-    /// (`ResolvedBlastpArgs::later_title_reads`); the batches of a run that read their titles in
-    /// one call find `replaced_titles` before the first. A run whose formatter keeps its scope
+    /// them. BLASTP's batches come here where a call of the run searches one of them
+    /// (`BlastpArgs::one_query_batch`); the batches of a run that read their titles in one call
+    /// find `replaced_titles` before the first. A run whose formatter keeps its scope
     /// (`set_formatter_keeps_scope`) would hold every load to its end, and none of its batches asks
     /// after a noted one (`api::run_batches` writes outfmt 6): its loads are not kept, but noted as
     /// ones that no model saw (`note_unmodelled_prefetch`).

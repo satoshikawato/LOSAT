@@ -1744,11 +1744,42 @@ describe('ResultsBrowser', () => {
     expect(tables()).toEqual([[s1, s2, s0], [s1, s2], [s2, s0], []]);
     results.setSubjectSort({ key: 'length', descending: true });
     expect(tables()).toEqual([[s0, s2, s1], [s2, s1], [s0, s2], []]);
-    // The filter reads the record's own ID, which the rows of outfmt 6 (s1) do not hold, and NCBI's name of one without an ID.
+    // The filter reads the record's own ID, which the rows of outfmt 6 (s1) do not hold, and the row's ID of one past the table.
     results.setFilters({ subjectText: 'REC-1' });
     expect(tables()).toEqual([[s1], [s1], [], []]);
-    results.setFilters({ subjectText: 'subject_3' });
+    results.setFilters({ subjectText: 'S2' });
     expect(tables()).toEqual([[s2], [s2], [s2], []]);
+    results.setFilters({ subjectText: 'subject_3' });
+    expect(tables()).toEqual([[], [], [], []]);
+  });
+
+  // Seed 655789719 of the random walk, 2026-12-28: "S" kept every subject of a database search, by a name `Subject_N` that no row shows.
+  it("filters a database's subjects by the IDs that their rows show, not by a name made from their numbers", async () => {
+    const argv = ['blastn', '-query', 'q.fa', '-db', 'nt'];
+    const { results } = setup({ argv, snapshot: { subject: { ...snapshot('r1').subject, records: recordKeys([]) } } });
+    await results.open('r1');
+    const found = (subjectText: string) => {
+      results.setFilters({ subjectText });
+      return results.state.get().subjects.map((s) => s.sIdx);
+    };
+    expect(found('S')).toEqual([1, 0, 2]);
+    expect(found('s1')).toEqual([1]);
+    for (const text of ['subj', '_1', 'Subject_2']) expect(found(text)).toEqual([]);
+    expect(results.state.get().hidden).toEqual({ subjects: 3, hsps: 4 });
+  });
+
+  it('filters the records of a subject input by their IDs, and one without an ID by its name Subject_N', async () => {
+    const records = recordKeys(['s0', '', 's2'].map((id) => ({ id, length: 500 })));
+    const { results } = setup({ snapshot: { subject: { ...snapshot('r1').subject, records } } });
+    await results.open('r1');
+    const found = (subjectText: string) => {
+      results.setFilters({ subjectText });
+      return results.state.get().subjects.map((s) => s.sIdx);
+    };
+    expect(found('s0')).toEqual([0]);
+    expect(found('subject_')).toEqual([1]);
+    expect(found('Subject_2')).toEqual([1]);
+    for (const text of ['Subject_1', 'Subject_3']) expect(found(text)).toEqual([]);
   });
 
   it('gives no record of a run input for an index that is none of its records', () => {

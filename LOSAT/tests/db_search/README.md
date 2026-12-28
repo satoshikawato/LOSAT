@@ -4674,6 +4674,25 @@ reported sequence found as a query by its own or weak id shows that query's whol
   record in the place of both later queries (BLASTX ends with exit status 3); LOSAT refuses the run (rows
   `db.qlo.{bn,tx,bx}.sub.ownrep.f6.reject`), but in `-outfmt` 8, 9 and 12, which look no ID up: NCBI searches
   the two queries themselves there (rows `db.qlo.bn.sub.ownrep.f8`, `db.qlo.bx.sub.ownrep.f12`).
+- Two queries of one accession and version in two handles, `gb|KCW91010.1|KCNA first` and `gb|KCW91010.1| second`, two
+  sequences to NCBI and one with a repeat of it to LOSAT (2026-12-28). Of the letters of the sequence `gb|KCW91010.1|` of
+  `../x76/kcp.fa` (`kcn.fa`): `qpp_apart.faa`, `qnn_apart.fna`, the second a part of the first; with `BATCH_SIZE=1` outfmt 5
+  shows the first in both reports (rows `db.qlo.{bp,dl,tx}.apart.b1.f5`, `db.qlo.ps.apart.f5`). `qnn_apart_same.fna`: the
+  same letters twice, which SAM does not tell apart. `qnn_apart_dust.fna`: the first with 60 bases of `AT`, which DUST
+  masks, so that it takes the ids of both; `qnn_apart_dust_names.fna`: so with the names `KCNB` and `KCNA`;
+  `qnn_apart_dust_disp.fna`: so for the display ID of `sn_sevd.fa` (`gb|AAQ00004.1|NMX`, then `gb|AAQ00004.1|`).
+  `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
+  letters of `lcl|kcb5`: NCBI's third section is the second query's, LOSAT refuses the run (rows
+  `db.qlo.{bp,tx}.apart.loc.f6.reject`, `db.qlo.bn.sub.apart.after.f6.reject`, there after the first batch).
+- `qpp_type.faa`: `>emb|KCW91010.1| other type`, the letters of the record `gb|KCW91010.1|`, whose type NCBI writes for the
+  query too (row `db.qlo.bp.sub.type.loc.f8.reject`). `qnn_late_types.fna`, `qpn_late_types.fna`: `gb|KCW91010.1|` and
+  `emb|KCW91011.1|` (`AAQ00010`, `AAQ00011`), then a query that the display ID of `sn_sevd.fa` (`sp_sevd.fa`) finds; with
+  `BATCH_SIZE=200` (`210`) the last two are the second query batch: NCBI writes the second as `gb` (rows
+  `db.qlo.{bn,bx}.sub.late.types.f6.reject`).
+- `qpp_keyalone.faa`: `gb|KCW91004|KCNA by its key`, then `gb|KCW91004.1| version`, for the record `gb|KCW91004|`: NCBI takes
+  the version (row `db.qlo.bp.sub.keyalone.loc.f6.reject`). `qpp_ownpair.faa`: `gi|91011|gb|KCW91004| first` (90 random
+  letters), a reporter of the record of `sp_sevd.fa` and `gb|KCW91004|NMX second` (60 random letters): the record is found as
+  the first query, which LOSAT also shows for the last (row `db.qlo.bp.sub.ownpair.f7.reject`).
 - The rows `db.qlo.dl.thr.{ta,tb}.f0` (DELTABLAST) take `../dlz/qta.faa` and `../dlz/qtb.faa` against `../idlist/pw`,
   with `-query_loc 1-40`.
 - The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query

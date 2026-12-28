@@ -4,7 +4,11 @@
   and letters, whether the range cuts the query or skips it (the query ends before the range
   starts). This holds with `-db` and with `-subject`, in every program and format that writes such
   a query without `-query_loc`, and in every round of `psiblast` and `deltablast`. Before, LOSAT
-  refused these runs (exit status 1). Two refusals remain that apply under `-query_loc` alone:
+  refused these runs (exit status 1). It still refuses them where the run also has IDs that NCBI
+  BLAST+ shows another way: two queries of one accession and version under different ID types or
+  names (`gb|X.1|` and `gb|X.1|NAME`), or GenBank, EMBL and DDBJ IDs of one accession series in two
+  types (`gb|ABC00001.1|` and `emb|ABC00002.1|`). Two more refusals remain that apply under
+  `-query_loc` alone:
   `tblastn` where the range skips the query (NCBI BLAST+ writes every format; with `-db`, LOSAT
   writes `-outfmt 0` to `4`, `8`, `9`, `11`, `12`, `18` and tables that show neither the
   sequence's letters nor `qseq`; with `-subject`, it writes `8`, `9`, `11`, `12`, `18` and those
@@ -22,7 +26,8 @@
   no query read by then matched). Before, LOSAT refused these runs, or exited with status 0 while
   writing the searched query's title where a searched and a skipped query both matched, or the
   record's own title where a later query was the record itself. Tables, XML, JSON and `-outfmt 11`
-  do not show such a match, and a match in a later query batch no longer stops them. The manual
+  do not show such a match, and a match in a later query batch no longer stops them, but in a run
+  with IDs that NCBI BLAST+ shows another way (first item). The manual
   lists what stays refused ([edge cases](docs/manual/src/refusals-edge-cases.md)).
 - `blastn -parse_deflines -outfmt 17` (also with `SQ` and `SR`), with `-db` and with `-subject`:
   where a query matches the accession by which SAM names a sequence (`X` of `gi|91011|gb|X|`; a

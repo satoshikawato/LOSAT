@@ -3836,6 +3836,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
+    // The one hit that the sort joins has two rows of a Bioseq, with another's between them in
+    // LOSAT's order.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ja015_1sh1d1a1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "whose query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
     // A query location without a version that matches several `-subject` Bioseqs: NCBI takes the
     // best of those loaded before it.
     RefusedRow {

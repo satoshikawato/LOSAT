@@ -3209,27 +3209,27 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         for part in whole[..before].chunks(1300) {
             stream.write_all(part).unwrap();
         }
-        stream.flush().unwrap();
+        handle.ncbi_flush().unwrap();
         handle.leave_out(mark);
         for (at, piece) in pieces.iter().enumerate() {
             stream.write_all(piece).unwrap();
             if at % 2 == 0 {
-                stream.flush().unwrap();
+                handle.ncbi_flush().unwrap();
             }
         }
         assert_eq!(handle.end_leaving_out(), 0, "{before} bytes before");
         stream.write_all(b"end").unwrap();
-        stream.flush().unwrap();
-        assert!(!handle.failed());
-        assert!(
-            *lock(&taken) == [b"prolog\n", &whole[..], b"end"].concat(),
-            "{before} bytes before"
-        );
         // A report that ends before what was written.
         let mark = handle.written_mark();
         stream.write_all(b"twelve bytes").unwrap();
         handle.leave_out(mark);
         stream.write_all(b"twelve").unwrap();
         assert_eq!(handle.end_leaving_out(), 6);
+        assert!(!handle.failed());
+        assert!(stream.end(Ok(())).is_ok());
+        assert!(
+            *lock(&taken) == [b"prolog\n", &whole[..], b"endtwelve bytes"].concat(),
+            "{before} bytes before"
+        );
     }
 }

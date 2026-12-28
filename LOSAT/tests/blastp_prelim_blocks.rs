@@ -1092,13 +1092,17 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
             let case = format!("outfmt {outfmt}, blocks {block:?}");
             let vars: Vec<(&str, &str)> = batch.into_iter().collect();
             let (reach, run) = same_as_one_table(query, &database, 1, &vars, block, &extra);
-            assert_eq!(run.code, Some(0), "{case}: {}", run.stderr);
-            assert!(!run.stdout.is_empty(), "{case}");
-            if reach.sides("LOSAT_X_BPQBLOCK") == (true, true) {
+            // Outfmt 5 is refused by both searches: its scope is the run's.
+            let code = if outfmt == "5" { Some(1) } else { Some(0) };
+            assert_eq!(run.code, code, "{case}: {}", run.stderr);
+            if outfmt != "5" && reach.sides("LOSAT_X_BPQBLOCK") == (true, true) {
                 handed_over.push(case);
             }
         }
     }
-    assert!(!handed_over.is_empty(), "a block refuses in some case");
-    eprintln!("handed over: {handed_over:?}");
+    // The reports whose blocks refuse; those of outfmt 6 and 11 write no query for a subject.
+    let refused = ["0", "15"].map(|outfmt| {
+        [Some("1"), None].map(|block: Option<&str>| format!("outfmt {outfmt}, blocks {block:?}"))
+    });
+    assert_eq!(handed_over, refused.concat());
 }

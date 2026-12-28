@@ -787,6 +787,14 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
                 assert_eq!(refusal.is_some(), *outfmt == "11", "{label}: {refusal:?}");
             }
         }
+        // SAM names a repeat of a GI alone by the best id of the first record.
+        if search.program == "blastn" {
+            let queries = ["gi|5|gb|AAQ00002.1|", "gi|5|"].map(|id| (id, drawn(query, 11)));
+            for (outfmt, refused) in [("17", true), ("6", false)] {
+                let refusal = run(&[&queries[0], &queries[1]], outfmt).0;
+                assert_eq!(refusal.is_some(), refused, "{outfmt}: {refusal:?}");
+            }
+        }
         // The batches before are written.
         if matches!(search.program, "blastn" | "tblastx") {
             let (_, written) = run(&[&hit, &hit, &none, &later], "6");

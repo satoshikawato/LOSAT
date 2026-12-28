@@ -4856,10 +4856,15 @@ impl<'r> QueryLookups<'r> {
         }
         let (lookup, headers, _) = subjects.readers(db)?;
         let source = if asks_no_server(id) {
-            let Some(resolved) =
-                lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
-                    .taken(inputs.format)?
-            else {
+            // A location's handle keeps the answer of its first spelling (`located_in`).
+            let located = scope.located_spelling(id).map(|query| query.sequence);
+            let resolved = match located {
+                Some(QuerySequence::Unresolved) => None,
+                Some(QuerySequence::Database(ordinal)) => Some((db.oid(ordinal).get(), true)),
+                _ => lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
+                    .taken(inputs.format)?,
+            };
+            let Some(resolved) = resolved else {
                 return match scope.row_ids.finds(id) {
                     Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
                     _ => Err(refused_in(
@@ -5746,6 +5751,40 @@ impl<'db> Subjects<'db> {
         let index = self.subject_index(inputs, scope, id, source, Note::Unread)?;
         self.unread_at.insert(id.clone(), index);
         Ok(index)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+    /// `index_of` of the Seq-align subject id `id` of a later Seq-align of a database hit: where
+    /// the scope finds one of the object's subjects for it before the loader is asked (as
+    /// `gb|X|` finds the loaded `gb|X.1|`), that subject (NCBI BLAST+ 2.17.0 rc 0: two databases,
+    /// `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt 5` and `15`).
+    pub(super) fn index_of_later(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<usize> {
+        if let Some((_, db)) = inputs.database.filter(|_| self.known(id).is_none()) {
+            let (source, kept) = inputs
+                .loaders
+                .unregistered(|| self.source_of(inputs, scope, id))?;
+            if let Some((_, Some(subject))) = database_load(&source) {
+                let (_, _, walk) = self.readers(db)?;
+                if let Some(HitLoad::Shown(shown)) = walk.report_load(subject, kept) {
+                    let held = shown.written().and_then(|(sequence, line)| {
+                        self.sources.iter().position(|source| {
+                            matches!(database_load(source), Some((_, Some(subject)))
+                                if subject.database_sequence() == Some(sequence)
+                                    && subject.bioseq_line() == line)
+                        })
+                    });
+                    if let Some(index) = held {
+                        return Ok(index);
+                    }
+                }
+            }
+        }
+        self.index_of(inputs, scope, id)
     }
 
     /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`).
@@ -8837,8 +8876,10 @@ fn located_in<'r>(
 /// The spelling that NCBI's scope looks up first of each local id's handle ([`local_handle`]) in
 /// an object of the query locations `locations` whose Seq-aligns are `aligns`: that of the
 /// prefetch's subject ids, then the locations'; without the prefetch, of each result set its
-/// location, then the ids that its rows look up. Its answer is the handle's, which a version 5
-/// database could give otherwise for another spelling ([`Subjects::found_spelling`]).
+/// location, then the ids that its rows look up, of the pairwise reports in the order and up to
+/// the limits of their reads (`SubjectScope::pairwise_rows`): an id that the report never reads
+/// binds no handle. Its answer is the handle's, which a version 5 database could give otherwise
+/// for another spelling ([`Subjects::found_spelling`]).
 fn first_local_lookups<'i>(
     aligns: Option<&ReplayPlan<'_, '_>>,
     locations: impl Iterator<Item = &'i ParsedSeqId>,
@@ -8862,6 +8903,37 @@ fn first_local_lookups<'i>(
             .sets
             .get(at)
             .map_or(&[][..], |set| &plan.alignments[set.clone()]);
+        if let RowIds::Pairwise {
+            descriptions,
+            alignments,
+            order,
+        } = plan.rows
+        {
+            let Some(aligns) = order.of_set(set) else {
+                break;
+            };
+            let kept = |shown: usize| {
+                let cut = u32::try_from(shown).unwrap_or(u32::MAX);
+                super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}).unwrap_or(0)
+            };
+            // The description table's: the first query id, then the subjects'.
+            let described = match aligns.first() {
+                Some(first) if !first.is_global() => kept(descriptions),
+                _ => 0,
+            };
+            for (at, align) in aligns[..described].iter().enumerate() {
+                for row in usize::from(at > 0)..2 {
+                    let _ = align.seq_id(row).map(&mut note);
+                }
+            }
+            (aligns[..kept(alignments)].iter()).all(|align| {
+                plan.rows.walk(align, |_, id| {
+                    note(id);
+                    true
+                })
+            });
+            continue;
+        }
         let Ok(kept) = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}) else {
             continue;
         };

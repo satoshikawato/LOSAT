@@ -865,8 +865,14 @@ fn refuses_beside_ids_shown_otherwise() {
             assert_eq!(refusals, [refused; 2], "{label} {records:?} {queries:?}");
         }
     }
+    // (One query that finds the record, and `gi|5|` after it: LOSAT's library writes the find as dev
+    // does, line RG-XT item sam-repeat-best-id.)
     let names: [(&str, &[&str], bool); 7] = [
-        ("gb|AAQ00002.1|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], true),
+        (
+            "gb|AAQ00002.1|",
+            &["gi|5|gb|AAQ00002.1|", "gi|5|gb|AAQ00002.1|", "gi|5|"],
+            true,
+        ),
         ("gi|5|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], true),
         (
             "pat|US|RE33188|1",

@@ -14,8 +14,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+use anyhow::Result;
+
 use super::super::search_gapped::GappedHsp;
 use super::LinkedHsp;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 /// `LOSAT_X_TBNLINKCTX` (strict set; `=0` off).
@@ -47,14 +50,16 @@ pub fn print_summary() {
 /// The linked values of `input` in its order (`source_index` = the position in `input`), each
 /// query context linked on its own by `link_values` (which links a list of one or more contexts
 /// and gives its values in the order of that list): on `pool` when it is enabled, else one after
-/// another.
+/// another. A context that the caller's stop finds not begun is not linked, and the search ends.
 pub(super) fn x_link_by_context(
     pool: Option<&SearchPool<'_>>,
     input: &[(usize, GappedHsp)],
     link_values: impl Fn(&[(usize, GappedHsp)]) -> Vec<LinkedHsp> + Sync,
-) -> Vec<LinkedHsp> {
+) -> Result<Vec<LinkedHsp>> {
+    let stop = pool.map_or(Stop::NONE, SearchPool::stop);
     if input.windows(2).all(|pair| pair[0].0 == pair[1].0) {
-        return link_values(input);
+        stop.check()?;
+        return Ok(link_values(input));
     }
     let contexts = input
         .iter()
@@ -66,7 +71,7 @@ pub(super) fn x_link_by_context(
         groups[context].push(index);
     }
     groups.retain(|group| !group.is_empty());
-    let link_group = |group: &Vec<usize>| {
+    let link_one = |group: &Vec<usize>| {
         let part: Vec<(usize, GappedHsp)> = group.iter().map(|&index| input[index]).collect();
         let mut values = link_values(&part);
         for value in &mut values {
@@ -74,6 +79,7 @@ pub(super) fn x_link_by_context(
         }
         values
     };
+    let link_group = |group: &Vec<usize>| stop.unit(Vec::new, || link_one(group));
     let mut linked: Vec<Vec<LinkedHsp>> = Vec::new();
     let stats = x_stats_on();
     if stats {
@@ -88,6 +94,8 @@ pub(super) fn x_link_by_context(
         if stats {
             STATS[2].fetch_add(1, Ordering::Relaxed);
         }
+        #[cfg(test)]
+        stop.note("linking on the pool");
         linked = pool.install(|| {
             order
                 .par_iter()
@@ -101,14 +109,16 @@ pub(super) fn x_link_by_context(
     if linked.is_empty() {
         linked = groups.iter().map(link_group).collect();
     }
+    // The HSPs of a context that was not linked have no value.
+    stop.check()?;
     let mut slots: Vec<Option<LinkedHsp>> = vec![None; input.len()];
     for value in linked.into_iter().flatten() {
         slots[value.source_index] = Some(value);
     }
-    slots
+    Ok(slots
         .into_iter()
         .map(|value| value.expect("each HSP lies in one context"))
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

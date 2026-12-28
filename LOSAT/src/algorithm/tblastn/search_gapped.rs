@@ -1280,9 +1280,17 @@ fn x_preliminary_protein_hsps_by_unit<
         || plan.subject.units.iter().any(|(_, _, ranges)| {
             crate::algorithm::common::translated_chunks::scan_lead(ranges) > 0
         });
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A unit that the caller's stop finds not begun gives its error, before the unit touches the
+    // thread's state: the diagonal table stays ready for the next search's unit.
+    let stop = pool.map_or(
+        crate::utils::stop::Stop::NONE,
+        crate::utils::threading::SearchPool::stop,
+    );
     let run_unit = |state: &mut UnitState<'_, S::Scratch>,
                     unit: usize|
      -> Result<Vec<(usize, GappedHsp)>> {
+        stop.check()?;
         let (frame_index, chunk, ranges) = &plan.subject.units[unit];
         let frame = &plan.subject.frames[*frame_index];
         let chunk = *chunk;
@@ -1534,6 +1542,8 @@ fn x_preliminary_protein_hsps_by_unit<
     if parallel {
         use rayon::prelude::*;
         let pool = pool.expect("parallel pool selected");
+        #[cfg(test)]
+        stop.note("units on the pool");
         purged = pool.install(|| {
             (0..unit_count)
                 .into_par_iter()

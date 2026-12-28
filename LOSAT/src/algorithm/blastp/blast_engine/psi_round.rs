@@ -32,9 +32,7 @@ use super::{
     write_pairwise_prologs, write_reports_without_queries, BlastpRanges, BlastpReports,
     BlastpSubjectSource, ShownLetters, ShownSubjects, SubjectSet,
 };
-use crate::algorithm::blastp::args::{
-    ArchiveShare, BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs,
-};
+use crate::algorithm::blastp::args::{ArchiveShare, BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,

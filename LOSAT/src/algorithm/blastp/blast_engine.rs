@@ -16015,24 +16015,20 @@ fn report_call(
         // takes the warnings that the formats share, so that a format that fails alone
         // (`FormatRefusal::check`) leaves them to the next. The shown subjects are those of the
         // final lists (the rows' subjects).
-        let pairwise_shown: Option<std::collections::BTreeSet<usize>> = match outfmt {
-            BlastpReport::Pairwise(view) => {
-                let shown: std::collections::BTreeSet<usize> = report_view
-                    .hit_lists
-                    .iter()
-                    .flatten()
-                    .flat_map(|hit_list| hit_list.hsplist_array.iter().take(hit_list.hsplist_count))
-                    .flat_map(|hsp_list| &hsp_list.hsps)
-                    .map(|hsp| hsp.s_idx as usize)
-                    .collect();
-                let checked = check_pairwise_shown_titles(&report_view, view, &rows_of, &shown);
-                if !format.refusal.check(checked)? {
-                    continue;
-                }
-                Some(shown)
+        if let BlastpReport::Pairwise(view) = outfmt {
+            let shown: std::collections::BTreeSet<usize> = report_view
+                .hit_lists
+                .iter()
+                .flatten()
+                .flat_map(|hit_list| hit_list.hsplist_array.iter().take(hit_list.hsplist_count))
+                .flat_map(|hsp_list| &hsp_list.hsps)
+                .map(|hsp| hsp.s_idx as usize)
+                .collect();
+            let checked = check_pairwise_shown_titles(&report_view, view, &rows_of, &shown);
+            if !format.refusal.check(checked)? {
+                continue;
             }
-            _ => None,
-        };
+        }
         // The warnings that a format other than the archive writes are not the archive's
         // messages (a call with several formats, `run_local`), except the posts of its queries
         // that the first format writes and a run of the archive alone writes too, which the
@@ -16101,7 +16097,7 @@ fn report_call(
             outfmt,
             phi_reports,
             format,
-            (&mut warnings, &mut probe, &pairwise_shown, &side_sink),
+            (&mut warnings, &mut probe, &side_sink),
             (&first_context, &batch_spans, &query_stats, &rows_of),
             format_index,
         );
@@ -16240,10 +16236,9 @@ fn write_format_report(
     outfmt: BlastpReport,
     phi_reports: Option<report_write::PhiPairwise<'_>>,
     format: &mut crate::api::local_blast::FormatOutput<'_>,
-    (warnings, probe, pairwise_shown, side_sink): (
+    (warnings, probe, side_sink): (
         &mut Option<crate::report::query_warnings::QueryWarnings<'_>>,
         &mut Option<crate::api::local_blast::FormatProbe<'_>>,
-        &Option<std::collections::BTreeSet<usize>>,
         &Option<crate::report::blast_xml2::SideFileSink>,
     ),
     (first_context, batch_spans, query_stats, rows_of): (
@@ -16261,7 +16256,6 @@ fn write_format_report(
             format,
             warnings,
             probe,
-            pairwise_shown,
             rows_of,
         ),
         // psiblast `-phi_pattern` (item PS8a): PHI-BLAST's reports.
@@ -16270,7 +16264,7 @@ fn write_format_report(
             (outfmt, format_index),
             phi_reports.expect("a PHI-BLAST call"),
             format,
-            (warnings, probe, pairwise_shown, side_sink),
+            (warnings, probe, side_sink),
             query_stats,
             rows_of,
         ),
@@ -16289,16 +16283,9 @@ fn write_format_report(
             query_stats,
             rows_of,
         ),
-        BlastpReport::Pairwise(view) => report_write::write_pairwise(
-            report_view,
-            view,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            None,
-        ),
+        BlastpReport::Pairwise(view) => {
+            report_write::write_pairwise(report_view, view, format, warnings, probe, rows_of, None)
+        }
         BlastpReport::CustomTabular(spec) => report_write::write_custom_tabular(
             report_view,
             spec,

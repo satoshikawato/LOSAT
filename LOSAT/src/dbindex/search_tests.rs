@@ -305,6 +305,20 @@ fn an_oid_is_located_in_its_volume() {
     assert_eq!(old.locate(9), (0, 9));
 }
 
+/// An index covers the sequences of the volumes that have one, not those of the others.
+#[test]
+fn an_index_covers_the_sequences_of_its_volumes() {
+    let volume = |start_oid, n_oids, has_index| IndexedVolume {
+        path: Vec::new(),
+        start_oid,
+        n_oids,
+        has_index,
+    };
+    let index = LoadedIndex::new(false, vec![volume(0, 3, true), volume(3, 2, false)]);
+    let covered: Vec<bool> = (0..5).map(|oid| index.covers(oid)).collect();
+    assert_eq!(covered, [true, true, true, false, false]);
+}
+
 /// A chunk of a sequence past the sequence's chunk ids lands in a later sequence's (refused);
 /// past the last sequence's, or for a sequence past the volume's, NCBI finds no list.
 #[test]

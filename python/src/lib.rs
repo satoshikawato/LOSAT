@@ -6,6 +6,7 @@
 
 mod search;
 mod table;
+mod table_row;
 
 use losat::api::{self, Program, ValueKind};
 use pyo3::prelude::*;
@@ -191,6 +192,8 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ENGINE_VERSION", api::VERSION)?;
     module.add_class::<table::Hsp>()?;
     module.add_class::<table::HspTable>()?;
+    module.add_class::<table_row::TableRow>()?;
+    module.add_class::<table_row::TableRowText>()?;
     module.add_class::<search::Batches>()?;
     module.add_function(wrap_pyfunction!(describe, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;

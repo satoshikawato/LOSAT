@@ -1,0 +1,10 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:q1	LN:110
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/wkfl3_Va.asn -outfmt 17 	PN:blastn
+ABCDE1	0	q1	1	255	7H80M63H	*	0	0	*	*	AS:i:60	EV:f:1.82103e-61	NM:i:0	PI:f:99.99	BS:f:217.178
+ABCDE1	0	q1	6	255	7H90M53H	*	0	0	*	*	AS:i:60	EV:f:1.82103e-61	NM:i:0	PI:f:99.99	BS:f:217.178
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:q1	LN:110
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/wkfl3_Va.asn -outfmt 17 	PN:blastn
+ABCDE1.1	0	q1	1	255	20H60M70H	*	0	0	*	*	AS:i:60	EV:f:1.82103e-61	NM:i:0	PI:f:99.99	BS:f:217.178
+ABCDE1.1	0	q1	1	255	80M70H	*	0	0	*	*	AS:i:90	EV:f:1.82103e-61	NM:i:0	PI:f:99.99	BS:f:217.178

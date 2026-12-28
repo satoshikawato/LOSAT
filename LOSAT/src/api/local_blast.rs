@@ -641,9 +641,8 @@ pub enum FormatRefusal {
     FailsCallAlone(Diverging),
     /// A format of psiblast that the running line of a query's rounds does not write
     /// (`psi_round::LineMask`), whose own line does: it writes nothing in that line's calls
-    /// (`refused`), but its run has not stopped (`stopped`), so it keeps its place among the
-    /// call's formats (`first_live`). The mask gives the format its own refusal back after the
-    /// line; a caller never sees it.
+    /// (`refused`), but its run has not stopped: the mask gives the format its own refusal back
+    /// after the line. A caller never sees it.
     #[doc(hidden)]
     OtherLine,
 }
@@ -772,13 +771,6 @@ impl FormatRefusal {
         )
     }
 
-    /// Whether the format's run stopped where it failed alone (`Refused`): its run alone writes no
-    /// more either. A diverged format (`Diverged`) writes no more in the call's shared search, but
-    /// its run alone, after the search, goes on (`api::alone`).
-    pub(crate) fn stopped(&self) -> bool {
-        matches!(self, FormatRefusal::Refused(_))
-    }
-
     /// Whether the format ends in its run alone after a call's shared search whose run ends with
     /// `result` (`api::alone`): an error diverged it (`Diverged`), or the run's error is the shared
     /// search's own, which diverges it (`Diverges`, `Diverging::diverged_by`). The shared search
@@ -794,24 +786,10 @@ impl FormatRefusal {
         }
     }
 
-    /// The position of the first of `refusals` (those of a call's formats, in their order) whose
-    /// run has not stopped (`stopped`): the call's first format where it is still written or its
-    /// run alone goes on (a diverged format keeps its place), or another line of the query's rounds
-    /// writes it (`OtherLine`), else the next. The one owner of "whose run holds the call's first
-    /// place" (whether the BLAST archive saves the posts of the call's first format, BLASTX's
-    /// batches; line RG item X7-2h PR 2, L2L4 part (a), PLAN_X72H U1b); which format writes the
-    /// running search's posts is `first_written`'s.
-    pub(crate) fn first_live<'r>(
-        refusals: impl IntoIterator<Item = &'r FormatRefusal>,
-    ) -> Option<usize> {
-        refusals.into_iter().position(|refusal| !refusal.stopped())
-    }
-
     /// The position of the first of `refusals` (those of a call's formats, in their order) that the
     /// running search still writes (not `refused`): the lead, which writes the search's posts to
     /// the diagnostics and whose receiver copies what its own reports write there
     /// (`later_receivers`). A diverged format is not one: its run alone makes its posts.
-    /// `first_live` is the other question, whose run holds the call's first place.
     pub(crate) fn first_written<'r>(
         refusals: impl IntoIterator<Item = &'r FormatRefusal>,
     ) -> Option<usize> {

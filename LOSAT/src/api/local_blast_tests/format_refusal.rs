@@ -105,18 +105,13 @@ fn a_held_refusal_keeps_its_error_and_its_place() {
 }
 
 // A format that another line of a query's rounds writes (`psi_round::LineMask`) writes nothing in
-// the running line and takes no error, but its run goes on: it stays the call's first live format,
-// where one that failed alone does not.
+// the running line and takes no error, but its run goes on.
 #[test]
-fn a_format_of_another_line_writes_nothing_and_keeps_its_place() {
+fn a_format_of_another_line_writes_nothing_and_takes_no_error() {
     let mut other = FormatRefusal::OtherLine;
-    assert!(other.refused() && !other.stopped() && !other.fails_call());
+    assert!(other.refused() && !other.fails_call());
     assert!(!other.check(Ok(())).unwrap());
     assert!(!other.check(Err(Stop.into())).unwrap());
     assert!(other.refused_error().is_none() && other.take_refusal().is_none());
     assert!(matches!(other, FormatRefusal::OtherLine));
-    let next = FormatRefusal::FailsAlone;
-    assert_eq!(FormatRefusal::first_live([&other, &next]), Some(0));
-    let failed = FormatRefusal::Refused(Stop.into());
-    assert_eq!(FormatRefusal::first_live([&failed, &next]), Some(1));
 }

@@ -3441,9 +3441,8 @@ struct RoundLine {
 
 /// The formats of a call that the running line of a query's rounds does not write
 /// (`RoundLine`), each marked for the line's calls (`FormatRefusal::OtherLine`, which every writer
-/// skips and which keeps the format's place, `FormatRefusal::first_live`: each line's lead, the
-/// first format that it writes, decides who writes the queries' warnings in it,
-/// `ReportOutputs::first_writes_query_warnings`), and for a line
+/// skips: each line's lead, the first format that it writes, decides who writes the queries'
+/// warnings in it, `ReportOutputs::first_writes_query_warnings`), and for a line
 /// apart its diagnostics, the receivers' notes of the lines that those hold too
 /// (`LaterPosts::copied`: the line's go to its formats' receivers alone) and the library's records
 /// of the call (its hit

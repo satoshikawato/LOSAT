@@ -1,8 +1,10 @@
-- Short searches and `makeblastdb -parse_seqids` on small files start faster (saving milliseconds
-  per run), because the NCBI table for looking up accession types (GenBank, RefSeq, and others) is
-  now in the program ready to use instead of built in memory on the first lookup of a run. Long
-  searches are unchanged: the saving is a fixed amount per run. Measured against the development
-  version of 2026-12-28: a small `blastn -db` search needs 81 % fewer instructions (median 6.1 ms
-  to 4.4 ms); `makeblastdb -parse_seqids` of a small file goes from median 5.3 ms to 4.4 ms; and
-  peak memory for `makeblastdb -parse_seqids` of 20,000 proteins with EMBL-style accessions such as
-  `CAA1234567.1` goes from 15.0 MiB to 10.5 MiB. The output does not change.
+- Runs that look up the type of an accession (GenBank, RefSeq, and others) start about 1 to 3 ms
+  faster: searches with a text report (`-outfmt 0`, the default, to `4`) whose hits have accessions
+  in a database made with `-parse_seqids`, searches with `-seqidlist` or `-parse_deflines`,
+  `blastdbcmd -entry` with an accession, and `makeblastdb -parse_seqids`. NCBI's table of accession
+  types is now in the program ready to use, not built in memory at the first lookup of each run. An
+  EMBL protein accession with seven digits, such as `CAA1234567.1`, saves more: `makeblastdb
+  -parse_seqids` of 20,000 of them takes 131 ms instead of 157 ms, and its peak memory is 10.5 MiB
+  instead of 15.0 MiB (measured against the development version just before this change). Runs
+  without such a lookup, such as a search with `-outfmt 6` and no list of IDs, start as before, and
+  on a long search the saving does not show. The output does not change.

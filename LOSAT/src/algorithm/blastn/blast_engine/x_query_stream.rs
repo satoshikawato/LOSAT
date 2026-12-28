@@ -1177,10 +1177,7 @@ impl<'a> Queries<'a> {
         masked: &dyn Fn(&[u8]) -> bool,
     ) -> Vec<Option<crate::blastinput::query_batch::EarlierQuery>> {
         let query = |record: &FastaRecord| {
-            Some(crate::blastinput::query_batch::EarlierQuery {
-                ids: record.believed_shared()?,
-                masked: masked(record.seq()),
-            })
+            crate::blastinput::query_batch::EarlierQuery::of(record, masked)
         };
         let read = match self {
             Queries::Records { input, .. } => {

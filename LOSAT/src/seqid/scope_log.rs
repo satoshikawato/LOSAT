@@ -14,13 +14,14 @@
 //!   resolved to another one, NCBI warns (1202.17, [`FailedBind`]).
 //!
 //! The log holds the records that share an accession alone ([`ScopeLog::covers`]), and only a run
-//! with such records has one. What it cannot know is [`Answer::Untold`], never a guess:
+//! with such records has one. The order in which a report asks is `report::lookup_order`'s. What
+//! the log cannot know is [`Answer::Untold`], never a guess:
 //! - a handle that packs exists from the moment any accession with its prefix, number of digits and
 //!   version (none) was read in the process, not from its own record (`gb|KCW55555|` makes
-//!   `gb|KCW99999|`): [`ScopeLog::note_made`] takes those that the run reads, the loaded database
-//!   sequences' are not known;
-//! - a report of a batch before may have looked up what a `-subject` record is, which the callers do
-//!   not tell the log but for the queries found ([`ScopeLog::tell`]).
+//!   `gb|KCW99999|`): [`ScopeLog::note_made`] takes those that the run reads and loads,
+//!   [`ScopeLog::note_loaded`] those of which it does not know the batch that loaded them;
+//! - a report of a batch before may have looked up what a record is, in a run whose caller tells
+//!   the log the queries found alone ([`ScopeLog::tell`]; [`ScopeLog::of_run`]).
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1809, 2935-2969, 3136-3205
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-939
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
@@ -31,7 +32,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::mask_handle::{compact_handle_key_into, AccessionForm, PackedInfo};
 use super::relation::{
-    has_handle, weak_match_choice_of, weak_match_with, with_other_form_handle, NameBlockers,
+    class_key, class_keys, other_form_id, weak_match_choice_of, weak_match_with, NameBlockers,
 };
 use super::ParsedSeqId;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -43,7 +44,16 @@ pub(crate) enum Taken {
     Query(usize),
     /// The `-subject` record with this subject index.
     Record(u32),
+    /// The loaded database sequence with this ordinal id.
+    Sequence(u32),
 }
+
+/// The sources of a scope's records in the order in which a lookup asks them.
+const SOURCES: [fn(Taken) -> bool; 3] = [
+    |taken| matches!(taken, Taken::Query(_)),
+    |taken| matches!(taken, Taken::Record(_)),
+    |taken| matches!(taken, Taken::Sequence(_)),
+];
 
 /// What a lookup of a Seq-id finds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,17 +72,34 @@ pub(crate) enum Synonyms {
     Nameless(usize),
 }
 
-/// A synonym of the query `record` that the scope has resolved to another record, `held`.
+/// A synonym of the record `record` that the scope has resolved to another record, `held`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FailedBind {
-    pub(crate) record: usize,
+    pub(crate) record: Taken,
     pub(crate) of: Synonyms,
     pub(crate) handle: Vec<u8>,
     pub(crate) held: Taken,
 }
 
-/// The tree and the accession of a handle (`AccessionForm::accession_key`).
+/// The tree and the accession of a handle (`AccessionForm::accession_key`); of an id of no
+/// accession, `u8::MAX`, which is no tree, and its handle ([`link_key`]).
 pub(crate) type AccessionKey = (u8, Vec<u8>);
+
+/// The key by which the handle `form` links the records that share it or its accession.
+pub(crate) fn link_key(form: &[u8]) -> AccessionKey {
+    AccessionForm::of(form).map_or_else(|| (u8::MAX, form.to_vec()), |form| form.accession_key())
+}
+
+/// The keys ([`link_key`]) of the ids `ids`, each once.
+pub(crate) fn links_of(ids: &[ParsedSeqId]) -> Vec<AccessionKey> {
+    let mut links = Vec::new();
+    for link in ids.iter().filter_map(form_of).map(|form| link_key(&form)) {
+        if !links.contains(&link) {
+            links.push(link);
+        }
+    }
+    links
+}
 
 /// How a handle was resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +134,9 @@ struct Peer {
     looked_up: bool,
     /// Whether its synonyms were asked.
     asked: bool,
+    /// Whether NCBI makes a title of its source where a report writes one
+    /// (`report::defline::bioseq_title_from_source`), for which it asks for the synonyms.
+    untitled: bool,
 }
 
 /// A handle that exists, of an accession that the log covers.
@@ -126,25 +156,42 @@ pub(crate) struct ScopeLog {
     at: FxHashMap<Taken, usize>,
     /// By handle form (of any id), the peers that hold it, in order.
     holders: FxHashMap<Vec<u8>, Vec<usize>>,
+    /// By the accessions and names of their ids (`relation::class_keys`), the peers that an id of
+    /// one can match weakly, in order.
+    classes: FxHashMap<u64, Vec<usize>>,
     /// The accessions whose every record is in the log, with their handles in order.
     covered: FxHashMap<AccessionKey, Vec<Held>>,
     resolved: FxHashMap<Vec<u8>, Resolved>,
     /// The infos of the packed handles without a version that exist, by the batch that made them
     /// (0: a `-subject` record).
-    made: FxHashMap<PackedInfo, usize>,
+    made: FxHashMap<PackedInfo, Made>,
     /// The number of the batch being read, from 1; whether batches came before the log's first
-    /// (calls before of one run), and whether loaded sequences make handles after each batch.
+    /// (calls before of one run), whether the caller tells what every report asks, and whether an
+    /// accession alone that synonyms bound stays untold to the readers ([`Self::takes`]).
     batch: usize,
     after_others: bool,
-    loads: bool,
+    reports_told: bool,
+    holds_back_versionless: bool,
     /// Whether synonyms were asked of a record.
     binds: bool,
     /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
     told_queries: Vec<usize>,
-    /// The queries whose synonyms may be asked after the batch ([`Self::defer`]).
-    deferred: Vec<usize>,
+    /// The queries whose synonyms may be asked after the batch ([`Self::defer`]), each with the
+    /// record that its lookup took.
+    deferred: Vec<(usize, Taken)>,
     /// What the synonyms asked since [`Self::take_asked`] did.
     asked: Asked,
+    /// Each lookup (`R`) and each asking for synonyms (`S`), in order, for the tests of the order.
+    #[cfg(test)]
+    pub(crate) events: Vec<String>,
+}
+
+/// Since when the info of a packed handle without a version exists: surely (`usize::MAX`: not), and
+/// maybe before.
+#[derive(Clone, Copy, Debug)]
+struct Made {
+    since: usize,
+    maybe: usize,
 }
 
 /// What asking for synonyms did besides binding them.
@@ -152,8 +199,8 @@ pub(crate) struct ScopeLog {
 pub(crate) struct Asked {
     /// The synonyms resolved to another record, in the order of NCBI's warnings of them.
     pub(crate) failed: Vec<FailedBind>,
-    /// The ids taken without their name, in order: each its query and its place among the ids.
-    pub(crate) nameless: Vec<(usize, usize)>,
+    /// The ids taken without their name, in order: each its record and its place among the ids.
+    pub(crate) nameless: Vec<(Taken, usize)>,
     /// Whether a synonym is one of which the log does not know whether a report of a batch before
     /// resolved it to the query that holds it.
     pub(crate) unexplained: bool,
@@ -166,10 +213,13 @@ pub(crate) fn form_of(id: &ParsedSeqId) -> Option<Vec<u8>> {
 }
 
 impl ScopeLog {
-    /// The log is of a run whose first batch here comes after other calls where `after_others`, and
-    /// whose reports load database sequences into the scope where `loads`.
-    pub(crate) fn of_run(&mut self, after_others: bool, loads: bool) {
-        (self.after_others, self.loads) = (after_others, loads);
+    /// The log is of a run whose first batch here comes after other calls where `after_others`, whose
+    /// caller tells the log what every report asks where `reports_told`, and of BLASTN where
+    /// `blastn`, whose readers refuse the accession alone beside a version of it ([`Self::takes`]).
+    pub(crate) fn of_run(&mut self, after_others: bool, reports_told: bool, blastn: bool) {
+        self.after_others = after_others;
+        self.reports_told = reports_told;
+        self.holds_back_versionless = blastn;
     }
 
     /// The batch `batch` (from 1) is read from now on.
@@ -180,6 +230,36 @@ impl ScopeLog {
     /// Whether every record of the accession is in the log.
     pub(crate) fn covers(&self, accession: &AccessionKey) -> bool {
         self.covered.contains_key(accession)
+    }
+
+    /// The database sequence `taken` with the ids `ids` is loaded: those without a version make
+    /// their infos, and the log holds it where it covers an accession of it.
+    pub(crate) fn load(&mut self, taken: Taken, ids: &Arc<BelievedIds>) {
+        let mut covered = false;
+        for form in ids.ids.iter().filter_map(form_of) {
+            self.note_made(&form, self.batch);
+            covered |= self.follows(&form);
+        }
+        if covered {
+            self.add(taken, ids, false);
+        }
+    }
+
+    /// Whether the handle `form` is one, or of an accession, that the log covers.
+    fn follows(&self, form: &[u8]) -> bool {
+        self.covers(&link_key(form))
+    }
+
+    /// Whether the log takes note of a database sequence with the ids `ids` ([`Self::load`]).
+    pub(crate) fn follows_sequence<'i>(
+        &self,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> bool {
+        let is_versionless =
+            |form: &[u8]| AccessionForm::of(form).is_some_and(|form| form.is_versionless());
+        ids.into_iter()
+            .filter_map(form_of)
+            .any(|form| is_versionless(&form) || self.follows(&form))
     }
 
     /// The log takes every record of the accession from now on; whether it did not before.
@@ -194,16 +274,33 @@ impl ScopeLog {
     /// The handle `form` was read by the batch `since` (0: of a `-subject` record), of whatever
     /// accession: one that packs without a version makes its info for every accession like it.
     pub(crate) fn note_made(&mut self, form: &[u8], since: usize) {
+        self.note_info(form, since, since);
+    }
+
+    /// `note_made` of an id of a database sequence that a batch before the one being read loaded,
+    /// the caller does not know which.
+    pub(crate) fn note_loaded(&mut self, form: &[u8]) {
+        self.note_info(form, self.batch, 1);
+    }
+
+    /// `note_made` of an id that a record of a batch before may have, the caller does not know.
+    pub(crate) fn may_be_made(&mut self, form: &[u8]) {
+        self.note_info(form, usize::MAX, 0);
+    }
+
+    fn note_info(&mut self, form: &[u8], since: usize, maybe: usize) {
         let made = AccessionForm::of(form).filter(AccessionForm::is_versionless);
         if let Some(info) = made.and_then(|form| form.versionless_info()) {
-            let first = self.made.entry(info).or_insert(since);
-            *first = since.min(*first);
+            let first = self.made.entry(info).or_insert(Made { since, maybe });
+            first.since = since.min(first.since);
+            first.maybe = maybe.min(first.maybe);
         }
     }
 
     /// Adds the record `taken` with the ids `ids`: its handles exist, nothing is resolved. A record
-    /// that the log holds stays as it is.
-    pub(crate) fn add(&mut self, taken: Taken, ids: &Arc<BelievedIds>) {
+    /// that the log holds stays as it is. `untitled`: whether a report that writes its title asks
+    /// for its synonyms ([`Self::title`]).
+    pub(crate) fn add(&mut self, taken: Taken, ids: &Arc<BelievedIds>, untitled: bool) {
         let at = self.peers.len();
         if *self.at.entry(taken).or_insert(at) != at {
             return;
@@ -213,23 +310,24 @@ impl ScopeLog {
             let Some(form) = form_of(id) else {
                 continue;
             };
-            let holders = self.holders.entry(form.clone()).or_default();
-            if holders.last() != Some(&at) {
-                holders.push(at);
+            // The log follows the records of the accessions that a query has alone.
+            if matches!(taken, Taken::Sequence(_)) && !self.follows(&form) {
+                continue;
+            }
+            Self::note_peer(self.holders.entry(form.clone()).or_default(), at);
+            for key in id.textseq().into_iter().flat_map(class_keys) {
+                Self::note_peer(self.classes.entry(key).or_default(), at);
             }
             self.hold(&form, taken);
             forms.push((place, form));
         }
-        self.push(taken, Some(Arc::clone(ids)), forms);
-    }
-
-    fn push(&mut self, taken: Taken, ids: Option<Arc<BelievedIds>>, forms: Vec<(usize, Vec<u8>)>) {
         self.peers.push(Peer {
             taken,
-            ids,
+            ids: Some(Arc::clone(ids)),
             forms,
             looked_up: false,
             asked: false,
+            untitled,
         });
     }
 
@@ -241,16 +339,34 @@ impl ScopeLog {
             return;
         }
         for form in forms {
-            self.holders.entry(form.clone()).or_default().push(at);
+            Self::note_peer(self.holders.entry(form.clone()).or_default(), at);
+            if let Some(id) = AccessionForm::of(form) {
+                let key = class_key(&id.accession_key().1);
+                Self::note_peer(self.classes.entry(key).or_default(), at);
+            }
             self.hold(form, taken);
         }
-        self.push(taken, None, Vec::new());
+        self.peers.push(Peer {
+            taken,
+            ids: None,
+            forms: Vec::new(),
+            looked_up: false,
+            asked: false,
+            untitled: false,
+        });
         for id in forms.iter().filter_map(|form| AccessionForm::of(form)) {
             for form in [id.nameless(), id.versionless()].into_iter().flatten() {
                 if !self.holders.contains_key(&form) {
                     self.untold(form);
                 }
             }
+        }
+    }
+
+    /// Adds the peer `at`, the last one added, to `peers`, once.
+    fn note_peer(peers: &mut Vec<usize>, at: usize) {
+        if peers.last() != Some(&at) {
+            peers.push(at);
         }
     }
 
@@ -280,6 +396,8 @@ impl ScopeLog {
                 handles[at].query.get_or_insert(self.batch);
             }
             Taken::Record(_) => handles[at].record = true,
+            // Its id is resolved where it is loaded.
+            Taken::Sequence(_) => {}
         }
     }
 
@@ -296,10 +414,7 @@ impl ScopeLog {
 
     /// The pick of a lookup of `id` (`form`: its handle) that nothing resolved.
     fn pick(&self, id: &ParsedSeqId, form: &[u8]) -> Option<Answer> {
-        let queries = |taken: Taken| matches!(taken, Taken::Query(_));
-        let records = |taken: Taken| matches!(taken, Taken::Record(_));
-        let sources: [fn(Taken) -> bool; 2] = [queries, records];
-        (sources.into_iter()).find_map(|source| match self.holder(form, source) {
+        (SOURCES.into_iter()).find_map(|source| match self.holder(form, source) {
             Some(at) => Some(Answer::Of(self.peers[at].taken)),
             None => self.weak_pick(id, source),
         })
@@ -307,24 +422,23 @@ impl ScopeLog {
 
     /// The pick among the records of `source` with a handle that `id` matches weakly.
     fn weak_pick(&self, id: &ParsedSeqId, source: fn(Taken) -> bool) -> Option<Answer> {
-        let peers = || self.peers.iter().filter(|peer| source(peer.taken));
-        let ids = || {
-            let ids = peers().filter_map(|peer| Some((peer.taken, peer.ids.as_ref()?)));
-            ids.flat_map(|(taken, ids)| ids.ids.iter().map(move |id| (taken, id)))
-        };
-        let other =
-            with_other_form_handle(id, |other| ids().find(|(_, held)| has_handle(held, other)));
-        if let Some((taken, _)) = other.flatten() {
-            return Some(Answer::Of(taken));
+        if let Some(other) = other_form_id(id) {
+            let holder = form_of(&other).and_then(|form| self.holder(&form, source));
+            return holder.map(|at| Answer::Of(self.peers[at].taken));
         }
-        id.textseq()?;
-        if peers().any(|peer| peer.ids.is_none()) {
+        let classes = class_keys(id.textseq()?).filter_map(|key| self.classes.get(&key));
+        let mut peers: Vec<usize> = classes.flatten().copied().collect();
+        peers.sort_unstable();
+        peers.dedup();
+        peers.retain(|&at| source(self.peers[at].taken));
+        if peers.iter().any(|&at| self.peers[at].ids.is_none()) {
             return Some(Answer::Untold);
         }
+        let ids = (peers.iter()).filter_map(|&at| self.peers[at].ids.as_ref());
         let mut seen: FxHashSet<Vec<u8>> = FxHashSet::default();
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         let mut sure = Vec::new();
-        for (_, of_peer) in ids() {
+        for of_peer in ids.flat_map(|ids| &ids.ids) {
             let matched = weak_match_with(id, of_peer, NameBlockers::Unknown);
             let Some(form) = (matched != Some(false)).then(|| form_of(of_peer)).flatten() else {
                 continue;
@@ -378,6 +492,8 @@ impl ScopeLog {
 
     /// Resolves `id`: what the lookup finds is kept for the scope.
     pub(crate) fn look_up(&mut self, id: &ParsedSeqId) -> Option<Answer> {
+        #[cfg(test)]
+        self.note_event('R', id);
         let form = form_of(id)?;
         self.exists(&form);
         let answer = self.peek(id)?;
@@ -444,6 +560,10 @@ impl ScopeLog {
         if std::mem::replace(&mut self.peers[at].asked, true) {
             return;
         }
+        #[cfg(test)]
+        if let Some(ids) = self.peers[at].ids.clone() {
+            self.note_event('S', &ids.best);
+        }
         self.binds = true;
         let forms = std::mem::take(&mut self.peers[at].forms);
         for &(place, ref form) in &forms {
@@ -474,9 +594,7 @@ impl ScopeLog {
                 }
             }
             if let Some(nameless) = nameless {
-                if let Taken::Query(query) = of {
-                    self.asked.nameless.push((query, place));
-                }
+                self.asked.nameless.push((of, place));
                 // A handle from now on, which a later record's ids reverse-match.
                 let at = Self::place_of(&mut handles, &nameless);
                 self.bind(&handles[at], of, Synonyms::Nameless(place));
@@ -495,11 +613,12 @@ impl ScopeLog {
         if handles.iter().any(|held| held.form == form) {
             return;
         }
-        if self.after_reports() && (self.loads || self.after_others) {
-            // A loaded sequence, or a record of a call before, may have made it.
-            self.untold(form);
-        } else if (self.made.get(&info)).is_some_and(|&since| since <= self.batch) {
+        let made = self.made.get(&info);
+        if made.is_some_and(|made| made.since <= self.batch) {
             Self::place_of(handles, &form);
+        } else if self.after_others || made.is_some_and(|made| made.maybe <= self.batch) {
+            // A record of a call before, or a sequence loaded by then, may have made it.
+            self.untold(form);
         }
     }
 
@@ -516,9 +635,9 @@ impl ScopeLog {
             .map(|resolved| resolved.answer)
         {
             Some(Answer::Of(other)) => {
-                if let (true, Taken::Query(record)) = (other != of, of) {
+                if other != of {
                     self.asked.failed.push(FailedBind {
-                        record,
+                        record: of,
                         of: synonyms,
                         handle: held.form.clone(),
                         held: other,
@@ -530,6 +649,7 @@ impl ScopeLog {
             None => {}
         }
         let answer = match held.query {
+            _ if self.reports_told => Answer::Of(of),
             // Another id of a query of a batch before, or a query that its range skipped: a report
             // may have looked it up.
             Some(since) if since < self.batch => {
@@ -557,6 +677,89 @@ impl ScopeLog {
         self.resolved.insert(held.form.clone(), resolved);
     }
 
+    /// A report writes the title of the record `of`: NCBI makes it of the Bioseq's source where the
+    /// record has none, for which it asks for the Bioseq's synonyms (`CAnnot_Collector::
+    /// x_SearchMaster`). A database sequence's is its definition lines'. `sure`: whether the caller
+    /// knows that the report writes it; else what that would bind is not known.
+    pub(crate) fn title(&mut self, of: Taken, sure: bool) {
+        let asks = |peer: &Peer| peer.untitled && !peer.asked;
+        if !(self.at.get(&of)).is_some_and(|&at| asks(&self.peers[at])) {
+            return;
+        }
+        if sure {
+            self.ask_synonyms(of);
+        } else {
+            self.may_ask_synonyms(of);
+        }
+    }
+
+    /// The synonyms of the record `of` may be asked now: what each handle that nothing resolved and
+    /// that they would bind to it is, is not known from now on.
+    fn may_ask_synonyms(&mut self, of: Taken) {
+        let mut asked = self.clone();
+        asked.ask_synonyms(of);
+        for (form, held) in &asked.resolved {
+            if !self.resolved.contains_key(form) {
+                let untold = Resolved {
+                    answer: Answer::Untold,
+                    ..*held
+                };
+                self.resolved.insert(form.clone(), untold);
+            }
+        }
+    }
+
+    /// The handle of `id` may be looked up now: where nothing resolved it, what it is, is not known
+    /// from now on.
+    pub(crate) fn may_look_up(&mut self, id: &ParsedSeqId) {
+        if let Some(form) = form_of(id) {
+            self.exists(&form);
+            self.untold(form);
+        }
+    }
+
+    /// The accessions of which this log and `other` differ in what a handle is, or in whether the
+    /// synonyms of a record with them were asked, each with its handles that both resolved to one
+    /// record.
+    pub(crate) fn apart(&self, other: &Self) -> FxHashMap<AccessionKey, FxHashSet<Vec<u8>>> {
+        let mut apart: FxHashMap<AccessionKey, FxHashSet<Vec<u8>>> = FxHashMap::default();
+        let mut note = |form: &[u8]| {
+            apart.entry(link_key(form)).or_default();
+        };
+        for form in self.resolved.keys().chain(other.resolved.keys()) {
+            if self.resolved_to(form) != other.resolved_to(form) {
+                note(form);
+            }
+        }
+        for peer in &self.peers {
+            let of_other = other.at.get(&peer.taken).map(|&at| &other.peers[at]);
+            if of_other.is_none_or(|of_other| of_other.asked != peer.asked) {
+                peer.forms.iter().for_each(|(_, form)| note(form));
+            }
+        }
+        for form in self.resolved.keys() {
+            if self.resolved_to(form) == other.resolved_to(form) {
+                if let Some(alike) = apart.get_mut(&link_key(form)) {
+                    alike.insert(form.clone());
+                }
+            }
+        }
+        apart
+    }
+
+    /// What the handle `form` is resolved to.
+    pub(crate) fn resolved_to(&self, form: &[u8]) -> Option<Answer> {
+        self.resolved.get(form).map(|held| held.answer)
+    }
+
+    /// Notes the asking `kind` of `id` for a test.
+    #[cfg(test)]
+    fn note_event(&mut self, kind: char, id: &ParsedSeqId) {
+        let mut line = vec![kind as u8, b' '];
+        super::label::fasta(id, &mut line);
+        self.events.push(String::from_utf8(line).unwrap());
+    }
+
     /// Whether the log holds the record `taken`.
     pub(crate) fn holds(&self, taken: Taken) -> bool {
         self.at.contains_key(&taken)
@@ -568,9 +771,9 @@ impl ScopeLog {
     }
 
     /// Whether the synonyms of the query `query` are asked is told after the batch's reports
-    /// ([`Self::take_deferred`]).
-    pub(crate) fn defer(&mut self, query: usize) {
-        self.deferred.push(query);
+    /// ([`Self::take_deferred`]); they are those of the record `taken`, which its lookup took.
+    pub(crate) fn defer(&mut self, query: usize, taken: Taken) {
+        self.deferred.push((query, taken));
     }
 
     /// Whether a query is deferred.
@@ -579,7 +782,7 @@ impl ScopeLog {
     }
 
     /// The queries deferred, in order, which are none then.
-    pub(crate) fn take_deferred(&mut self) -> Vec<usize> {
+    pub(crate) fn take_deferred(&mut self) -> Vec<(usize, Taken)> {
         std::mem::take(&mut self.deferred)
     }
 
@@ -596,13 +799,21 @@ impl ScopeLog {
 
     /// The query that the reader of a later record with the handle `form` takes for it, whichever
     /// queries hold the handle: a synonym of that query, or a find that a report told. The accession
-    /// alone (`gb|X|`, of the masked `gb|X.1|NAME`) is not told as a synonym: such a query stays
-    /// refused beside a version of its accession, as the description lines and SAM do not ask the
-    /// log yet what a record's other ids are.
+    /// alone (`gb|X|`, of the masked `gb|X.1|NAME`) is not told as a synonym in BLASTN
+    /// ([`Self::of_run`]): such a query stays refused beside a version of its accession, as the
+    /// description lines and SAM do not ask the log yet what a record's other ids are.
     pub(crate) fn takes(&self, form: &[u8]) -> Option<usize> {
-        let held = self.resolved.get(form)?;
-        let versionless = || AccessionForm::of(form).is_some_and(|form| form.is_versionless());
-        let told = held.told || held.beyond && !versionless();
+        self.takes_by(form, usize::MAX)
+    }
+
+    /// `takes` of what was resolved by the batch `batch`.
+    pub(crate) fn takes_by(&self, form: &[u8], batch: usize) -> Option<usize> {
+        let held = (self.resolved.get(form)).filter(|held| held.since <= batch)?;
+        let held_back = || {
+            self.holds_back_versionless
+                && AccessionForm::of(form).is_some_and(|form| form.is_versionless())
+        };
+        let told = held.told || held.beyond && !held_back();
         match held.answer {
             Answer::Of(Taken::Query(query)) if told => Some(query),
             _ => None,
@@ -658,8 +869,8 @@ impl ScopeLog {
         self.peers[*self.at.get(&taken)?].ids.as_deref()
     }
 
-    /// The records of the log at hand with their ids: the `-subject` records, then the queries,
-    /// each in order.
+    /// The records of the log at hand with their ids: the `-subject` records, the queries, then the
+    /// loaded sequences, each in order.
     pub(crate) fn records(&self) -> Vec<(Taken, &BelievedIds)> {
         let mut records: Vec<(Taken, &BelievedIds)> = (self.peers.iter())
             .filter_map(|peer| Some((peer.taken, peer.ids.as_deref()?)))
@@ -667,6 +878,7 @@ impl ScopeLog {
         records.sort_by_key(|&(taken, _)| match taken {
             Taken::Record(index) => (0, index as usize),
             Taken::Query(number) => (1, number),
+            Taken::Sequence(ordinal) => (2, ordinal as usize),
         });
         records
     }

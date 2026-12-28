@@ -6,7 +6,9 @@ use crate::report::blast_xml::matrix::XmlMatrixFailure;
 use crate::report::query_bioseq::HolderRecord;
 
 mod dust_binds;
-pub(crate) use dust_binds::{DustAsks, EarlierQuery};
+mod scope_feed;
+pub(crate) use dust_binds::{none_loaded, DustAsks, EarlierQuery};
+pub(crate) use scope_feed::{give_loaded, header_ids, ToldLines, ToldQuery, ToldResults};
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
 /// set: blastn then uses `CBatchSizeMixer`, the other programs their default). `Err` is the
@@ -586,6 +588,11 @@ impl BatchCount {
                 }
             }
         };
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            // The titles of its reports may read a later query as this one (`tell_reports`).
+            self.met |= other_form && self.span == QueryScopeSpan::Run;
+        }
         if let Some(run) = earlier.filter(|_| other_form) {
             let handles = (&believed.ids[..], &self.handles);
             dust_binds::note_unfollowed(&mut self.unfollowed, run, self.scope.first, handles);
@@ -852,6 +859,7 @@ impl BatchCount {
         let (Some(count), Some(scopes), Some(asks)) = (count, scopes, asks) else {
             unreachable!("scopes of the queries' ids come with a count");
         };
+        scopes.open_log(asks, believed, input_lengths.len());
         scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)))
     }
 
@@ -2813,9 +2821,13 @@ pub(crate) struct QueryScopes {
     /// With `QueryScopeSpan::Batch`: the log of each scope in which BLASTN's DUST bound an id, by
     /// the scope's number (`bind_dusted`); empty in every other run.
     batch_logs: Vec<(usize, Box<crate::seqid::scope_log::ScopeLog>)>,
-    /// What the log of the run's scope is fed with (`dust_binds::LogFeed`), once it follows the
+    /// What the log of the run's scope is fed with (`scope_feed::LogFeed`), once it follows the
     /// batches.
-    log_feed: Option<Box<dust_binds::LogFeed>>,
+    log_feed: Option<Box<scope_feed::LogFeed>>,
+    /// Whether two queries of the run may have one accession in two forms or versions, known before
+    /// the first batch (`with_whole_run_of`): the log then follows them from there on
+    /// (`scope_feed`).
+    logs_from_start: bool,
     /// The warnings of the run's scope at the set-up of the call's one batch, in place of those of
     /// the call's own scope (`BatchScope::Dusted`).
     dust_warnings: Option<Vec<u8>>,
@@ -4042,6 +4054,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             batch_logs: Vec::new(),
             log_feed: None,
+            logs_from_start: false,
             dust_warnings: None,
             types: Default::default(),
             types_written: Default::default(),
@@ -5124,8 +5137,10 @@ impl QueryScopes {
                 .map_or(&[][..], |believed| &believed.ids)
         };
         let mut whole_run = crate::seqid::relation::QueryIndex::default();
+        let mut forms = 0;
         for item in 0..records.len() {
             for id in ids_of(item) {
+                forms |= crate::seqid::id_scope::match_form(id);
                 let own = crate::seqid::relation::OwnKeys::of(id);
                 if let Some(first) = whole_run.add_keys(item, own.keys(), id) {
                     self.whole_run_handles
@@ -5133,6 +5148,10 @@ impl QueryScopes {
                 }
             }
         }
+        let both = crate::seqid::id_scope::MATCH_FORMS_ACCESSION;
+        self.logs_from_start = whole_run.shares_kinds()
+            || self.whole_run_handles.past_another_handle() > 0
+            || forms & both == both;
         whole_run.settle();
         self.with_whole_run(whole_run)
     }

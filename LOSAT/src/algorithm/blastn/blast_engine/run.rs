@@ -9743,6 +9743,103 @@ fn add_batch_to_scopes<'a>(
     }
 }
 
+/// What the run's scopes ask of the loop (`query_batch::DustAsks`), whose `-subject` records or
+/// database are `source`, whose formats ask the scope as `orders` tells and `archive` tells whether
+/// one of them is the BLAST archive; `None` without `-parse_deflines`. `reads`: DUST's reading of a
+/// query's letters, that of the queries of the batches before, and the Seq-ids of the database
+/// sequences loaded for them.
+fn scope_asks<'r>(
+    args: &'r BlastnArgs,
+    source: SubjectSource<'r>,
+    (orders, archive): (&'r [crate::report::lookup_order::Lookups], bool),
+    (masks, earlier, loaded): (
+        &'r dyn Fn(&[u8]) -> bool,
+        &'r dyn Fn(
+            &[usize],
+            &dyn Fn(&[u8]) -> bool,
+        ) -> Vec<Option<crate::blastinput::query_batch::EarlierQuery>>,
+        &'r dyn Fn(&mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)),
+    ),
+) -> Option<crate::blastinput::query_batch::DustAsks<'r>> {
+    args.parse_deflines
+        .then(|| crate::blastinput::query_batch::DustAsks {
+            masks: args.dust.is_enabled().then_some(masks),
+            requested: args.strategy.is_some(),
+            archive,
+            earlier,
+            subjects: match source {
+                SubjectSource::Prepared(prepared) => prepared.records,
+                SubjectSource::Database(_) => &[],
+            },
+            id_scope: args.id_scope.as_deref(),
+            orders,
+            loaded,
+        })
+}
+
+/// What the reports of the formats `outputs` ask NCBI's scope, by format (`scope_asks`).
+fn report_orders(
+    args: &BlastnArgs,
+    source: SubjectSource<'_>,
+    outputs: &ReportOutputs<'_>,
+) -> Vec<crate::report::lookup_order::Lookups> {
+    crate::report::lookup_order::Lookups::of_call(
+        outputs.formats.iter().map(|format| format.outfmt),
+        crate::report::lookup_order::CallShape {
+            subject: matches!(source, SubjectSource::Prepared(_)),
+            iterative: false,
+            archive_after_prefetch: false,
+            sorted: args.formatting.report_sort().sorts_hits(),
+        },
+    )
+}
+
+/// Tells the run's scopes, where they follow the reports (`QueryScopes::tell_reports`: none does in
+/// an ordinary run), what those of the batch from its searched query `start` ask, whose hit lists
+/// are `hit_lists` and whose lengths `lengths`: NCBI reads the later batches by it. The warnings
+/// that its scope writes meanwhile. `titles`: the definition lines of the database sequences.
+fn tell_batch_reports(
+    (args, source, titles): (&BlastnArgs, SubjectSource<'_>, &database::DatabaseTitles),
+    scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+    asks: Option<&crate::blastinput::query_batch::DustAsks<'_>>,
+    (start, hit_lists, lengths): (usize, &[Option<BlastnHitList>], &[usize]),
+) -> Vec<u8> {
+    use crate::blastinput::query_batch::{header_ids, ToldLines, ToldResults};
+    let (Some(scopes), Some(asks)) = (scopes.filter(|scopes| scopes.follows_reports()), asks)
+    else {
+        return Vec::new();
+    };
+    let records = matches!(source, SubjectSource::Prepared(_));
+    let mut hit_lists = std::borrow::Cow::Borrowed(hit_lists);
+    if records {
+        finish_record_hit_lists(hit_lists.to_mut(), lengths, args);
+    }
+    let subjects = |hit_list: &Option<BlastnHitList>| {
+        let lists = database::seq_align_lists(std::slice::from_ref(hit_list));
+        lists
+            .filter_map(|list| match records {
+                true => list.hsps.first().map(|hsp| hsp.s_idx),
+                false => Some(list.oid),
+            })
+            .collect()
+    };
+    let queries = (hit_lists.iter().enumerate()).map(|(at, list)| (start + at, subjects(list)));
+    let lines = ToldLines {
+        descriptions: args.report_counts.num_descriptions,
+        alignments: args.report_counts.num_alignments,
+        sorted: args.formatting.report_sort().sorts_hits(),
+    };
+    let told = ToldResults {
+        results: scopes.told_queries(queries, (!records).then_some(titles), lines),
+        ids: &header_ids(titles),
+        prefetch: (
+            crate::algorithm::common::database::prefetch_seqs_limit(),
+            database::seq_aligns_of(&hit_lists, !args.ungapped),
+        ),
+    };
+    scopes.tell_reports(asks, &[told])
+}
+
 /// Tells the run's scopes which queries of the batch just searched DUST masks, of those that they
 /// ask for after its reports (`QueryScopes::ask_deferred`): `ordinals`, the input record of each
 /// searched query, with the search's masks `query_masks`. These are DUST's where no other mask
@@ -11189,6 +11286,9 @@ fn run_in_pool(
     let earlier_queries = |records: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
         queries.earlier_queries(records, masked)
     };
+    // What the reports ask NCBI's scope, and the warnings that it wrote in those of the batch before.
+    let orders = report_orders(&args, source, outputs);
+    let mut asked_warnings = Vec::new();
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::QueryFetches`).
@@ -11214,18 +11314,11 @@ fn run_in_pool(
             reading_ended,
         )
     } {
-        let dust = dust_reading.map(|_| crate::blastinput::query_batch::DustAsks {
-            masks: &masks,
-            requested: args.strategy.is_some(),
-            archive: outputs.writes_archive(),
-            earlier: &earlier_queries,
-            subjects: match source {
-                SubjectSource::Prepared(prepared) => prepared.records,
-                SubjectSource::Database(_) => &[],
-            },
-            database: matches!(source, SubjectSource::Database(_)),
-            subject_found: (args.id_scope.as_deref()).is_some_and(|scope| scope.differs()),
-        });
+        let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
+            crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
+        };
+        let scope = (&orders[..], outputs.writes_archive());
+        let dust = scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded));
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
         // `CFastaReader` writes its messages about a batch's queries (their lines and
         // titles) when it reads them, after the report of the batch before: before the
@@ -11281,13 +11374,10 @@ fn run_in_pool(
                 kept.settle();
             }
         }
-        let mut batch_title_warnings = Posts::of_lines(
-            batch_records
-                .input()
-                .iter()
-                .flat_map(|record| record.warnings.iter().copied())
-                .collect(),
-        );
+        let read_warnings = (batch_records.input().iter())
+            .flat_map(|record| record.warnings.iter().copied());
+        asked_warnings.extend(read_warnings);
+        let mut batch_title_warnings = Posts::of_lines(std::mem::take(&mut asked_warnings));
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {
@@ -12239,6 +12329,16 @@ fn run_in_pool(
             &batch_ordinals,
             &batch.query_masks,
         );
+        let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
+            crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
+        };
+        let scope = (&orders[..], outputs.writes_archive());
+        asked_warnings = tell_batch_reports(
+            (&args, source, &titles),
+            query_scopes.as_mut(),
+            scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded)).as_ref(),
+            (start, &batch_hit_lists, &batch_lengths),
+        );
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);
         batching.batch_size = sizes.current();
@@ -12394,7 +12494,8 @@ fn run_in_pool(
         )
     };
     if !stream.acting() {
-        return reports(outputs);
+        reports(outputs)?;
+        return Ok(outputs.diagnostics.write_all(&asked_warnings)?);
     }
     // EXPERIMENT (LOSAT_X_RPTSTREAM): every batch's reports are written; the epilogs remain
     // (NCBI's `PrintEpilog` after its loop), written by the report code for no query, with
@@ -12425,6 +12526,7 @@ fn run_in_pool(
             None,
         )
     })?;
+    outputs.diagnostics.write_all(&asked_warnings)?;
     Ok(())
 }
 

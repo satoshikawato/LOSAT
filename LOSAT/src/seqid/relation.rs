@@ -827,6 +827,8 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// Whether two Bioseqs added here share a weak key ([`Self::shares_kinds`]).
+    shares_kinds: bool,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1072,7 +1074,8 @@ impl ScopeIndex {
             }
         }
         for_each_kind_key(id, |key| {
-            self.insert(key, held);
+            let before = self.insert(key, held);
+            self.shares_kinds |= before.is_some_and(|before| (before >> 1) as usize != item);
         });
         earlier
     }
@@ -1092,6 +1095,12 @@ impl ScopeIndex {
     /// (`mask_handle::UnpackedAccessions::in_trees`); 0 where none is.
     pub(crate) fn only_name_trees(&self) -> u32 {
         self.only_name_trees
+    }
+
+    /// Whether two of the Bioseqs that [`Self::add_keys`] added share a weak key: the accession,
+    /// both with a version or both without one, or a name.
+    pub(crate) fn shares_kinds(&self) -> bool {
+        self.shares_kinds
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession
@@ -1405,6 +1414,22 @@ fn other_form(id: &ParsedSeqId) -> Option<(Option<&[u8]>, i32, bool)> {
     Some((db, number, matches!(tag, ObjectId::Id(_))))
 }
 
+/// The local or general id of [`other_form`].
+pub(super) fn other_form_id(id: &ParsedSeqId) -> Option<ParsedSeqId> {
+    let (db, number, to_str) = other_form(id)?;
+    let tag = match to_str {
+        true => ObjectId::Str(number.to_string().into_bytes()),
+        false => ObjectId::Id(number),
+    };
+    Some(match db {
+        Some(db) => ParsedSeqId::General(Dbtag {
+            db: db.to_vec(),
+            tag,
+        }),
+        None => ParsedSeqId::Local(tag),
+    })
+}
+
 /// `f` of the `mask_handle_key` bytes of the handle of [`other_form`] (`None` where `id` has no
 /// other form), its digits written on the stack.
 pub(super) fn with_other_form_handle<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
@@ -1434,19 +1459,20 @@ pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
 /// under which [`AddedHandles`] keeps the Bioseqs that an id of that accession or name can match
 /// weakly (`x_FindMatchByAcc`, `x_FindMatchByName`; a `pir` or `prf` accession alone matches a
 /// name of its text, `eOnlyName`, so the two share one class).
-fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
-    [&text.accession, &text.name]
-        .into_iter()
-        .flatten()
-        .map(|part| {
-            let mut hasher = DefaultHasher::new();
-            hasher.write(b"weak class");
-            hasher.write_usize(part.len());
-            for &letter in part {
-                hasher.write_u8(letter.to_ascii_uppercase());
-            }
-            hasher.finish()
-        })
+pub(super) fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+    let parts = [&text.accession, &text.name].into_iter().flatten();
+    parts.map(|part| class_key(part))
+}
+
+/// The key of the accession or name `part` ([`class_keys`]).
+pub(super) fn class_key(part: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(b"weak class");
+    hasher.write_usize(part.len());
+    for &letter in part {
+        hasher.write_u8(letter.to_ascii_uppercase());
+    }
+    hasher.finish()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
@@ -2630,6 +2656,11 @@ impl QueryIndex {
         debug_assert!(part.spellings.is_empty() && part.later.is_none());
         self.shown.extend(&part.shown, 0);
         self.len = self.len.max(part.len);
+    }
+
+    /// [`ScopeIndex::shares_kinds`] of the queries' ids.
+    pub(crate) fn shares_kinds(&self) -> bool {
+        self.shown.shares_kinds()
     }
 
     /// The name-kind presence mask of the queries' ids ([`name_kind_bit`]), by which a reader

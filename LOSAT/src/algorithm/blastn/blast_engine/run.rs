@@ -92,7 +92,7 @@ use crate::blastinput::fasta_reader::{
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
 use crate::blastinput::query_batch::{
-    BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, NO_DATA_MESSAGE,
+    BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, ShownRefusal, NO_DATA_MESSAGE,
 };
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
@@ -9653,7 +9653,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 /// With `-export_search_strategy` (`request`), a refused batch that keeps its repeats
 /// (`query_batch::ScopeRefusal::repeats`: NCBI's set-up of the batch then fails) holds them as
 /// NCBI's scope finds them too, for the batch's request written before that failure; the refusal
-/// is returned with no repeats (the batch is not searched).
+/// is returned with no repeats (the batch is not searched). `shown_refusal`: the refusal of a batch
+/// that is searched all the same for the formats that it is not of (`ShownRefusal`).
+#[allow(clippy::too_many_arguments)]
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -9662,6 +9664,7 @@ fn add_batch_to_scopes<'a>(
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
     request: bool,
+    shown_refusal: &mut Option<ShownRefusal>,
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
@@ -9670,7 +9673,10 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    if let Err(refusal) = scopes.add_batch(batch.input(), skipped, searched.start) {
+    let added = scopes.add_batch(batch.input(), skipped, searched.start);
+    let (added, shown) = ShownRefusal::split(added);
+    *shown_refusal = shown;
+    if let Err(refusal) = added {
         let kept_repeats = ScopeRefusal::of(&refusal)
             .and_then(ScopeRefusal::repeats)
             .filter(|_| request);
@@ -11312,6 +11318,7 @@ fn run_in_pool(
         // the batch's `-export_search_strategy` request (`early_refusal`), else after the batch's
         // checks before its set-up, which gives NCBI's error of the subjects first, before the
         // search. The batch's repeats (line RG-KB item 7d): `add_batch_to_scopes`.
+        let mut shown_refusal = None;
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -11320,6 +11327,7 @@ fn run_in_pool(
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
             args.strategy.is_some(),
+            &mut shown_refusal,
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a
@@ -11336,12 +11344,12 @@ fn run_in_pool(
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
-        // LOSAT's refusal of the batch in a run that wrote a find before (`refuse_shown_batch`).
-        if let Some(scopes) = query_scopes.as_ref().filter(|_| scope_refusal.is_none()) {
+        if let Some(shown) = shown_refusal {
             let subject_records = matches!(source, SubjectSource::Prepared(_));
+            let writers = found_writers(&output_formats, subject_records);
             let refused = crate::report::query_bioseq::refuse_shown_batch(
-                scopes,
-                || found_writers(&output_formats, subject_records),
+                shown,
+                &writers,
                 &mut outputs.formats[..],
             );
             if let Err(refusal) = refused {

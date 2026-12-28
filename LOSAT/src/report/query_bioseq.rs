@@ -1873,24 +1873,23 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
     ) -> bool {
-        use crate::seqid::relation::{Found, QueryIndex};
+        use crate::seqid::relation::Found;
         let several = |found| !matches!(found, None | Some(Found::Query { .. }));
         let Ok(holders) = self.span_holders(span, known, held) else {
             return true;
         };
-        let is_searched = |holder: &usize| *holder < SKIPPED_HOLDER;
-        if !several(holders.index.display_found(keys)) || holders.holders.iter().all(is_searched) {
-            return several(holders.index.display_found(keys));
+        let is_searched = |holder: &&usize| **holder < SKIPPED_HOLDER;
+        let found = several(holders.index.display_found(keys));
+        if !found || holders.holders.iter().all(|holder| is_searched(&holder)) {
+            return found;
         }
-        let mut searched = QueryIndex::default();
-        for (place, &query) in
-            (holders.holders.iter().enumerate()).filter(|&(_, holder)| is_searched(holder))
-        {
-            for id in (held.0)(query).map_or(&[][..], QueryRecordRef::bioseq_ids) {
-                searched.add(place, id);
+        let mut searched = SpanHolders::new(holders.first);
+        for &query in holders.holders.iter().filter(is_searched) {
+            if let Some(found) = (held.0)(query) {
+                searched.add(query, found);
             }
         }
-        several(searched.display_found(keys))
+        several(searched.index.display_found(keys))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
@@ -4430,23 +4429,21 @@ pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     }
 }
 
-/// LOSAT's refusal of the batch that the scopes `scopes` added last, where it brings ids which NCBI
-/// shows another way into a run that wrote a find (`QueryScopes::shown_batch`): of each format of the
-/// call (`writers`, 1:1 with `refusals`) that its command line alone refuses there. A call of no
-/// format is refused itself.
-pub(crate) fn refuse_shown_batch<'w, R: FormatRefusals + ?Sized>(
-    scopes: &crate::blastinput::query_batch::QueryScopes,
-    writers: impl FnOnce() -> FoundWriters<'w>,
+/// LOSAT's refusal `refusal` of a batch that brings ids which NCBI shows another way into a run that
+/// wrote a find, of each format of the call (`writers`, 1:1 with `refusals`) whose command line alone
+/// it stops. A call of no format is refused itself.
+pub(crate) fn refuse_shown_batch<R: FormatRefusals + ?Sized>(
+    refusal: crate::blastinput::query_batch::ShownRefusal,
+    writers: &FoundWriters<'_>,
     refusals: &mut R,
 ) -> anyhow::Result<()> {
-    let refused = scopes.shown_batch(true);
-    if refused.is_ok() || refusals.len() == 0 {
-        return refused;
+    if writers.writers.is_empty() {
+        return Err(refusal.into());
     }
-    for (format, writer) in writers().writers.iter().enumerate() {
+    for (format, writer) in writers.writers.iter().enumerate() {
         let lines = writer.display_lookup() == Some(DisplayLookup::Lines);
-        if !refusals.refused(format) {
-            refusals.check(format, scopes.shown_batch(lines))?;
+        if refusal.is_of(lines) && !refusals.refused(format) {
+            refusals.check(format, Err(refusal.clone().into()))?;
         }
     }
     refusals.end_if_all_failed()

@@ -2991,6 +2991,40 @@ pub(crate) struct BatchScope {
     pub(crate) shown: Option<std::sync::Arc<ShownIds>>,
 }
 
+/// LOSAT's refusal of a batch that brings ids which NCBI shows another way into a run that wrote a
+/// find (`QueryScopes::add_batch_records`, `ShownIds`).
+#[derive(Clone, Debug)]
+pub(crate) struct ShownRefusal {
+    text: String,
+    /// Whether the description lines (outfmt 0 to 4) alone wrote one.
+    lines: bool,
+}
+
+impl ShownRefusal {
+    /// The result `added` of a batch's add without this refusal, and this refusal, which a caller of
+    /// several formats gives to each that it is of (`report::query_bioseq::refuse_shown_batch`).
+    pub(crate) fn split(added: anyhow::Result<()>) -> (anyhow::Result<()>, Option<Self>) {
+        match added.map_err(anyhow::Error::downcast) {
+            Ok(()) => (Ok(()), None),
+            Err(Ok(refusal)) => (Ok(()), Some(refusal)),
+            Err(Err(error)) => (Err(error), None),
+        }
+    }
+
+    /// Whether it is of a format, which writes description lines or not (`lines`).
+    pub(crate) fn is_of(&self, lines: bool) -> bool {
+        lines || !self.lines
+    }
+}
+
+impl std::fmt::Display for ShownRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for ShownRefusal {}
+
 impl QueryScopes {
     /// No scope yet: the batches add theirs (`add_batch`).
     pub(crate) fn new(span: QueryScopeSpan, program: &'static str) -> Self {
@@ -3588,7 +3622,7 @@ impl QueryScopes {
         self.held
             .end_batch(lead, first_searched, first_id, searched);
         let Some(message) = message else {
-            return Ok(());
+            return Ok(self.shown_batch()?);
         };
         // A refused batch none of whose records met the scope (`duplicate_id` also meets an id
         // twice in one record): each read as a new one.
@@ -3617,7 +3651,7 @@ impl QueryScopes {
             repeats.take_if(|repeats| set_up && follows_repeats(self.program, repeats))
         {
             self.repeats.extend(repeats);
-            return Ok(());
+            return Ok(self.shown_batch()?);
         }
         let xml_takes = setup_failure.is_none()
             && self
@@ -3649,7 +3683,10 @@ impl QueryScopes {
     /// tell; its refusal in a run with a find that every format writes (`shown_batch`).
     pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
         self.shown.iter().for_each(|shown| shown.note_otherwise());
-        self.shown_batch(false)
+        match self.shown_batch() {
+            Err(refusal) if refusal.is_of(false) => Err(refusal.into()),
+            _ => Ok(()),
+        }
     }
 
     /// Whether the run, where it notes its ids, has read one of the family `family`.
@@ -3666,18 +3703,23 @@ impl QueryScopes {
     }
 
     /// LOSAT's refusal of the batch added last where it gives a run with a find an id that NCBI shows
-    /// another way (`ShownIds`): of reports of which one writes description lines, or none (`lines`).
-    /// A caller that writes several formats asks it of each
-    /// (`report::query_bioseq::refuse_shown_batch`).
-    pub(crate) fn shown_batch(&self, lines: bool) -> anyhow::Result<()> {
-        match &self.shown {
-            Some(shown) if shown.refuses_batch(lines) => Err(anyhow::anyhow!(
+    /// another way (`ShownIds`).
+    fn shown_batch(&self) -> Result<(), ShownRefusal> {
+        let Some(shown) = self
+            .shown
+            .as_ref()
+            .filter(|shown| shown.refuses_batch(true))
+        else {
+            return Ok(());
+        };
+        Err(ShownRefusal {
+            text: format!(
                 "a query batch under -parse_deflines {}; this is not supported by LOSAT's {}",
                 crate::blastinput::shown_ids::REFUSED,
                 self.name
-            )),
-            _ => Ok(()),
-        }
+            ),
+            lines: !shown.refuses_batch(false),
+        })
     }
 
     /// `with_whole_run` of the ids of the input records `records` (every query of the run), where
@@ -5071,12 +5113,11 @@ fn read_batches(
         // as NCBI's does where the set-up passes.
         let mut refused = false;
         if let Some(scopes) = query_scopes.as_mut() {
-            let added = scopes.add_batch(
+            if let Err(refusal) = scopes.add_batch(
                 &input_records[input_start..input_end],
                 &input.skipped[input_start..input_end],
                 start,
-            );
-            if let Err(refusal) = added.and_then(|()| scopes.shown_batch(true)) {
+            ) {
                 refused = true;
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
                     xml_refusals.push((starts.len(), refusal));

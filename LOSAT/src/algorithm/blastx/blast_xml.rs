@@ -1375,7 +1375,6 @@ pub(super) fn scan_queries(
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
-            let added = added.and_then(|()| scopes.shown_batch(true));
             if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects
                     .resolve(

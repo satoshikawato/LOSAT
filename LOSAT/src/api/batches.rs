@@ -625,8 +625,7 @@ impl Batches<'_> {
                             (record.believed(), record.seq().len(), !skipped)
                         }),
                     first_searched,
-                )?;
-                scopes.shown_batch(true)
+                )
             }) {
                 Some(Err(error)) => match ScopeRefusal::of(&error) {
                     Some(refusal) => Some(refusal.clone()),

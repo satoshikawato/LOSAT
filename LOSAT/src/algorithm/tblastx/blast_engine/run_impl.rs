@@ -19,7 +19,7 @@ use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryScopes};
+use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryScopes, ShownRefusal};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -4848,45 +4848,27 @@ fn unreadable_batch_error(
 /// query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
 /// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
 /// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
-/// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
+/// them and the request is written, and the set-up's error comes after (`refused_batch_error`). With
+/// them the refusal of a batch that is searched all the same for the formats that it is not of
+/// (`ShownRefusal`).
 fn add_batch_to_scopes(
     query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
     records: &[FastaRecord],
     skipped: &[bool],
     start: usize,
     export: bool,
-) -> (Option<anyhow::Error>, bool) {
+) -> (Option<anyhow::Error>, bool, Option<ShownRefusal>) {
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
-        return (None, false);
+        return (None, false, None);
     };
-    let refusal = scopes.add_batch(records, skipped, start).err();
+    let (added, shown) = ShownRefusal::split(scopes.add_batch(records, skipped, start));
+    let refusal = added.err();
     let viewed = export
         && refusal
             .as_ref()
             .is_some_and(|refusal| scopes.view_failing_batch(refusal).is_some());
-    (refusal, viewed)
-}
-
-/// LOSAT's refusal, by format of the call, of the batch that joined the run's scopes last in a run
-/// that wrote a find before (`query_bioseq::refuse_shown_batch`).
-fn refuse_shown_batch(
-    outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
-    reports: &BatchReports<'_>,
-) -> Result<()> {
-    let query_scopes = reports.query_scopes.borrow();
-    let Some(scopes) = query_scopes.as_ref() else {
-        return Ok(());
-    };
-    if scopes.shown_batch(true).is_ok() {
-        return Ok(());
-    }
-    let formats: Vec<report::TblastxOutputFormat> = outputs
-        .iter()
-        .map(|format| report::output_format(format.outfmt))
-        .collect();
-    let writers = || found_writers(&formats, true);
-    crate::report::query_bioseq::refuse_shown_batch(scopes, writers, &mut *outputs)
+    (refusal, viewed, shown)
 }
 
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5
@@ -5489,7 +5471,7 @@ fn run_batch_loop(
         // (for the first batch, the prologs) and the messages of the batch's records. (Round 4
         // refused after the search, and wrote the
         // batch's request.)
-        let (mut scope_refusal, viewed) = add_batch_to_scopes(
+        let (mut scope_refusal, viewed, shown_refusal) = add_batch_to_scopes(
             query_scopes,
             &query_runs.input_records[input_start..input_end],
             &input.skipped[input_start..input_end],
@@ -5518,8 +5500,16 @@ fn run_batch_loop(
                 return Err(refusal);
             }
         };
-        if scope_refusal.is_none() {
-            if let Err(refusal) = refuse_shown_batch(&mut outputs.formats, reports) {
+        if let Some(shown) = shown_refusal {
+            let outfmts = outputs.formats.iter().map(|format| format.outfmt);
+            let formats: Vec<_> = outfmts.map(report::output_format).collect();
+            let writers = found_writers(&formats, true);
+            let refused = crate::report::query_bioseq::refuse_shown_batch(
+                shown,
+                &writers,
+                &mut outputs.formats[..],
+            );
+            if let Err(refusal) = refused {
                 reports.write_before_failed_batch(outputs, done, &warnings)?;
                 batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(refusal);

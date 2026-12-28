@@ -2631,7 +2631,6 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
             .with_batch_scope(Some(shared))
             .with_query_range(range);
         call.add_batch(&parsed_records(fasta), &[false], 0)?;
-        call.shown_batch(false)?;
         let shown = call.ids_under_range().unwrap();
         anyhow::Ok(shown.refuses_find(FindOf::Reports))
     };

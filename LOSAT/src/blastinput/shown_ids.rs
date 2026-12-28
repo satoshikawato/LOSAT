@@ -32,7 +32,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 /// of finds are refused beside them, where the second of the two comes, the find or the id:
 /// - of a sequence found by its Seq-align id in a `-query_loc` search: at the find's check
 ///   (`report::query_bioseq::check`), at a later batch's reading
-///   (`query_batch::QueryScopes::shown_batch`) or at a later reported sequence;
+///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
 /// - of a `-subject` record whose display id finds one query of a later batch than the run's first
 ///   (`query_batch::SubjectFinds::resolve`), several queries, or a record that the range skips
 ///   (`report::query_bioseq::FoundShown::describe_record`), or at a later batch's reading.

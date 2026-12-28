@@ -2369,9 +2369,6 @@ pub(super) fn add_batch_scope(
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
     );
-    // No description line of BLASTX's writes a find alone (`SubjectRecords::note_reports`): one
-    // refusal for every format.
-    let added = added.and_then(|()| scopes.shown_batch(true));
     // `-subject`: the batch's finds of the records (line RG-XT item X7-6), whose refusal comes
     // before the batch's own, as the read of the query stopped before its batch.
     if let Some(finding) = subject_finds {

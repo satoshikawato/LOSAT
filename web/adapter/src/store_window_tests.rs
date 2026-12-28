@@ -1,6 +1,8 @@
 //! `register` and `register_inputs` of inputs that the host gives a window at a time are those of
 //! the same bytes in memory, for windows that end at any place.
 
+use std::cell::Cell;
+
 use super::*;
 use crate::columns::captured;
 use crate::input::{double, HostInput, HOST_READ_FAILED};
@@ -166,7 +168,7 @@ fn an_input_of_the_host_registers_as_its_bytes() {
                         role,
                         loaders,
                         ids,
-                        &HostInput::new(0, text.len()),
+                        &HostInput::new(0, text.len(), &Cell::new(false)),
                     );
                     let columns = captured::take();
                     let asked = reads();
@@ -214,10 +216,11 @@ fn inputs_of_the_host_read_together_are_their_bytes() {
         for window in WINDOWS {
             on_host(&[query, subject], window, None);
             captured::take();
+            let failed = Cell::new(false);
             let of_host = super::register_inputs(
                 &words,
-                &HostInput::new(0, query.len()),
-                &HostInput::new(1, subject.len()),
+                &HostInput::new(0, query.len(), &failed),
+                &HostInput::new(1, subject.len(), &failed),
             );
             let columns = captured::take();
             reads();
@@ -247,9 +250,12 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
     let good = &b">a one \nACGT\n>b\tx\nGG\n"[..];
     let bad = &b">a one\nACGT\n>b\nACGT%%%%\n"[..];
     let id = &b"2HHB\n>a\nACGT\n"[..];
-    let lens = |input: &[u8]| HostInput::new(0, input.len());
     for (text, role) in [(good, 0), (good, 1), (bad, 0), (bad, 1), (id, 0)] {
-        let register = || super::register("blastn", role, true, false, &lens(text)).map(|_| ());
+        let register = || {
+            let failed = Cell::new(false);
+            let input = HostInput::new(0, text.len(), &failed);
+            super::register("blastn", role, true, false, &input).map(|_| ())
+        };
         on_host(&[text], 5, None);
         let whole = register();
         let asked = reads();
@@ -280,7 +286,9 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         (good, id),
     ] {
         let register = || {
-            let (query, subject) = (lens(query), HostInput::new(1, subject.len()));
+            let failed = Cell::new(false);
+            let query = HostInput::new(0, query.len(), &failed);
+            let subject = HostInput::new(1, subject.len(), &failed);
             super::register_inputs(&words, &query, &subject).map(|_| ())
         };
         on_host(&[query, subject], 5, None);
@@ -288,6 +296,7 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         for answers in 0..reads() {
             on_host(&[query, subject], 5, Some(answers));
             assert_eq!(register(), Err(HOST_READ_FAILED.to_string()), "{answers}");
+            assert_eq!(reads(), answers + 1);
         }
         on_host(&[query, subject], 5, None);
         assert_eq!(register(), whole, "the next call");

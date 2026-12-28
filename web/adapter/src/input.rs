@@ -22,13 +22,13 @@ const WINDOW: usize = 1 << 20;
 pub const HOST_READ_FAILED: &str = "the host could not read the input";
 
 /// An input of `len` bytes that the host holds as number `number`.
-pub struct HostInput {
+pub struct HostInput<'a> {
     number: u32,
     len: usize,
     window: RefCell<Window>,
-    /// A read failed: what was made of the input since is dropped (`Input::whole`), and the host is
-    /// not asked again.
-    failed: Cell<bool>,
+    /// A read of this input or of another one of the call failed: what was made of them since is
+    /// dropped (`Input::whole`), and the host is not asked again.
+    failed: &'a Cell<bool>,
 }
 
 /// The bytes of the input from `start`.
@@ -37,8 +37,9 @@ struct Window {
     bytes: Vec<u8>,
 }
 
-impl HostInput {
-    pub fn new(number: u32, len: usize) -> Self {
+impl<'a> HostInput<'a> {
+    /// `failed` is one for all inputs of a call, false at its start.
+    pub fn new(number: u32, len: usize, failed: &'a Cell<bool>) -> Self {
         Self {
             number,
             len,
@@ -46,7 +47,7 @@ impl HostInput {
                 start: 0,
                 bytes: Vec::new(),
             }),
-            failed: Cell::new(false),
+            failed,
         }
     }
 
@@ -76,7 +77,10 @@ impl HostInput {
 #[derive(Clone, Copy)]
 pub enum Input<'a> {
     Bytes(&'a [u8]),
-    Host { input: &'a HostInput, len: usize },
+    Host {
+        input: &'a HostInput<'a>,
+        len: usize,
+    },
 }
 
 impl<'a> From<&'a [u8]> for Input<'a> {
@@ -97,8 +101,8 @@ impl<'a, const N: usize> From<&'a [u8; N]> for Input<'a> {
     }
 }
 
-impl<'a> From<&'a HostInput> for Input<'a> {
-    fn from(input: &'a HostInput) -> Self {
+impl<'a> From<&'a HostInput<'a>> for Input<'a> {
+    fn from(input: &'a HostInput<'a>) -> Self {
         Input::Host {
             input,
             len: input.len,
@@ -179,7 +183,7 @@ impl InputBytes for Input<'_> {
 pub enum InputReader<'a> {
     Bytes(&'a [u8]),
     Host {
-        input: &'a HostInput,
+        input: &'a HostInput<'a>,
         offset: usize,
         len: usize,
     },

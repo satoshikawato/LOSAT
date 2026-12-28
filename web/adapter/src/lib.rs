@@ -25,6 +25,7 @@ pub mod zip;
 #[cfg(target_arch = "wasm32")]
 mod zip;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -280,7 +281,7 @@ pub unsafe extern "C" fn losat_web2_register(
             role,
             data_loaders,
             parse_deflines,
-            &input::HostInput::new(0, input_len),
+            &input::HostInput::new(0, input_len, &Cell::new(false)),
         )?;
         emit(STREAM_RESPONSE, response.as_bytes());
         i32::try_from(handle).map_err(|_| "input handle space exhausted".to_string())
@@ -305,10 +306,11 @@ pub unsafe extern "C" fn losat_web2_register_inputs(
 ) -> i32 {
     guarded(|| {
         let argv = call_argv(argv_ptr, argv_len)?;
+        let failed = Cell::new(false);
         let (_, _, response) = store::register_inputs(
             &argv,
-            &input::HostInput::new(0, query_len),
-            &input::HostInput::new(1, subject_len),
+            &input::HostInput::new(0, query_len, &failed),
+            &input::HostInput::new(1, subject_len, &failed),
         )
         // Inputs that fail to read start no run: the import's texts are dropped.
         .inspect_err(|_| imported::end_run())?;

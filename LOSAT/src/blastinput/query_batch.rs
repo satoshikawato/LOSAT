@@ -2826,6 +2826,9 @@ pub(crate) struct QueryScopes {
     /// types of which its output writes one (`types_written`, `unfollowed_ids`).
     types: std::sync::Mutex<crate::seqid::mask_handle::InfoTypes>,
     types_written: crate::seqid::mask_handle::TypesWritten,
+    /// The forms (`id_scope::match_form`) of the `-subject` records' Seq-ids
+    /// (`with_subject_types`).
+    subject_forms: u8,
     /// The first query's Seq-id that its record has twice.
     doubled: Option<crate::seqid::ParsedSeqId>,
     handles_read: bool,
@@ -4045,6 +4048,7 @@ impl QueryScopes {
             dust_warnings: None,
             types: Default::default(),
             types_written: Default::default(),
+            subject_forms: 0,
             doubled: None,
             handles_read: false,
             key_repeated: rustc_hash::FxHashSet::default(),
@@ -4056,9 +4060,9 @@ impl QueryScopes {
     }
 
     /// With the Seq-ids `subjects` of the `-subject` records (`None`: a record without ids of its
-    /// own), which NCBI's scope holds before the first query (`types`), in a run whose output writes
-    /// the types `written` (`report::query_bioseq::FoundWriters::types_written`; a PSSM or strategy
-    /// file writes all).
+    /// own), which NCBI's scope holds before the first query (`types`, `subject_forms`), in a run
+    /// whose output writes the types `written` (`report::query_bioseq::FoundWriters::types_written`;
+    /// a PSSM or strategy file writes all).
     pub(crate) fn with_subject_types<'r>(
         mut self,
         written: crate::seqid::mask_handle::TypesWritten,
@@ -4068,6 +4072,8 @@ impl QueryScopes {
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
         for believed in subjects.into_iter().flatten() {
+            let forms = believed.ids.iter().map(crate::seqid::id_scope::match_form);
+            self.subject_forms = forms.fold(self.subject_forms, |forms, form| forms | form);
             types.note((&believed.ids, &believed.best), written, (false, true));
         }
         self

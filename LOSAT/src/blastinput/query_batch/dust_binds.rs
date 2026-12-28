@@ -576,10 +576,10 @@ impl QueryScopes {
     }
 
     /// The accessions that a record of the batch `records` has with another version than an earlier
-    /// record of the scope, in a scope with an id of an accession alone, which may make the handle
-    /// of each accession alone (`ScopeLog::note_made`): of two such records that DUST masks, that
-    /// is an id of the first (`gb|X|`, a sequence's, of `gb|X.1|` before `gb|X.2|`, which NCBI's
-    /// walk of the handles would take for it).
+    /// record of the scope, in a scope with an id of an accession alone (a query's or a `-subject`
+    /// record's), which may make the handle of each accession alone (`ScopeLog::note_made`): of two
+    /// such records that DUST masks, that is an id of the first (`gb|X|`, a sequence's, of
+    /// `gb|X.1|` before `gb|X.2|`, which NCBI's walk of the handles would take for it).
     fn of_several_versions(
         &self,
         counted: &CountedBatch,
@@ -588,7 +588,8 @@ impl QueryScopes {
         use crate::seqid::id_scope::{version_key, MATCH_FORMS_ACCESSION};
         let earlier = (self.span == QueryScopeSpan::Run).then_some(&self.adding);
         let forms = counted.scope.as_ref().map_or(0, |scope| scope.forms)
-            | earlier.map_or(0, |scope| scope.forms);
+            | earlier.map_or(0, |scope| scope.forms)
+            | self.subject_forms;
         let mut several = FxHashSet::default();
         if forms & MATCH_FORMS_ACCESSION != MATCH_FORMS_ACCESSION {
             return several;

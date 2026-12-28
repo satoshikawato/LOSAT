@@ -931,6 +931,50 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
     );
 }
 
+// Review 10 of #2201, M1a and M1b: an entry of a line that no alignment reads is read only after
+// one that is read, by the order of the line: a line of the two-part table joins two hits with a hit
+// of the other part between them, and a sequence joined by the ids alone ends the reads of its line.
+// Subject 0 is the query's own `gb|X|`, 1 and 2 are `gb|X.1|` of two volumes, 3 another id.
+#[test]
+fn a_line_reads_no_sequence_after_one_joined_by_the_ids_alone() {
+    use crate::report::db_subject::{ReadJoin, Shown};
+    let reads = |order: &[u32], alignments, found_before: Option<&[bool]>, first: ReadJoin| {
+        let rows: Vec<PairwiseHit> = order.iter().map(|&s_idx| hit(0, s_idx, 100)).collect();
+        QueryGroup::read_order(
+            rows.iter().map(|row| (row.hit.s_idx, row)),
+            |row| super::super::hit_sort::HspScores::of(row),
+            |previous, s_idx| match (previous, s_idx) {
+                (0, 1 | 2) | (1 | 2, 0) => first,
+                (1, 2) | (2, 1) => ReadJoin::Matching,
+                _ => ReadJoin::Apart,
+            },
+            crate::report::pairwise::PairwiseReading {
+                sort: Default::default(),
+                joining_sorts: [None; 2],
+                shown: Shown {
+                    descriptions: 500,
+                    alignments,
+                },
+            },
+            false,
+            found_before,
+        )
+        .described
+    };
+    let (alone, matching) = (ReadJoin::ByIdAlone, ReadJoin::Matching);
+    assert_eq!(reads(&[0, 1, 2], 0, None, matching), [0, 1, 2]);
+    assert_eq!(reads(&[0, 1, 2], 0, None, alone), [0]);
+    assert_eq!(reads(&[1, 2, 0], 0, None, alone), [0, 1]);
+    // The two-part table: 3 was found before, 0 and 1 are one line of the new part.
+    let found = [false, false, false, true];
+    assert_eq!(reads(&[0, 3, 1], 0, Some(&found), matching), [1, 0, 2]);
+    assert_eq!(reads(&[0, 3, 1], 0, Some(&found), alone), [1, 0]);
+    assert_eq!(reads(&[0, 3, 1, 2], 0, Some(&found), alone), [1, 0]);
+    // The first hit's alignment reads 0, so what matches it is read; 3 and 1 have none.
+    assert_eq!(reads(&[0, 3, 1], 1, Some(&found), matching), [1, 0, 2]);
+    assert_eq!(reads(&[0, 3, 1], 1, Some(&found), alone), [1, 0]);
+}
+
 // Review 2 of line DBID pfoff-3, L5: the model of what a pairwise report reads, made before
 // the rows exist (`QueryGroup::read_order`, which each program's `pairwise_read_order` feeds
 // with its HSPs), is the writer's own answer on its rows (`writer_reads`: the group, each hit's

@@ -524,7 +524,8 @@ impl<'h> QueryGroup<'h> {
     /// them (`ReadJoin::Shared`), and a line reads the entry of its first HSP. Where no alignment
     /// reads the other entries of a hit with a line (`-num_alignments`), NCBI does not load them:
     /// they are read after the lines, so that LOSAT knows whether they are the line's sequence, but
-    /// for those that the reports join with the hit whatever they are (`ReadJoin::ByIdAlone`).
+    /// for those that the reports join with the hit whatever they are (`ReadJoin::ByIdAlone`), and
+    /// those that follow such an entry in the line.
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
@@ -561,10 +562,10 @@ impl<'h> QueryGroup<'h> {
                 }
             }
         }
-        // Each entry's subjects, its hit and how it joins the entry before it, and the entry of
-        // each subject (its first).
+        // Each entry's subjects, its hit, the entry before it and how it joins that one, and the
+        // entry of each subject (its first).
         let mut entries: Vec<Vec<usize>> = Vec::new();
-        let mut entry_hits: Vec<(usize, ReadJoin)> = Vec::new();
+        let mut entry_hits: Vec<(usize, usize, ReadJoin)> = Vec::new();
         let mut entry_of: FxHashMap<u32, usize> = FxHashMap::default();
         // The subject of each hit's first HSP, and the hit of each HSP.
         let mut heads: Vec<u32> = Vec::new();
@@ -589,17 +590,22 @@ impl<'h> QueryGroup<'h> {
                 Some(before) if join == ReadJoin::Shared => entry_of[&before],
                 _ => {
                     entries.push(Vec::new());
-                    entry_hits.push((hit, join));
+                    let before = before.map_or(0, |before| entry_of[&before]);
+                    entry_hits.push((hit, before, join));
                     entries.len() - 1
                 }
             };
             entries[entry].push(own as usize);
             entry_of.insert(own, entry);
         }
-        let aligned = entry_hits.partition_point(|&(hit, _)| hit < reading.shown.alignments);
+        let aligned = entry_hits.partition_point(|&(hit, ..)| hit < reading.shown.alignments);
         // The description lines: the hit of each and the subject of its first HSP. A line of the
-        // two-part table can show several hits, which have it too (`has_line`).
+        // two-part table can show several hits, which have it too (`has_line`), and its entries
+        // follow each other as its own part has them (`in_line`; `joined`: an entry, the one before
+        // it and how it joins that one).
         let mut has_line = vec![false; heads.len()];
+        let mut in_line = vec![false; entries.len()];
+        let mut joined: Vec<(usize, usize, ReadJoin)> = Vec::new();
         let lines: Vec<(usize, u32)> = match found_before {
             None => (heads.iter().copied().enumerate())
                 .take(reading.shown.descriptions)
@@ -614,8 +620,15 @@ impl<'h> QueryGroup<'h> {
             .iter()
             .flatten()
             .map(|(hit, line)| {
-                for &(hit, _) in line {
+                for &(hit, own) in line {
                     has_line[hit as usize] = true;
+                    in_line[entry_of[&own]] = true;
+                }
+                for pair in line.windows(2) {
+                    let (before, own) = (pair[0].1, pair[1].1);
+                    if entry_of[&before] != entry_of[&own] {
+                        joined.push((entry_of[&own], entry_of[&before], joins(before, own)));
+                    }
                 }
                 (*hit as usize, line[0].1)
             })
@@ -630,10 +643,23 @@ impl<'h> QueryGroup<'h> {
                 described.push(entry);
             }
         }
-        described.extend((aligned..entries.len()).filter(|&entry| {
-            let (hit, join) = entry_hits[entry];
-            has_line[hit] && join != ReadJoin::ByIdAlone && !read[entry]
-        }));
+        // The other entries of the lines, each after the one before it.
+        for (entry, &(hit, before, join)) in entry_hits.iter().enumerate() {
+            if has_line[hit] && !in_line[entry] && join != ReadJoin::Apart {
+                joined.push((entry, before, join));
+            }
+        }
+        joined.sort_unstable_by_key(|&(entry, ..)| entry);
+        for (entry, before, join) in joined {
+            if entry >= aligned
+                && !read[entry]
+                && join != ReadJoin::ByIdAlone
+                && (before < aligned || read[before])
+            {
+                read[entry] = true;
+                described.push(entry);
+            }
+        }
         super::db_subject::PairwiseReads {
             hits: entries,
             described,

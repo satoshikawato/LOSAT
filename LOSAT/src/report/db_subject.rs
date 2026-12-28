@@ -8452,7 +8452,8 @@ pub enum ReadJoin {
     Matching,
     /// As `Matching`, of two sequences that the reports join by the ids alone
     /// ([`joined_by_id_alone`]): LOSAT need not know whether they are one, so a sequence that no
-    /// line and no alignment reads is not looked up, as in NCBI's run.
+    /// line and no alignment reads is not looked up, nor one that follows it in the line, as in
+    /// NCBI's run.
     ByIdAlone,
     /// One hit, read with the subject before it (`reads_in_hit`).
     Shared,
@@ -10025,7 +10026,7 @@ pub struct Shown {
 /// each of them, in the order of its Seq-aligns, [`ReadJoin::Matching`]), the hits whose
 /// description lines it shows (indices of `hits`, in the order of the lines, then those of a hit
 /// with a line that neither the line nor an alignment reads, but for one joined by the ids alone,
-/// [`ReadJoin::ByIdAlone`]), and the number of its first hits
+/// [`ReadJoin::ByIdAlone`], and those after it), and the number of its first hits
 /// whose alignments it shows. Where its lines or alignments end the run is the run's answer
 /// ([`AfterThrow::description_end`] with `-html`, [`AfterThrow::alignment_end`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

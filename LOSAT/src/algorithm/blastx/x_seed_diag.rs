@@ -230,7 +230,8 @@ fn x_cross_batches() -> bool {
         // EXPERIMENT (LOSAT_X_BXCROSS128): the same batches in 128 bits.
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XCellTest::Cross128 => true,
         _ => false,

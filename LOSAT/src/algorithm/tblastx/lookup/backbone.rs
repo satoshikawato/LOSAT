@@ -256,7 +256,8 @@ pub trait XHit: Copy + Default + Send + Sync + 'static {
     /// (for `u16`) 48 readable bytes from `p` on.
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     unsafe fn x_load24_w128(p: *const Self, n: usize) -> [crate::utils::xdrop_simd::arch::V; 6];
 }
@@ -322,7 +323,8 @@ impl XHit for i32 {
     // of a cell's hits, read in order)
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     #[inline(always)]
     unsafe fn x_load24_w128(p: *const Self, n: usize) -> [crate::utils::xdrop_simd::arch::V; 6] {
@@ -417,7 +419,8 @@ impl XHit for u16 {
     // of a cell's hits, read in order)
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     #[inline(always)]
     unsafe fn x_load24_w128(p: *const Self, n: usize) -> [crate::utils::xdrop_simd::arch::V; 6] {

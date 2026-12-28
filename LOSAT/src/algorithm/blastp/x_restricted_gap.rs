@@ -196,7 +196,8 @@ pub(super) struct XRestrictedScratch {
         all(
             not(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             )),
             not(test)
         ),
@@ -211,7 +212,8 @@ pub(super) struct XRestrictedScratch {
     #[cfg_attr(
         not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )),
         expect(
             dead_code,
@@ -385,7 +387,8 @@ fn cpu_has_avx2() -> bool {
 // x86_64, always on wasm32 simd128; it does not change any value NCBI computes.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn cpu_has_w128() -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -407,7 +410,8 @@ fn cpu_has_w128() -> bool {
 /// them end to end). A switch of the strict set, on unless it is `0`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128() -> usize {
     static ON: OnceLock<usize> = OnceLock::new();
@@ -436,7 +440,8 @@ enum XRows {
     /// SSE4.1), the only rows of this kind (module comment, "Sixteen-bit rows").
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     W128,
 }
@@ -459,13 +464,17 @@ fn x_rows() -> Option<XRows> {
             }
             None
         }
-        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        #[cfg(any(
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
+        ))]
         {
             (x_bpgap128() != 0 && cpu_has_w128()).then_some(XRows::W128)
         }
         #[cfg(not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )))]
         {
             None
@@ -571,7 +580,8 @@ unsafe fn restricted_fast(
     // the problem, None: the reference function runs (no 32-bit rows in 128 bits, module comment).
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if rows == XRows::W128 {
         if !narrow {
@@ -680,7 +690,8 @@ unsafe fn restricted_fast(
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = narrow;
     // LOSAT_X_BPGAPBAND: the 32-bit rows; where they reach the letters `col` holds (`XStop::Band`,
@@ -924,7 +935,8 @@ fn band_cells32(row0: &[i32], row1: &[i32], e10: &[i32]) -> usize {
 // (`PAD + cells + 2 + TAIL` rows and column gaps).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn band_cells16(row0: &[i16], row1: &[i16], e16: &[i16]) -> usize {
     row0.len()
@@ -982,7 +994,8 @@ fn band_grow32(
 // LOSAT_X_BPGAPBAND: `band_grow32` for the sixteen-bit arrays.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cold]
 #[inline(never)]
@@ -1010,7 +1023,8 @@ const COL32_AVX2: u8 = 3;
 const COL16: u8 = 1;
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const COL16_W128: u8 = 2;
 
@@ -1521,7 +1535,8 @@ mod x_avx2 {
 // 16 * gap_extend` at most 12,288).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn limit16(p: &XParams, tables: &XScoreTables) -> i32 {
     i16::MAX as i32 - tables.max.max(0) - 16 * p.gap_extend - 1
@@ -1533,7 +1548,8 @@ fn limit16(p: &XParams, tables: &XScoreTables) -> i32 {
 // comment). They also keep `limit16` above 24,000.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn fits16(p: &XParams, tables: &XScoreTables) -> bool {
     p.x_dropoff <= 4096 && p.gap_open_extend <= 4096 && p.gap_extend <= 256 && tables.max <= 4096
@@ -1546,7 +1562,8 @@ fn fits16(p: &XParams, tables: &XScoreTables) -> bool {
 /// compiled for its instructions and inlines the driver with its kernel.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 trait XRows16 {
     /// The vectors the rows of one alignment use, made once (`()` where the rows make none).
@@ -1599,7 +1616,8 @@ trait XRows16 {
 /// `restricted_fast`; `fits16`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn restricted_rows16<K: XRows16>(
@@ -1774,7 +1792,8 @@ unsafe fn restricted_rows16_avx2(
 /// `restricted_fast`; `fits16`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1"))]
 unsafe fn restricted_rows16_w128(
@@ -2079,7 +2098,8 @@ mod x_avx2_16 {
 //    inside a loop.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 mod x_w128_16 {
     use super::{XBand, XParams, XStop, MININT, PAD, RESTRICT_SIZE};

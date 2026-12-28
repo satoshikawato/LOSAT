@@ -2228,7 +2228,7 @@ pub(crate) mod arch {
 // single instruction for an x86 one, the comment gives the sequence; the result is the wasm result
 // for every input (`pick` and `lut32` included) and the x86 result where x86 and wasm agree.
 #[cfg(target_arch = "aarch64")]
-mod arch {
+pub(crate) mod arch {
     use core::arch::aarch64::*;
     pub type V = uint8x16_t;
     #[inline(always)]
@@ -2498,6 +2498,100 @@ mod arch {
     #[inline(always)]
     pub unsafe fn packs32(a: V, b: V) -> V {
         vreinterpretq_u8_s16(vqmovn_high_s32(vqmovn_s32(s32(a)), s32(b)))
+    }
+    // blastx's and blastp's 128-bit batches (`blastp/x_seed_fused.rs`, LOSAT_X_BXCROSS128,
+    // LOSAT_X_BPCELL128)
+    /// 32-bit lanes: `a - b`, wrapping.
+    #[inline(always)]
+    pub unsafe fn sub32(a: V, b: V) -> V {
+        vreinterpretq_u8_s32(vsubq_s32(s32(a), s32(b)))
+    }
+    /// 32-bit lanes: all ones where equal, zero elsewhere.
+    #[inline(always)]
+    pub unsafe fn eq32(a: V, b: V) -> V {
+        vreinterpretq_u8_u32(vceqq_s32(s32(a), s32(b)))
+    }
+    /// 32-bit lanes shifted left by `N` bits.
+    #[inline(always)]
+    pub unsafe fn shl32<const N: i32>(v: V) -> V {
+        vreinterpretq_u8_s32(vshlq_n_s32::<N>(s32(v)))
+    }
+    /// 32-bit lanes shifted right (arithmetic) by `N` bits.
+    #[inline(always)]
+    pub unsafe fn sra32<const N: i32>(v: V) -> V {
+        vreinterpretq_u8_s32(vshrq_n_s32::<N>(s32(v)))
+    }
+    /// The 32-bit lanes `a`, `b`, `c`, `d` (lane 0 first).
+    #[inline(always)]
+    pub unsafe fn set32(a: i32, b: i32, c: i32, d: i32) -> V {
+        let v = vdupq_n_s32(a);
+        let v = vsetq_lane_s32::<1>(b, v);
+        let v = vsetq_lane_s32::<2>(c, v);
+        vreinterpretq_u8_s32(vsetq_lane_s32::<3>(d, v))
+    }
+    /// Bit `i` set where 32-bit lane `i` has its top bit set.
+    #[inline(always)]
+    pub unsafe fn mask32(v: V) -> u32 {
+        const W: [i32; 4] = [0, 1, 2, 3];
+        vaddvq_u32(vshlq_u32(vshrq_n_u32::<31>(u32(v)), vld1q_s32(W.as_ptr())))
+    }
+    /// Whether any bit of `v` is set.
+    #[inline(always)]
+    pub unsafe fn any_set(v: V) -> bool {
+        vmaxvq_u32(u32(v)) != 0
+    }
+    /// The 32-bit lanes rotated: lane `i` is lane `(i + 1) % 4` (2, 3) of `v`.
+    #[inline(always)]
+    pub unsafe fn rot32_1(v: V) -> V {
+        vextq_u8::<4>(v, v)
+    }
+    #[inline(always)]
+    pub unsafe fn rot32_2(v: V) -> V {
+        vextq_u8::<8>(v, v)
+    }
+    #[inline(always)]
+    pub unsafe fn rot32_3(v: V) -> V {
+        vextq_u8::<12>(v, v)
+    }
+    /// 16-bit lanes 0..4, zero-extended to 32 bits.
+    #[inline(always)]
+    pub unsafe fn zext_lo16(v: V) -> V {
+        vreinterpretq_u8_u32(vmovl_u16(vget_low_u16(u16(v))))
+    }
+    /// 16-bit lanes 4..8, zero-extended to 32 bits.
+    #[inline(always)]
+    pub unsafe fn zext_hi16(v: V) -> V {
+        vreinterpretq_u8_u32(vmovl_high_u16(u16(v)))
+    }
+    /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero.
+    #[inline(always)]
+    pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
+        vbslq_u8(mask, b, a)
+    }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
+    /// 16-bit lanes: `a - b` with signed saturation.
+    #[inline(always)]
+    pub unsafe fn subs16(a: V, b: V) -> V {
+        vreinterpretq_u8_s16(vqsubq_s16(s16(a), s16(b)))
+    }
+    /// The 16-bit lanes of `v` moved up by one lane (two, four); the lanes moved in are the last
+    /// ones of `fill`.
+    #[inline(always)]
+    pub unsafe fn up16_1(v: V, fill: V) -> V {
+        vextq_u8::<14>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_2(v: V, fill: V) -> V {
+        vextq_u8::<12>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_4(v: V, fill: V) -> V {
+        vextq_u8::<8>(fill, v)
+    }
+    /// `lut32` for indices below 32 (`tbl` with two table registers; `minus16` unused).
+    #[inline(always)]
+    pub unsafe fn lut32k(t0: V, t1: V, idx: V, _minus16: V) -> V {
+        lut32(t0, t1, idx)
     }
 }
 

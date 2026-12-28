@@ -337,7 +337,8 @@ pub(crate) fn x_bp_defer() -> bool {
 /// not a number takes the built-in one. The AVX2 batches take every standard table.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bp_masked_min() -> u64 {
     use std::sync::OnceLock;
@@ -353,13 +354,15 @@ fn x_bp_masked_min() -> u64 {
 /// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the built-in value of [`x_bp_masked_min`].
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_BP_MASKED_MIN: u64 = 250;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 thread_local! {
     /// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the last lookup table this thread chose a cell test for
@@ -374,7 +377,8 @@ thread_local! {
 // cell (hundredths) of the tables.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 static X_BP_TABLES: [std::sync::atomic::AtomicU64; 2] = [
     std::sync::atomic::AtomicU64::new(0),
@@ -382,12 +386,14 @@ static X_BP_TABLES: [std::sync::atomic::AtomicU64; 2] = [
 ];
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 static X_BP_RATIO_MIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 static X_BP_RATIO_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -400,7 +406,8 @@ static X_BP_RATIO_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// call worked it out.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bp_table_ratio<K: XCell>(table: &BlastAaLookupTable<K>) -> (u64, bool) {
     let key = (
@@ -430,7 +437,8 @@ fn x_bp_table_ratio<K: XCell>(table: &BlastAaLookupTable<K>) -> (u64, bool) {
 fn x_bp_table_mode<K: XCell>(mode: XDiagMode, table: &BlastAaLookupTable<K>) -> XDiagMode {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if mode == XDiagMode::W128 {
         let (ratio, first) = x_bp_table_ratio(table);
@@ -447,7 +455,8 @@ fn x_bp_table_mode<K: XCell>(mode: XDiagMode, table: &BlastAaLookupTable<K>) -> 
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = table;
     mode
@@ -460,7 +469,8 @@ fn x_bp_table_mode<K: XCell>(mode: XDiagMode, table: &BlastAaLookupTable<K>) -> 
 /// strict set (class platform), on unless it is `0`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bp_cell128() -> usize {
     use std::sync::OnceLock;
@@ -577,7 +587,8 @@ pub(crate) enum XDiagMode {
     /// do not run; LOSAT_X_BPMASKEDMIN's tables (fewer hits per used cell keep the per-hit loop).
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     W128,
 }
@@ -594,7 +605,8 @@ impl XDiagMode {
             XDiagMode::Avx2Defer => "avx2-defer",
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             XDiagMode::W128 => "w128",
         }
@@ -639,7 +651,8 @@ pub(crate) enum XCellTest {
     /// repeated entry tested hit by hit ([`x_cross_window_w128`]).
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     Cross128,
 }
@@ -655,7 +668,8 @@ impl XCellTest {
             XCellTest::Cross { defer: false } => "avx2-cross",
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             XCellTest::Cross128 => "w128-cross",
         }
@@ -678,7 +692,8 @@ fn x_avx2_available() -> bool {
 /// simd128.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_cross128_available() -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -709,7 +724,8 @@ fn x_diag_mode() -> XDiagMode {
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         // EXPERIMENT (LOSAT_X_BPCELL128, `=2`, a diagnostic): the 128-bit batches in place of the
         // AVX2 ones.
@@ -726,7 +742,8 @@ fn x_diag_mode() -> XDiagMode {
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         // EXPERIMENT (LOSAT_X_BPCELL128): without AVX2, the 128-bit batches where the target has
         // them (wasm32 simd128; x86-64 with SSSE3, SSE4.1 and POPCNT).
@@ -785,9 +802,15 @@ impl XCellCpu {
         {
             XCellCpu {
                 avx2: false,
-                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+                #[cfg(any(
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
+                ))]
                 cross128: x_cross128_available(),
-                #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+                #[cfg(not(any(
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
+                )))]
                 cross128: false,
             }
         }
@@ -811,7 +834,8 @@ fn x_cell_test_on(
         _ => {
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             if cross && cross128 == 2 && cpu.cross128 {
                 return XCellTest::Cross128;
@@ -822,7 +846,8 @@ fn x_cell_test_on(
             }
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             if cross && cross128 != 0 && cpu.cross128 {
                 return XCellTest::Cross128;
@@ -835,7 +860,8 @@ fn x_cell_test_on(
             let _ = (defer, cpu.avx2);
             #[cfg(not(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             )))]
             let _ = (cross, cross128, cpu.cross128);
             XDiagMode::PerHit
@@ -869,7 +895,8 @@ impl XDiagCounts {
     /// counted when the batches run, [`XDiagCounts::add_candidates`]).
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     #[inline(always)]
     fn add_staged(&mut self, hits: usize) {
@@ -880,7 +907,8 @@ impl XDiagCounts {
     /// EXPERIMENT (LOSAT_X_BXCROSS): the candidates of the staged hits tested in one drain.
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     #[inline(always)]
     fn add_candidates(&mut self, candidates: u32) {
@@ -905,7 +933,8 @@ impl XDiagCounts {
 /// once per subject (`blastx/x_seed_diag.rs`), as it does the other cell tests' counts.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[derive(Default)]
 struct XCrossCounts {
@@ -930,7 +959,8 @@ pub(crate) fn x_bp_diag_print_timing() {
         // batches and those the rule gave the per-hit loop, once per thread and table.
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         if x_diag_mode() == XDiagMode::W128 {
             let least = X_BP_RATIO_MIN.swap(u64::MAX, Relaxed);
@@ -1241,7 +1271,8 @@ where
         // EXPERIMENT (LOSAT_X_BXCROSS128): the same batches in 128-bit vectors.
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XCellTest::Cross128 => {
             let counts = x_scan_cells_cross128::<X_CROSS_CHUNK, K, F>(
@@ -1383,7 +1414,8 @@ where
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XDiagMode::W128 => {
             assert!(
@@ -1498,7 +1530,8 @@ where
 /// most `mask`, and that `mask + 1` is a power of two, once per subject scan.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 fn x_cross_check_bounds(query_length: i32, mask: i32) {
@@ -1522,7 +1555,8 @@ fn x_cross_check_bounds(query_length: i32, mask: i32) {
 // No NCBI counterpart: chooses LOSAT's cell test; it does not change any value NCBI computes.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -1636,7 +1670,8 @@ unsafe fn x_scan_cells_avx2_overlap<const BRANCH_FREE: bool, K: XCell, F>(
 /// arrays then take 8 KiB and stay in the first cache level.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_CROSS_CHUNK: usize = 1024;
 
@@ -1647,7 +1682,8 @@ const X_CROSS_CHUNK: usize = 1024;
     test,
     any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )
 ))]
 const X_CROSS_TEST_CHUNK: usize = 64;
@@ -1656,7 +1692,8 @@ const X_CROSS_TEST_CHUNK: usize = 64;
 /// (three registers of eight lanes).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_CROSS_PIECE: usize = 3 * X_DIAG_LANES;
 
@@ -1666,13 +1703,15 @@ const X_CROSS_PIECE: usize = 3 * X_DIAG_LANES;
 /// left reads eight lanes from below that count ([`x_cross_drain`]).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_CROSS_SLACK: usize = 32;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const _: () = assert!(X_CROSS_SLACK >= X_CROSS_PIECE + X_DIAG_LANES - 1);
 // The `u16` loads of `x_cross_cell` (three of `X_DIAG_LANES` hits, 16 bytes each, from the start of
@@ -1681,7 +1720,8 @@ const _: () = assert!(X_CROSS_SLACK >= X_CROSS_PIECE + X_DIAG_LANES - 1);
 // list (its last piece has at least one hit left).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const _: () = {
     use crate::algorithm::tblastx::lookup::BackboneCell16;
@@ -1693,7 +1733,8 @@ const _: () = {
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 thread_local! {
     /// EXPERIMENT (LOSAT_X_BXCROSS): the stage of a thread's scans (the two arrays of [`XCross`]
@@ -1711,7 +1752,8 @@ thread_local! {
 /// [`x_cross_cell`] and [`x_cross_drain`]); between two cells it is below `CHUNK`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[derive(Clone, Copy)]
 struct XCross<'a, const CHUNK: usize> {
@@ -1721,7 +1763,8 @@ struct XCross<'a, const CHUNK: usize> {
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 impl<'a, const CHUNK: usize> XCross<'a, CHUNK> {
     /// The values of each array: the chunk and the slack.
@@ -1796,7 +1839,8 @@ impl<'a, const CHUNK: usize> XCross<'a, CHUNK> {
 /// debug builds).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 fn x_cross_query(coord: i32, s: i32, mask: i32) -> i32 {
@@ -1818,7 +1862,8 @@ fn x_cross_query(coord: i32, s: i32, mask: i32) -> i32 {
 // order; the rest of the loop at `x_scan_two_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 macro_rules! x_cross_scan {
     (
@@ -2627,7 +2672,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_cross_hit<const CHUNK: usize, F>(
@@ -2778,7 +2824,8 @@ unsafe fn x_batch_avx2_lanes_mark<const MARK: bool>(
 // that passes the test reaches the context check with `last_hit` and `diff`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_cross_calls<const CHUNK: usize, F>(
@@ -2811,7 +2858,8 @@ unsafe fn x_cross_calls<const CHUNK: usize, F>(
     test,
     any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )
 ))]
 thread_local! {
@@ -2825,7 +2873,8 @@ thread_local! {
 /// deferred (`stored` false) or none (true).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 fn x_cross_mark_met(stored: bool) {
@@ -2847,7 +2896,8 @@ fn x_cross_mark_met(stored: bool) {
 /// calls (module header).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_CROSS_MARKER: i32 = -1;
 
@@ -2865,7 +2915,8 @@ const X_CROSS_MARKER: i32 = -1;
 // that passes the test reaches the context check with `last_hit` and `diff`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(never)]
 unsafe fn x_cross_flush<const CHUNK: usize, F>(
@@ -2903,7 +2954,8 @@ unsafe fn x_cross_flush<const CHUNK: usize, F>(
 /// the loop.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cold]
 #[inline(never)]
@@ -3114,7 +3166,8 @@ where
 /// bodies with their kernel.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 trait XCrossKernel: Sized {
     /// Eight `i32` lanes: eight staged values, the subject offsets of a batch, the entries a unit
@@ -3328,7 +3381,8 @@ trait XCrossKernel: Sized {
 /// which a kernel that never defers its calls leaves in place and no drain reaches.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const X_CROSS_NO_DEFER: &str = "the kernel does not defer its calls (LOSAT_X_BXCROSSDEFER)";
 
@@ -3354,7 +3408,8 @@ const X_CROSS_NO_DEFER: &str = "the kernel does not defer its calls (LOSAT_X_BXC
 // hits) and aa_ungapped.c:516 (the coordinate)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -3418,7 +3473,8 @@ where
 // on its entry; the test of each, :518-552, is cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_cross_drain_with<Kn: XCrossKernel, const DEFER: bool, const CHUNK: usize, F>(
@@ -3512,7 +3568,8 @@ where
 // on its entry; the test of each, :518-552, is cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_batch_lanes<Kn: XCrossKernel>(
@@ -3539,7 +3596,8 @@ unsafe fn x_batch_lanes<Kn: XCrossKernel>(
 // on its entry; the test of each, :518-552, is cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_cross_batch<Kn: XCrossKernel, const CHUNK: usize, F>(
@@ -3624,7 +3682,8 @@ unsafe fn x_cross_defer<Kn: XCrossKernel, const CHUNK: usize>(
 /// with the kernel's attributes (its `target_feature`) and `#[inline]` (the trait's notes say why).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 macro_rules! x_cross_batch_methods {
     ($(#[$feature:meta])*) => {
@@ -3850,14 +3909,16 @@ impl XCrossKernel for XCrossAvx2 {
 /// it.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[derive(Clone, Copy)]
 struct XCrossW128;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 impl XCrossKernel for XCrossW128 {
     type Lanes = [crate::utils::xdrop_simd::arch::V; 2];
@@ -4024,7 +4085,8 @@ impl XCrossKernel for XCrossW128 {
 // order; the rest of the loop at `x_scan_two_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
 #[inline(never)]
@@ -4068,7 +4130,8 @@ unsafe fn x_scan_cells_w128_cross<const BRANCH_FREE: bool, const CHUNK: usize, K
 // on its entry; the test of each, :518-552, is cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
 #[inline(never)]
@@ -4106,7 +4169,8 @@ where
 // on its entry; the test of each, :518-552, is cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
 #[cold]
@@ -4140,7 +4204,8 @@ where
 // `x_scan_two_hit`; the test of each hit, cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
 #[inline(never)]
@@ -4190,7 +4255,8 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
 // with `last_hit` and `diff`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn x_cell_w128<H: XHit, F>(
@@ -4261,7 +4327,8 @@ where
 /// [`x_cell_w128`]'s contract; on x86-64 the CPU must have SSSE3, SSE4.1 and POPCNT.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg(test)]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]

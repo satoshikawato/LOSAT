@@ -1021,8 +1021,10 @@ impl FoldTable for Latest<'_> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:825-841
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:882-895,923-941
 /// Phase 2 (owner only): the rest of `pair_extend::extend_offset_pairs` for the seeds of one
-/// strip, in order, statement for statement for the diagonal hash in two-hit mode; the debug, trace
-/// and diagonal-array branches are outside the scope and left out, and the small-query
+/// strip, in order, statement for statement for the diagonal hash in two-hit mode, but for the insert
+/// window of a single word where `-window_size` is below the word length (`diag_hash_window` here,
+/// `window_size + 1` there; no seed is extended then: `x_dc_latest.rs`, module comment (v)); the debug,
+/// trace and diagonal-array branches are outside the scope and left out, and the small-query
 /// word extension (`small_na_word`) is out of the scope, so `s_TypeOfWord` checks the query
 /// masks only.
 ///
@@ -1754,10 +1756,10 @@ fn seed_stage(
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
     // EXPERIMENT (LOSAT_X_DIAGLV2): the memo, kept by the strips folds only, made again from
-    // the bounds (the reference fold may have changed the table since the last stage).
+    // the bounds where the reference fold has changed the table since the last stage.
     let memo = !hash.x_last.is_empty();
     if memo {
-        hash.x_lv2_reset();
+        hash.x_lv2_begin();
     }
     let lists = seed_lean_on();
     match (lean_on(), memo) {

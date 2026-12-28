@@ -690,6 +690,38 @@ fn a_volume_without_the_algorithm_is_refused_only_where_the_search_reads_its_mas
     assert!(refused(&db, &name).is_some());
 }
 
+// `ResolvedMask::soft_ranges_go_back`: edge1's algorithm 11 has only s5's masks out of the order of
+// their start. The walk of the check answers for the sequences the search scans; before it, or
+// without it, a soft masking answers yes (NCBI's chains, right for any order) and a hard one no.
+#[test]
+fn the_check_finds_the_masks_out_of_order_among_the_scanned_sequences() {
+    let goes_back = |db: &SeqDb, name: &str| {
+        let (resolved, _) = resolve(&soft("11"), db, name);
+        let resolved = resolved.unwrap().unwrap();
+        assert!(resolved.soft_ranges_go_back(), "before the check");
+        resolved
+            .check_losat_limits(db, "BLASTN", blastn_scan(11))
+            .unwrap();
+        resolved.soft_ranges_go_back()
+    };
+    let edge1 = [dbmask("edge1")];
+    let (db, name) = open(&edge1);
+    assert!(goes_back(&db, &name));
+    let hard = DbMaskOption {
+        kind: MaskKind::Hard,
+        ..soft("11")
+    };
+    let (resolved, _) = resolve(&hard, &db, &name);
+    assert!(!resolved.unwrap().unwrap().soft_ranges_go_back());
+    for (ids, expected) in [
+        (&["s1", "s2", "s3", "s4"][..], false),
+        (&["s1", "s5"], true),
+    ] {
+        let (db, name) = open_listed(&edge1, ids);
+        assert_eq!(goes_back(&db, &name), expected, "{ids:?}");
+    }
+}
+
 // Review 1 S1 and T6 of M4a-2a: the formatter's algorithm of each name comes from the table that
 // the name's record keeps (`read_name_records` opens each name once), one per record, and the
 // pairwise report's `Masked using:` lines pair them with the names' `Database:` lines.

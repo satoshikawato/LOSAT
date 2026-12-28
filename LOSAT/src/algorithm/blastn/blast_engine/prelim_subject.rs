@@ -1587,10 +1587,11 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   honoring masks and `-use_index`);
 /// - with `-db_soft_mask` the scan ranges of a later sequence may step back (masks stored out of
 ///   order), and then the same move of the offset decides which cells of earlier sequences an
-///   insert into the diagonal hash takes over (na_ungapped.c:410-411), and with them which cells
+///   insert into the diagonal hash takes over (na_ungapped.c:418), and with them which cells
 ///   that scan still finds, so the short sequence goes to `prelim_chunk_hits`, which moves the
-///   offset on. Where no range steps back no cell of an earlier sequence decides anything
-///   (`x_dc_latest.rs`, module comment (iii) and (vii)).
+///   offset on. Where no range steps back, every cell of an earlier sequence is dead with or
+///   without that move: with one hit it changes nothing, and with two hits only which of the
+///   dead cells an insert takes over.
 pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
     if any_length {
         1

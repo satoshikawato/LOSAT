@@ -52,8 +52,9 @@
 //!   length equals the lookup width), which sets Delta to 0 before the insert. So W + 1 >= D, every
 //!   taken-over cell is dead, NCBI's chains return d's latest insert or something dead (an older
 //!   level, or no cell), and the map (iv) returns the latest insert or something dead: the same
-//!   decisions, so the same inserts, seed after seed. (LOSAT's chains take their window once per
-//!   chunk without that step, `diag_hash_window`: 2w - wl + 1 when w < wl; see (v).)
+//!   decisions, so the same inserts, seed after seed. (The chains of the strips stage take their
+//!   window once per chunk without that step, `diag_hash_window`: 2w - wl + 1 when w < wl; the
+//!   reference fold's take NCBI's for a single word, `pair_extend.rs`; see (v).)
 //! - (iv) What `find` returns. Every entry holds the values of an insert of its diagonal. When the
 //!   latest insert of d is live, `find` returns it: `put` overwrites only the slot `find` found
 //!   for the seed's own diagonal, or a slot whose entry is dead (a free slot, (ii)) or empty; so a
@@ -66,8 +67,8 @@
 //!   every stash write raises past the last S at which the entry can be live. So when d's latest
 //!   is dead, `find` returns d's latest, an older entry of d (whose level is no higher, (iii)),
 //!   or nothing: dead, all of them.
-//! - (v) The band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) is where LOSAT's
-//!   chains, with their window 2w - wl + 1 (iii), can take over a live cell, so there their
+//! - (v) The band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) is where the strips
+//!   stage's chains, with their window 2w - wl + 1 (iii), can take over a live cell, so there their
 //!   decisions depend on the order of their buckets' cells and can differ from NCBI's and the
 //!   map's (a seed rejected by one and not the other). No output depends on them: with w < wl a
 //!   seed that is not rejected always takes the two-hit branch with a single word, no

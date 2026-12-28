@@ -42,8 +42,8 @@ type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
 
 /// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
 /// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
-/// environment says (`seed_stage` reads the switches), after the memo is made again at the
-/// stage's start as `seed_stage` does.
+/// environment says (`seed_stage` reads the switches), after the memo is made again where
+/// the reference fold left the mark, as `seed_stage` does.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -59,7 +59,7 @@ fn stage_of(
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
     if !hash.x_last.is_empty() {
-        hash.x_lv2_reset();
+        hash.x_lv2_begin();
     }
     match (lean, !hash.x_last.is_empty()) {
         (false, false) => seed_stage_of::<false, false, false>(
@@ -591,9 +591,9 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                         expected_hash.offset = xc.diag_offset as i32;
                         let mut hits = Vec::new();
                         if stage {
-                            // as `seed_stage`: the memo made again at the stage's start
+                            // as `seed_stage`: the memo made again after the reference fold
                             if memo {
-                                expected_hash.x_lv2_reset();
+                                expected_hash.x_lv2_begin();
                             }
                             fold_serial(
                                 false,
@@ -606,6 +606,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             );
                         } else {
                             fold_memo_free(xc, &mut expected_hash, &mut hits);
+                            expected_hash.x_memo_left = true;
                         }
                         let keys = hits.iter().map(key).collect::<Vec<_>>();
                         if levels {
@@ -684,6 +685,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                     assert_eq!(stats.counts.seeds, seeds.len() as u64, "{at}");
                                 } else {
                                     fold_memo_free(xc, &mut hash, &mut hits);
+                                    hash.x_memo_left = true;
                                 }
                                 let (keys, state, max_level, x_last) = &expected[chunk];
                                 assert_eq!(

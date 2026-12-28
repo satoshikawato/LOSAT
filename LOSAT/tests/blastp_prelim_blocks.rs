@@ -999,3 +999,110 @@ fn program_args(
         _log: log,
     }
 }
+
+/// A database `name` in `dir` of the records `records` (their definition line's ids, their
+/// letters), made with parsed Seq-ids.
+fn parsed_database(dir: &Path, name: &str, records: &[(&[&str], String)]) -> PathBuf {
+    let text: String = records
+        .iter()
+        .enumerate()
+        .map(|(record, (ids, letters))| {
+            let lines: Vec<String> = ids
+                .iter()
+                .map(|id| format!("{id} title {record}"))
+                .collect();
+            format!(">{}\n{letters}\n", lines.join("\x01"))
+        })
+        .collect();
+    let (fasta, path) = (dir.join(format!("{name}.faa")), dir.join(name));
+    std::fs::write(&fasta, text).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .args(["makeblastdb", "-dbtype", "prot", "-parse_seqids", "-in"])
+        .arg(&fasta)
+        .arg("-out")
+        .arg(&path)
+        .output()
+        .expect("run losat makeblastdb");
+    assert!(
+        output.status.success(),
+        "makeblastdb: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    path
+}
+
+/// `count` amino acids that no other sequence of the test resembles (a fixed generator).
+fn random_letters(seed: u64, count: usize) -> String {
+    let mut state = seed;
+    (0..count)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            char::from(b"ACDEFGHIKLMNPQRSTVWY"[(state >> 33) as usize % 20])
+        })
+        .collect()
+}
+
+/// Input M1 of review 13 of #2201: `gb|JHT00001.1|` and `gb|JHT00001.2|` are definition lines of one
+/// record, which the lookup of `gb|JHT00001|` gives where a query loads it. A block's call knows the
+/// loads of its own batches alone and refuses what the search of all queries writes: the run is
+/// handed over to that search (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before
+/// have written. The query before the refused ones makes a block of its own.
+#[test]
+fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
+    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
+    let found: String = text
+        .split('>')
+        .find(|record| record.starts_with("BDT62581.1 "))
+        .expect("the record is in the fixture")
+        .lines()
+        .skip(1)
+        .collect();
+    let subject = |seed: u64, letters: usize| {
+        let (before, after) = (random_letters(seed, 20), random_letters(seed + 50, 20));
+        format!("{before}{}{after}", &found[..letters])
+    };
+    let queries_with = |pad: &str| {
+        ["psq0", "gb|JHT00001.9|", "psq1"]
+            .map(|id| format!(">{id} q\n{found}{pad}\n"))
+            .concat()
+    };
+    let (short, dir) = queries_of("handover", &queries_with(""));
+    let long = dir.join("long.faa");
+    std::fs::write(&long, queries_with(&random_letters(99, 60_000))).unwrap();
+    let first = parsed_database(
+        &dir,
+        "m2a",
+        &[
+            (&["gb|JHT00001.1|", "gb|JHT00001.2|"], subject(1, 120)),
+            (&["gb|JHT00001|"], subject(2, 90)),
+        ],
+    );
+    let second = parsed_database(&dir, "m2b", &[(&["gb|JHT00001.2|"], subject(3, 60))]);
+    let both = format!("{} {}", first.display(), second.display());
+    let database = [OsStr::new("-db"), OsStr::new(&both)];
+    let mut handed_over = Vec::new();
+    for outfmt in ["0", "5", "6", "11", "15"] {
+        let extra = ["-parse_deflines", "-outfmt", outfmt];
+        for (query, block, batch) in [
+            (&short, Some("1"), Some(("BATCH_SIZE", "1"))),
+            (&long, None, None),
+        ] {
+            let case = format!("outfmt {outfmt}, blocks {block:?}");
+            let vars: Vec<(&str, &str)> = batch.into_iter().collect();
+            let (reach, run) = same_as_one_table(query, &database, 1, &vars, block, &extra);
+            // Outfmt 5 is refused by both searches: its scope is the run's.
+            let code = if outfmt == "5" { Some(1) } else { Some(0) };
+            assert_eq!(run.code, code, "{case}: {}", run.stderr);
+            if outfmt != "5" && reach.sides("LOSAT_X_BPQBLOCK") == (true, true) {
+                handed_over.push(case);
+            }
+        }
+    }
+    // The reports whose blocks refuse; those of outfmt 6 and 11 write no query for a subject.
+    let refused = ["0", "15"].map(|outfmt| {
+        [Some("1"), None].map(|block: Option<&str>| format!("outfmt {outfmt}, blocks {block:?}"))
+    });
+    assert_eq!(handed_over, refused.concat());
+}

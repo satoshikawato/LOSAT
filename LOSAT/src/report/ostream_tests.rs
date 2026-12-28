@@ -3173,3 +3173,63 @@ fn a_strategys_pieces_into_macos_file_buffer_are_written_as_the_report_stream_wr
         assert!(*lock(&calls) == *lock(&report_calls), "{stream:?}");
     }
 }
+
+// BLASTP's hand-over (`algorithm::blastp` `x_hand_over`): a report written again from a mark leaves
+// out the bytes that the stream took before, wherever they end (inside an insertion too), also
+// with flushes between; the device gets the whole report once, and the count of the bytes still to
+// be left out names a report that ends early.
+#[test]
+fn a_report_written_again_leaves_out_the_bytes_written_before() {
+    use std::io::Write;
+    let pieces: Vec<Vec<u8>> = [1usize, 700, 0, 4095, 1, 5000, 3, 9000, 20]
+        .iter()
+        .enumerate()
+        .map(|(piece, &len)| {
+            (0..len)
+                .map(|at| b'a' + ((at * 7 + piece) % 26) as u8)
+                .collect()
+        })
+        .collect();
+    let whole = pieces.concat();
+    for before in [0, 1, 2, 701, 4796, 4797, 6000, 9797, 9800, 18_000, 18_820] {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut stream = ReportStream::new(
+            Box::new(Writes2(taken.clone())),
+            Some(NcbiBuffer::new(NcbiStdio::Cout {
+                block: 4096,
+                lines: false,
+            })),
+            true,
+            "blastp",
+            Site::XmlIteration,
+        );
+        stream.write_all(b"prolog\n").unwrap();
+        let handle = stream.handle();
+        let mark = handle.written_mark();
+        for part in whole[..before].chunks(1300) {
+            stream.write_all(part).unwrap();
+        }
+        handle.ncbi_flush().unwrap();
+        handle.leave_out(mark);
+        for (at, piece) in pieces.iter().enumerate() {
+            stream.write_all(piece).unwrap();
+            if at % 2 == 0 {
+                handle.ncbi_flush().unwrap();
+            }
+        }
+        assert_eq!(handle.end_leaving_out(), 0, "{before} bytes before");
+        stream.write_all(b"end").unwrap();
+        // A report that ends before what was written.
+        let mark = handle.written_mark();
+        stream.write_all(b"twelve bytes").unwrap();
+        handle.leave_out(mark);
+        stream.write_all(b"twelve").unwrap();
+        assert_eq!(handle.end_leaving_out(), 6);
+        assert!(!handle.failed());
+        assert!(stream.end(Ok(())).is_ok());
+        assert!(
+            *lock(&taken) == [b"prolog\n", &whole[..], b"endtwelve bytes"].concat(),
+            "{before} bytes before"
+        );
+    }
+}

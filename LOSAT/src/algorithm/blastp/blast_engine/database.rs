@@ -310,6 +310,15 @@ impl BlastpDatabase {
         }
     }
 
+    /// Back to the state of `mark`, taken before the run's first block (`run_mark`), however many
+    /// blocks ran since: the records of the block calls are empty again (`x_hand_over`).
+    pub(super) fn restart_run(&self, mark: RunMark) {
+        self.taxdb.restore(mark.taxdb);
+        self.db.restore_reads(mark.reads);
+        *self.finds_before.lock().expect("the finds before") = BlockRecord::default();
+        *self.shown_before.lock().expect("the loads before") = BlockRecord::default();
+    }
+
     /// Back to the state of `mark` (`run_mark`), as `restart_taxonomy` goes back to the run's
     /// start.
     pub(super) fn restore_run(&self, mark: RunMark) {

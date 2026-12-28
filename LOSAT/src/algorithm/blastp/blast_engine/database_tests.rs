@@ -3645,6 +3645,27 @@ fn a_block_record_returns_to_its_last_mark() {
     );
 }
 
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a run handed over by its blocks (`x_hand_over`) starts again from
+// the mark before its first block, whatever number of blocks marked the records since.
+#[test]
+fn a_restarted_run_knows_no_block_calls() {
+    use crate::report::query_bioseq::ScopeFinds;
+    let database = open("prot_mv");
+    let found = ScopeFinds {
+        generated: true,
+        ..ScopeFinds::default()
+    };
+    let start = database.run_mark();
+    for ordinal in 0..3 {
+        database.run_mark();
+        assert!(database.finds_after_calls(ordinal, found).generated);
+    }
+    let later = |ordinal| database.finds_after_calls(ordinal, ScopeFinds::default());
+    assert!((0..3).all(|ordinal| later(ordinal).generated));
+    database.restart_run(start);
+    assert!((0..3).all(|ordinal| !later(ordinal).generated));
+}
+
 // Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
 // holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
 // record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the

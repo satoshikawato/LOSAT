@@ -1568,7 +1568,7 @@ fn write_prefetch_posts(
     for (place, &(index, by_other)) in formats.iter().enumerate() {
         if by_other.is_none() {
             let of = (&mut *later, index, later_search);
-            run_part_stderr(of, place == 0, &mut *diagnostics, &mut io::sink()).write_all(posts)?;
+            run_part_stderr(of, place == 0, &mut *diagnostics).write_all(posts)?;
         }
     }
     Ok(())

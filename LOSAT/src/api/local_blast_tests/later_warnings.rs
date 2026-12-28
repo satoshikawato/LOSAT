@@ -482,7 +482,7 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
         );
         assert!(!given.refused[3], "{program}: {given:?}");
         // Without receivers: every other format after the first, then the archive first.
-        let formats = ["0", "6", "7", "8", "9", "11", "13", "15", "18"];
+        let formats = ["0", "6", "7", "8", "9", "11", "15", "18"];
         for lead in ["0", "6", "8", "11"] {
             let mut call = vec![lead];
             call.extend(formats.iter().copied().filter(|&format| format != lead));

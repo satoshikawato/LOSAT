@@ -1,0 +1,6 @@
+# Rows of review 20, outside findings 2 and 4 (line RG-F3 item WKF-L3, ad-RG-F3-135, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Oc1_t, each run eight times (twice in each of four glibc malloc settings) with identical bytes; archives by remaining-gaps-20261112/F/f3/tmp/s112/r20/tools/nt20.py (wkfl3_WC1) and s135/c/mk1.py and mk3.py.
+# wkfl3_WC1 (blastn) and wkfl3_WC2 (psiblast): two untitled -subject Bioseqs that share gb|P12345|, both hits. NCBI makes the later one's title, with a warning, only for its outfmt 0 heading: none at outfmt 1, none past -num_alignments.
+# wkfl3_WC3 (blastn): one query whose Seq-aligns name sequences of 1,196 and 298 letters. The query covers under -sorthits are of the length of the first Seq-align's sequence after the sort (65% and 8%), not of the report's query (99% and 34%).
+wkfl3_WC1_1	-archive in/wkfl3_WC1.asn -outfmt 1
+wkfl3_WC2_0	-archive in/wkfl3_WC2.asn -outfmt 0 -num_alignments 1
+wkfl3_WC3_0	-archive in/wkfl3_WC3.asn -outfmt 0 -sorthits 4

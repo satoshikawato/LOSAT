@@ -761,7 +761,7 @@ struct SourceShown {
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_runs`); `display` `-num_alignments`, the view
 /// and `-html` (`HitReads`); `psi_task` whether every hit counts as shown
-/// (`refuse_shown_titles`); `links` the run's links with `-html`. The models of the reads of the
+/// (`shown_subjects`); `links` the run's links with `-html`. The models of the reads of the
 /// queries' hits come with them where `reads_lines` or a Bioseq with lines of its own asked for
 /// them (`shown_lines`; else none), for `note_shown_subjects_read`.
 fn shown_sources<'a, 'db>(
@@ -856,7 +856,12 @@ fn shown_sources<'a, 'db>(
             crate::report::db_subject::check_pairwise_records(subject, protein_subjects, PROGRAM)?;
         }
     }
-    refuse_shown_titles(planned, &records.title_refusals, table, psi_task)?;
+    let headings = match display.1 {
+        PairwiseView::Pairwise => display.0,
+        PairwiseView::QueryAnchored { .. } => 0,
+    };
+    let refusals = &records.title_refusals;
+    refuse_shown_titles(planned, refusals, &shown, table, headings)?;
     let sources = &subjects.sources;
     refuse_description_lines((planned, table), sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
@@ -2574,6 +2579,7 @@ pub(super) fn print_object(
 
         config.unconverted = pq.end_exception();
         config.global = pq.global;
+        config.table_query_length = table_query_length(pq, (sort, tblastx), &queries, &lookups)?;
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -2757,6 +2763,7 @@ fn object_config(
         unconverted: None,
         global: false,
         table_values: Vec::new(),
+        table_query_length: None,
         seq_scores: Vec::new(),
         row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),
@@ -2902,7 +2909,7 @@ impl<'a> HitReads<'a> {
 /// `-html`, and the description line. Where the report prints any heading or description line,
 /// they count as read of a `-subject` Bioseq shown in a hit that is not its first Seq-align's
 /// (`PlannedQuery::runs` past `hits`) and of every hit where each counts as shown (`every_hit`, a
-/// PSI-BLAST report: `refuse_shown_titles`). With them the models, by query (`None` for one
+/// PSI-BLAST report). With them the models, by query (`None` for one
 /// without a hit).
 fn shown_lines<'a>(
     planned: &[PlannedQuery<'a>],
@@ -3039,7 +3046,7 @@ fn identify_row_sequences(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The subjects, by subject index of the object's `sources` sources, whose titles the report may
-/// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
+/// read: those of the hits that it shows (every one under `every_hit`, a PSI-BLAST report) and the
 /// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
 /// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
 fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
@@ -3060,32 +3067,36 @@ fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The first hit, in the report's order, of a Bioseq whose titles LOSAT does not make
-/// (`refusals`, `BioseqRecords::title_refusals`) among the hits that the report shows, refused:
-/// NCBI makes a subject's title for its description line (a hit among a query's first
-/// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
-/// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
-/// report (`every_hit`), every hit counts as shown, each by the Bioseq that names it after the sort
-/// (`first_runs`; `table` as there). The walk is over the refused Bioseqs: none where LOSAT makes
-/// every title.
+/// (`refusals`, `BioseqRecords::title_refusals`) among the hits whose title the report shows,
+/// refused: NCBI makes a subject's title for its description line (`described_runs`, `table` as
+/// there), but not where the line shows another Bioseq's (`shown`: `described_by_other`), and for
+/// its alignment heading, which only outfmt 0 has (the first `headings` hits; 0 at outfmt 1 to
+/// 4), a PSI-BLAST report's too. The walk is over the refused Bioseqs: none where LOSAT makes
+/// every title. Line RG-F3 item WKF-L3, review 20 (cells `r20_n4` to `r20_n6`, NCBI BLAST+ 2.17.0
+/// with its warning only where it makes the title).
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
     refusals: &[super::tabular::TitleRefusal],
-    (sort, tblastx, _): (ReportSort, bool, usize),
-    every_hit: bool,
+    shown: &[SourceShown],
+    table: (ReportSort, bool, usize),
+    headings: usize,
 ) -> Result<()> {
     if refusals.is_empty() {
         return Ok(());
     }
     for pq in planned {
-        let shown = if every_hit || sort.sorts() {
-            first_runs(pq, (sort, tblastx, usize::MAX))
-        } else {
-            (0..pq.hits.min(pq.unread_from)).collect()
-        };
+        let headed = first_runs(pq, (table.0, table.1, headings));
+        let described = described_runs(pq, table);
         if let Some((_, what)) = refusals
             .iter()
             .filter_map(|refusal| {
-                let first = (shown.iter()).position(|&run| pq.runs[run] as usize == refusal.at)?;
+                let of = |runs: &[usize]| {
+                    (runs.iter()).position(|&run| pq.runs[run] as usize == refusal.at)
+                };
+                let parsed = shown[refusal.at].parsed.as_ref();
+                let own_line = !parsed.is_some_and(|parsed| parsed.described_by_other());
+                let line = own_line.then(|| of(&described)).flatten();
+                let first = [of(&headed), line].into_iter().flatten().min()?;
                 Some((first, refusal.what))
             })
             .min_by_key(|&(first, _)| first)
@@ -3298,6 +3309,38 @@ fn hits_after_sort(pq: &PlannedQuery<'_>, (sort, tblastx): (ReportSort, bool)) -
         return Vec::new();
     }
     into
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1087-1093
+/// The length that the query covers of `-sorthits` are of (`PairwiseConfig::table_query_length`):
+/// that of the sequence which NCBI's scope finds for the query id of the first
+/// Seq-align after the sort, whose Bioseq can be another than the report's query (real archive
+/// `w16/a101` of line RG-F3, review 20). `None` without those columns; refused where the
+/// Seq-aligns' sequences differ in length and the sort's order is not known here.
+fn table_query_length(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx): (ReportSort, bool),
+    queries: &[QueryEntry<'_>],
+    lookups: &QueryLookups<'_>,
+) -> Result<Option<usize>> {
+    if !sort.shows_columns() {
+        return Ok(None);
+    }
+    let length_of = |row| usize::try_from(lookups.entry(queries, row).length).unwrap_or(0);
+    let mut lengths = pq.rows.iter().map(|&row| length_of(row));
+    let first = lengths.next();
+    if lengths.all(|length| Some(length) == first) {
+        return Ok(first);
+    }
+    let hits = report_hits(pq, (sort, tblastx));
+    let first = hits.and_then(|hits| pq.rows.get(*hits.first()?.first()?).copied());
+    let first = first.ok_or_else(|| {
+        refused(
+            "-sorthits of Seq-aligns whose query ids name sequences of different lengths, and \
+             whose order after the sort is not known",
+        )
+    })?;
+    Ok(Some(length_of(first)))
 }
 
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program

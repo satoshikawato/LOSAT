@@ -1,0 +1,393 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 297,
+          strand both,
+          id tpg {
+            accession "ABCDE7",
+            version 1
+          }
+        },
+        int {
+          from 0,
+          to 1195,
+          strand both,
+          id genbank {
+            accession "ABCDE7"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            tpg {
+              accession "ABCDE7",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">tpg|ABCDE7.1|"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 298,
+            seq-data ncbi2na 'E0C7435E66F5B85CC143EFEDD152F62644A4352B511B27AB
+55388B42C7311C2FA1556044EFC2E292E524FCD1A0EC904385896E8081BB76584057C9DF707073
+07BD561A4F8570366F1C1080'H
+          }
+        },
+        {
+          id {
+            tpg {
+              accession "ABCDE7",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">tpg|ABCDE7.1|"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 298,
+            seq-data ncbi2na 'E0C7435E66F5B85CC143EFEDD152F62644A4352B511B27AB
+55388B42C7311C2FA1556044EFC2E292E524FCD1A0EC904385896E8081BB76584057C9DF707073
+07BD561A4F8570366F1C1080'H
+          }
+        },
+        {
+          id {
+            pdb {
+              mol "1ABC",
+              chain 65,
+              chain-id "A"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pdb|1ABC|A"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 967,
+            seq-data ncbi2na '41F6BC1A63A42F4EFF6C8EE539F080B3C046D5C10E8348BE
+85661A57D48037F831D0D78ABDAE070054F9FBBC54BD8B23270F4AD644E9D8C54E3FD081CE8F4B
+E3DD00111BF4B86CB94D3634683B24F0E36257A000621D981497FEB7DC7C1C40EF59A693E47C1C
+EBC70722FF1A9E02E244A736B2B2E246A1353DF5D29B6DCEBBF33845ABB222B93B5FD2326FDEFD
+AECAE70D0719F79AFC6A8E90313FFDB23B97E70602C7091B5744D00D72FA1928696F7200DFE0C6
+4F5E6AFEB85801D3E3EA7152F6264CA83D2BD113A7A36534C34207313C2F81752044EFD2D1B2E5
+34DBD280EC83430D896E8002B87628525FCADF71F07104'H
+          }
+        },
+        {
+          id {
+            other {
+              accession "XP_000009",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|XP_000009.1| title 3 acc"
+                }
+              }
+            },
+            title "title 3 acc"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 633,
+            seq-data ncbi2na 'FFB6F9EE5FB0100B2C447D5D11C835C328666DA5BAC8037F
+431D0F78ABDAD178354F0FBBC54BD89932A0F4AD044E9E8D54E33D081CC4F08E05D481133F4B46
+C394D05346C3B24D0E3625B90076E1D9A1497F1B7DC7C1C46DF59A693E57F149BC707A2FC1E124
+2E240A706F3D62246A135B9F6E27127620D27FC152731A05B71FCE4F9F2D6DB0B8C7498F74E408
+2F05CCB87C4FD19949FA7A073CD4EDD20700'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "ABCDE7"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|ABCDE7| title 1 acc"
+                }
+              }
+            },
+            title "title 1 acc"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1196,
+            seq-data ncbi2na 'D1B54984988A80DBA5A0DD46377CFE0CF33DE86875E1567F
+CB3485CB3905F074EDA2FCA3DA054F769672F7884E8CF2F5270BC99B00EC2F1CCAF07DBE4E20DB
+62CD1F1864F4D0E7C0A25AF79367EBC8678D7623B2746083A3B56E74683C6F27FE747F5B4B0077
+2F2C19C3C2A439649B04BECBC2C8217029EB598B46FFF59A7634F8E71796E3638E91C6E3E013BB
+DE8AF41F0EC8BDF8334EA8D494EEE85E0F57399D81EAC11050EAFF2B45815928F8B3D023FDE85D
+F61EDA2956FF7170EC81AA7ED7D48C9BF7BF6BB2B9C3614E71E6BCDA63A42C4FFF6C8EE5F9C180
+B3C086D5D10C834CBE86665A5BD48037E831D0D798BDAE170054F8FBAC48BD89932A0B4AD544EB
+E8D54E731081CC6F0BE05D48113BF4B46CBB6D2634683B26E0E3625BA0006E1D9E1497F2B7DC7C
+1C41'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 1
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 803415
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 396
+          },
+          {
+            id str "blast_score",
+            value int 396
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 732393556559515, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 490
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 453996655518395, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "ABCDE7"
+            },
+            embl {
+              accession "ABCDE7"
+            }
+          },
+          starts {
+            152,
+            0
+          },
+          lens {
+            537
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 157
+          },
+          {
+            id str "blast_score",
+            value int 157
+          },
+          {
+            id str "e_value",
+            value real { 810737605716644, 10, -96 }
+          },
+          {
+            id str "bit_score",
+            value real { 291044289650764, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 213
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 206505016722408, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "ABCDE7"
+            },
+            embl {
+              accession "ABCDE7"
+            }
+          },
+          starts {
+            955,
+            296
+          },
+          lens {
+            241
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 110
+          },
+          {
+            id str "blast_score",
+            value int 110
+          },
+          {
+            id str "e_value",
+            value real { 182102520953404, 10, -75 }
+          },
+          {
+            id str "bit_score",
+            value real { 217178303557249, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 119
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            tpg {
+              accession "ABCDE7",
+              version 1
+            },
+            other {
+              accession "XP_000009",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            100
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 803415",
+      "Effective search space used: 803415",
+      "Length adjustment: 13"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastn] Examining 5 or more matches is recommended"
+    }
+  }
+}

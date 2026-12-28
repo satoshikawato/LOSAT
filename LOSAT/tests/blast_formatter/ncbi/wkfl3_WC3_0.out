@@ -1,0 +1,148 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           5 sequences; 3,392 total letters
+
+
+
+Query= ABCDE7.1
+
+Length=298
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+ABCDE7 title 1 acc                                                    732      1023   65%    0.0    91%       
+XP_000009.1 title 3 acc                                               217      217    8%     2e-61  99%       
+
+
+>ABCDE7 title 1 acc
+Length=1196
+
+ Score = 732 bits (396),  Expect = 0.0
+ Identities = 120/537 (22%), Gaps = 0/537 (0%)
+ Strand=Plus/Plus
+
+Query  153  CATTCTCGGCCGCTAGTTCTGAGACATGGATATTAGTTCCAGCTAAGTTAGCGCGTAAAA  212
+                 ||             |||  |                   |              
+Sbjct  1    TCACGTCCCAGCGACAGCGAGAGGGAAATCGTGGCCGGAATCTCCACGATCTCTTATTTG  60
+
+Query  213  TGTAAGTTACTATAGGTTAACTTCGTTGCATGAGAATCGTCGAGTATCACTTACGACGCA  272
+              ||   || | | |    ||| |    |  |    | ||     | |   || |   | 
+Sbjct  61   AATATTATATTCTGGACGGACTCCTGACCCCGCTTTTAGTATCAGACCTAGTATGCAACC  120
+
+Query  273  TTCATCAATGCTTAAAGGAGCCGGTTCTGCATCGCTTGGTTAGACGCTGATCCTCGAGAT  332
+            || |   |||    |         |       |  |        |               
+Sbjct  121  TTAACTCATGTCGGAGTTTAGGATTCGGAACCCATTCTCGGCCGCTAGTTCTGAGACATG  180
+
+Query  333  GTAGCTCACGAAGAATGGATGTCCCGTGCTCACGGAATTACGTTAGCTTTTGCTCACTTT  392
+            |    |         |   |   |       | | || |   |     ||  ||   || 
+Sbjct  181  GATATTAGTTCCAGCTAAGTTAGCGCGTAAAATGTAAGTTACTATAGGTTAACTTCGTTG  240
+
+Query  393  CCGTCAGTAAAACTCTAGTTAGTAACGCTAATTAAGGGCAATGCCGCAGCGTAACAGTTG  452
+            |           |     | | | |||     |      |       ||        |  
+Sbjct  241  CATGAGAATCGTCGAGTATCACTTACGACGCATTCATCAATGCTTAAAGGAGCCGGTTCT  300
+
+Query  453  TAGTTAAGTAGAAGACCTAAAGGCTGGTCCGCGAGTCACGTTTTTTCCGCGGCTCGATCA  512
+               |    | |     |      |        |   | |         |    ||     
+Sbjct  301  GCATCGCTTGGTTAGACGCTGATCCTCGAGATGTAGCTCACGAAGAATGGATGTCCCGTG  360
+
+Query  513  TTGATGCTACCTGCCGTGATCGATGATGGCACTACGTGATTGAAACATGTGTTCTGGAGG  572
+             | | |  |        | |                   |  ||   |   |  |   | 
+Sbjct  361  CTCACGGAATTACGTTAGCTTTTGCTCACTTTCCGTCAGTAAAACTCTAGTTAGTAACGC  420
+
+Query  573  TTCAACTTAATGTAGAGTTCTTGAATATCATGGGGATCCAGCCATGTGTGGACCTGAATT  632
+            |             |       | |     ||  | |      | |     |       |
+Sbjct  421  TAATTAAGGGCAATGCCGCAGCGTAACAGTTGTAGTTAAGTAGAAGACCTAAAGGCTGGT  480
+
+Query  633  CCCTATGCGCTCGAACTGGGTAACACAACCAATGGGTTTTAGGTCACCGAACCCGCA  689
+            ||    |         |              || | |  ||  |  |   | |    
+Sbjct  481  CCGCGAGTCACGTTTTTTCCGCGGCTCGATCATTGATGCTACCTGCCGTGATCGATG  537
+
+
+ Score = 291 bits (157),  Expect = 8e-82
+ Identities = 52/241 (22%), Gaps = 0/241 (0%)
+ Strand=Plus/Minus
+
+Query  956   TGCGAGTTCGGTGACCTAAAACCCATTGATTGTGGTACAGAGTTCGAGCGCATAGGGAAG  1015
+                   |   |  |  ||  | | ||              |         |    |||  
+Sbjct  537   CATCGATCACGGCAGGTAGCATCAATGATCGAGCCGCGGAAAAAACGTGACTCGCGGACC  478
+
+Query  1016  TCAGGTCCCCACATGGTTGGATCCCCATGCTATACAAGAACTATACGTTAAGTTGAACCT  1075
+                  |     | |      | |  ||     |||           |         | | 
+Sbjct  477   AGCCTTTAGGTCTTCTACTTAACTACAACTGTTACGCTGCGGCATTGCCCTTAATTAGCG  418
+
+Query  1076  CCAGAACACATGTTTCAGTCACGTAGTGTCGTCAGCGATCACGGAATGTAGCGTGAATGA  1135
+               |  |   |   ||               |      | |        |  |||||    
+Sbjct  417   TTACTAACTAGAGTTTTACTGACGGAAAGTGAGCAAAAGCTAACGTAATTCCGTGAGCAC  358
+
+Query  1136  TCGAGCCGTGGAAAAAACGTGACTCGCTGACCAGCCTTTAGGTCTTCTACTTAACTACAA  1195
+               ||              | |   |        |      |     | |    |     |
+Sbjct  357   GGGACATCCATTCTTCGTGAGCTACATCTCGAGGATCAGCGTCTAACCAAGCGATGCAGA  298
+
+Query  1196  C  1196
+              
+Sbjct  297   A  297
+
+
+>XP_000009.1 title 3 acc
+Length=633
+
+ Score = 217 bits (110),  Expect = 2e-61
+ Identities = 27/100 (27%), Gaps = 0/100 (0%)
+ Strand=Plus/Plus
+
+Query  1   TGAATACTCAATCCTGCGCGTTCCGTGACCTATAACCAATTGTTTGTCTCACCCAGTTCG  60
+           |     |       |||    |     |        ||    |   || |||     || 
+Sbjct  1   TTTTGTCGTTGCTGTGCCTTGTAAACAAAAGTAGTACACACTTCCCTCACACTAGAATCC  60
+
+Query  61  AGCGCACAGGCAATCCAGGTCCACACGTAGCTGGGTCCCC  100
+                  | ||    | |        | |  |   ||   
+Sbjct  61  TAATAGGACGCGCGTCGGCCGTGGTAGAAAATCTTTCAAT  100
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 803415
+
+
+Query= ABCDE7 title 1 acc
+
+Length=1196
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 803415
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 3,392
+  Number of sequences in database:  5
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -93,7 +93,10 @@ jobs:
           ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]'
           || '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "macos-15", "macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # "Build the wheel" alone took 37 to 86 minutes on macos-15-intel in December 2026: one LTO unit,
+    # so its time follows the runner's speed. At 90 minutes the job was cancelled (run 52293360640),
+    # and a run that uploads needs all five wheels.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash

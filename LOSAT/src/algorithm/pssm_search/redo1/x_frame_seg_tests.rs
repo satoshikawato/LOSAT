@@ -39,7 +39,7 @@ impl Draws {
         let mut made = Vec::with_capacity(length + 40);
         while made.len() < length {
             let of_two = [self.range(0, letters - 1), self.range(0, letters - 1)];
-            let simple = self.next() % 3 == 0;
+            let simple = self.next().is_multiple_of(3);
             for _ in 0..self.range(1, 40) {
                 let letter = if simple {
                     of_two[(self.next() % 2) as usize]
@@ -63,7 +63,7 @@ impl Draws {
     ) -> (SubjectWindow, Vec<BlastpPreliminaryHsp>) {
         // Mostly in the frame, else anywhere (`-strand plus|minus`: frames of twice the letters
         // that NCBI's arithmetic gives them).
-        let last = if letters > 0 && self.next() % 4 != 0 {
+        let last = if letters > 0 && !self.next().is_multiple_of(4) {
             letters
         } else {
             bytes
@@ -203,7 +203,7 @@ fn a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads() {
                 let begin = window.begin as usize;
                 // The profile: the first alignment's letters, or others.
                 let span = align.match_start as usize..align.match_end as usize;
-                let consensus: Vec<u8> = if draws.next() % 2 == 0 {
+                let consensus: Vec<u8> = if draws.next().is_multiple_of(2) {
                     span.map(|i| letters.get(i).copied().unwrap_or(0)).collect()
                 } else {
                     draws.letters(span.len(), 28)

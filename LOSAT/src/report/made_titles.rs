@@ -91,7 +91,7 @@ impl TitleTexts {
         let (last, _) = self.queries.last()?;
         let mut posts = posts.to_vec();
         if posts.len() <= *last {
-            posts.resize_with(last + 1, Posts::new);
+            posts.resize_with(last + 1, Posts::default);
         }
         for (query, text) in &self.queries {
             posts[*query].first_format_lines(text);
@@ -370,6 +370,15 @@ pub(crate) fn makes_titles(formats: &[FormatOutput<'_>]) -> bool {
     any_titled(formats, |_| true)
 }
 
+/// Whether the reports make the title of a record of these ids and this title, by an id that
+/// another record may answer: it has no title of its own, and an accession.
+pub(crate) fn makes_title((ids, title): (Option<&BelievedIds>, &[u8])) -> bool {
+    let may_match = |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
+    ids.is_some_and(|ids| {
+        ids.ids.iter().any(may_match) && bioseq_title_from_source(title, || bioseq_facts(&ids.ids))
+    })
+}
+
 /// The scopes of a run's formats (`MadeTitles`), each its command line's; nothing where no made
 /// title looks up another id.
 #[derive(Clone, Debug, Default)]
@@ -591,42 +600,40 @@ impl MadeTitles {
         ),
         protein: bool,
     ) -> Option<Self> {
-        MadeTitles::of_queries(subjects, (queries, query_titles, false), protein)
+        MadeTitles::of_queries(subjects, (queries, query_titles, None), protein)
     }
 
     /// [`MadeTitles::of_run`] of a run whose later batches are not read yet (`queries`: the first
     /// batch's): the scope is kept too where a title of a record is made, whose id a later query
-    /// may hold.
+    /// may hold, or that of a query (`later_titles`: a query of the run has none,
+    /// [`makes_title`], and a format makes the queries' titles).
     pub fn of_open_run<'r>(
         subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
-        (queries, query_titles): (
+        (queries, query_titles, later_titles): (
             impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+            bool,
             bool,
         ),
         protein: bool,
     ) -> Option<Self> {
-        MadeTitles::of_queries(subjects, (queries, query_titles, true), protein)
+        let later = Some(query_titles && later_titles);
+        MadeTitles::of_queries(subjects, (queries, query_titles, later), protein)
     }
 
-    /// [`MadeTitles::of_run`], or [`MadeTitles::of_open_run`] (`open`).
+    /// [`MadeTitles::of_run`] (`later` is `None`), or [`MadeTitles::of_open_run`] (whether a query's
+    /// title is made).
     fn of_queries<'r>(
         subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
-        (queries, query_titles, open): (
+        (queries, query_titles, later): (
             impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
             bool,
-            bool,
+            Option<bool>,
         ),
         protein: bool,
     ) -> Option<Self> {
         // Most sets have titles or no text ids: no handle is made for them.
-        let may_match =
-            |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
-        let titled = |(ids, title): (Option<&'r BelievedIds>, &'r [u8])| {
-            ids.filter(|ids| {
-                ids.ids.iter().any(may_match)
-                    && bioseq_title_from_source(title, || bioseq_facts(&ids.ids))
-            })
-        };
+        let titled =
+            |record: (Option<&'r BelievedIds>, &'r [u8])| record.0.filter(|_| makes_title(record));
         // A run without `-subject` records (`-db`) keeps no such scope.
         subjects.clone().next()?;
         let made = || {
@@ -636,8 +643,11 @@ impl MadeTitles {
                 .filter_map(titled)
                 .chain(of_queries.filter_map(titled))
         };
-        made().next()?;
-        let of_later = open && subjects.clone().filter_map(titled).next().is_some();
+        if later != Some(true) {
+            made().next()?;
+        }
+        let of_later = later
+            .is_some_and(|titles| titles || subjects.clone().filter_map(titled).next().is_some());
         let mut handles = Handles::default();
         let subjects: Vec<Option<Bioseq>> = subjects
             .clone()
@@ -668,11 +678,6 @@ impl MadeTitles {
             found: FxHashMap::default(),
             synonyms: FxHashSet::default(),
         })
-    }
-
-    /// `MadeTitles::of` the records `subjects`, read with `-parse_deflines`.
-    pub fn of_records(subjects: &[FastaRecord], protein: bool) -> Option<Self> {
-        MadeTitles::of_run_records(subjects, (&[], false), protein)
     }
 
     /// `MadeTitles::of_run` of the records `subjects` and `queries`, read with `-parse_deflines`.

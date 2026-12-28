@@ -1126,7 +1126,7 @@ fn write_run(
                 results,
                 resolved,
                 &mut *refusals,
-                Some(query_records),
+                Ok(query_records),
             )?;
         }
         let shown = shown.with_seen(found.numbered_from(queries_before));

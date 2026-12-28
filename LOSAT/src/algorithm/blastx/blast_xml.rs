@@ -1194,6 +1194,8 @@ pub(super) struct QueryScan {
     /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
     /// the run (`native::reported_batch`, line RG item X7-1).
     pub queries: usize,
+    /// Whether the documents make the title of one of them (`made_titles::makes_title`).
+    pub makes_titles: bool,
 }
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
@@ -1401,6 +1403,9 @@ pub(super) fn scan_queries(
             }
             batches += 1;
         }
+        scan.makes_titles |= batch
+            .iter()
+            .any(|query| crate::report::made_titles::makes_title(query.ids_and_title()));
         // A run whose XML format fails for its matrix name writes no report, and no title
         // (`xml_matrix_failure`): its batches are read for their scopes alone.
         if !checks_titles {

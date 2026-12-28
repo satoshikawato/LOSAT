@@ -656,7 +656,8 @@ impl RecordsParsed {
     /// `first`, whose results `batches` are in the reports' order (`sort_lists`), for each of the
     /// run's formats `formats`. Nothing without `-parse_deflines`. Returns NCBI's warnings of the
     /// titles that the first of the formats that writes a report makes. `run_queries`: the run's
-    /// queries, `None` where they are read batch by batch.
+    /// queries; where they are read batch by batch, whether the reports make the title of one
+    /// (`Err`, `QueryScan::makes_titles`).
     pub(super) fn made_title_finds(
         &self,
         seen: &mut crate::report::query_bioseq::FoundShown,
@@ -664,7 +665,7 @@ impl RecordsParsed {
         batches: &[BatchResults],
         formats: &[ResolvedOptions],
         refusals: &mut (impl crate::report::query_bioseq::FormatRefusals + ?Sized),
-        run_queries: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
+        run_queries: std::result::Result<&[crate::blastinput::fasta_reader::FastaRecord], bool>,
     ) -> Result<crate::report::made_titles::TitleTexts> {
         use crate::report::made_titles::{
             ids_and_title, FormatFinds, MadeTitles, TitleTexts, TitledBy,
@@ -678,14 +679,14 @@ impl RecordsParsed {
             });
             let subjects = subjects.iter().map(FastaRecord::ids_and_title);
             match run_queries {
-                Some(run) => MadeTitles::of_run(
+                Ok(run) => MadeTitles::of_run(
                     subjects,
                     (run.iter().map(ids_and_title), query_titles),
                     true,
                 ),
-                None => {
+                Err(later_titles) => {
                     let queries = queries.iter().map(FastaRecord::ids_and_title);
-                    MadeTitles::of_open_run(subjects, (queries, query_titles), true)
+                    MadeTitles::of_open_run(subjects, (queries, query_titles, later_titles), true)
                 }
             }
         };

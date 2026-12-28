@@ -448,8 +448,8 @@ fn run_inner(
     // too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
     // The run stops at a batch after this many queries (`blast_xml::QueryScan::stops_after`).
     let mut stops_after = None;
-    // The run's queries that the read before the search counts (`QueryScan::queries`).
-    let mut scanned_queries = None;
+    // The run's queries that the read before the search counts, and whether it makes a title of one.
+    let (mut scanned_queries, mut makes_titles) = (None, false);
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
@@ -540,7 +540,7 @@ fn run_inner(
         )?;
         query_file = file;
         stops_after = scan.stops_after;
-        scanned_queries = Some(scan.queries);
+        (scanned_queries, makes_titles) = (Some(scan.queries), scan.makes_titles);
         read_ahead_scopes = scan.query_scopes;
     }
     // A run whose XML format fails for its matrix name holds nothing (`xml_matrix`: no title is
@@ -1040,7 +1040,7 @@ fn run_inner(
                     results,
                     (queries, queries_before, &subjects),
                     numbered_scopes,
-                    &options,
+                    (&options, makes_titles),
                 )
                 .inspect_err(drop_held)?;
                 report::render_queries(
@@ -1506,14 +1506,15 @@ fn skipped_records(
 /// of the one format `options` reports: the queries ([`check_subject_finds`]), and the records
 /// whose titles the earlier batches' reports made (`RecordsParsed::made_title_finds`, of the lists
 /// in the report's order), and the warnings of the titles that the batch's reports make.
-/// `queries`: the batch's, of which `before` are read before it.
+/// `queries`: the batch's, of which `before` are read before it; `makes_titles`: the reports make the
+/// title of a query of the run (`QueryScan::makes_titles`).
 fn check_run_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     (parsed, records): (&report::RecordsParsed, Option<&SubjectRecords<'_>>),
     results: &mut [BatchResults],
     (queries, before, subjects): (&[FastaRecord], usize, &[FastaRecord]),
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-    options: &super::args::ResolvedOptions,
+    (options, makes_titles): (&super::args::ResolvedOptions, bool),
 ) -> Result<(
     crate::report::query_bioseq::FoundShown,
     crate::report::made_titles::TitleTexts,
@@ -1531,7 +1532,8 @@ fn check_run_finds(
     report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
     let formats = std::slice::from_ref(options);
     let of_call = (queries, before, subjects);
-    let titles = parsed.made_title_finds(&mut found, of_call, results, formats, refusals, None)?;
+    let run = Err(makes_titles);
+    let titles = parsed.made_title_finds(&mut found, of_call, results, formats, refusals, run)?;
     Ok((found, titles))
 }
 

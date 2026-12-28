@@ -492,6 +492,42 @@ fn a_records_title_warns_of_a_query() {
     assert_eq!(warnings[0].text, X1_WARNS);
 }
 
+/// A run read batch by batch (blastx's command line) keeps the scope for what a later query may
+/// make or hold: a record's made title, or a query's own where a format makes the queries'.
+#[test]
+fn a_run_with_queries_to_come_keeps_its_scope() {
+    let (x1, other) = (ids(gb(X, Some(1))), ids(gb("s1", None)));
+    let of_run = |ids, titled, query_titles, later_titles| {
+        let subjects = [(Some(ids), title(titled))].into_iter();
+        let queries = [(Some(&other), title(true))].into_iter();
+        MadeTitles::of_open_run(subjects, (queries, query_titles, later_titles), true).is_some()
+    };
+    assert!(of_run(&x1, false, false, false));
+    assert!(!of_run(&x1, true, true, false));
+    assert!(of_run(&x1, true, true, true));
+    assert!(!of_run(&x1, true, false, true));
+    assert!(makes_title((Some(&x1), title(false))));
+    assert!(!makes_title((Some(&x1), title(true))));
+    assert!(!makes_title((None, title(false))));
+}
+
+/// The lines of the queries' own titles go after each query's other posts; none are copied where
+/// no title warns.
+#[test]
+fn the_lines_of_the_queries_titles_follow_their_posts() {
+    let at_query = |query| TitleWarning {
+        at: TitledAt::Query(query),
+        text: X1_WARNS.to_vec(),
+    };
+    let posts = [Posts::default()];
+    assert!(TitleTexts::default().query_posts(&posts).is_none());
+    let texts = TitleTexts::of(vec![at_query(0), at_query(2)], |_| None);
+    let placed = texts.query_posts(&posts).unwrap();
+    assert_eq!(placed.len(), 3);
+    assert!(placed[1].is_empty());
+    assert!(!placed[0].is_empty() && !placed[2].is_empty());
+}
+
 #[test]
 fn the_texts_of_a_format_are_those_of_its_writers_places() {
     let warning = |at, text: &str| TitleWarning {

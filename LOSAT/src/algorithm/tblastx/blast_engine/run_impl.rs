@@ -4619,7 +4619,7 @@ fn check_found_records(
                 program,
             )?;
         }
-        seen.refuse_shown_otherwise(finds, scopes, writers, program)?;
+        seen.refuse_shown_otherwise(finds, writers, program)?;
         // The rows of these formats (`refuse_rows_past_found_query_len`).
         if !writers.writers.iter().any(report::translates_found_rows) {
             return Ok(());

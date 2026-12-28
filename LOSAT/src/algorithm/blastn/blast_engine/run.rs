@@ -10243,7 +10243,7 @@ fn check_batch_subject_finds(
             query_bioseqs,
             program,
         )?;
-        query_bioseqs.refuse_shown_otherwise(finds, scopes, writers, program)
+        query_bioseqs.refuse_shown_otherwise(finds, writers, program)
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone

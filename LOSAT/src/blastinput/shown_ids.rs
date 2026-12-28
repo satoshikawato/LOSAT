@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::{is_acc_ver, text_accession};
-use crate::report::query_bioseq::{ButIn, OfSeveral, QueryRecordRef, SeveralWritten};
+use crate::report::query_bioseq::{ButIn, OfSeveral, QueryRecordRef};
 use crate::seqid::mask_handle::{
     handle_fasta_is_own, handle_seq_id, packed_genbank_family, PackedGenbankFamily,
 };
@@ -60,8 +60,6 @@ struct Noted {
     sam: Option<usize>,
     /// The queries' handles, for the find of several ([`ShownIds::first_added`]).
     handles: KeptHandles,
-    /// What the reports of the batches so far wrote of such finds.
-    written: SeveralWritten,
 }
 
 /// The first query with an id, as a later one that repeats it is compared with it.
@@ -218,15 +216,6 @@ impl ShownIds {
                 .flat_map(|believed| &believed.ids)
         };
         (self.noted().handles).first_added(queries, id, end, ids_of)
-    }
-
-    /// Adds `written`, what the reports of a batch wrote of the finds of several queries, to what
-    /// those of the batches before did; all of it.
-    pub(crate) fn note_written(&self, written: SeveralWritten) -> SeveralWritten {
-        let mut noted = self.noted();
-        noted.written.found |= written.found;
-        noted.written.described |= written.described;
-        noted.written
     }
 }
 

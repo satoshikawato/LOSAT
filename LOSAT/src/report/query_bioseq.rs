@@ -324,14 +324,15 @@ pub struct FoundShown {
 /// a `-subject` record's is written only in a run that shows its ids as NCBI does
 /// (`shown_ids::ShownIds`), whichever batch brings the one that is shown otherwise (line RG-XT item
 /// X7-2g-R3, NCBI BLAST+ 2.17.0 probe `late.py` of 2026-12-28), so a run that reads its queries
-/// batch by batch (BLASTN's, TBLASTX's and BLASTX's) is refused at the batch at which both have come,
-/// after the reports of the batches before it ([`FoundShown::refuse_shown_otherwise`]).
+/// batch by batch (BLASTN's and TBLASTX's) is refused at the batch at which both have come, after
+/// the reports of the batches before it ([`FoundShown::refuse_shown_otherwise`]). BLASTX writes such
+/// a find in the archive alone, whose batches `SubjectFinds::resolve` refuses.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SeveralWritten {
+struct SeveralWritten {
     /// By the sequence's Seq-align id.
-    pub(crate) found: bool,
+    found: bool,
     /// By its display id: a description line wrote the query's title.
-    pub(crate) described: bool,
+    described: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -1000,17 +1001,15 @@ impl FoundShown {
     /// LOSAT's refusal of the batch whose check of its found `-subject` records (`finds`) has
     /// ended, for the reports `writers` of the check's walk: where the ids read so far show another
     /// way than NCBI's, in these reports ([`OfSeveral`], `SubjectFinds::first_named`), and one of
-    /// them has written one of several queries that find a record ([`SeveralWritten`]; of the
-    /// batches before, `scopes` tells).
+    /// them has written one of several queries that find a record ([`SeveralWritten`]).
     pub(crate) fn refuse_shown_otherwise(
         &self,
         finds: &crate::blastinput::query_batch::SubjectFinds,
-        scopes: &crate::blastinput::query_batch::QueryScopes,
         writers: &FoundWriters<'_>,
         program: &str,
     ) -> anyhow::Result<()> {
-        let written = scopes.shown_ids().note_written(self.several);
-        let written = written.found || (written.described && writers.describes_found());
+        let several = self.several;
+        let written = several.found || (several.described && writers.describes_found());
         match finds.first_named() {
             Some((id, shown))
                 if written && shown.in_reports(Some(writers)) == OfSeveral::Refused =>

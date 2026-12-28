@@ -3354,11 +3354,6 @@ impl QueryScopes {
         (self.first_end..end, &self.shown)
     }
 
-    /// What the resolutions of the run's finds have read of its ids (`read_items`).
-    pub(crate) fn shown_ids(&self) -> &ShownIds {
-        &self.shown
-    }
-
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
     /// NCBI's scope finds its queries for a reported sequence.
     pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {

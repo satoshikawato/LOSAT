@@ -1612,7 +1612,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                 }
             }
         }
-        seen.refuse_shown_otherwise(finds, scopes.run(), writers, options.program().refusal)
+        Ok(())
     };
     per_format(records.writers(), refusals, walk)?;
     Ok(seen)

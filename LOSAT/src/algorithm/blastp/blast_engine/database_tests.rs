@@ -951,12 +951,30 @@ mod x_db_cut_blocks {
         blocks_per_thread: usize,
         driver: Driver,
     ) -> Result<(Seen, Vec<u32>)> {
+        search_to_end(database, threads, blocks_per_thread, driver)
+            .map(|(seen, listed, _)| (seen, listed))
+    }
+
+    /// `search_with`, and what the driver returns; the kernel counts each sequence.
+    fn search_to_end(
+        database: &BlastpDatabase,
+        threads: usize,
+        blocks_per_thread: usize,
+        driver: Driver,
+    ) -> Result<(Seen, Vec<u32>, ScanEnd)> {
         let window = 40;
         let seen = std::sync::Mutex::new(Vec::new());
         let mut hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
-        crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+        let end = crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
             let new_scratch = || BlastpSubjectScratch::new(16, 64, window, 21);
-            let kernel = recording_kernel(window, &seen);
+            let recording = recording_kernel(window, &seen);
+            let kernel = |scratch: &mut BlastpSubjectScratch,
+                          s_idx: usize,
+                          subject: BlastpSubjectRef<'_>,
+                          result: &mut BlastpSubjectResult| {
+                scratch.counted += 1;
+                recording(scratch, s_idx, subject, result);
+            };
             let mut sink = crate::algorithm::blastp::blast_engine::PrelimCollector {
                 x_compact_hit_lists: &mut hit_lists,
                 prelim_hitlist_size: 500,
@@ -1030,7 +1048,7 @@ mod x_db_cut_blocks {
                     .collect()
             })
             .unwrap_or_default();
-        Ok((seen, listed))
+        Ok((seen, listed, end))
     }
 
     /// The cut of `database` on a pool of `threads` threads.
@@ -1428,13 +1446,10 @@ mod x_db_cut_blocks {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    // A sequence of negative length (sequence 199: the next one starts where it does) stops the
-    // one-thread loop with the kept buffer where it stops the loop without it, in a block of all
-    // the sequences and in blocks of 4 KiB.
-    #[test]
-    fn the_kept_buffer_stops_at_a_negative_length_as_a_new_one() {
-        let (dir, name) = generated_database("negative", "3GB");
+    /// `generated_database` with a negative length at sequence 199 (the next one starts where it
+    /// does), which ends a scan as in NCBI's multithreaded search.
+    fn stopped_database(label: &str) -> (PathBuf, BlastpDatabase) {
+        let (dir, name) = generated_database(label, "3GB");
         let pin = Path::new(&name).with_extension("pin");
         let mut index = std::fs::read(&pin).unwrap();
         // The sequence offsets end the index of a protein volume: 301 big-endian numbers.
@@ -1442,6 +1457,75 @@ mod x_db_cut_blocks {
         index.copy_within(offsets + 4 * 199..offsets + 4 * 200, offsets + 4 * 200);
         std::fs::write(&pin, &index).unwrap();
         let database = open_path(&name).with_mt_stop_at_negative(true);
+        (dir, database)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // Every driver lists the sequences before the negative length, counts what the search counted
+    // of them and says where the scan stopped, also where it had searched later sequences by then
+    // (the rounds of 100 blocks per thread have; the window's other threads can while one sleeps
+    // before the stop).
+    #[test]
+    fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
+        let (dir, database) = stopped_database("negative-end");
+        let block_bytes = 4096;
+        let mut stopped_block = database.db.next_block(0, block_bytes).unwrap();
+        while stopped_block.end_ordinal() <= 199 {
+            stopped_block = database
+                .db
+                .next_block(stopped_block.end_ordinal(), block_bytes)
+                .unwrap();
+        }
+        let expected = ScanEnd {
+            stopped_at: Some(stopped_block.end_ordinal()),
+            counted: 199,
+        };
+        let listed: Vec<u32> = (0..199).filter(|ordinal| ordinal % 3 == 0).collect();
+        for threads in thread_counts(&[1, 2, 5]) {
+            #[allow(unused_mut)]
+            let mut drivers = vec![
+                (2, Driver::Of(block_bytes)),
+                (2, Driver::Kept(block_bytes)),
+                (100, Driver::Made(block_bytes)),
+            ];
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            if threads > 1 {
+                let whole = super::super::x_db_window::XWindowSize {
+                    floor: 1000,
+                    width: 1000,
+                    max_waiting_bytes: usize::MAX,
+                };
+                let [narrow, waiting] = waiting_windows(threads);
+                for size in [whole, narrow, waiting] {
+                    let hook = Some(XHook::SleepAt(198));
+                    drivers.push((2, Driver::Window(block_bytes, size, hook)));
+                }
+            }
+            for (blocks_per_thread, driver) in drivers {
+                let context = format!("{threads} threads, {driver:?}");
+                let (seen, mut found, end) =
+                    search_to_end(&database, threads, blocks_per_thread, driver).unwrap();
+                found.sort_unstable();
+                assert_eq!(end, expected, "{context}");
+                assert_eq!(found, listed, "{context}");
+                if threads > 1 && blocks_per_thread == 100 {
+                    assert!(seen.len() > 199, "{context}: later sequences searched");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A sequence of negative length (sequence 199: the next one starts where it does) stops the
+    // one-thread loop with the kept buffer where it stops the loop without it, in a block of all
+    // the sequences and in blocks of 4 KiB.
+    #[test]
+    fn the_kept_buffer_stops_at_a_negative_length_as_a_new_one() {
+        let (dir, database) = stopped_database("negative");
         for block_bytes in [BLOCK_BYTES, 4096] {
             let made = search_with(&database, 1, 2, Driver::Made(block_bytes)).unwrap();
             let kept = search_with(&database, 1, 2, Driver::Kept(block_bytes)).unwrap();

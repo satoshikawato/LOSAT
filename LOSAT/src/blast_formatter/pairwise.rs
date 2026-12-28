@@ -2576,9 +2576,7 @@ pub(super) fn print_object(
 
         config.unconverted = pq.end_exception();
         config.global = pq.global;
-        config.table_query_length = table_query_length(pq, (sort, tblastx), |row| {
-            usize::try_from(lookups.entry(&queries, row).length).unwrap_or(0)
-        })?;
+        config.table_query_length = table_query_length(pq, (sort, tblastx), &queries, &lookups)?;
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -3312,18 +3310,20 @@ fn hits_after_sort(pq: &PlannedQuery<'_>, (sort, tblastx): (ReportSort, bool)) -
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1087-1093
 /// The length that the query covers of `-sorthits` are of (`PairwiseConfig::table_query_length`):
-/// that (`length_of`) of the sequence which NCBI's scope finds for the query id of the first
+/// that of the sequence which NCBI's scope finds for the query id of the first
 /// Seq-align after the sort, whose Bioseq can be another than the report's query (real archive
 /// `w16/a101` of line RG-F3, review 20). `None` without those columns; refused where the
 /// Seq-aligns' sequences differ in length and the sort's order is not known here.
 fn table_query_length(
     pq: &PlannedQuery<'_>,
     (sort, tblastx): (ReportSort, bool),
-    length_of: impl Fn(usize) -> usize,
+    queries: &[QueryEntry<'_>],
+    lookups: &QueryLookups<'_>,
 ) -> Result<Option<usize>> {
     if !sort.shows_columns() {
         return Ok(None);
     }
+    let length_of = |row| usize::try_from(lookups.entry(queries, row).length).unwrap_or(0);
     let mut lengths = pq.rows.iter().map(|&row| length_of(row));
     let first = lengths.next();
     if lengths.all(|length| Some(length) == first) {

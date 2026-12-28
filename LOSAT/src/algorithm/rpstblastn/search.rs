@@ -1021,7 +1021,8 @@ fn unsearched_batch(
 /// statistics of their contexts (`score_block`, `effective_lengths`): BLASTX's layout of
 /// `sequence_start` holds each frame with letters between two sentinels at its context's offset;
 /// `masked` holds a frame's letters where a 26-column database masks some
-/// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads the batch's first query's frames.
+/// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads
+/// the batch's first query's frames.
 /// `recount_identities` is false for the Seq-aligns as they are (outfmt 8, 9, 11, 12:
 /// `ReportFormat::writes_seqaligns`), which show the traceback's counts on the searched letters,
 /// not the formatter's counts on the letters as read (`traceback::formatter_identities`).

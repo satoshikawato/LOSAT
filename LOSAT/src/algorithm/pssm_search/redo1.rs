@@ -1761,11 +1761,11 @@ fn frame_range<C: RedoInstance>(
 }
 
 /// `s_GetComposition` of a translated subject: the composition of the letters of `window`
-/// (in `data`, after the byte before the window: `WindowLetters::bytes`) around the
-/// alignment `align` (`Blast_GetCompositionRange` of its range in the window's `end - begin`
-/// letters). Where the window holds fewer letters than the alignment reaches (`-strand plus|minus`), NCBI's range ends at the alignment's end
-/// (the scan to the right stops at once): the letters read here reach that end, which stays
-/// inside `data` (`letters_end`).
+/// (in `data`, after the byte before the window: `WindowLetters::bytes`) around the alignment
+/// `align` (`Blast_GetCompositionRange` of its range in the window's `end - begin` letters). Where
+/// the window holds fewer letters than the alignment reaches (`-strand plus|minus`), NCBI's range
+/// ends at the alignment's end (the scan to the right stops at once): the letters read here reach
+/// that end, which stays inside `data` (`letters_end`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:921-936
 /// `C`, the redo's instance, keeps each instance's own copy (`translation_buffer_counts`).

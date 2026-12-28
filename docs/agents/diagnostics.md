@@ -6749,7 +6749,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `[X_STATS] RPSSEGONCE seg_runs=N windows=M` at exit counts the frames SEG ran on and the windows (no line with
   `=0`).
   Tests: unit `a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads`, `seg_finds_the_same_with_o_and_j_as_x`,
-  `a_frames_intervals_are_the_union_of_segs`.
+  `a_frames_intervals_are_the_union_of_segs`; `tests/rps_seg_once.rs` (default against `=0`, SEG runs of one and of
+  three volumes).
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the

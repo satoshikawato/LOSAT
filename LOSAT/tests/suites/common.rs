@@ -221,6 +221,8 @@ mod report_counts_cli;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_seg_once.rs"]
+mod rps_seg_once;
 #[path = "../rpsblast_long_query.rs"]
 mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]

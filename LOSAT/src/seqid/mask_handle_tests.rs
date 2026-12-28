@@ -1130,7 +1130,8 @@ fn an_unshown_type_mixes_no_info_but_makes_one() {
     let mixed = |notes: &[(&ParsedSeqId, bool)]| {
         let mut types = super::InfoTypes::default();
         for &(id, shown) in notes {
-            types.note(std::slice::from_ref(id), false, shown);
+            let written = super::TypesWritten::All;
+            types.note((std::slice::from_ref(id), id), written, (false, shown));
         }
         types.mixed().is_some()
     };
@@ -1143,4 +1144,46 @@ fn an_unshown_type_mixes_no_info_but_makes_one() {
     assert!(!mixed(&[(embl, true), (ddbj, false)]));
     assert!(mixed(&[(embl, true), (ddbj, false), (other, true)]));
     assert!(mixed(&[(ddbj, false), (other, true)]));
+}
+
+// Line RG-XT item pp-names-distinct-bioseq: an info with two types counts where the output writes one
+// of its Seq-ids, whichever of them, in either order.
+#[test]
+fn an_info_with_two_types_counts_where_the_output_writes_one_of_its_ids() {
+    use super::TypesWritten;
+    let (embl, genbank) = (
+        P::Embl(tx("KCW99999", Some(1), "", "")),
+        P::Genbank(tx("KCW99998", Some(1), "", "")),
+    );
+    let gi_and = |id: &P| ([P::Gi(6), id.clone()], P::Gi(6));
+    let own = |id: &P| ([P::Gi(6), id.clone()], id.clone());
+    for (written, records, mixes) in [
+        (TypesWritten::None, [own(&embl), own(&genbank)], false),
+        (
+            TypesWritten::SeqAlignIds,
+            [gi_and(&embl), gi_and(&genbank)],
+            false,
+        ),
+        (
+            TypesWritten::SeqAlignIds,
+            [gi_and(&embl), own(&genbank)],
+            true,
+        ),
+        (
+            TypesWritten::SeqAlignIds,
+            [own(&embl), gi_and(&genbank)],
+            true,
+        ),
+        (TypesWritten::SeqAlignIds, [own(&embl), own(&embl)], false),
+        (TypesWritten::All, [gi_and(&embl), gi_and(&genbank)], true),
+    ] {
+        let mut types = super::InfoTypes::default();
+        for (ids, seq_align_id) in &records {
+            types.note((ids, seq_align_id), written, (false, true));
+        }
+        assert_eq!(types.mixed().is_some(), mixes, "{written:?} {records:?}");
+        if mixes {
+            assert_eq!(types.mixed(), Some(&genbank));
+        }
+    }
 }

@@ -37,6 +37,7 @@ use crate::blastinput::fasta_reader::RecordParts;
 use crate::blastinput::query_batch::BatchOfFind;
 use crate::report::db_subject::{ParsedSubject, SamLookup};
 use crate::report::shown_bioseq::FoundBioseq;
+use crate::seqid::mask_handle::TypesWritten;
 
 /// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated_to`]: its ids (`-parse_deflines`; `None` without the option: its
@@ -2967,6 +2968,33 @@ impl FoundWriter<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:152-189, 886-910
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2331-2350
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4943-4956
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:165-198
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:50
+    /// Which Seq-ids the report writes with their type (`gb|`, `emb|`, `dbj|`), so that the type that
+    /// NCBI's handles give an id (`mask_handle::InfoTypes`) shows; of outfmt 11, as a `-subject`
+    /// search's writer ([`FoundWriter::SubjectArchive`]). The other reports write accessions alone
+    /// (`GetBareId`, `eContent`, `fSAM_PlainSeqIds`), outfmt 0 to 4 but with `-show_gis`
+    /// (`show_gis`).
+    fn types_written(&self, show_gis: bool) -> TypesWritten {
+        use crate::report::tabular::TabularField::*;
+        match self {
+            FoundWriter::Pairwise | FoundWriter::Anchored if !show_gis => TypesWritten::None,
+            FoundWriter::Table(spec)
+                if !spec.is_some_and(|spec| {
+                    spec.has_any(&[QuerySeqId, SubjectSeqId, SubjectAllSeqIds])
+                }) =>
+            {
+                TypesWritten::None
+            }
+            FoundWriter::TaxReport | FoundWriter::Sam { .. } => TypesWritten::None,
+            FoundWriter::Annots => TypesWritten::SeqAlignIds,
+            _ => TypesWritten::All,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1085
     /// What the report of `program` shows of a found query's record beside its Seq-ids. A table
     /// shows no title of it (`stitle` is `N/A`), and its letters or its length only by the fields
@@ -3207,6 +3235,18 @@ impl FoundWriters<'_> {
             // The `-subject` archive writes the found query's Bioseq, not a title made of it.
             FoundWriter::Sam { .. } | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
+    }
+
+    /// Which Seq-ids the reports of a run write with their type, with `-show_gis` (`show_gis`): all
+    /// where the run also writes whole records (`records`: a search strategy or an ASN.1 PSSM file)
+    /// or gives them to its caller (the hit records). `self`: the writers of a `-subject` search
+    /// ([`FoundWriter::SubjectArchive`] for outfmt 11), of a database search too.
+    pub(crate) fn types_written(&self, show_gis: bool, records: bool) -> TypesWritten {
+        let written = (self.writers.iter()).map(|writer| writer.types_written(show_gis));
+        match records {
+            true => TypesWritten::All,
+            false => written.max().unwrap_or(TypesWritten::None),
+        }
     }
 
     /// What the reports show of a found query's record beside its Seq-ids, and psiblast's and

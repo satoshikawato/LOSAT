@@ -431,6 +431,20 @@ fn nameless_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
     })
 }
 
+/// Which Seq-ids the output of a run writes with their type (`gb`, `emb`, `dbj`), so that the type
+/// that their info has ([`InfoTypes`]) shows
+/// (`report::query_bioseq::FoundWriters::types_written`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TypesWritten {
+    /// None: accessions alone.
+    None,
+    /// The id of a query's Seq-loc and of a subject's Seq-align (outfmt 8, 9 and 12).
+    SeqAlignIds,
+    /// Any id of a record.
+    #[default]
+    All,
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
 /// The types (GenBank, EMBL, DDBJ) of Seq-ids by the info that their handles share
@@ -438,16 +452,35 @@ fn nameless_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
 /// it (`GetPackedSeqId`), also a handle of another accession.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct InfoTypes {
-    /// By info, the type of the first Seq-id noted (`ParsedSeqId::alternative`).
-    first: rustc_hash::FxHashMap<PackedGenbankFamily, u8>,
+    infos: rustc_hash::FxHashMap<PackedGenbankFamily, InfoType>,
     mixed: Option<Box<ParsedSeqId>>,
 }
 
+/// What the Seq-ids noted of one info say of it ([`InfoTypes`]).
+#[derive(Clone, Debug)]
+struct InfoType {
+    /// The type of the first Seq-id noted (`ParsedSeqId::alternative`).
+    first: u8,
+    /// Whether the output writes a type of the info.
+    written: bool,
+    /// The first Seq-id noted that a report may write and that has another type than `first`.
+    other: Option<Box<ParsedSeqId>>,
+}
+
 impl InfoTypes {
-    /// Notes the ids `ids` of a record; `named`: also those with a name or release, by their ids
+    /// Notes the ids `ids` of a record, whose Seq-loc or Seq-align id is `seq_align_id`, in a run whose
+    /// output writes the types `written`; `named`: also those with a name or release, by their ids
     /// without it; `shown`: whether a report may write them. The ids of a query that NCBI reads as an
     /// earlier one are written nowhere: they only make an info that no id before made.
-    pub(crate) fn note(&mut self, ids: &[ParsedSeqId], named: bool, shown: bool) {
+    pub(crate) fn note(
+        &mut self,
+        (ids, seq_align_id): (&[ParsedSeqId], &ParsedSeqId),
+        written: TypesWritten,
+        (named, shown): (bool, bool),
+    ) {
+        if written == TypesWritten::None {
+            return;
+        }
         for id in ids {
             let family = match named {
                 true => nameless_genbank_family(id),
@@ -456,14 +489,23 @@ impl InfoTypes {
             let Some(info) = family else {
                 continue;
             };
-            let first = *self.first.entry(info).or_insert(id.alternative());
-            if shown && first != id.alternative() && self.mixed.is_none() {
-                self.mixed = Some(Box::new(id.clone()));
+            let info = self.infos.entry(info).or_insert(InfoType {
+                first: id.alternative(),
+                written: false,
+                other: None,
+            });
+            info.written |= shown && (written == TypesWritten::All || id == seq_align_id);
+            if shown && info.first != id.alternative() && info.other.is_none() {
+                info.other = Some(Box::new(id.clone()));
+            }
+            if info.written && self.mixed.is_none() {
+                self.mixed.clone_from(&info.other);
             }
         }
     }
 
-    /// The first Seq-id noted whose info has a Seq-id of another type before it.
+    /// The Seq-id of another type than the one that made its info, of the first info with two types
+    /// of which the output writes one.
     pub(crate) fn mixed(&self) -> Option<&ParsedSeqId> {
         self.mixed.as_deref()
     }

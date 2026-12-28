@@ -9421,12 +9421,13 @@ fn next_loop_batch<'a>(
 
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`) of a call that
 /// writes the formats `formats`, with what NCBI's set-up of a refused batch reads (`-query_loc`,
-/// `-strand minus`, the filtering of the letters: `ScopeRefusal`).
+/// `-strand minus`, the filtering of the letters: `ScopeRefusal`). `records`: the call also gives
+/// or writes whole records (`FoundWriters::types_written`).
 fn blastn_query_scopes(
     args: &BlastnArgs,
     queries: &x_query_stream::Queries<'_>,
     source: SubjectSource<'_>,
-    formats: &[BlastnOutputFormat],
+    (formats, records): (&[BlastnOutputFormat], bool),
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
     let subjects = match source {
         SubjectSource::Prepared(prepared) => Some(prepared.records),
@@ -9452,7 +9453,10 @@ fn blastn_query_scopes(
     })
     .map(|scopes| {
         scopes
-            .with_subject_types(subjects.into_iter().flatten().map(FastaRecord::believed))
+            .with_subject_types(
+                found_writers(formats, true).types_written(args.show_gis, records),
+                subjects.into_iter().flatten().map(FastaRecord::believed),
+            )
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
@@ -10910,7 +10914,8 @@ fn run_in_pool(
     // outfmt 5 reads the queries' letters, which keeps the records read before the search
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
-    let mut query_scopes = blastn_query_scopes(&args, &queries, source, &output_formats);
+    let records = args.strategy.is_some() || outputs.hits.is_some();
+    let mut query_scopes = blastn_query_scopes(&args, &queries, source, (&output_formats, records));
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::of_run(outputs);

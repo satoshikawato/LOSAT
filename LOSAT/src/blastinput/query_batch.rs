@@ -2765,8 +2765,9 @@ pub(crate) struct QueryScopes {
     /// `-subject` records', `with_subject_types`) and reported (`refuse_reported_types`), by the
     /// infos that their handles share, and whether the scopes read a batch by what the handles
     /// alone tell of its records (`handles_decide`): such a run is refused where an info has two
-    /// types (`unfollowed_ids`).
+    /// types of which its output writes one (`types_written`, `unfollowed_ids`).
     types: std::sync::Mutex<crate::seqid::mask_handle::InfoTypes>,
+    types_written: crate::seqid::mask_handle::TypesWritten,
     /// The first query's Seq-id that its record has twice.
     doubled: Option<crate::seqid::ParsedSeqId>,
     handles_read: bool,
@@ -3984,6 +3985,7 @@ impl QueryScopes {
             dust_bound: rustc_hash::FxHashMap::default(),
             dust_warnings: None,
             types: Default::default(),
+            types_written: Default::default(),
             doubled: None,
             handles_read: false,
             key_repeated: rustc_hash::FxHashSet::default(),
@@ -3995,15 +3997,19 @@ impl QueryScopes {
     }
 
     /// With the Seq-ids `subjects` of the `-subject` records (`None`: a record without ids of its
-    /// own), which NCBI's scope holds before the first query (`types`).
+    /// own), which NCBI's scope holds before the first query (`types`), in a run whose output writes
+    /// the types `written` (`report::query_bioseq::FoundWriters::types_written`; a PSSM or strategy
+    /// file writes all).
     pub(crate) fn with_subject_types<'r>(
         mut self,
+        written: crate::seqid::mask_handle::TypesWritten,
         subjects: impl IntoIterator<Item = Option<&'r BelievedIds>>,
     ) -> Self {
+        self.types_written = written;
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
         for believed in subjects.into_iter().flatten() {
-            types.note(&believed.ids, false, true);
+            types.note((&believed.ids, &believed.best), written, (false, true));
         }
         self
     }
@@ -4023,8 +4029,11 @@ impl QueryScopes {
             return Ok(());
         }
         let mut types = self.lock_types();
-        for line in reported.into_iter().flat_map(|subject| subject.deflines()) {
-            types.note(&line.ids, false, true);
+        for subject in reported {
+            for line in subject.deflines() {
+                let ids = (&line.ids[..], subject.alignment_id());
+                types.note(ids, self.types_written, (false, true));
+            }
         }
         drop(types);
         if self.handles_read {
@@ -4039,7 +4048,8 @@ impl QueryScopes {
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
     /// LOSAT's refusal of a run in which two Seq-ids of one info have two types
-    /// (`mask_handle::InfoTypes`): NCBI writes both with the type of the first that made the info,
+    /// (`mask_handle::InfoTypes`) and its output writes one: NCBI writes both with the type of the
+    /// first that made the info,
     /// for as long as a handle keeps it, which LOSAT does not follow; and of one in which a query
     /// record has one Seq-id twice (`doubled`), which NCBI's reader drops. Asked where the handles
     /// alone decide how the run is read (`handles_decide`, `report::query_bioseq::check`): of every
@@ -4775,14 +4785,18 @@ impl QueryScopes {
             let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut reads = counted.reads.iter().peekable();
             for (place, (believed, _, _)) in batch_records.clone().enumerate() {
-                let ids = believed.map_or(&[][..], |believed| &believed.ids);
                 // A query of one Seq-id that repeats an earlier one is written as that one alone.
                 let read = reads.next_if(|&&(at, _)| at == place);
+                let Some(believed) = believed else {
+                    continue;
+                };
+                let ids = &believed.ids[..];
                 let repeats = self.writes_found_queries
                     && read.is_some_and(|(_, read)| {
                         matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
                     });
-                types.note(ids, named, !repeats);
+                let written = self.types_written;
+                types.note((ids, &believed.best), written, (named, !repeats));
                 if ids.len() > 1 && self.doubled.is_none() {
                     self.doubled = crate::seqid::relation::doubled_id(ids).cloned();
                 }

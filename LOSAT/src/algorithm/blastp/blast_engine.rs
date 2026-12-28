@@ -8006,6 +8006,21 @@ fn expected_record_finds(
     })
 }
 
+/// Which Seq-ids the call writes with their type (`FoundWriters::types_written`); all where its
+/// formats fail (`call_setup::requested_reports`, whose error stops the call).
+fn types_written(
+    args: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+) -> crate::seqid::mask_handle::TypesWritten {
+    let rounds = (args.psi_rounds.as_deref()).and_then(|plan| plan.file_request());
+    let pssm = (args.psi_pssm.as_ref().or(rounds)).is_some_and(|file| file.asn_path.is_some());
+    let records = args.strategy.is_some() || outputs.hits.is_some() || pssm;
+    call_setup::requested_reports(args, outputs).map_or(Default::default(), |(formats, _)| {
+        BlastpReport::found_writers_of(args, &formats, None, true)
+            .types_written(args.show_gis, records)
+    })
+}
+
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of
 /// the PSSM's query when the reports show its ids (`PsiSearch::query_record`); the query
 /// scopes that `search_after_formatter` reads its batches with (`QueryScopes::of_search`).
@@ -8035,7 +8050,10 @@ fn blastp_query_scopes(
     )
     .map(|scopes| {
         scopes
-            .with_subject_types(subjects.iter().map(FastaRecord::believed))
+            .with_subject_types(
+                types_written(args, outputs),
+                subjects.iter().map(FastaRecord::believed),
+            )
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
@@ -13167,41 +13185,73 @@ fn looks_record_up(
                 .any(|hsp| psi_round::included(hsp.e_value, inclusion_ethresh)))
 }
 
-/// The pairs (the call's query, the record) of the run's `-subject` finds
-/// (`ResolvedBlastpArgs::subject_finds`; `None` without) in the hit lists `hit_lists`, before the
-/// formatter's cut of psiblast's, ascending, each with whether a call of the reports `formats` looks
-/// it up in NCBI's scope (`looks_record_up`): psiblast looks up the hits that its reports cut too
-/// (NCBI BLAST+ 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the
-/// Seq-align id's type is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`). `None` too of a
-/// PHI-BLAST call (`phi_call`), whose lists the reports split by its pattern's occurrences: all of
-/// theirs.
+/// A hit of the call's query `query` on the record `record` of the run's `-subject` finds, as the
+/// search made it, before the formatter's cut of psiblast's lists (`looked_up_records`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FoundPair {
+    query: usize,
+    record: u32,
+    /// Whether the call looks the record up in NCBI's scope (`looks_record_up`): its prefetch, which
+    /// comes before that cut, or its PSSM.
+    looked_up: bool,
+    /// Whether a PSSM made of the hits takes it (`psi_round::included`).
+    included: bool,
+}
+
+/// What a call does with a pair that it looks up (`check_subject_finds`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PairUse {
+    /// A report of the call holds the hit.
+    Reported,
+    /// The formatter's cut leaves it out of the reports, but the call's PSSM reads the letters of
+    /// the query found.
+    PssmReads,
+    /// The formatter's cut leaves it out: the scope keeps its find for the later queries, and
+    /// nothing is written of it.
+    LookedUp,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-275
+/// The pairs of the run's `-subject` finds (`ResolvedBlastpArgs::subject_finds`; `None` without) in
+/// the hit lists `hit_lists`, before the formatter's cut of psiblast's, ascending ([`FoundPair`]), of
+/// a call of the reports `formats`: psiblast looks up the hits that its reports cut too (NCBI
+/// BLAST+ 2.17.0, `-max_target_seqs 1`). `None` too of a PHI-BLAST call (`phi_call`), whose lists the
+/// reports split by its pattern's occurrences: all of theirs.
 #[inline]
 fn looked_up_records(
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
     (formats, reports): (&[BlastpReport], &BlastpReports<'_>),
     phi_call: &Option<phi_hooks::PhiCall>,
-) -> Option<Vec<(usize, u32, bool)>> {
+) -> Option<Vec<FoundPair>> {
     let finds = (args.subject_finds.as_deref()).filter(|_| phi_call.is_none())?;
     let writers = BlastpReport::found_writers(args, formats, reports.psi_round);
-    let types_apart =
-        (reports.query_scopes).is_some_and(|scopes| scopes.run().has_unfollowed_ids());
     let mut pairs = Vec::new();
     for (query, hit_list) in hit_lists.iter().enumerate() {
-        let Some(hit_list) = hit_list else {
-            continue;
-        };
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let found = (hit_list.hsplist_array[..count].iter())
+        let found = (listed_hits(hit_list.as_ref()).iter())
             .filter(|hsp_list| finds.named(hsp_list.oid).is_some());
         pairs.extend(found.map(|hsp_list| {
-            let looked_up =
-                types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list);
-            (query, hsp_list.oid, looked_up)
+            FoundPair {
+                query,
+                record: hsp_list.oid,
+                looked_up: looks_record_up(&writers, args.inclusion_ethresh, hsp_list),
+                included: (hsp_list.hsps.iter())
+                    .any(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh)),
+            }
         }));
     }
     pairs.sort_unstable();
     Some(pairs)
+}
+
+/// The HSP lists that the hit list `hit_list` holds (none without one).
+fn listed_hits(
+    hit_list: Option<&BlastpHitList>,
+) -> &[crate::algorithm::blastp::hsp::BlastpHspList] {
+    hit_list.map_or(&[], |hit_list| {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        &hit_list.hsplist_array[..count]
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -13209,7 +13259,8 @@ fn looked_up_records(
 /// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
 /// `ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6), at each pair of the final hit
 /// lists `hit_lists` of the call's queries `query_records` whose subject (by subject index, its
-/// ordinal) is one of them, with its record `records_parsed`: as `resolve_seen_queries` checks a
+/// ordinal) is one of them, and the pairs that the formatter's cut left out of them (`looked_up`,
+/// [`PairUse`]), with its record `records_parsed`: as `resolve_seen_queries` checks a
 /// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
 /// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
 /// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
@@ -13223,10 +13274,14 @@ fn looked_up_records(
 fn check_subject_finds(
     (finds, looked_up): (
         &crate::blastinput::query_batch::SubjectFinds,
-        Option<&[(usize, u32, bool)]>,
+        Option<&[FoundPair]>,
     ),
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    (hit_lists, (list_cut, keeps_uncut), query_batches): (
+        &[Option<BlastpHitList>],
+        (crate::algorithm::blastp::args::ListCut, bool),
+        &[seq_range::RangedBatch],
+    ),
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
@@ -13266,29 +13321,42 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
-    // The records that each query looks up (all of its hits where `looked_up` is not told, and where
-    // the caller collects the hit records, which hold the query found). The hits of every batch of the
-    // call are at hand.
+    // The records that each query looks up, with what the call does with them (all of its hits where
+    // `looked_up` is not told, and where the caller collects the hit records, which hold the query
+    // found; the archive beside formats that cut writes them all, `ReportSetup::keeps_uncut`).
+    // Where the reports write a type of an info with two types, every pair, cut or not: outfmt 8, 9
+    // and 12 write the Seq-align id's type too (`SubjectFinds::resolve`). The hits of every batch of
+    // the call are at hand.
     let every = seen.collects_hit_records();
-    let of_query = |query: usize| -> Vec<u32> {
-        match (looked_up, hit_lists.get(query)) {
-            (Some(pairs), _) => {
-                let of = |bound: usize| pairs.partition_point(|&(held, ..)| held < bound);
-                (pairs[of(query)..of(query + 1)].iter())
-                    .filter(|&&(.., looked_up)| looked_up || every)
-                    .map(|&(_, record, _)| record)
-                    .collect()
-            }
-            (None, Some(Some(hit_list))) => {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                (hit_list.hsplist_array[..count].iter())
-                    .map(|hsp_list| hsp_list.oid)
-                    .collect()
-            }
-            (None, _) => Vec::new(),
-        }
+    let types_apart = scopes.run().has_unfollowed_ids();
+    let pssm_reads = writers.search_reads != crate::report::query_bioseq::SearchReads::None
+        && list_cut != crate::algorithm::blastp::args::ListCut::BeforePssm;
+    let of_query = |query: usize| -> Vec<(u32, PairUse)> {
+        let listed = listed_hits(hit_lists.get(query).and_then(Option::as_ref));
+        let Some(pairs) = looked_up else {
+            let reported = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+                (hsp_list.oid, PairUse::Reported)
+            };
+            return listed.iter().map(reported).collect();
+        };
+        let of = |bound: usize| pairs.partition_point(|pair| pair.query < bound);
+        (pairs[of(query)..of(query + 1)].iter())
+            .filter_map(|pair| {
+                let reported = every
+                    || keeps_uncut
+                    || listed.iter().any(|hsp_list| hsp_list.oid == pair.record);
+                let used = match reported {
+                    true => PairUse::Reported,
+                    false if pssm_reads && pair.included => PairUse::PssmReads,
+                    false => PairUse::LookedUp,
+                };
+                (pair.looked_up || every || types_apart).then_some((pair.record, used))
+            })
+            .collect()
     };
-    let shown = (0..hit_lists.len()).flat_map(of_query);
+    let shown = (0..hit_lists.len())
+        .flat_map(of_query)
+        .map(|(record, _)| record);
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
@@ -13310,10 +13378,7 @@ fn check_subject_finds(
     // Whether the report of the call's query `query` writes a description line of each record found
     // that its final hit list holds, by subject index.
     let described_of = |query: usize| {
-        let list = hit_lists.get(query).and_then(Option::as_ref);
-        let lists = list.map_or(&[][..], |list| {
-            &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
-        });
+        let lists = listed_hits(hit_lists.get(query).and_then(Option::as_ref));
         let mut aligns = 0;
         let places = lists.iter().enumerate().map(move |(rank, hsp_list)| {
             let place = aligns;
@@ -13379,17 +13444,17 @@ fn check_subject_finds(
          -> Result<()> {
             for query in queries {
                 let described = described_of(query);
-                for index in of_query(query) {
+                for (index, used) in of_query(query) {
                     let (Some(named), Some(Some(subject))) =
                         (finds.check_name(index), records_parsed.get(index as usize))
                     else {
                         continue;
                     };
-                    // A record that the report cuts has no line (`looked_up_records`).
+                    // A record that the report cuts has no line (`PairUse`).
                     let line = (described.get(&index).copied())
                         .unwrap_or(crate::report::query_bioseq::Described::No);
                     seen.note_described_report(subject, scopes.first() + query, line);
-                    crate::report::query_bioseq::check(
+                    let checked = crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
                         named,
@@ -13402,7 +13467,17 @@ fn check_subject_finds(
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
                         run,
                         args.app.name(),
-                    )?;
+                    );
+                    match used {
+                        PairUse::Reported | PairUse::PssmReads => checked?,
+                        // A find that is not noted then tells nothing (`record_find_untold`), but
+                        // the refusal of Seq-ids that LOSAT does not follow is the run's: its
+                        // reports write one, of whatever record or query.
+                        PairUse::LookedUp if checked.is_err() => {
+                            scopes.run().refuse_unfollowed_ids()?;
+                        }
+                        PairUse::LookedUp => {}
+                    }
                 }
             }
             told.extend((seen.take_finds_kept().into_iter()).map(|find| (find, input_end)));
@@ -15265,7 +15340,7 @@ fn prefetch_call<'a>(
         Some(finds) => check_subject_finds(
             (finds, looked_up.as_deref()),
             &records_parsed,
-            (&hit_lists, &query_batches),
+            (&hit_lists, (list_cut, keeps_uncut), &query_batches),
             query_records,
             &args,
             &requested_formats,

@@ -9743,6 +9743,29 @@ fn add_batch_to_scopes<'a>(
     }
 }
 
+/// Tells the run's scopes which queries of the batch just searched DUST masks, of those that they
+/// ask for after its reports (`QueryScopes::ask_deferred`): `ordinals`, the input record of each
+/// searched query, with the search's masks `query_masks`. These are DUST's where no other mask
+/// joins them; else, and in a batch without them, DUST reads such a query again as the next batch
+/// is read.
+fn tell_dusted_queries(
+    args: &BlastnArgs,
+    scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+    ordinals: &[usize],
+    query_masks: &[Vec<MaskedInterval>],
+) {
+    let of_dust = query_masks.len() == ordinals.len()
+        && !args.lcase_masking
+        && args.window_masker.is_none()
+        && args.repeat_filter.is_none();
+    if let Some(scopes) = scopes.filter(|scopes| of_dust && scopes.defers()) {
+        scopes.ask_deferred(|record| {
+            let query = ordinals.binary_search(&record);
+            query.is_ok_and(|query| !query_masks[query].is_empty())
+        });
+    }
+}
+
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
@@ -12210,6 +12233,12 @@ fn run_in_pool(
                 bw[index].first_format_lines(&messages);
             }
         }
+        tell_dusted_queries(
+            &args,
+            query_scopes.as_mut(),
+            &batch_ordinals,
+            &batch.query_masks,
+        );
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);
         batching.batch_size = sizes.current();

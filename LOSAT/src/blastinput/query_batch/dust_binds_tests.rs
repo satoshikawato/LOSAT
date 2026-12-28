@@ -236,6 +236,72 @@ fn a_query_that_dust_bound_an_id_to_goes_by_its_number_among_the_searched_ones()
     }
 }
 
+// Review RVD2 V10 (rows `db.ppn.bn.dustvers*`): two versions of one accession, where the handle of the
+// accession alone exists by another accession's, whichever record comes first: DUST binds it to the
+// first query that it masks, which NCBI's walk of the handles (the higher version) need not be.
+#[test]
+fn dust_binds_an_accession_alone_to_the_version_that_it_masks() {
+    let (other, two, one) = (
+        ">gb|ZZZ55555| t\nACGT\n",
+        ">gb|ZZZ91010.2| b\nACGTACGTC\n",
+        ">gb|ZZZ91010.1| a\nACGTAAAACG\n",
+    );
+    let bare = id("gb|ZZZ91010|");
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        for (records, bound) in [
+            ([other, two, one], Some(2)),
+            ([two, one, other], Some(1)),
+            ([">lcl|o t\nACGT\n", two, one], None),
+            ([other, two, ">gb|ZZZ91010.1| a\nACGTACGT\n"], None),
+        ] {
+            let batch = nucleotides(records.concat().as_bytes());
+            let mut scopes = QueryScopes::new(span, "BLASTN").with_batch_starts(true);
+            assert_eq!(read(&mut scopes, &[batch]).1, None);
+            let bound = bound.map(HolderRecord::Searched);
+            assert_eq!(scopes.dust_bound((0, 0), &bare), bound, "{records:?}");
+        }
+    }
+    // Both masked: the first keeps it, and NCBI warns of the second.
+    let two = ">gb|ZZZ91010.2| b\nACGTAAAAC\n";
+    let batch = nucleotides([other, two, one].concat().as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN").with_batch_starts(true);
+    let (_, refusal, warnings) = read_batches(&mut scopes, &[batch], (false, false));
+    assert_eq!(refusal, None);
+    let bound = Some(HolderRecord::Searched(1));
+    assert_eq!(scopes.dust_bound((0, 0), &bare), bound);
+    let failed = warning("gb|ZZZ91010.1|", "gb|ZZZ91010|", "gb|ZZZ91010.2|");
+    assert_eq!(warnings, failed);
+}
+
+// The queries of which the scope asks after the batch's reports whether DUST masks them, as the
+// search's masks tell it, or DUST read again as the next batch is read.
+#[test]
+fn the_search_tells_the_masks_of_the_queries_of_a_subject_record() {
+    let subjects = nucleotides(b">gb|ZZZ91010.1|KCNB s\nACGTACGT\n");
+    let batch = nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>lcl|o o\nACGT\n");
+    let named = id("gb|ZZZ91010.1|KCNB");
+    for masked in [true, false] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+        let batches = [batch.clone()];
+        assert_eq!(
+            read_beside(&mut scopes, &subjects, &batches, (false, false)).1,
+            None
+        );
+        assert!(scopes.defers());
+        assert!(!scopes.dust_may_bind(&named));
+        scopes.ask_deferred(|record| masked && record == 0);
+        assert!(!scopes.defers());
+        assert_eq!(scopes.dust_may_bind(&named), masked);
+    }
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let batches = [batch, nucleotides(b">lcl|p p\nACGT\n")];
+    assert_eq!(
+        read_beside(&mut scopes, &subjects, &batches, (false, false)).1,
+        None
+    );
+    assert!(scopes.dust_may_bind(&named));
+}
+
 // Review RVPPNY H1: the request of `-export_search_strategy` looks each query's id up before DUST
 // does, so a query that DUST would bind is its own record, and NCBI writes the warning.
 #[test]

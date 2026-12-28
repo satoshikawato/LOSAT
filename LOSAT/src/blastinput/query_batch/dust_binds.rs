@@ -160,9 +160,14 @@ impl QueryScopes {
         asks: &DustAsks<'_>,
         mut read: impl FnMut(&mut BatchCount, &Self) -> T,
     ) -> T {
-        if let Some(log) = self.adding.log.as_deref_mut() {
-            log.ask_deferred();
-            log.take_asked();
+        if self.defers() {
+            // The search did not tell DUST's masks (`ask_deferred`): DUST reads the queries again.
+            let deferred = self.take_deferred();
+            let read = self.read_earlier(&deferred, asks);
+            let masked = deferred.into_iter().zip(read);
+            self.ask_masked(
+                masked.filter_map(|(query, read)| read.filter(|read| read.masked).map(|_| query)),
+            );
         }
         loop {
             let mark = count.mark();
@@ -172,6 +177,34 @@ impl QueryScopes {
             }
             count.back_to(mark);
         }
+    }
+
+    /// Whether the scope's log is to be told which queries of the batch added last DUST masks
+    /// (`walk_batch`), once its reports are written: `ask_deferred`, else the next count.
+    pub(crate) fn defers(&self) -> bool {
+        self.adding.log.as_deref().is_some_and(ScopeLog::defers)
+    }
+
+    fn take_deferred(&mut self) -> Vec<usize> {
+        let log = self.adding.log.as_deref_mut();
+        log.map_or_else(Vec::new, ScopeLog::take_deferred)
+    }
+
+    /// Asks for the synonyms of the queries that the batch added last left for after its reports
+    /// (`defers`), of which `masked` tells, by the input record's number, whether DUST masks a
+    /// letter: as the search's masks of the batch do.
+    pub(crate) fn ask_deferred(&mut self, masked: impl Fn(usize) -> bool) {
+        let deferred = self.take_deferred();
+        self.ask_masked(deferred.into_iter().filter(|&query| masked(query)));
+    }
+
+    /// Asks the scope's log for the synonyms of the queries `masked` of the batch added last.
+    fn ask_masked(&mut self, masked: impl Iterator<Item = usize>) {
+        let log = (self.adding.log.as_deref_mut()).expect("a log deferred the queries");
+        for query in masked {
+            log.ask_synonyms(Taken::Query(query));
+        }
+        log.take_asked();
     }
 
     /// The log covers the accessions of the handles `met`, which a count met in another form in a
@@ -451,11 +484,12 @@ impl QueryScopes {
         asks: &DustAsks<'_>,
     ) -> Vec<u8> {
         let of_run = self.span == QueryScopeSpan::Run;
-        let several = counted.reads.iter().any(|(_, read)| read.other_form);
-        if self.read_ahead
-            || counted.unexplained
-            || !(several || of_run && (asks.subject_found || self.log_feed.is_some()))
-        {
+        if self.read_ahead || counted.unexplained {
+            return Vec::new();
+        }
+        let versions = self.of_several_versions(counted, records);
+        let several = !versions.is_empty() || counted.reads.iter().any(|(_, read)| read.other_form);
+        if !(several || of_run && (asks.subject_found || self.log_feed.is_some())) {
             return Vec::new();
         }
         if of_run && asks.subject_found {
@@ -465,7 +499,7 @@ impl QueryScopes {
             QueryScopeSpan::Batch => (1, 0),
             QueryScopeSpan::Run => (self.batch_starts.len() + 1, self.adding.records),
         };
-        let peers = self.follow_batch(counted, (records, before), asks);
+        let peers = self.follow_batch((counted, &versions), (records, before), asks);
         if of_run {
             let log = self.adding.log.as_deref_mut();
             let mut numbers = log.map_or_else(Vec::new, ScopeLog::take_told_queries);
@@ -541,13 +575,53 @@ impl QueryScopes {
         self.catch_up(shared.into_iter().collect(), asks);
     }
 
+    /// The accessions that a record of the batch `records` has with another version than an earlier
+    /// record of the scope, in a scope with an id of an accession alone, which may make the handle
+    /// of each accession alone (`ScopeLog::note_made`): of two such records that DUST masks, that
+    /// is an id of the first (`gb|X|`, a sequence's, of `gb|X.1|` before `gb|X.2|`, which NCBI's
+    /// walk of the handles would take for it).
+    fn of_several_versions(
+        &self,
+        counted: &CountedBatch,
+        records: &[FastaRecord],
+    ) -> FxHashSet<AccessionKey> {
+        use crate::seqid::id_scope::{version_key, MATCH_FORMS_ACCESSION};
+        let earlier = (self.span == QueryScopeSpan::Run).then_some(&self.adding);
+        let forms = counted.scope.as_ref().map_or(0, |scope| scope.forms)
+            | earlier.map_or(0, |scope| scope.forms);
+        let mut several = FxHashSet::default();
+        if forms & MATCH_FORMS_ACCESSION != MATCH_FORMS_ACCESSION {
+            return several;
+        }
+        let mut versions: FxHashMap<AccessionKey, Option<i32>> = FxHashMap::default();
+        let mut form = Vec::new();
+        for id in (records.iter().filter_map(FastaRecord::believed)).flat_map(|ids| &ids.ids) {
+            form.clear();
+            let version = id.textseq().and_then(|text| text.version);
+            if version.is_none() || !query_handle_into(id, &mut form) {
+                continue;
+            }
+            let Some(accession) = AccessionForm::of(&form).map(|form| form.accession_key()) else {
+                continue;
+            };
+            let held = earlier.is_some_and(|scope| {
+                version_key(id, true).is_some_and(|key| scope.index.first_holder(key).is_some())
+            });
+            let first = *versions.entry(accession.clone()).or_insert(version);
+            if held || first != version {
+                several.insert(accession);
+            }
+        }
+        several
+    }
+
     /// The records of the batch `records` that the scope's log follows, in order: those with an
-    /// accession that it covers, or that two records of the scope hold in two forms, or that a
-    /// record so followed holds, and those that such a record repeats by another id; the log covers
-    /// them all then.
+    /// accession that it covers, or that two records of the scope hold in two forms or with two
+    /// versions (`versions`), or that a record so followed holds, and those that such a record
+    /// repeats by another id; the log covers them all then.
     fn follow_batch(
         &mut self,
-        counted: &CountedBatch,
+        (counted, versions): (&CountedBatch, &FxHashSet<AccessionKey>),
         (records, before): (&[FastaRecord], usize),
         asks: &DustAsks<'_>,
     ) -> Vec<Peer> {
@@ -558,6 +632,7 @@ impl QueryScopes {
         let several: FxHashSet<&AccessionKey> = (held.iter())
             .filter(|&&(place, _)| counted.read_of(place).other_form)
             .flat_map(|(_, accessions)| accessions)
+            .chain(versions)
             .collect();
         let mut followed: FxHashSet<&AccessionKey> = several.clone();
         loop {
@@ -613,9 +688,9 @@ impl QueryScopes {
     /// DUST reads the searched records `peers` of the batch `records`, whose first is numbered
     /// `before` in the scope: each looks its own id up, and the synonyms of a masked record are
     /// asked. Those of a query that shares its accession with no other query of the scope are asked
-    /// after the batch's reports: in its batch, a `-subject` record found as it is judged as one
-    /// that no query is known to be yet (`SubjectFinds::resolve`). `None` for a batch with a record
-    /// that LOSAT does not follow.
+    /// after the batch's reports (`ask_deferred`): in its batch, a `-subject` record found as it is
+    /// judged as one that no query is known to be yet (`SubjectFinds::resolve`). `None` for a batch
+    /// with a record that LOSAT does not follow.
     fn walk_batch<'p>(
         &self,
         log: &mut ScopeLog,
@@ -674,12 +749,15 @@ impl QueryScopes {
                 _ => continue,
             };
             let taken = Taken::Query(record);
-            if log.has_asked(taken) || !(asks.masks)(&letters[from..to]) {
+            if log.has_asked(taken) {
                 continue;
             }
             if peer.of_several {
-                log.ask_synonyms(taken);
+                if (asks.masks)(&letters[from..to]) {
+                    log.ask_synonyms(taken);
+                }
             } else if place == peer.place {
+                // The search masks the query's letters: DUST is not asked twice of them.
                 log.defer(record);
             }
         }

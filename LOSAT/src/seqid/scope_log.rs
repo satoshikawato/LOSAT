@@ -141,8 +141,8 @@ pub(crate) struct ScopeLog {
     binds: bool,
     /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
     told_queries: Vec<usize>,
-    /// The queries whose synonyms are asked after the batch ([`Self::defer`]).
-    deferred: Vec<Taken>,
+    /// The queries whose synonyms may be asked after the batch ([`Self::defer`]).
+    deferred: Vec<usize>,
     /// What the synonyms asked since [`Self::take_asked`] did.
     asked: Asked,
 }
@@ -567,17 +567,20 @@ impl ScopeLog {
         (self.at.get(&of)).is_some_and(|&at| self.peers[at].asked)
     }
 
-    /// The synonyms of the query `query` are asked after the batch's reports
-    /// ([`Self::ask_deferred`]).
+    /// Whether the synonyms of the query `query` are asked is told after the batch's reports
+    /// ([`Self::take_deferred`]).
     pub(crate) fn defer(&mut self, query: usize) {
-        self.deferred.push(Taken::Query(query));
+        self.deferred.push(query);
     }
 
-    /// Asks for the synonyms of the queries deferred.
-    pub(crate) fn ask_deferred(&mut self) {
-        for query in std::mem::take(&mut self.deferred) {
-            self.ask_synonyms(query);
-        }
+    /// Whether a query is deferred.
+    pub(crate) fn defers(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// The queries deferred, in order, which are none then.
+    pub(crate) fn take_deferred(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.deferred)
     }
 
     /// What the synonyms asked since the last call did ([`Asked`]).

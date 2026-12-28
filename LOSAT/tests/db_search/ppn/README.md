@@ -169,3 +169,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `lcl|rep`, the sequence's bases 481-660. `dustlinegi` (`qn_dustlinegi.fna`) `dustline` with `gi|1234|` before the
   second Seq-id; `dustlineonlygi` (`qn_dustlineonlygi.fna`) `dustline` with the second record as `gi|1234`, then
   `gb|AB123456.1|`, the sequence's bases 481-660.
+- Added 2026-12-28 (review RVD2 V10), for the sequence `gb|KCW91004|` of `kb12c/kcn`: `dustvers` (`qn_dustvers.fna`)
+  `gb|KCW55555|`, 120 random bases, `gb|KCW91004.2|`, the sequence's bases 1-240, and `gb|KCW91004.1|`, its bases 101-360
+  and twenty `AT`; `dustversctl` (`qn_dustversctl.fna`) `dustvers` with `lcl|o` as the first Seq-id.

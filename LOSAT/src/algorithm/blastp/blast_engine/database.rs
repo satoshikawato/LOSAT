@@ -3481,11 +3481,14 @@ impl ListedTitles<'_> {
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
-    /// The Seq-id text of the Seq-align id of the subject of rank `rank`
-    /// (`report::pairwise::subject_skipped_id`), which the record of a query that the scope finds
-    /// for it keeps (`found_at`, `report::pairwise::found_record`).
-    pub(super) fn alignment_id_text(&self, rank: usize) -> Vec<u8> {
-        crate::report::pairwise::subject_skipped_id(
+    /// The Seq-align id of the subject of rank `rank` (`report::pairwise::subject_alignment_id`),
+    /// which the record of a query that the scope finds for it keeps (`found_at`,
+    /// `report::pairwise::found_record`).
+    pub(super) fn alignment_id(
+        &self,
+        rank: usize,
+    ) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
+        crate::report::pairwise::subject_alignment_id(
             &self.parsed,
             Some(&self.listed.ordinals),
             rank as u32,
@@ -6314,7 +6317,8 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
-    /// The parsed subject of rank `rank` by which the reports of query `query` join following hits
+    /// The parsed subject that the reports write for the subject of rank `rank`, by which they
+    /// tell the copies of one record among following hits with matching Seq-align ids
     /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
     /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
     /// its holder or domain sequence that every batch's reports write (`shown`:
@@ -6339,67 +6343,66 @@ impl ListedTitles<'_> {
         }
     }
 
-    /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`, in
-    /// its order (a list without HSPs is no hit).
-    fn written_subjects<'s>(
-        &'s self,
-        shown: (&'s ShownRecords, &'s HitLoads),
-        hit_list: &'s BlastpHitList,
-    ) -> impl Iterator<Item = Option<(u32, &'s ParsedSubject)>> + 's {
-        hit_list
-            .hsplist_array
-            .iter()
-            .take(hit_list.hsplist_count)
-            .filter(|hsp_list| !hsp_list.hsps.is_empty())
-            .map(move |hsp_list| {
-                let rank = hsp_list.oid as usize;
-                self.written_subject(shown, rank)
-                    .map(|subject| (self.listed.ordinals[rank], subject))
-            })
-    }
-
-    /// `shared::check_joined_hits` of the hits `hit_list` of query `query`: two subjects with
-    /// parsed Seq-ids and matching Seq-align ids that follow each other in the search's order, or
-    /// in a pairwise report's (`sorts`), are refused where they are not copies of one record.
-    /// `hsps` makes the HSPs that the report shows (each with the rank of its subject, in the order
-    /// of the rows, with its values `scores`). Each subject is asked with the record that the writer
-    /// joins by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and
-    /// the loads of its reports, which tell what the run writes of them).
-    /// In a call that holds its reports (`HitLoads::holds_reports`), each is asked with its own
-    /// record: the walk of the held reports joins their `Hit`s by it (`db_subject::held_hits`), so
-    /// a sequence written as the record before it is refused there.
-    /// `joined`: how the call's formats join hits (`shared::JoinedHits`).
-    pub(super) fn check_joined_hits<I, T>(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+    /// `shared::check_joined_hits` of the hits of each query's report: of its list of `hit_lists`,
+    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result
+    /// per pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
+    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them,
+    /// with the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what
+    /// such a report reads of a query's result (`report_prep::pairwise_read_order`), asked only
+    /// where a subject has an empty handle. Each subject is asked with its own record, whose
+    /// Seq-align id NCBI compares, and with the record that the writer writes for it
+    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
+    /// loads `loads` of its reports): its own again in a call that holds its reports, whose walk
+    /// joins their `Hit`s by it (`db_subject::held_hits`), so a sequence written as the record
+    /// before it is refused there.
+    pub(super) fn check_joined_hits(
         &self,
-        (query, hit_list): (usize, &BlastpHitList),
-        (joined, sorts): (
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
+        (joined, reading): (
             shared::JoinedHits,
-            [Option<crate::report::pairwise::JoiningSort>; 2],
+            Option<crate::report::pairwise::PairwiseReading>,
         ),
-        hsps: impl Fn() -> I,
-        scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
-        shown: (&ShownRecords, &HitLoads),
-    ) -> Result<()>
-    where
-        I: IntoIterator<Item = (u32, T)>,
-    {
+        reads: impl Fn(
+            usize,
+            &Option<BlastpHitList>,
+            crate::report::pairwise::PairwiseReading,
+        ) -> crate::report::db_subject::PairwiseReads,
+        (shown, loads): (&ShownRecords, &HitLoads),
+    ) -> Result<()> {
         if self.parsed.is_empty() {
             return Ok(());
         }
-        shared::check_joined_hits(
-            query,
-            (shown.1, query, joined),
-            || self.written_subjects(shown, hit_list),
-            (sorts, false),
-            || Ok(hsps()),
-            scores,
-            |rank| {
-                let rank = rank as usize;
-                self.written_subject(shown, rank)
-                    .map(|subject| (self.listed.ordinals[rank], subject))
-            },
-            (self.oids, self.program),
-        )
+        let subject = |rank: usize| {
+            Some(shared::ListedRecord {
+                ordinal: self.listed.ordinals[rank],
+                own: self.parsed_subject(rank)?,
+                written: self.written_subject((shown, loads), rank)?,
+            })
+        };
+        for query in 0..hit_lists.len() {
+            for result in super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query) {
+                let Some(hit_list) = result else {
+                    continue;
+                };
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                shared::check_joined_hits(
+                    query,
+                    (loads, query, joined),
+                    // A list without HSPs is no hit.
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                        .map(|hsp_list| hsp_list.oid as usize),
+                    subject,
+                    (reading, |reading| Ok(reads(query, result, reading))),
+                    (self.oids, self.program),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
@@ -6568,6 +6571,11 @@ impl ListedTitles<'_> {
                 database.and_then(|database| shared::holder_lines(&database.db, holder))
             }),
         )
+    }
+
+    /// The subjects' ordinal ids, by rank.
+    pub(super) fn ordinals(&self) -> &[u32] {
+        &self.listed.ordinals
     }
 
     /// The parsed subject of rank `rank` (`None` without parsed Seq-ids) and its ordinal id, for

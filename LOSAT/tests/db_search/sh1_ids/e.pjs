@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "e",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "e",
+  "number-of-letters": 690,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-27T08:20:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50380,
+  "bytes-to-cache": 798,
+  "files": [
+    "e.pdb",
+    "e.phr",
+    "e.pin",
+    "e.pog",
+    "e.pos",
+    "e.pot",
+    "e.psq",
+    "e.ptf",
+    "e.pto"
+  ]
+}

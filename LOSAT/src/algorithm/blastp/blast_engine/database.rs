@@ -4668,7 +4668,8 @@ impl ListedTitles<'_> {
     /// domain database first and registers every id of what it finds for the rest of the run. Where
     /// the record alone holds the id, it finds that record, whose first line of the id gives the
     /// title. Where another sequence holds it (`ScopeDatabase::holder_beside`; of the domain
-    /// database alone for a main report's that `-db` serves, whose walk answers among `-db`'s), the
+    /// database alone for a main report's that `-db` serves: the walk answers among `-db`'s, but does
+    /// not know a domain section's loads, `PD-LOSAT-DATABASE-SEARCH #2266`, "Not covered" (5)), the
     /// loads before decide which one NCBI finds, and the load can change what later reports show:
     /// LOSAT refuses. A main report's that `-db` serves can be shown as any `-db` sequence of its
     /// Seq-align id, whose shown id is looked up the same way (`DescribedHolders::shown_beside`). A

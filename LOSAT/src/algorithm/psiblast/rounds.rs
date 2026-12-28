@@ -63,12 +63,7 @@ impl PsiRoundPlan {
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
-// ```c++
-//     bool operator== (const CSeq_id_Handle& handle) const
-//         {
-//             return m_Packed == handle.m_Packed && m_Info == handle.m_Info;
-//         }
-// ```
+// `CSeq_id_Handle::operator==` compares the packed number and the info, not the case variant.
 /// The key of a subject in the inclusion sets and the rows of the PSSM's multiple alignment: two
 /// keys are equal where NCBI's `CSeq_id_Handle`s of the subjects' Seq-align ids are one handle
 /// (`seqid::mask_handle::mask_handle_key`), so copies of one record share it, and so do

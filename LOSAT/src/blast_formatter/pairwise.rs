@@ -51,7 +51,7 @@ use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{
-    rank_joins_in_hit, rank_read_join, HitLoad, HitLoads, ParsedSubject,
+    any_joined_in_reports, rank_joins_in_hit, rank_read_join, HitLoad, HitLoads, ParsedSubject,
 };
 use crate::report::defline::SourceTaxname;
 use crate::report::hit_sort::ReportSort;
@@ -335,11 +335,13 @@ struct PlannedQuery<'a> {
     joined_aligns: Vec<(usize, usize)>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
     /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
-    /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
-    /// `refuse_bioseq_in_rows`). A Seq-align whose id does not match the one before opens a hit,
-    /// whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record
-    /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
-    /// DBID s7wk-a11).
+    /// (`joined_aligns`), one Bioseq is in several hits (`bioseq_in_hits`,
+    /// `refuse_bioseq_in_rows`), or the records' own ids can give other hits than the Seq-aligns'
+    /// ids (`records_give_other_hits`, known with the sources as the report shows them: set by
+    /// `shown_sources`, as is `sorted_into`). A Seq-align whose id does not match the one before
+    /// opens a hit, whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists
+    /// `LOCN record 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq,
+    /// review 3 S1 of line DBID s7wk-a11).
     hits_by_runs: bool,
     /// Where `hits_by_runs` and the sort joins hits, the hit that names each (`hits_after_sort`);
     /// else empty.
@@ -511,6 +513,30 @@ impl PlannedQuery<'_> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+    /// Whether the records of the runs (`shown`) can give other hits than the Seq-aligns' ids
+    /// (`hits_by_runs`): a run was found by another id than its record's own, and either the
+    /// records' own ids of two runs match, by which the writer would join them (`gb|AB000001|`
+    /// and `emb|ABCDE7.1|` of two Bioseqs whose best ids are `emb|ABCDE7.1|`: two hits of NCBI's,
+    /// wherever a sort puts them), or two runs' ids do (`ids_shared`), which NCBI joins where a
+    /// sort puts them next to each other. One compare per run where every id is its record's own.
+    fn records_give_other_hits(&self, shown: &[SourceShown]) -> bool {
+        // A subject that no Bioseq holds is each Seq-align id's own (`run_parsed`).
+        let record = |&source: &u32| {
+            let parsed = shown[source as usize].parsed.as_deref();
+            parsed.filter(|parsed| !parsed.scope_finds_none())
+        };
+        let own = |(source, &id): (&u32, &&ParsedSeqId)| {
+            record(source).is_none_or(|parsed| parsed.is_alignment_id(id))
+        };
+        if self.runs.iter().zip(&self.run_ids).all(own) {
+            return false;
+        }
+        let records = self.runs.iter().filter_map(record);
+        self.ids_shared
+            || any_joined_in_reports(&records.map(ParsedSubject::alignment_id).collect::<Vec<_>>())
+    }
+
     fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
         out.clear();
         for (at, align) in (0u32..).zip(&self.aligns) {
@@ -528,11 +554,9 @@ impl PlannedQuery<'_> {
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
     /// first Seq-align's id shows it: `run_parsed`), by which the writers join following
     /// subjects in one hit (`db_subject::rank_joins_in_hit`), under the "use this seqid" lists of
-    /// its hit (`under_lists`). Where a hit
-    /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
-    /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
-    /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
-    /// give.
+    /// its hit (`under_lists`). Where those ids do not give the hits (`hits_by_runs`), each
+    /// subject is that of its hit ([`ParsedSubject::in_hit`]): the hits are the runs of matching
+    /// Seq-align ids, which a Bioseq found by several ids does not give.
     fn subjects_parsed<'s>(
         &'s self,
         shown: &'s [SourceShown],
@@ -741,7 +765,7 @@ struct SourceShown {
 /// queries' hits come with them where `reads_lines` or a Bioseq with lines of its own asked for
 /// them (`shown_lines`; else none), for `note_shown_subjects_read`.
 fn shown_sources<'a>(
-    planned: &[PlannedQuery<'a>],
+    planned: &mut [PlannedQuery<'a>],
     subjects: &mut Subjects<'_>,
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
@@ -826,8 +850,12 @@ fn shown_sources<'a>(
     let sources = &subjects.sources;
     refuse_description_lines((planned, table), sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
-    refuse_writer_groups(planned, &shown)?;
     let hit_reads = lines.into_inner().map_or_else(Vec::new, |(_, reads)| reads);
+    for pq in planned {
+        pq.hits_by_runs |= pq.records_give_other_hits(&shown);
+        pq.sorted_into = hits_after_sort(pq, (table.0, table.1));
+        refuse_writer_groups(pq, &shown)?;
+    }
     Ok((shown, records.own_lines, hit_reads))
 }
 
@@ -2101,7 +2129,7 @@ pub(super) fn print_object(
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
-        let mut pq = PlannedQuery {
+        let pq = PlannedQuery {
             aligns,
             align_s_idx,
             runs,
@@ -2135,7 +2163,6 @@ pub(super) fn print_object(
             may_list: AtomicBool::new(false),
             lists_in_scores: AtomicBool::new(false),
         };
-        pq.sorted_into = hits_after_sort(&pq, (sort, tblastx));
         if held_in_hits && view != PairwiseView::Pairwise {
             let count = if psi_task { usize::MAX } else { num_alignments };
             refuse_bioseq_in_rows(&pq, &subjects.sources, (sort, tblastx, count))?;
@@ -2194,7 +2221,7 @@ pub(super) fn print_object(
     ) = loop {
         let validated = (|| -> Result<_> {
             let (shown, own_lines, hit_reads) = shown_sources(
-                &planned,
+                &mut planned,
                 &mut subjects,
                 &scope,
                 inputs,
@@ -4328,26 +4355,24 @@ fn refuse_bioseq_in_rows(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-/// Refuses an object whose report would show a query's Seq-aligns in other hits than NCBI's, which
+/// Refuses a query `pq` whose report would show its Seq-aligns in other hits than NCBI's, which
 /// joins those of one subject id run (`CSeq_id::Match` of the Seq-aligns that follow each other:
 /// `PlannedQuery::runs`, the plan's hit of each Seq-align `align_s_idx`): the writers join the
 /// subjects whose hits follow each other by `db_subject::rank_joins_in_hit` of their parsed
 /// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
 /// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
 /// the writer's hits: the plan's counts, sorts and reads take a run as a hit.
-fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
-    for pq in planned {
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
-        let hits = crate::report::x_pairwise_par::shown_subjects(
-            (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
-            |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
-        );
-        if hits != pq.align_s_idx {
-            return Err(refused(
-                "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI \
-                 BLAST+, which joins the Seq-aligns of matching subject ids that follow each other",
-            ));
-        }
+fn refuse_writer_groups(pq: &PlannedQuery<'_>, shown: &[SourceShown]) -> Result<()> {
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
+    let hits = crate::report::x_pairwise_par::shown_subjects(
+        (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
+        |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+    );
+    if hits != pq.align_s_idx {
+        return Err(refused(
+            "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI \
+             BLAST+, which joins the Seq-aligns of matching subject ids that follow each other",
+        ));
     }
     Ok(())
 }

@@ -981,15 +981,15 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     let shown = vec![shown_of(Arc::clone(&copy)), shown_of(copy), shown_of(other)];
     // Runs of the sources 0 and 2: two hits, as NCBI's.
     let apart = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
-    assert!(refuse_writer_groups(&[apart], &shown).is_ok());
+    assert!(refuse_writer_groups(&apart, &shown).is_ok());
     // Runs of the copies 0 and 1 follow each other: the writer joins them, NCBI does not.
     let copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
-    assert!(refuse_writer_groups(&[copies], &shown).is_err());
+    assert!(refuse_writer_groups(&copies, &shown).is_err());
     // Two runs of the source 0 (ids of one Bioseq that do not match) follow each other: two hits,
     // as NCBI's, which the writer keeps apart by their hits (`hits_by_runs`).
     let one_bioseq = plan_of(vec![0, 1], vec![0, 0], 2, Vec::new());
     assert!(one_bioseq.hits_by_runs);
-    assert!(refuse_writer_groups(&[one_bioseq], &shown).is_ok());
+    assert!(refuse_writer_groups(&one_bioseq, &shown).is_ok());
 }
 
 #[test]
@@ -2389,6 +2389,64 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     // Found by its other id.
     plan.run_ids[1] = &NM;
     assert!(plan.runs_differ(&[gi, record]));
+}
+
+#[test]
+fn records_whose_own_ids_match_do_not_join_hits_found_by_other_ids() {
+    // Two `-subject` Bioseqs whose best ids match, `gb|AB000001.1|` alone and with
+    // `gi|7`: the hits of `gb|AB000001.1|` and `gi|7` are two of NCBI's
+    // (align_format_util.cpp:1750-1757), which the records' ids would join. Rows wkfl3_Vm_0,
+    // wkfl3_Vg_1 (under a sort) and review 17 H-5.
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use std::sync::LazyLock;
+    static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(b"AB000001".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    });
+    static OTHER: ParsedSeqId = ParsedSeqId::Gi(7);
+    static THIRD: ParsedSeqId = ParsedSeqId::Gi(8);
+    let shown_of = |ids: &[&ParsedSeqId]| {
+        let ids = ids.iter().map(|&id| id.clone()).collect();
+        let ids = BelievedIds::new(ids, SeqLocStrand::Unknown);
+        let parsed = ParsedSubject::of_record(&ids, b"title");
+        SourceShown {
+            title: Arc::from(&b""[..]),
+            parsed: Some(Arc::new(parsed)),
+            source: SourceTaxname::default(),
+            length: 0,
+            oid: None,
+        }
+    };
+    let shown = [
+        shown_of(&[&AB]),
+        shown_of(&[&OTHER, &AB]),
+        shown_of(&[&THIRD]),
+    ];
+    let own = |at: usize| shown[at].parsed.as_deref().unwrap().alignment_id();
+    assert_eq!([own(0), own(1)], [&*AB, &*AB]);
+    let of = |runs: Vec<u32>, ids: Vec<&'static ParsedSeqId>| {
+        let align_s_idx = (0u32..).take(runs.len()).collect();
+        let hits = runs.len();
+        let mut pq = plan_of(align_s_idx, runs, hits, Vec::new());
+        pq.run_ids = ids;
+        pq
+    };
+    let mut two = of(vec![0, 1], vec![&AB, &OTHER]);
+    assert!(two.records_give_other_hits(&shown));
+    assert!(refuse_writer_groups(&two, &shown).is_err());
+    two.hits_by_runs = true;
+    assert!(refuse_writer_groups(&two, &shown).is_ok());
+    // Not where every id is its record's own, nor where no two records' ids match.
+    assert!(!of(vec![0, 2], vec![&AB, &THIRD]).records_give_other_hits(&shown));
+    let mut other = of(vec![2, 1], vec![&THIRD, &OTHER]);
+    assert!(!other.records_give_other_hits(&shown));
+    // Two hits whose ids match, one of them not its record's own, which a sort may join.
+    other.ids_shared = true;
+    assert!(other.records_give_other_hits(&shown));
 }
 
 // Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was

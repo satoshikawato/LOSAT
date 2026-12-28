@@ -15,7 +15,9 @@
 //!
 //! NCBI's multithreaded scan of a database ends at a sequence of negative length, and LOSAT's
 //! threads can have searched sequences after it by then: the second test damages those, and
-//! nothing of them (an error of the re-evaluation, a warning) may reach the run.
+//! nothing of them (an error of the re-evaluation or of a mask's read, a warning) may reach the run,
+//! with and without `-ungapped`; the third test sees that their initial hits do not size the next
+//! query batch.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -223,7 +225,7 @@ fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
 
 /// The ordinal id whose index entry gets a negative length (its letters end where they start).
 const STOP: usize = 5;
-/// The first ordinal id with damage: a sequence with hits, blocks after `STOP`'s.
+/// The first ordinal id that may be damaged: a sequence with hits, blocks after `STOP`'s.
 const FIRST_DAMAGED: usize = 63;
 
 /// The big-endian number at `at` of an index file.
@@ -231,85 +233,209 @@ fn number(bytes: &[u8], at: usize) -> usize {
     u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
 }
 
+/// Whether a search with four threads runs with more than one: NCBI's (and LOSAT's) scan of a
+/// database ends at a negative length only then, and `-num_threads` is capped at the online CPUs.
+fn runs_threads() -> bool {
+    std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1)
+}
+
+/// The database `ug` of `write_inputs` with parsed ids and its masks in one volume, made in a new
+/// directory, with a negative length at `STOP`.
+struct StoppedDatabase {
+    run_dir: RunDir,
+    /// Its index, and where the offsets of the headers, the letters and the ambiguity data start
+    /// there.
+    index: Vec<u8>,
+    headers: usize,
+    letters: usize,
+    ambiguities: usize,
+}
+
+impl StoppedDatabase {
+    fn new(label: &str) -> Self {
+        let run_dir = RunDir {
+            path: std::env::temp_dir().join(format!(
+                "losat-blastn-ungapped-db-{label}-{}",
+                std::process::id()
+            )),
+            keep: false,
+        };
+        let dir = run_dir.path.as_path();
+        std::fs::create_dir_all(dir).unwrap();
+        write_inputs(dir);
+        // The masks name the sequences by the ids that `-parse_seqids` stores.
+        let mut masks = std::fs::read_to_string(dir.join("ug_masks.asnt")).unwrap();
+        for i in (0..SEQUENCES).rev() {
+            masks = masks.replace(
+                &format!("local id {}\n", i + 1),
+                &format!("local str \"u{}\"\n", i + 1),
+            );
+        }
+        std::fs::write(dir.join("ug_masks.asnt"), masks).unwrap();
+        let output = losat()
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(dir.join("ug.fna"))
+            .args(["-dbtype", "nucl", "-parse_seqids", "-mask_data"])
+            .arg(dir.join("ug_masks.asnt"))
+            .arg("-out")
+            .arg(dir.join("ug"))
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            output.status.success(),
+            "makeblastdb: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // The offsets of a version 5 index, after its three texts, the number of sequences, their
+        // total length and the longest one's: of the headers, the letters and the ambiguity data.
+        let mut index = std::fs::read(dir.join("ug.nin")).unwrap();
+        let mut at = 12;
+        for _ in 0..3 {
+            at += 4 + number(&index, at);
+        }
+        assert_eq!(number(&index, at), SEQUENCES);
+        let headers = at + 16;
+        let letters = headers + 4 * (SEQUENCES + 1);
+        let ambiguities = letters + 4 * (SEQUENCES + 1);
+        let start = letters + 4 * STOP;
+        index.copy_within(start..start + 4, ambiguities + 4 * STOP);
+        std::fs::write(dir.join("ug.nin"), &index).unwrap();
+        Self {
+            run_dir,
+            index,
+            headers,
+            letters,
+            ambiguities,
+        }
+    }
+
+    fn dir(&self) -> &Path {
+        &self.run_dir.path
+    }
+
+    fn read(&self, file: &str) -> Vec<u8> {
+        std::fs::read(self.dir().join(file)).unwrap()
+    }
+
+    /// The ambiguity data's count past their end, in the sequences that have some.
+    fn bad_ambiguities(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut bytes = self.read("ug.nsq");
+        for ordinal in (FIRST_DAMAGED..SEQUENCES).step_by(4) {
+            let from = number(&self.index, self.ambiguities + 4 * ordinal);
+            if number(&self.index, self.letters + 4 * (ordinal + 1)) - from >= 4 {
+                bytes[from] |= 0x7f;
+                bytes[from + 1..from + 4].fill(0xff);
+            }
+        }
+        vec![("ug.nsq", bytes)]
+    }
+
+    /// Headers that are no ASN.1, or (`utf8`) whose title has the type UTF8String (0x0c) where a
+    /// VisibleString (0x1a) is expected.
+    fn bad_headers(&self, utf8: bool) -> Vec<(&'static str, Vec<u8>)> {
+        let mut bytes = self.read("ug.nhr");
+        for ordinal in (FIRST_DAMAGED..SEQUENCES).step_by(4) {
+            let from = number(&self.index, self.headers + 4 * ordinal);
+            let end = number(&self.index, self.headers + 4 * (ordinal + 1));
+            if utf8 {
+                let title = from
+                    + bytes[from..end]
+                        .windows(8)
+                        .position(|text| text == b"ungapped")
+                        .unwrap();
+                assert_eq!(bytes[title - 2], 0x1a);
+                bytes[title - 2] = 0x0c;
+            } else {
+                bytes[from..from + 8].fill(0xff);
+            }
+        }
+        vec![("ug.nhr", bytes)]
+    }
+
+    /// Masks whose count of ranges passes the end of their data (the masks of both byte orders, and
+    /// the third number of a sequence's data), in the sequences that have some.
+    fn bad_masks(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let offsets = self.read("ug.naa");
+        let offsets = &offsets[offsets.len() - 4 * (SEQUENCES + 1)..];
+        let (mut big, mut little) = (self.read("ug.nab"), self.read("ug.nac"));
+        for ordinal in (FIRST_DAMAGED..SEQUENCES).step_by(4) {
+            let from = number(offsets, 4 * ordinal);
+            if number(offsets, 4 * (ordinal + 1)) - from >= 12 {
+                big[from + 8..from + 12].copy_from_slice(&0x3fff_ffffu32.to_be_bytes());
+                little[from + 8..from + 12].copy_from_slice(&0x3fff_ffffu32.to_le_bytes());
+            }
+        }
+        vec![("ug.nab", big), ("ug.nac", little)]
+    }
+}
+
+/// A damage of the sequences from `FIRST_DAMAGED` on, and a search that meets it with one thread.
+struct Damage {
+    name: &'static str,
+    files: Vec<(&'static str, Vec<u8>)>,
+    args: &'static [&'static str],
+    /// The one-thread search ends with an error (`false`: with a warning).
+    fails: bool,
+    /// NCBI BLAST+ 2.17.0's rows at `-num_threads 4`: the hits before `STOP`.
+    rows: &'static str,
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 #[test]
-fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_ungapped_search() {
-    let run_dir = RunDir {
-        path: std::env::temp_dir().join(format!(
-            "losat-blastn-ungapped-db-stop-{}",
-            std::process::id()
-        )),
-        keep: false,
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
-    write_inputs(dir);
+fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_search() {
+    let database = StoppedDatabase::new("stop");
+    let dir = database.dir();
     std::fs::write(dir.join("neg.txt"), "u1\n").unwrap();
-    let db = dir.join("ug");
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("ug.fna"))
-        .args(["-dbtype", "nucl", "-parse_seqids", "-out"])
-        .arg(&db)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    // The offsets of a version 5 index, after its three texts, the number of sequences, their
-    // total length and the longest one's: of the headers, the letters and the ambiguity data.
-    let mut index = std::fs::read(dir.join("ug.nin")).unwrap();
-    let mut at = 12;
-    for _ in 0..3 {
-        at += 4 + number(&index, at);
-    }
-    assert_eq!(number(&index, at), SEQUENCES);
-    let headers = at + 16;
-    let letters = headers + 4 * (SEQUENCES + 1);
-    let ambiguities = letters + 4 * (SEQUENCES + 1);
-    let stored_letters = std::fs::read(dir.join("ug.nsq")).unwrap();
-    let stored_headers = std::fs::read(dir.join("ug.nhr")).unwrap();
-    // The ambiguity data's count past their end, a header that is no ASN.1, and a title of the
-    // type UTF8String (0x0c) where a VisibleString (0x1a) is expected.
-    let mut bad_letters = stored_letters.clone();
-    let mut bad_headers = stored_headers.clone();
-    let mut utf8_headers = stored_headers.clone();
-    for ordinal in (FIRST_DAMAGED..SEQUENCES).step_by(4) {
-        let from = number(&index, ambiguities + 4 * ordinal);
-        if number(&index, letters + 4 * (ordinal + 1)) - from >= 4 {
-            bad_letters[from] |= 0x7f;
-            bad_letters[from + 1..from + 4].fill(0xff);
-        }
-        let from = number(&index, headers + 4 * ordinal);
-        let end = number(&index, headers + 4 * (ordinal + 1));
-        bad_headers[from..from + 8].fill(0xff);
-        let title = from
-            + stored_headers[from..end]
-                .windows(8)
-                .position(|text| text == b"ungapped")
-                .unwrap();
-        assert_eq!(utf8_headers[title - 2], 0x1a);
-        utf8_headers[title - 2] = 0x0c;
-    }
-    let start = index[letters + 4 * STOP..][..4].to_vec();
-    index[ambiguities + 4 * STOP..][..4].copy_from_slice(&start);
-    std::fs::write(dir.join("ug.nin"), &index).unwrap();
-
-    // NCBI BLAST+ 2.17.0's rows at `-num_threads 4` for each damage: the hits before `STOP`. The
-    // negative seqid list takes `u1`'s letters from the search space.
-    let rows = |evalues: [&str; 2]| {
-        format!(
-            "ugq3\tu4\t343\t334\t9\t108\t450\t136\t478\t{}\t641\n\
-             ugq3\tu4\t89\t87\t2\t1\t89\t29\t117\t{}\t168\n",
-            evalues[0], evalues[1]
-        )
-    };
-    let all = rows(["2.54e-169", "3.86e-39"]);
-    let listed = rows(["2.53e-169", "3.85e-39"]);
-    let run = |list: bool, threads: &str, rounds: bool| {
+    let list = dir.join("neg.txt");
+    let list = list.to_str().unwrap();
+    // The negative seqid list takes `u1`'s letters from the search space.
+    let damages = [
+        Damage {
+            name: "ambiguity data",
+            files: database.bad_ambiguities(),
+            args: &["-ungapped"],
+            fails: true,
+            rows: "ugq3\tu4\t343\t334\t9\t108\t450\t136\t478\t2.54e-169\t641\n\
+                   ugq3\tu4\t89\t87\t2\t1\t89\t29\t117\t3.86e-39\t168\n",
+        },
+        Damage {
+            name: "header",
+            files: database.bad_headers(false),
+            args: &["-ungapped", "-negative_seqidlist"],
+            fails: true,
+            rows: LISTED,
+        },
+        Damage {
+            name: "UTF8String",
+            files: database.bad_headers(true),
+            args: &["-ungapped", "-negative_seqidlist"],
+            fails: false,
+            rows: LISTED,
+        },
+        Damage {
+            name: "soft masks, ungapped",
+            files: database.bad_masks(),
+            args: &["-ungapped", "-db_soft_mask", "11"],
+            fails: true,
+            rows: "@N1-db_soft_mask-ungapped@",
+        },
+        Damage {
+            name: "soft masks",
+            files: database.bad_masks(),
+            args: &["-db_soft_mask", "11"],
+            fails: true,
+            rows: "@N1-db_soft_mask@",
+        },
+        Damage {
+            name: "hard masks",
+            files: database.bad_masks(),
+            args: &["-db_hard_mask", "11"],
+            fails: true,
+            rows: "@N1-db_hard_mask@",
+        },
+    ];
+    let run = |args: &[&str], threads: &str, rounds: bool| {
         let mut command = losat();
         if rounds {
             command.env("LOSAT_X_BNDBSTREAM", "0");
@@ -319,11 +445,12 @@ fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_unga
             .arg("-query")
             .arg(dir.join("ugq.fna"))
             .arg("-db")
-            .arg(&db)
-            .args(["-task", "blastn", "-ungapped", "-evalue", "1e-10"])
-            .args(["-outfmt", OUTFMT, "-num_threads", threads]);
-        if list {
-            command.arg("-negative_seqidlist").arg(dir.join("neg.txt"));
+            .arg(dir.join("ug"))
+            .args(["-task", "blastn", "-evalue", "1e-10"])
+            .args(["-outfmt", OUTFMT, "-num_threads", threads])
+            .args(args);
+        if args.last() == Some(&"-negative_seqidlist") {
+            command.arg(list);
         }
         let output = command.output().expect("run losat blastn");
         // Without the advice on a seqid list in text form.
@@ -338,34 +465,92 @@ fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_unga
             messages.join("\n"),
         )
     };
-    let cases = [
-        (
-            "ambiguity data",
-            "ug.nsq",
-            &bad_letters,
-            &stored_letters,
-            false,
-        ),
-        ("header", "ug.nhr", &bad_headers, &stored_headers, true),
-        ("UTF8String", "ug.nhr", &utf8_headers, &stored_headers, true),
-    ];
     let mut failed = Vec::new();
-    for (name, file, damaged, stored, list) in cases {
-        std::fs::write(dir.join(file), damaged).unwrap();
+    for damage in damages {
+        let name = damage.name;
+        let stored: Vec<(&str, Vec<u8>)> = damage
+            .files
+            .iter()
+            .map(|&(file, _)| (file, database.read(file)))
+            .collect();
+        for (file, bytes) in &damage.files {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
         // One thread reads on past the negative length and meets the damage.
-        let (success, _, messages) = run(list, "1", false);
-        assert_eq!(success, name == "UTF8String", "{name}: {messages}");
+        let (success, _, messages) = run(damage.args, "1", false);
+        assert_eq!(success, !damage.fails, "{name}: {messages}");
         assert!(!messages.is_empty(), "{name}: one thread meets the damage");
         for rounds in [false, true] {
-            let (success, stdout, messages) = run(list, "4", rounds);
-            let expected = if list { &listed } else { &all };
-            if !success || stdout != *expected || !messages.is_empty() {
+            if !runs_threads() {
+                break;
+            }
+            let (success, stdout, messages) = run(damage.args, "4", rounds);
+            if !success || stdout != damage.rows || !messages.is_empty() {
                 failed.push(format!(
                     "{name}, rounds {rounds}: success {success}\n{stdout}{messages}"
                 ));
             }
         }
-        std::fs::write(dir.join(file), stored).unwrap();
+        for (file, bytes) in stored {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The rows of a search with the negative seqid list.
+const LISTED: &str = "ugq3\tu4\t343\t334\t9\t108\t450\t136\t478\t2.53e-169\t641\n\
+                      ugq3\tu4\t89\t87\t2\t1\t89\t29\t117\t3.85e-39\t168\n";
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+/// The initial hits of a query batch size the next one. The first of these 61 queries have hits in
+/// 150 sequences, one of them before the stop, and the last query is no FASTA, so the reports
+/// before its error show the batches: 13 with NCBI BLAST+ 2.17.0 at `-num_threads 4`, 12 where the
+/// hits after the stop count too.
+#[test]
+fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch() {
+    if !runs_threads() {
+        return;
+    }
+    let database = StoppedDatabase::new("batch");
+    let dir = database.dir();
+    let mut prng = Prng(20_261_229);
+    let mut queries = std::fs::read_to_string(dir.join("ugq.fna")).unwrap();
+    for n in 4..60 {
+        let letters = String::from_utf8(prng.letters(450)).unwrap();
+        writeln!(queries, ">r{n}\n{letters}").unwrap();
+    }
+    queries.push_str(">bad\n<<<%%%%$$$$!!!!&&&&****((((1234567890\n");
+    std::fs::write(dir.join("ugq61.fna"), queries).unwrap();
+    for ungapped in [false, true] {
+        for rounds in [false, true] {
+            let mut command = losat();
+            if rounds {
+                command.env("LOSAT_X_BNDBSTREAM", "0");
+            }
+            if ungapped {
+                command.args(["blastn", "-ungapped"]);
+            } else {
+                command.arg("blastn");
+            }
+            let output = command
+                .arg("-query")
+                .arg(dir.join("ugq61.fna"))
+                .arg("-db")
+                .arg(dir.join("ug"))
+                .args(["-evalue", "1e-10", "-outfmt", "7", "-num_threads", "4"])
+                .output()
+                .expect("run losat blastn");
+            let reports = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|line| line.starts_with("# Query: "))
+                .count();
+            let case = format!(
+                "ungapped {ungapped}, rounds {rounds}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!output.status.success(), "{case}");
+            assert_eq!(reports, 13, "{case}");
+        }
+    }
 }

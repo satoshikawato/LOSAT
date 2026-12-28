@@ -65,7 +65,8 @@ pub(super) struct SpecialStatistics<'a> {
     /// The traceback's own option spaces (`-searchsp`, which the memento gives it back).
     pub(super) traceback_option_spaces: &'a [i64],
     pub(super) subject_statistics: &'a SubjectStatisticsFn<'a>,
-    /// The first overflow of a subject's search space by the subjects' order, which the batch returns after its passes.
+    /// The first overflow of a subject's search space by the subjects' order, which the batch returns
+    /// after its passes.
     pub(super) subject_space_overflow: &'a crate::stats::setup::SubjectSpaceOverflow,
 }
 

@@ -117,9 +117,8 @@ const FAILING: [(Program, &str, [&str; 2]); 3] = [
 
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
 /// list of the query and the scores), and the default table, which LOSAT refuses alone on these
-/// database lists (it writes the record of OID 0 for OID 1's id). The pairwise report (`0`) is
-/// not listed: tblastn, blastn, blastx and tblastx refuse `[0, 11]` with another text than `0`
-/// alone.
+/// database lists (it writes the record of OID 0 for OID 1's id). The calls whose first format is
+/// the pairwise report (`0`) are `api/local_blast_tests/archive_after_refused.rs`'s.
 const FIRST_FORMATS: [&str; 3] = ["6 qseqid evalue bitscore", "7 qseqid evalue bitscore", "6"];
 
 /// The environments: the reader's defaults, and one query a batch with the prefetch's limit unset,

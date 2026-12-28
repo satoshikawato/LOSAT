@@ -2,16 +2,18 @@
 """Leave the function names out of a built `losat`, the last step before a release file is packed.
 
 No NCBI counterpart: the size of LOSAT's release files. The linker writes a table of function names
-that no run loads (6 % of v0.2.0's Linux x86_64 `losat`). `LOSAT/tests/check_fp_contract.py` and
-profilers read it, so the build keeps it, and it goes here, after the checks of the built file.
+that no search reads (6 % of v0.2.0's Linux x86_64 `losat`). `LOSAT/tests/check_fp_contract.py` and
+profilers read it, so the build keeps it, and it goes here, after the checks of the built file. A crash
+report of the new file (`RUST_BACKTRACE=1`, or a Wasm trap) shows addresses instead of names.
 
 `rust-objcopy` of the toolchain that built the file (part of rustup's `rustc` component on every host)
 takes the names out of an ELF, Mach-O or Wasm file and signs a signed Mach-O file again (ad hoc, as
-the linker does). An .exe holds none (they are in the .pdb file, which no archive holds) and is copied.
+the linker does). An .exe of MSVC's linker holds none (they are in the .pdb file, which no archive
+holds) and is copied; one that holds a symbol table is refused.
 
 Then the two files are compared: everything that the system loads must be the same bytes at the same
-addresses, no name may be left, and a Mach-O signature must fit the new file. Any other result fails,
-and nothing is written.
+addresses, no symbol table (ELF), local name (Mach-O) or name section (Wasm) may be left, and a Mach-O
+signature must fit the new file. Any other result fails, and nothing is written.
 
 Usage: python3 scripts/strip_release_binary.py <built file> <new file>
 Prints a JSON record: the hash and size of both files, and the command.
@@ -40,6 +42,9 @@ LC_SYMTAB, LC_DYSYMTAB, LC_SEGMENT_64, LC_CODE_SIGNATURE = 0x2, 0xB, 0x19, 0x1D
 # Load commands that hold (offset, size) pairs of data which the loader reads: the older bind tables
 # (LC_DYLD_INFO, LC_DYLD_INFO_ONLY), the chained fixups and the exports.
 DYLD_DATA = {0x22: 5, 0x80000022: 5, 0x80000034: 1, 0x80000033: 1}
+# Load commands that hold only an (offset, size) pair into __LINKEDIT: split info, function starts,
+# data in code, code signing requirements, linker optimization hints, atom info.
+LINKEDIT_OFFSETS = (0x1E, 0x26, 0x29, 0x2B, 0x2E, 0x36)
 N_STAB, N_TYPE, N_EXT, N_UNDF = 0xE0, 0x0E, 0x01, 0x0
 
 
@@ -107,7 +112,7 @@ def macho_parts(data: bytes) -> tuple[dict[str, bytes], int]:
         elif command == LC_CODE_SIGNATURE:
             check_signature(data, *struct.unpack_from("<II", body, 8))
             body = body[:8]
-        elif command == LC_DYSYMTAB or length == 16:
+        elif command == LC_DYSYMTAB or command in LINKEDIT_OFFSETS:
             body = body[:8]  # Offsets into __LINKEDIT.
         parts[label] = body
         at += length
@@ -136,7 +141,7 @@ def check_signature(data: bytes, offset: int, length: int) -> None:
 
 
 def wasm_parts(data: bytes) -> tuple[dict[str, bytes], int]:
-    """Every section but the names and the compilers' note, in order, and the number of name sections."""
+    """Every section but the names, in order, and the number of name sections."""
 
     def number(at: int) -> tuple[int, int]:
         value = shift = 0
@@ -184,6 +189,9 @@ def strip(built: Path, output: Path) -> dict[str, object]:
     kind = file_format(data)
     record: dict[str, object] = {"input_sha256": hashlib.sha256(data).hexdigest(), "input_size": len(data)}
     if kind == "PE":
+        (header,) = struct.unpack_from("<I", data, 0x3C)
+        if struct.unpack_from("<I", data, header + 16)[0]:
+            raise StripFailure("an .exe with a symbol table: only MSVC's linker makes LOSAT's")
         result, record["command"] = data, None
     else:
         toolchain = subprocess.run(["rustc", "-vV"], check=True, capture_output=True, text=True).stdout

@@ -774,12 +774,13 @@ def elf_with_names() -> bytes:
     return bytes(body) + b"".join(headers)
 
 
-def macho_file(code: bytes = b"code", names: int = 1) -> bytes:
+def macho_file(code: bytes = b"code", names: int = 1, system: int = 10 << 16, bind: bytes = b"bind") -> bytes:
     """A signed arm64 Mach-O file with one text segment, `names` local symbols and one that dyld binds."""
     text = 4096
     symbols = struct.pack("<IBBHQ", 1, 0x0E, 1, 0, text) * names + struct.pack("<IBBHQ", 1, 0x01, 0, 0, 0)
     strings = b"\0_name\0\0"
-    signature = text + 4096 + len(symbols) + len(strings)
+    symbols_at = text + 4096 + len(bind)
+    signature = symbols_at + len(symbols) + len(strings)
     pages = -(-signature // 4096)
     directory = struct.pack(">IIIIIIIIIBBBB", 0xFADE0C02, 40 + 32 * pages, 0x20001, 2, 40, 0, 0, pages,
                             signature, 32, 2, 0, 12)
@@ -787,11 +788,13 @@ def macho_file(code: bytes = b"code", names: int = 1) -> bytes:
     commands = [
         struct.pack("<II16sQQQQIIII", 0x19, 72, b"__TEXT", 0, 8192, 0, 8192, 5, 5, 0, 0),
         struct.pack("<II16sQQQQIIII", 0x19, 72, b"__LINKEDIT", 8192, 4096, 8192, signature + size - 8192, 1, 1, 0, 0),
-        struct.pack("<IIIIII", 0x2, 24, 8192, names + 1, 8192 + len(symbols), len(strings)),
+        struct.pack("<IIIIIIIIIIII", 0x80000022, 48, 0, 0, 8192, len(bind), 0, 0, 0, 0, 0, 0),
+        struct.pack("<IIIIII", 0x2, 24, symbols_at, names + 1, symbols_at + len(symbols), len(strings)),
+        struct.pack("<IIII", 0x24, 16, system, system),
         struct.pack("<IIII", 0x1D, 16, signature, size),
     ]
     head = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, len(commands), sum(map(len, commands)), 0, 0)
-    image = (head + b"".join(commands)).ljust(text, b"\0") + code.ljust(4096, b"\0") + symbols + strings
+    image = (head + b"".join(commands)).ljust(text, b"\0") + code.ljust(4096, b"\0") + bind + symbols + strings
     hashes = b"".join(hashlib.sha256(image[at : at + 4096]).digest() for at in range(0, signature, 4096))
     return image + struct.pack(">IIIII", 0xFADE0CC0, size, 1, 0, 20) + directory + hashes
 
@@ -829,6 +832,9 @@ class StripTests(unittest.TestCase):
         output, record = self.strip(data)
         self.assertEqual(output, data)
         self.assertIsNone(record["command"])
+        with_symbols = data[:16] + struct.pack("<I", 1) + data[20:]
+        with self.assertRaisesRegex(release._strip.StripFailure, "an .exe with a symbol table"):
+            self.strip(with_symbols)
 
     def test_another_change_or_a_name_left_is_refused(self) -> None:
         check, failure = release._strip.check, release._strip.StripFailure
@@ -846,6 +852,10 @@ class StripTests(unittest.TestCase):
             check(macho_file(), macho_file())
         with self.assertRaisesRegex(failure, "more than the names changed: __TEXT"):
             check(macho_file(), macho_file(b"cods", names=0))
+        with self.assertRaisesRegex(failure, r"more than the names changed: load command \d \(0x24\)$"):
+            check(macho_file(), macho_file(names=0, system=26 << 16))
+        with self.assertRaisesRegex(failure, r"more than the names changed: load command \d \(0x80000022\) data 1$"):
+            check(macho_file(), macho_file(names=0, bind=b"bond"))
         unsigned = bytearray(macho_file(names=0))
         unsigned[4096] ^= 1
         with self.assertRaisesRegex(failure, "signature does not fit page 1"):
@@ -855,11 +865,13 @@ class StripTests(unittest.TestCase):
 
 
 class AssemblyTests(unittest.TestCase):
-    def assemble(self, lineage_checked: bool, *, kind: str = "native") -> tuple[dict, Path]:
+    def assemble(
+        self, lineage_checked: bool, *, kind: str = "native", certified: str = "f" * 64
+    ) -> tuple[dict, Path]:
         contract = deepcopy(release.load_contract(REPO_ROOT))
         target = "x86_64-unknown-linux-gnu"
         spec = release.artifact_spec(contract, "native", target)
-        spec["historical_certification_binary_sha256"] = "f" * 64
+        spec["historical_certification_binary_sha256"] = certified
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -920,6 +932,11 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(
             sidecar["binary"]["names_removed"]["input_sha256"], hashlib.sha256(elf_with_names()).hexdigest()
         )
+
+    def test_the_certified_hash_is_the_built_files(self) -> None:
+        built = hashlib.sha256(elf_with_names()).hexdigest()
+        reference = self.assemble(True, certified=built)[0]["certification_binary_reference"]
+        self.assertTrue(reference["same_bytes_in_this_build"])
 
     def test_dry_run_assembly_is_marked_unchecked(self) -> None:
         sidecar, _ = self.assemble(False)
@@ -1159,7 +1176,7 @@ class ThreadedGuardTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.raw, self.guarded = self.root / "raw.wasm", self.root / "guarded.wasm"
-        self.raw.write_bytes(_FILL_MODULE)
+        self.raw.write_bytes(_FILL_MODULE + _section(0, b"\x04name\x01\x05\x01\x00\x02fn"))
         subprocess.run(
             ["node", str(REPO_ROOT / "LOSAT/tests/wasi_shared_memory.js"), "guard", str(self.raw), str(self.guarded)],
             check=True,
@@ -1221,8 +1238,11 @@ class ThreadedGuardTests(unittest.TestCase):
             self.assemble(self.guarded, self.guarded)
 
     def test_assembly_records_the_guard_and_the_unguarded_module(self) -> None:
-        guard = self.assemble(self.guarded, self.raw)["binary"]["shared_memory_guard"]
-        self.assertEqual(guard["sha256"], hashlib.sha256(self.guarded.read_bytes()).hexdigest())
+        binary = self.assemble(self.guarded, self.raw)["binary"]
+        guard, guarded = binary["shared_memory_guard"], hashlib.sha256(self.guarded.read_bytes()).hexdigest()
+        self.assertEqual(binary["names_removed"]["input_sha256"], guarded)
+        self.assertNotEqual(binary["sha256"], guarded)
+        self.assertEqual(guard["sha256"], binary["sha256"])
         self.assertEqual(guard["unguarded_sha256"], hashlib.sha256(self.raw.read_bytes()).hexdigest())
         self.assertEqual(
             guard["guard_sha256"],

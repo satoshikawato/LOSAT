@@ -6,7 +6,7 @@ cargo-bundle-licenses \
   --format yaml \
   --output "${SRC_DIR}/THIRDPARTY.yml"
 
-# Without the table of function names, which no run reads, as in LOSAT's release archives.
+# Without the table of function names, which no search reads, as in LOSAT's release archives.
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 
 cargo install \

@@ -30,12 +30,10 @@ self_cell = "1"
 [profile.dev]
 opt-level = 1
 
-# LOSAT's release profile (LOSAT/Cargo.toml) with two differences: a panic must reach Python as an
-# exception (`panic = "abort"` would end the interpreter), and the wheel holds no table of function
-# names, which nothing reads there (macOS; zig leaves it out on Linux, and Windows has none).
+# LOSAT's release profile (LOSAT/Cargo.toml) with one difference: a panic must reach Python as an
+# exception. `panic = "abort"` would end the interpreter.
 [profile.release]
 lto = true
 codegen-units = 1
 panic = "unwind"
 opt-level = 3
-strip = "symbols"

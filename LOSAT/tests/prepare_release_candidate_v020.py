@@ -471,7 +471,8 @@ def threaded_guard_record(node: str, repo_root: Path, binary: Path) -> dict[str,
 
 
 # The contract's build command writes the unguarded module. The artifact must be the guard's
-# output of that module, and the sidecar names both, so that the bytes trace back to the command.
+# output of that module, and the sidecar names both (the guard's output as `names_removed.input_sha256`),
+# so that the bytes trace back to the command.
 def threaded_guard_lineage(
     node: str, repo_root: Path, binary: Path, unguarded: Path | None
 ) -> dict[str, object]:

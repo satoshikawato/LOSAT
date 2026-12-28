@@ -1149,7 +1149,7 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
         .expect("the title of the record");
     bytes[at + 2] = 0x0c;
     std::fs::write(&headers, bytes).unwrap();
-    std::fs::write(input.dir.join("ids.txt"), "gb|JHU00001.1|\n\x0c\x0c\n").unwrap();
+    std::fs::write(input.dir.join("ids.txt"), "JHU00001.1\n\x0c\x0c\n").unwrap();
     let alias = "TITLE al\nDBLIST titled\nSEQIDLIST ids.txt\nNSEQ 1\nLENGTH 120\n";
     std::fs::write(input.dir.join("al.pal"), alias).unwrap();
     let databases = format!("{} {}", input.dir.join("al").display(), input.databases);

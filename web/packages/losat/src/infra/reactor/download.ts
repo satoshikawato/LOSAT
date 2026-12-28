@@ -23,7 +23,7 @@ export const DOWNLOAD_STALL_MS = 30_000;
  * others within a millisecond, and a connection that is gone for a second would end the download: so the three requests
  * reach over at least ten seconds.
  */
-export const RETRY_MS: readonly number[] = [2000, 8000];
+const RETRY_MS: readonly number[] = [2000, 8000];
 
 /** `onProgress` is not called before this many milliseconds: a file that comes from the browser's cache tells nothing. */
 const FIRST_PROGRESS_MS = 1000;
@@ -55,7 +55,7 @@ export class EngineDownload {
   private received = 0;
   /** The bytes of the file, where its answer says them. */
   private total: number | undefined;
-  /** The answer came from another origin, whose `Content-Encoding` the page cannot see. */
+  /** The file comes from another origin, whose `Content-Encoding` the page may not see. */
   private foreign = false;
   /** What `onProgress` was told last. */
   private told: EngineDownloadProgress | undefined;
@@ -110,9 +110,10 @@ export class EngineDownload {
         this.request.abort();
         this.reader = undefined;
         if (this.cancelled.signal.aborted || this.failure !== undefined) throw error;
+        // The first request that brings nothing is followed by one for each pause of RETRY_MS.
         if (this.empty <= RETRY_MS.length) continue;
-        // Its length may be that of a body which the browser decoded unseen: the end where it ended each time. The module's
-        // SHA-256 tells a file that is not whole.
+        // `total` may be the length of a body that the browser decoded unseen, and this the file's end after all. If it is
+        // not, the module's SHA-256 tells.
         if (error === ENDED_EARLY && this.foreign) return this.ended();
         throw this.failed(error === STALLED ? `no data for ${DOWNLOAD_STALL_MS / 1000} seconds` : 'network error', error);
       }
@@ -141,8 +142,8 @@ export class EngineDownload {
     if (!rest && (!response.ok || response.status === 206)) throw this.failed(`HTTP ${response.status}`);
     if (!rest) {
       this.encoding = response.headers.get('Content-Encoding');
-      // The length of an encoded body is not that of the bytes that arrive here.
       this.foreign = response.type === 'cors';
+      // The length of an encoded body is not that of the bytes that arrive here.
       this.total = this.encoding === null ? Number(response.headers.get('Content-Length')) || undefined : undefined;
     }
     // A 200 is the whole file (a server without ranges, or the service worker of LOSAT Web with a file that it keeps).

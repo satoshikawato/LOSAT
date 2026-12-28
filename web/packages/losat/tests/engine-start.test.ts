@@ -212,18 +212,20 @@ describe('the start of the engine', () => {
     void engine.validateTool(['windowmasker', '-version']).catch(() => undefined);
     progress('serial', 3, 10);
     engine.run(request('r1', 4), output(), () => undefined, (now) => told.push(now)).catch(() => undefined);
-    expect(told).toEqual([{ bytes: 3, total: 10 }]);
+    // How much there is in all is told once it is known of both.
+    expect(told).toEqual([{ bytes: 3 }]);
     progress('serial', 5, 10, true);
     settle('serial');
     await tick();
+    expect(told).toHaveLength(2);
     progress('threads', 0, undefined, true);
     progress('threads', 4, 20);
     progress('threads', 6);
     settle('threads');
     await tick();
     expect(told).toEqual([
-      { bytes: 3, total: 10 },
-      { bytes: 5, total: 10, askedAgain: true },
+      { bytes: 3 },
+      { bytes: 5, askedAgain: true },
       { bytes: 10, askedAgain: true },
       { bytes: 14, total: 30 },
       { bytes: 16 },
@@ -243,6 +245,16 @@ describe('the start of the engine', () => {
     expect(serial).not.toHaveBeenCalled();
     engine.cancel('r1');
 
+    // Nor while it still waits for the serial one itself.
+    const both = setup();
+    both.engine.prepare({ requestedThreads: 4, inputBytes: 10 });
+    both.engine.run(request('r1', 1), output(), () => undefined, serial).catch(() => undefined);
+    expect(both.asked()).toEqual(['serial', 'threads']);
+    both.progress('threads', 4, 20);
+    expect(serial).not.toHaveBeenCalled();
+    both.progress('serial', 3, 10);
+    expect(serial.mock.calls).toEqual([[{ bytes: 3, total: 10 }]]);
+
     const threaded = vi.fn();
     engine.run(request('r2', 4), output(), () => undefined, threaded).catch(() => undefined);
     expect(threaded.mock.calls).toEqual([[{ bytes: 4, total: 20 }]]);
@@ -259,6 +271,51 @@ describe('the start of the engine', () => {
     other.settle('serial', new Error('network error'));
     await tick();
     expect(tool.mock.calls).toEqual([[{ bytes: 3, total: 10 }], [undefined]]);
+  });
+
+  it('counts a module that came at once no more, and one whose load failed from its new load', async () => {
+    const { engine, settle, progress } = setup();
+    const told: (EngineDownloadProgress | undefined)[] = [];
+    const run = (id: string) => engine.run(request(id, 4), output(), () => undefined, (now) => told.push(now));
+    const first = run('r1');
+    progress('serial', 3, 10);
+    settle('threads');
+    await tick();
+    progress('serial', 4, 10);
+    settle('serial', new Error('network error'));
+    await expect(first).rejects.toThrow('network error');
+    expect(told.splice(0)).toEqual([{ bytes: 3 }, { bytes: 4, total: 10 }, undefined]);
+
+    run('r2').catch(() => undefined);
+    await tick();
+    expect(told).toEqual([]);
+    progress('serial', 1, 10);
+    expect(told).toEqual([{ bytes: 1, total: 10 }]);
+  });
+
+  it('tells the page of the download of each module, whatever waits for it, and that it ended', async () => {
+    const onDownload = vi.fn();
+    const { engine, workers, asked, settle, progress } = setup({ onDownload });
+    const told = () => onDownload.mock.calls.splice(0);
+    const check = engine.validateTool(['windowmasker']);
+    progress('serial', 3, 10);
+    expect(told()).toEqual([['serial', { bytes: 3, total: 10 }]]);
+    settle('serial', new Error('network error'));
+    await expect(check).rejects.toThrow('network error');
+    expect(told()).toEqual([['serial', undefined]]);
+
+    // The next load, of which nothing is told: the file came at once.
+    engine.validateTool(['windowmasker']).catch(() => undefined);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    expect(told()).toEqual([]);
+    // The threaded module, loaded ahead.
+    workers[0]!.send({ type: 'started', generation: 1 });
+    expect(asked()).toEqual(['serial', 'serial', 'threads']);
+    progress('threads', 0);
+    settle('threads');
+    await tick();
+    expect(told()).toEqual([['threads', { bytes: 0 }], ['threads', undefined]]);
   });
 
   it('does not load the threaded module ahead where the page cannot share memory with its workers', async () => {

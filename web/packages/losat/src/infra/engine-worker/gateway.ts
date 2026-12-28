@@ -212,8 +212,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   private readonly downloads = new Map<EngineModule, EngineDownloadProgress>();
   /** The modules that are being loaded. */
   private readonly loading = new Set<EngineModule>();
-  /** Tells the active run of the download, while it waits for modules (`runModules`). */
-  private tellDownload: (() => void) | undefined;
+  /** Tells the active run that more of a module came, while it waits for modules (`runModules`). */
+  private tellDownload: ((module: EngineModule) => void) | undefined;
   /** Counts the preparations and searches asked for: a preparation that waited for its modules is posted only if it is still the last (prepare). */
   private asks = 0;
   /** Whether the threaded module was loaded ahead (loadAhead): once for the page; after a failure, the commands that need it load it again. */
@@ -525,19 +525,17 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   /**
    * `modulesFor` a run, which is told meanwhile how much came of the files that it needs (`ActiveRun.onDownload`): of both
-   * together for a run on more than one thread, also of a download that began before the run (loadAhead, prepare). Of how
-   * much is told once it is known of both, so that neither number goes back when the second file begins to come.
+   * together for a run on more than one thread, also of a download that began before the run (loadAhead, prepare). Their
+   * total is told only once that of each file which still loads is known, so that no number goes back or away when the
+   * second file begins to come.
    */
   private async runModules(active: ActiveRun, threads: number): ReturnType<WasmEngine['modulesFor']> {
     const needed: readonly EngineModule[] = threads <= 1 || !pageSharesMemory() ? ['serial'] : ['serial', 'threads'];
     let told = false;
-    const tell = () => {
-      if (active.settled) return;
-      // A file that is asked for, and of which nothing is told yet, has bytes too; one that came at once is not counted.
-      const parts = needed.flatMap((module): EngineDownloadProgress[] => {
-        const told = this.downloads.get(module);
-        return told !== undefined ? [told] : this.loading.has(module) ? [{ bytes: 0 }] : [];
-      });
+    const tell = (coming: EngineModule) => {
+      if (active.settled || !needed.includes(coming)) return;
+      // A file that loads and of which nothing is told yet counts without a total; one that came at once does not count.
+      const parts = needed.flatMap((module) => this.downloads.get(module) ?? (this.loading.has(module) ? { bytes: 0 } : []));
       told = true;
       const total = parts.every((part) => part.total !== undefined) ? { total: parts.reduce((sum, part) => sum + part.total!, 0) } : {};
       const askedAgain = parts.some((part) => part.askedAgain) ? ({ askedAgain: true } as const) : {};
@@ -546,7 +544,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     this.tellDownload = tell;
     try {
       const modules = this.modulesFor(threads);
-      if (needed.some((module) => this.loading.has(module) && this.downloads.has(module))) tell();
+      const coming = needed.find((module) => this.loading.has(module) && this.downloads.has(module));
+      if (coming !== undefined) tell(coming);
       return await modules;
     } finally {
       if (this.tellDownload === tell) this.tellDownload = undefined;
@@ -576,22 +575,21 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     const loading = this.load(module);
     this.loads.set(module, loading);
     this.loading.add(module);
-    const ended = () => {
+    const ended = (came: boolean) => {
+      const last = this.downloads.get(module);
       this.loading.delete(module);
-      if (this.downloads.has(module)) this.options.onDownload?.(module, undefined);
-    };
-    loading.then(
-      () => {
-        ended();
-        // The last bytes came after the last call of `onProgress`.
-        const last = this.downloads.get(module);
-        if (last !== undefined) this.downloads.set(module, last.total === undefined ? { bytes: last.bytes } : { bytes: last.total, total: last.total });
-      },
-      () => {
-        ended();
+      if (!came) {
         this.downloads.delete(module);
         this.loads.delete(module);
-      },
+      } else if (last !== undefined) {
+        // The last bytes came after the last call of `onProgress`.
+        this.downloads.set(module, last.total === undefined ? { bytes: last.bytes } : { bytes: last.total, total: last.total });
+      }
+      if (last !== undefined) this.options.onDownload?.(module, undefined);
+    };
+    loading.then(
+      () => ended(true),
+      () => ended(false),
     );
     return loading;
   }
@@ -600,7 +598,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     const onProgress = (progress: EngineDownloadProgress) => {
       this.downloads.set(module, progress);
       this.options.onDownload?.(module, progress);
-      this.tellDownload?.();
+      this.tellDownload?.(module);
     };
     return this.options.loadModule?.(module, onProgress) ?? loadInWorker(this.options.assets[module], ENGINE_NOT_STARTED, onProgress);
   }

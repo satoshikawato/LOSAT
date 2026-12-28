@@ -24,6 +24,7 @@ import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
+import { EngineDownload } from '../../../packages/losat/src/infra/reactor/download';
 import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -224,13 +225,12 @@ describe('loadReactor', () => {
   const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
   const serve = (type: string, status = 200, body: Uint8Array = file, headers: Readonly<Record<string, string>> = {}) =>
     vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type, ...headers } }));
-  /** A response whose body comes in `chunks`, or ends with a network error after them. */
-  const serveChunks = (chunks: readonly Uint8Array[], fail = false) => {
+  /** A response whose body comes in `chunks`. */
+  const serveChunks = (chunks: readonly Uint8Array[]) => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const chunk of chunks) controller.enqueue(chunk.slice());
-        if (fail) controller.error(new TypeError('network error'));
-        else controller.close();
+        controller.close();
       },
     });
     vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/gzip' } }));
@@ -327,25 +327,6 @@ describe('loadReactor', () => {
     });
   });
 
-  it('reports a network error with the file, not in the words of the browser', async () => {
-    vi.stubGlobal('fetch', async () => {
-      throw new TypeError('Failed to fetch');
-    });
-    await expect(loadReactor(asset)).rejects.toMatchObject({
-      name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
-    });
-  });
-
-  // The error reaches the reader of the module through the decompression; it is still the download's.
-  it('reports a connection that ends during the body as a network error', async () => {
-    serveChunks([file.subarray(0, 8)], true);
-    await expect(loadReactor(asset)).rejects.toMatchObject({
-      name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
-    });
-  });
-
   // The module is read into a buffer of the release's module size (instance.ts, moduleBytes): a longer or shorter module
   // is refused with the SHA-256 of what came, not of the buffer.
   it.each([
@@ -362,15 +343,16 @@ describe('loadReactor', () => {
   });
 });
 
-// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout, clearTimeout and performance.now only), so no
-// test waits for the limit.
+// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout, clearTimeout and
+// performance.now only), so no test waits for the limit or for a pause.
 describe('loadReactor, when the download stops', () => {
   const bytes = moduleBytes(SERIAL);
   const file = gzipSync(bytes, { level: 9 });
   const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
   const HALF = 40;
   const LIMIT = 30_000;
-  type Asked = { readonly range: string | null; readonly signal: AbortSignal };
+  /** A request; `at`, the time of the test's clock. */
+  type Asked = { readonly range: string | null; readonly signal: AbortSignal; readonly at: number };
   type Body = ReadableStreamDefaultController<Uint8Array>;
   type Answer = (asked: Asked) => Response | Promise<Response>;
 
@@ -378,7 +360,7 @@ describe('loadReactor, when the download stops', () => {
   function serveInTurn(...answers: readonly Answer[]): Asked[] {
     const asked: Asked[] = [];
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
-      const request = { range: new Headers(init.headers).get('Range'), signal: init.signal! };
+      const request = { range: new Headers(init.headers).get('Range'), signal: init.signal!, at: performance.now() };
       const answer = answers[asked.length];
       asked.push(request);
       if (answer === undefined) throw new Error('one request too many');
@@ -410,6 +392,10 @@ describe('loadReactor, when the download stops', () => {
     }, init);
   const rest = (from: number, contentRange: string | undefined = `bytes ${from}-${file.length - 1}/${file.length}`) =>
     whole(file.subarray(from), { status: 206, headers: contentRange === '' ? {} : { 'Content-Range': contentRange } });
+  /** A request that fails at once, in the words of the browser. */
+  const refused: Answer = () => {
+    throw new TypeError('Failed to fetch');
+  };
   const never: Answer = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
 
   /** Waits, without moving the clock (vi.waitUntil would), until `count` timers are set. */
@@ -424,7 +410,7 @@ describe('loadReactor, when the download stops', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'], now: 0 });
   });
   afterEach(() => {
     expect(vi.getTimerCount()).toBe(0);
@@ -448,16 +434,64 @@ describe('loadReactor, when the download stops', () => {
     expect(asked[0]!.signal.aborted).toBe(true);
   });
 
+  /** `part`, and then an error of the connection. */
+  const breaks = (part: Uint8Array) =>
+    answer((body) => {
+      body.enqueue(part.slice());
+      // After the bytes were read: an error drops what is still queued.
+      setImmediate(() => setImmediate(() => body.error(new TypeError('network error'))));
+    });
+
   it('asks again when the connection breaks, also right after the last byte', async () => {
-    const breaks = (part: Uint8Array) =>
-      answer((body) => {
-        body.enqueue(part.slice());
-        // After the bytes were read: an error drops what is still queued.
-        setImmediate(() => setImmediate(() => body.error(new TypeError('network error'))));
-      });
     const asked = serveInTurn(breaks(file), rest(file.length - 1));
     expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
     expect(asked.map((request) => request.range)).toEqual([null, `bytes=${file.length - 1}-`]);
+  });
+
+  // A browser may give the end of a broken connection as the end of the body.
+  describe('when the body ends before the end of the file', () => {
+    const length = { 'Content-Length': String(file.length) };
+    /** An answer as a page of another origin gets it. */
+    const foreign =
+      (made: Answer): Answer =>
+      async (request) =>
+        Object.defineProperty(await made(request), 'type', { value: 'cors' });
+
+    it('asks for the rest at once, also when that ends early', async () => {
+      const short = whole(file.subarray(HALF - 1, 60), { status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } });
+      const asked = serveInTurn(whole(file.subarray(0, HALF), { headers: length }), short, rest(59));
+      expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+      expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`, 'bytes=59-']);
+    });
+
+    it('fails after three requests in a row without a new byte, as a download', async () => {
+      const short = whole(file.subarray(0, HALF), { headers: length });
+      const asked = serveInTurn(short, short, short, short);
+      const failed = expect(loadReactor(asset)).rejects.toThrow('LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)');
+      await pass(2000);
+      await pass(8000);
+      await failed;
+      expect(asked).toHaveLength(4);
+    });
+
+    // Its length may be that of a body with a Content-Encoding that the page does not see.
+    it('takes the end where a file of another origin ends each time, and checks what came', async () => {
+      const longer = { headers: { 'Content-Length': String(file.length + 23) } };
+      const last = foreign(rest(file.length - 1, ''));
+      const asked = serveInTurn(foreign(whole(file, longer)), last, last, last);
+      const loading = loadReactor(asset);
+      await pass(2000);
+      await pass(8000);
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(asked).toHaveLength(4);
+
+      const half = foreign(whole(file.subarray(0, HALF), { headers: length }));
+      serveInTurn(half, half, half, half);
+      const failed = expect(loadReactor(asset)).rejects.toThrow('it does not decompress as gzip');
+      await pass(2000);
+      await pass(8000);
+      await failed;
+    });
   });
 
   it('asks for the whole file when no answer came', async () => {
@@ -491,6 +525,56 @@ describe('loadReactor, when the download stops', () => {
     await failed;
     expect(asked).toHaveLength(3);
     expect(asked.every((request) => request.signal.aborted)).toBe(true);
+  });
+
+  // The browser's own words for it name no file (line WQA's sweep, D1, 2026-11-19).
+  it('asks again two and ten seconds after a request that fails at once, then reports a network error with the file', async () => {
+    const asked = serveInTurn(refused, refused, refused);
+    const failed = expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
+    });
+    await pass(1999);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect(asked).toHaveLength(2);
+    await pass(7999);
+    expect(asked).toHaveLength(2);
+    await pass(1);
+    await failed;
+    expect(asked.map((request) => request.at)).toEqual([0, 2000, 10_000]);
+  });
+
+  it('goes on after a connection that was gone for some seconds in the middle of the file', async () => {
+    const asked = serveInTurn(breaks(file.subarray(0, HALF)), refused, refused, rest(HALF - 1));
+    const loading = loadReactor(asset);
+    await pass(2000);
+    await pass(8000);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    // The first one after new bytes at once.
+    expect(asked.map((request) => request.at)).toEqual([0, 0, 2000, 10_000]);
+  });
+
+  it('counts the pause from the start of the request: one that stood still for 30 seconds is followed at once', async () => {
+    const asked = serveInTurn(never, refused, whole(file));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    await pass(8000);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.at)).toEqual([0, LIMIT, LIMIT + 8000]);
+  });
+
+  it('ends the pause when the download is cancelled', async () => {
+    const asked = serveInTurn(refused);
+    const { body } = new EngineDownload(asset);
+    const reader = body.getReader();
+    const read = reader.read();
+    await pass(1000);
+    await reader.cancel();
+    expect((await read).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(LIMIT);
+    expect(asked).toHaveLength(1);
   });
 
   // The bytes of the first request that a second one repeats are not new.
@@ -546,6 +630,7 @@ describe('loadReactor, when the download stops', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(told).toHaveLength(2);
       await come(30, 40);
+      await vi.advanceTimersByTimeAsync(0);
       expect(told).toEqual([of(10), of(30), of(40)]);
       await come(40, file.length);
       body.close();
@@ -555,7 +640,13 @@ describe('loadReactor, when the download stops', () => {
 
     it('that nothing came, that the file was asked again, and no more that once bytes come', async () => {
       let body!: Body;
-      serveInTurn(never, never, answer((opened) => (body = opened), { headers: { 'Content-Length': String(file.length) } }), rest(HALF - 1));
+      const slow = (init: ResponseInit) => answer((opened) => (body = opened), init);
+      serveInTurn(
+        never,
+        never,
+        slow({ headers: { 'Content-Length': String(file.length) } }),
+        slow({ status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } }),
+      );
       const told: EngineDownloadProgress[] = [];
       const loading = loadReactor(asset, { onProgress: (progress) => told.push(progress) });
       await read();
@@ -567,12 +658,18 @@ describe('loadReactor, when the download stops', () => {
       expect(told).toEqual([{ bytes: 0 }, { bytes: 0, askedAgain: true }]);
       body.enqueue(file.slice(0, HALF));
       await read();
+      await vi.advanceTimersByTimeAsync(1);
       const half = { bytes: HALF, total: file.length };
       expect(told.slice(2)).toEqual([half]);
       await vi.advanceTimersByTimeAsync(LIMIT);
+      expect(told.slice(3)).toEqual([{ ...half, askedAgain: true }]);
+      body.enqueue(file.slice(HALF - 1, 60));
+      await read();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(told.slice(4)).toEqual([{ bytes: 60, total: file.length }]);
+      body.enqueue(file.slice(60));
+      body.close();
       expect((await loading).artifact.kind).toBe('serial-reactor');
-      expect(told[3]).toEqual({ ...half, askedAgain: true });
-      expect(told.slice(4).filter((progress) => progress.askedAgain)).toEqual([]);
     });
 
     it('nothing of a file that comes within a second', async () => {
@@ -580,6 +677,45 @@ describe('loadReactor, when the download stops', () => {
       const onProgress = vi.fn();
       await loadReactor(asset, { onProgress });
       expect(onProgress).not.toHaveBeenCalled();
+    });
+
+    it('without losing a byte when `onProgress` throws', async () => {
+      let body!: Body;
+      const asked = serveInTurn(answer((opened) => (body = opened)));
+      const onProgress = vi.fn(() => {
+        throw new Error('the page failed');
+      });
+      const loading = loadReactor(asset, { onProgress });
+      await read();
+      for (const [from, to] of [[0, 10], [10, 30], [30, file.length]] as const) {
+        body.enqueue(file.slice(from, to));
+        await read();
+        await expect(vi.advanceTimersByTimeAsync(1000)).rejects.toThrow('the page failed');
+      }
+      body.close();
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(onProgress).toHaveBeenCalledTimes(3);
+      expect(asked).toHaveLength(1);
+    });
+
+    // Whichever step of the download the cancel meets: before the first word, and when the next one may be told at once.
+    it.each([0, 2000])('no more once it is cancelled, %i ms from its start', async (after) => {
+      for (let steps = 0; steps < 30; steps++) {
+        let body!: Body;
+        serveInTurn(answer((opened) => (body = opened)));
+        const onProgress = vi.fn();
+        const reader = new EngineDownload(asset, { onProgress }).body.getReader();
+        await read();
+        await vi.advanceTimersByTimeAsync(after);
+        const told = onProgress.mock.calls.length;
+        expect(told).toBe(after === 0 ? 0 : 1);
+        body.enqueue(file.slice(0, 10));
+        for (let step = 0; step < steps; step++) await Promise.resolve();
+        await reader.cancel();
+        await read();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(onProgress).toHaveBeenCalledTimes(told);
+      }
     });
 
     it('no more once the download failed', async () => {
@@ -632,6 +768,44 @@ describe('loadReactor, when the download stops', () => {
     await timers(0);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.signal.aborted).toBe(true);
+  });
+});
+
+describe('reopening', () => {
+  /** An opener whose n-th call gives the n-th of `outcomes`. */
+  function opener(...outcomes: readonly (ReactorAbi | Error)[]) {
+    const open = vi.fn(async () => {
+      const outcome = outcomes[open.mock.calls.length - 1]!;
+      await settle();
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    return open;
+  }
+  const reactor = () => ({ stoppedBy: undefined }) as { stoppedBy: string | undefined } as unknown as ReactorAbi;
+
+  it('gives the calls that wait for one opening its failure, and opens again for a later call', async () => {
+    const abi = reactor();
+    const open = opener(new Error('network error'), abi);
+    const current = reopening(open);
+    const waiting = [current(), current(), current()];
+    for (const call of waiting) await expect(call).rejects.toThrow('network error');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(await Promise.all([current(), current()])).toEqual([abi, abi]);
+    expect(await current()).toBe(abi);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens once for the calls that find it stopped, and gives them the failure of that opening', async () => {
+    const [first, second] = [reactor(), reactor()];
+    const open = opener(first, new Error('no memory'), second);
+    const current = reopening(open);
+    expect(await current()).toBe(first);
+    Object.assign(first, { stoppedBy: 'unreachable' });
+    const waiting = [current(), current()];
+    for (const call of waiting) await expect(call).rejects.toThrow('no memory');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(await current()).toBe(second);
   });
 });
 

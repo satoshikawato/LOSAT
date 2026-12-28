@@ -885,8 +885,10 @@ Same values, faster computation:
   PajaWSV), blastn x0.89-0.91 (AP027202 x LC738875), blastn traceback x0.97; store-forward blocks
   0.5-1.0 -> 0.03-0.12 per row, 7-9 fewer instructions per row. The 8-bit kernel also takes the
   traceback calls whose scores fit 8 bits (blastn; protein traceback with an unscaled matrix, for
-  example `-comp_based_stats 0`). The 16-bit kernel (the traceback of the composition-based
-  redo, whose matrix is scaled) is unchanged: the same change there measured x0.98-1.01.
+  example `-comp_based_stats 0`). The 16-bit kernel (`align16`) has the same row end since 2026-12-29,
+  without a switch: on the wide bands of a scaled matrix (the traceback of the composition-based redo)
+  it measures the same (x0.98-1.01), on bands of one block per row (blastn with a gap extension cost of
+  9 or more) x0.90-0.93 per call.
   The rows of the vector kernels (`XdropScratch`: H and E on 16- and 8-bit lanes and the column letters `sb`; the
   traceback rows stay a `Vec`) start on 64-byte boundaries (`Rows` in `utils/xdrop_simd.rs`, no switch: placement
   only, the same values and lengths; perf/dc-fold-lean). The 256-bit kernels store 32 bytes at `PAD + first` plus

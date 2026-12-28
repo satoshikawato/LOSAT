@@ -495,6 +495,39 @@ fn a_batch_that_finds_the_sequence_as_a_query_neither_fails_its_prefetch_nor_thr
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line DBID hlb 2e-1 (review B2): the walk of the reports' loads leaves out the subject that the
+// scope of the reporting query's batch finds as a query, in that query's report alone: the
+// report's number is the query's, and the subject is named by its ordinal id.
+#[test]
+fn the_walk_leaves_out_a_found_subject_in_its_own_report_alone() {
+    use crate::report::query_bioseq::FoundShown;
+    // The three queries report the sequence of ordinal id 5; query 1's scope finds a query for
+    // it, and for one of ordinal id 7, which no query reports. The list without a Seq-align
+    // (sequence 6 of query 2) is no read of the report.
+    let mut hitlists = vec![
+        hitlist(&[(5, 40), (9, 30)]),
+        hitlist(&[(9, 40), (5, 30)]),
+        hitlist(&[(5, 40), (6, 30)]),
+    ];
+    let mut seen = FoundShown::default();
+    seen.note_generated((1, 5), None, true);
+    seen.note_generated((1, 7), None, true);
+    seen.note_generated((2, 6), None, true);
+    let empty = hitlists[2]
+        .lists_mut()
+        .iter_mut()
+        .find(|list| list.oid == 6)
+        .unwrap();
+    empty.hsps.hsps.clear();
+    assert_eq!(
+        found_keys(seen.numbered_from(0), &hitlists),
+        std::collections::HashSet::from([(1, 5)])
+    );
+    assert!(found_keys(FoundShown::default().numbered_from(0), &hitlists).is_empty());
+}
+
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
 /// `tests/fixtures/blastdbcheck/nonasc_xprog` (70000 bases; ambiguity runs stored at 66000 and
 /// 1000, their offsets decreasing), whose ambiguity data count one entry more than they hold: NCBI's rebuild of a region reads past the data where every stored entry lies

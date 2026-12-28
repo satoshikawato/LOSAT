@@ -96,6 +96,12 @@ impl ShownSubjects<'_> {
         }
     }
 
+    /// Whether some subject has a record of some query batches only
+    /// (`database::ReportedSubjects::scoped`; none for `-subject`).
+    fn has_scoped(&self) -> bool {
+        matches!(self, Self::Database { reported, .. } if !reported.scoped.is_empty())
+    }
+
     /// The letters that the recount of the ranks `recounted` reads where no report reads the
     /// subjects' letters (`database::ReportedSubjects::recounted_letters`).
     fn recounted_letters(&self) -> Option<SubjectLetters<'_>> {
@@ -181,7 +187,116 @@ impl ShownSubjects<'_> {
     }
 }
 
+/// The letters that a query's report reads of subject `rank`: those of the holder whose record
+/// that query's batch alone writes for it (`held`, `ShownSubjects::scoped_at` of the pair), else
+/// the subject's as `letters` gives them. A caller asks `scoped_at` once per pair and reuses it.
+pub(super) fn held_letters<'a>(
+    held: Option<(usize, &'a super::database::ScopedSubject)>,
+    letters: SubjectLetters<'a>,
+    rank: usize,
+) -> SubjectNt<'a> {
+    match held {
+        Some((_, held)) => SubjectNt::Packed(&held.store),
+        None => letters.nt(rank),
+    }
+}
+
 impl<'a> ShownSubjects<'a> {
+    /// The record that the report of the call's query `q_idx` writes for the database sequence of
+    /// rank `rank` where it is one of some query batches only, with its place among them
+    /// (`database::ReportedSubjects::scoped_at`); `None` for `-subject`.
+    pub(super) fn scoped_at(
+        &self,
+        q_idx: usize,
+        rank: usize,
+    ) -> Option<(usize, &'a super::database::ScopedSubject)> {
+        match *self {
+            Self::Fasta { .. } => None,
+            Self::Database { reported, .. } => reported.scoped_at(q_idx, rank),
+        }
+    }
+
+    /// The index in the tabular ids (`tabular_subject_ids`) of the id that the report of the
+    /// call's query `q_idx` writes for subject `rank`: a record's of some query batches only
+    /// after the ranks (`scoped_at`), else the rank's.
+    pub(super) fn id_index(&self, q_idx: usize, rank: usize) -> usize {
+        match *self {
+            Self::Database { reported, .. } => reported
+                .scoped_at(q_idx, rank)
+                .map_or(rank, |(place, _)| reported.ordinals.len() + place),
+            Self::Fasta { .. } => rank,
+        }
+    }
+
+    /// The records that the reports of the call's queries write for the subjects of `hits` (the
+    /// pairwise report's HSPs) where they are of some query batches only (`scoped_at`), by (query,
+    /// rank) ascending, as the pairwise report reads them in the subjects' places
+    /// (`pairwise::FoundRecords`). Not where the scope finds a query for the subject (`finds`),
+    /// which it writes first (`pairwise_hits`). Empty where no subject has one (no heap is taken).
+    pub(super) fn scoped_records(
+        &self,
+        hits: &[PairwiseHit],
+        finds: crate::report::pairwise::ReportedFinds<'_>,
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        let Self::Database { reported, .. } = *self else {
+            return Vec::new();
+        };
+        if reported.scoped.is_empty() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        for hit in hits {
+            let pair = (hit.hit.q_idx, hit.hit.s_idx);
+            let (q_idx, rank) = (pair.0 as usize, pair.1 as usize);
+            if let Some((_, held)) = reported.scoped_at(q_idx, rank) {
+                if finds.of(q_idx, rank).is_none() {
+                    records.push((pair, Arc::clone(&held.bioseq.record)));
+                }
+            }
+        }
+        records.sort_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+
+    /// The library's records of the pairs of `hits` whose query's batch alone writes a holder's
+    /// record for the subject (`scoped_at`): the holder's id and length, as the tables write them
+    /// (`tabular::values_at`; the id as `common::database::library_subject` names a sequence),
+    /// one per pair of adjacent HSPs. Empty where no subject has one (no heap is taken).
+    pub(super) fn scoped_subjects(
+        &self,
+        hits: &[PairwiseHit],
+    ) -> Vec<crate::api::local_blast::FoundSubject> {
+        let Self::Database { reported, .. } = *self else {
+            return Vec::new();
+        };
+        if reported.scoped.is_empty() {
+            return Vec::new();
+        }
+        let mut subjects: Vec<crate::api::local_blast::FoundSubject> = Vec::new();
+        for hit in hits {
+            let pair = (hit.hit.q_idx, hit.hit.s_idx);
+            if subjects.last().is_some_and(|last| last.pair == pair) {
+                continue;
+            }
+            if let Some((_, held)) = reported.scoped_at(pair.0 as usize, pair.1 as usize) {
+                let record = &held.bioseq.record;
+                subjects.push(crate::api::local_blast::FoundSubject {
+                    pair,
+                    id: crate::api::Id::new(
+                        &crate::algorithm::common::database::library_parsed_id(
+                            record,
+                            record.first_title(),
+                            false,
+                        ),
+                    ),
+                    length: held.length,
+                });
+            }
+        }
+        subjects
+    }
+
     /// The archive's listing of the run's `-subject` records; each its own for a database.
     pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
         match *self {
@@ -514,7 +629,10 @@ pub(super) fn render(
     // the subjects' letters (`reads`).
     let held = shown.recounted();
     let reads = reads_subject_letters(outputs, pssm, hard_masked, has_nullb);
-    if !held.is_empty() || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads {
+    if !held.is_empty()
+        || shown.has_scoped()
+        || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads
+    {
         recount_shown_counts(
             query_records,
             query_bioseq,
@@ -522,7 +640,7 @@ pub(super) fn render(
             hitlists,
             genetic_code,
             (hard_masked, has_nullb, held),
-            reads,
+            (reads, shown),
         )?;
     }
     // BLAST XML (outfmt 5, and the XML2 and JSON documents of 15 and 16): its texts are made,
@@ -707,7 +825,7 @@ pub(super) fn render(
     // The found queries' records by (query, rank), ascending (`ReportedFinds::records`, each by
     // its query Bioseq's molecule), which outfmt 0 to 4 write; empty where the scope finds and
     // describes none, which costs one test.
-    let found_list = finds.records(
+    let mut found_list = finds.records(
         hitlists.iter().enumerate().flat_map(|(q_idx, hitlist)| {
             hitlist
                 .lists()
@@ -719,26 +837,56 @@ pub(super) fn render(
         }),
         show_gis,
     );
+    // The holders' records that the reports of some query batches only write for subjects, by
+    // (query, rank) (`ShownSubjects::scoped_records`, line DBID hlb step 2e), in the same list:
+    // the description lines and the headings read both in the subjects' places. A holder's record
+    // takes the place of the subject's own with a query's title (`described_record`), as one of
+    // every batch does (`ReportedFinds::holds_other`).
+    let scoped_list = match pairwise_hits.as_deref() {
+        Some(rows) if !pairwise_views.is_empty() => shown.scoped_records(rows, finds),
+        _ => Vec::new(),
+    };
+    if !scoped_list.is_empty() {
+        found_list.retain(|(pair, _)| {
+            scoped_list
+                .binary_search_by_key(pair, |&(scoped, _)| scoped)
+                .is_err()
+        });
+        found_list.extend(scoped_list.iter().cloned());
+        found_list.sort_unstable_by_key(|&(pair, _)| pair);
+    }
     let found = crate::report::pairwise::FoundRecords::new(&found_list);
+    let scoped_records = crate::report::pairwise::FoundRecords::new(&scoped_list);
     // The scopes of the run's queries, by the run's numbers.
     let shown_scopes = ranges.query_scopes.map(|scopes| scopes.numbered_from(0));
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         // A database sequence that the scope finds as a query of the report has that query's id
-        // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
-        // records (`FormatObserver::found_subjects`).
+        // and length in the tables (`common::tabular::TabularSubjects`), and one for which the
+        // query's batch alone writes a holder's record has the holder's (`tabular::values_at`);
+        // so in the caller's records (`FormatObserver::found_subjects`), in one call.
         if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
             (shown, outputs.observer.as_deref_mut())
         {
-            if seen.any() {
-                let subjects =
-                    crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
-                        seen.of(q, *reported.ordinals.get(rank)?)
-                    });
-                if !subjects.is_empty() {
-                    observer.found_subjects(subjects);
-                }
+            let mut subjects = if seen.any() {
+                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
+                    seen.of(q, *reported.ordinals.get(rank)?)
+                })
+            } else {
+                Vec::new()
+            };
+            let scoped = shown.scoped_subjects(pairwise_hits);
+            if !scoped.is_empty() {
+                // The found query's first: the tables write it where the scope finds one
+                // (`values_at` reads the holder only where `seen_at` finds none); a stable sort
+                // keeps it first of its pair.
+                subjects.extend(scoped);
+                subjects.sort_by_key(|subject| subject.pair);
+                subjects.dedup_by_key(|subject| subject.pair);
+            }
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -846,53 +994,85 @@ pub(super) fn render(
                 }
                 ShownSubjects::Fasta { .. } => Ok(()),
                 ShownSubjects::Database { reported, .. } => {
-                    let parsed = &reported.parsed;
-                    crate::algorithm::common::database::refuse_described_lines(
-                        query_records.len(),
-                        reported_ranks,
-                        |q_idx| Ok(described(view, q_idx)),
-                        parsed,
-                        |rank| reported.loads.load(rank as usize),
-                        oid_of,
-                        false,
-                        program,
-                    )?;
-                    let batches = batches.get_or_insert_with(|| {
+                    let batches = &*batches.get_or_insert_with(|| {
                         crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
                             query_records,
                             batch_starts,
                         )
                     });
-                    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                        0..query_records.len(),
-                        reported_ranks,
-                        |q_idx| {
-                            let ranks = described(view, q_idx);
-                            if found.is_empty() {
-                                return Ok(ranks);
-                            }
-                            // The reports write the found query's record or title in a subject's
-                            // place (`found`, line RG item X7-3), checked here as a shown title
-                            // (`check_shown_parsed_subject`, as BLASTX's and BLASTP's, with the
-                            // database's molecule: a found record reads its own, a protein
-                            // query's, and a described subject's heading stays the nucleotide
-                            // sequence's, line RG-KB X7-3 PR-D review D2b); a sequence whose
-                            // record is a holder's stays refused (`ReportedFinds::holds_other`,
-                            // line DBID hr2dl D-6, as every program's).
-                            crate::algorithm::common::database::pairwise_unshown_ranks(
-                                ranks,
-                                |rank| finds.holds_other(rank as usize),
-                                |rank| found.record(q_idx, rank).map(|record| &**record),
-                                (false, false),
-                                oid_of,
-                                program,
-                            )
-                        },
-                        parsed,
-                        oid_of,
-                        (shown_scopes, &*batches),
-                        program,
-                    )
+                    // Of the queries that `asks` names, whose reports write the records `parsed`.
+                    let refuse = |asks: &dyn Fn(usize) -> bool,
+                                  parsed: &[Option<
+                        Arc<crate::report::db_subject::ParsedSubject>,
+                    >]| {
+                        crate::algorithm::common::database::refuse_described_lines(
+                            query_records.len(),
+                            |q_idx| match asks(q_idx) {
+                                true => reported_ranks(q_idx),
+                                false => Vec::new(),
+                            },
+                            |q_idx| Ok(described(view, q_idx)),
+                            parsed,
+                            |rank| reported.loads.load(rank as usize),
+                            oid_of,
+                            false,
+                            program,
+                        )?;
+                        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+                            (0..query_records.len()).filter(|&q_idx| asks(q_idx)),
+                            reported_ranks,
+                            |q_idx| {
+                                let ranks = described(view, q_idx);
+                                if found.is_empty() {
+                                    return Ok(ranks);
+                                }
+                                // The reports write the found query's record or title in a
+                                // subject's place (`found`, line RG item X7-3), checked here as a
+                                // shown title (`check_shown_parsed_subject`, as BLASTX's and
+                                // BLASTP's, with the database's molecule: a found record reads its
+                                // own, a protein query's, and a described subject's heading stays
+                                // the nucleotide sequence's, line RG-KB X7-3 PR-D review D2b); a
+                                // sequence whose record is a holder's, in every batch
+                                // (`ReportedFinds::holds_other`) or in this query's
+                                // (`scoped_records`: there also the sequence's own, where the
+                                // other batches write none), stays refused (line DBID hr2dl D-6, as
+                                // every program's).
+                                crate::algorithm::common::database::pairwise_unshown_ranks(
+                                    ranks,
+                                    |rank| {
+                                        finds.holds_other(rank as usize)
+                                            || scoped_records.record(q_idx, rank).is_some()
+                                    },
+                                    |rank| found.record(q_idx, rank).map(|record| &**record),
+                                    (false, false),
+                                    oid_of,
+                                    program,
+                                )
+                            },
+                            parsed,
+                            oid_of,
+                            (shown_scopes, batches),
+                            program,
+                        )
+                    };
+                    // The queries whose reports write the records in the subjects' places, in one
+                    // call (each call reads every reported record once), then each query with
+                    // records of its batch alone (`scoped_records`) with those of its own scope.
+                    let mut apart: Vec<usize> = scoped_list
+                        .iter()
+                        .map(|&((q_idx, _), _)| q_idx as usize)
+                        .collect();
+                    apart.dedup();
+                    refuse(
+                        &|q_idx| apart.binary_search(&q_idx).is_err(),
+                        &reported.parsed,
+                    )?;
+                    apart.iter().try_for_each(|&q_idx| {
+                        refuse(
+                            &|asked| asked == q_idx,
+                            &scoped_records.parsed_of(&reported.parsed, q_idx),
+                        )
+                    })
                 }
             },
         )?;
@@ -1497,8 +1677,10 @@ fn write_tabular(
             // as a query (`HitLoads::thrown_in`).
             let thrown = loads.thrown_in(q_idx, oid).is_some();
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
+            // The id that the query's batch writes for it (`ShownSubjects::id_index`).
+            let id_index = shown.id_index(q_idx, oid);
             let failure =
-                crate::algorithm::common::tabular::default_failure(subject_ids, thrown, oid);
+                crate::algorithm::common::tabular::default_failure(subject_ids, thrown, id_index);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
             // The subject's first row (the default fields read it) loads it where the query's
             // batch did not prefetch it (`QueryWarnings::subject_read`).
@@ -1612,10 +1794,10 @@ fn write_tabular(
                 writer.write_all(query.shown_id())?;
                 writer.write_all(b"\t")?;
                 // A failed lookup's row stopped before its subject id (`default_stop`).
-                rows.found(oid);
+                rows.found(id_index);
                 writer.write_all(crate::algorithm::common::tabular::printed_id(
                     subject_ids,
-                    oid,
+                    id_index,
                 ))?;
                 writeln!(
                     writer,
@@ -1846,13 +2028,19 @@ fn pairwise_hits(
                 "TBLASTN report payload count mismatch"
             );
             // The subject's letters, or (EXPERIMENT, LOSAT_X_TBNSTORE) its packed form, of which
-            // the translations and the rows below read windows.
-            let subject_seq = subject_letters.nt(oid);
+            // the translations and the rows below read windows: those of the holder whose record
+            // the query's batch alone writes for it, at its places (`ShownSubjects::scoped_at`),
+            // where the scope finds no query for it (`found`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
             // The query Bioseq that NCBI's scope finds for the subject (`ReportedFinds::of`, line
             // RG item X7-3), whose letters the rows read (`found_query_rows`): one test per list where
             // none is found.
             let found = found_code.and_then(|display| Some((finds.of(q_idx, oid)?, display)));
+            let held = match found {
+                Some(_) => None,
+                None => shown.scoped_at(q_idx, oid),
+            };
+            let subject_seq = held_letters(held, subject_letters, oid);
             // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
             // misses the query's row then goes through the subject's (`query_row_masks`).
             let pair = !report_masks.is_empty()
@@ -2003,7 +2191,10 @@ fn pairwise_hits(
                 let (subject_length, subject_frame) = match &found_rows {
                     Some((_, found_frame, found_length)) => (*found_length, *found_frame),
                     None => {
-                        let subject_length = ranges.subjects.length(oid, subject_seq.len());
+                        let subject_length = held.map_or_else(
+                            || ranges.subjects.length(oid, subject_seq.len()),
+                            |(_, held)| held.length,
+                        );
                         let subject_frame = if matches!(
                             edge,
                             crate::report::pairwise::PairwiseEdge::NullbEmptySubjectRow { .. }
@@ -2069,8 +2260,12 @@ fn pairwise_hits(
                     positives: Some(report_positives),
                     gaps: Some(payload.gap_letters),
                     subject_length: Some(subject_length),
+                    // The record that the query's batch writes for the subject: a holder's of
+                    // that batch alone (`held`), else the one in the subject's place.
                     subject_title: crate::blastinput::fasta_reader::hit_subject_title(
-                        &subject.title,
+                        held.map_or(subject.title.as_slice(), |(_, held)| {
+                            held.bioseq.record.first_title()
+                        }),
                     ),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342:
                     // eDontAdjustMatrix -> 0; eCompoScaleOldMatrix -> 1;
@@ -2257,7 +2452,8 @@ fn write_pairwise(
     html: Option<&Arc<crate::report::html_ids::HtmlLinks>>,
     html_masks: Option<&[crate::report::query_anchored::HspMasks]>,
     // The found queries' records in their subjects' places (line RG item X7-3,
-    // `report::pairwise::FoundRecords`), passed to every view of the report (outfmt 0 and
+    // `report::pairwise::FoundRecords`) and the holders' of some query batches only
+    // (`ShownSubjects::scoped_records`), passed to every view of the report (outfmt 0 and
     // the query-anchored sections write them; the shown titles of the others are checked).
     found: crate::report::pairwise::FoundRecords<'_>,
 ) -> Result<()> {
@@ -2515,7 +2711,9 @@ pub(super) fn recounts_shown_counts(
 /// (`has_nullb`), these where a report reads the subjects' letters (`reads`,
 /// `reads_subject_letters`), and for the subjects `held` (ranks, ascending) whose
 /// holders' letters, other than the subjects', the rows read (line DBID hr-2b: NCBI's scope gives
-/// the holder's Bioseq for the Seq-align id, `database::ReportedSubjects::recounted`). Stage D
+/// the holder's Bioseq for the Seq-align id, `database::ReportedSubjects::recounted`), or in the
+/// reports of the queries of some batches only (`shown`'s `ShownSubjects::scoped_at`, line DBID
+/// hlb step 2e: on that holder's letters, `database::ScopedSubject::recount`). Stage D
 /// counts on the searched NCBIstdaa codes;
 /// NCBI's reports compare the rows' letters, where a lower-case letter is identical to no subject
 /// letter and the gap residue's `-` is identical to a gap of the subject (an identity and a gap,
@@ -2528,20 +2726,28 @@ fn recount_shown_counts(
     hitlists: &mut [KappaResultHitList],
     genetic_code: u8,
     (hard_masked, has_nullb, held): (bool, bool, &[usize]),
-    reads: bool,
+    (reads, shown): (bool, &ShownSubjects<'_>),
 ) -> Result<()> {
     let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
     let has_nullb = reads && has_nullb;
+    let has_scoped = shown.has_scoped();
     let mut x_window = Vec::new();
-    for (query, hitlist) in query_records.iter().zip(hitlists.iter_mut()) {
+    for (q_idx, (query, hitlist)) in query_records.iter().zip(hitlists.iter_mut()).enumerate() {
         let letters = QueryLetters::new(query.seq(), query_bioseq);
         let recount_query = reads && (hard_masked || letters.shows_other_letters());
-        if !recount_query && !has_nullb && held.is_empty() {
+        if !recount_query && !has_nullb && held.is_empty() && !has_scoped {
             continue;
         }
         for list in hitlist.lists_mut() {
             let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            let recount_all = recount_query || held.binary_search(&oid).is_ok();
+            // A record of some query batches only is counted on its holder's letters where they
+            // are other than the subject's (`database::ScopedSubject::recount`), as a rank's.
+            let scoped = shown.scoped_at(q_idx, oid);
+            let recount_all = recount_query
+                || scoped.map_or_else(
+                    || held.binary_search(&oid).is_ok(),
+                    |(_, held)| held.recount,
+                );
             // A list with nothing to count again reads no letters (where no report reads them,
             // only the held subjects' are kept).
             let counts_again =
@@ -2549,7 +2755,10 @@ fn recount_shown_counts(
             if !counts_again {
                 continue;
             }
-            let subject_seq = subject_letters.nt(oid);
+            let subject_seq = match scoped {
+                Some((_, held)) => SubjectNt::Packed(&held.store),
+                None => subject_letters.nt(oid),
+            };
             let mut translation = TargetTranslation::of(subject_seq, &code);
             for (linked, payload) in list.hsps.hsps.iter().zip(list.payloads.iter_mut()) {
                 if !recount_all && payload.nullb.is_none() {

@@ -6,7 +6,7 @@ name: Fuzz
 # Job `build` builds the one program that holds every target; the jobs `<target>` search with it for a
 # fixed time on every CPU of a runner, each from the target's seeds and from the corpus that the earlier
 # runs kept. A finding (a panic, a hang, an oversized allocation, a report of the address sanitizer)
-# ends the target's search and fails its job; the input is in the run's artifact `findings-<target>-<attempt>`.
+# fails the target's job; the input is in the run's artifact `findings-<target>-<attempt>`.
 #
 # No pull request builds the fuzz program, so this run is the only place that shows a change of LOSAT
 # that breaks its build: job `build` fails then, and the run with it, without a search.
@@ -17,7 +17,8 @@ name: Fuzz
 #
 # Time: 6 minutes for each target, and for all ten targets (four on 2026-12-29, six more in work)
 # under 2 hours of runner time a week by estimate, with the build and, in each job, the checkout and
-# two passes over the corpus.
+# two passes over the corpus. libFuzzer reads the corpus a third time inside the 6 minutes, before
+# `-fork` searches: about 95 seconds for the largest corpus on a busy laptop (2026-12-28).
 #
 # The corpus is kept as the artifact `corpus-<target>` (30 days, the most that the repository's setting
 # allows) and not in the Actions cache: that is full (10.7 GB of 10 GB on 2026-12-29) and dropped entries
@@ -36,8 +37,9 @@ on:
 permissions:
   contents: read
 
+# One run at a time for each branch searched, since the runs hand the corpus on.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'refs/heads/dev' || github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -58,6 +60,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
+      branch: ${{ steps.plan.outputs.branch }}
       commit: ${{ steps.plan.outputs.commit }}
       targets: ${{ steps.plan.outputs.targets }}
       seconds: ${{ steps.plan.outputs.seconds }}
@@ -66,10 +69,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}
-      # `minutes`, the time limit of a target's job: 30 minutes beside the search.
+      # `branch`, the branch whose code is searched; `minutes`, the time limit of a target's job: 30
+      # minutes beside the search.
       - name: Targets and search time
         id: plan
         env:
+          BRANCH: ${{ github.event_name == 'schedule' && 'dev' || github.ref_name }}
           INPUT_SECONDS: ${{ inputs.seconds }}
         run: |
           set -euo pipefail
@@ -80,6 +85,7 @@ jobs:
           fi
           targets=$(LOSAT/fuzz/fuzz.sh targets | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))')
           {
+            echo "branch=$BRANCH"
             echo "commit=$(git rev-parse HEAD)"
             echo "targets=$targets"
             echo "seconds=$seconds"
@@ -111,7 +117,8 @@ jobs:
           path: LOSAT/fuzz/target/x86_64-unknown-linux-gnu/release/readers
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          # As long as a run can be started again.
+          retention-days: 30
 
   search:
     name: ${{ matrix.target }}
@@ -146,24 +153,27 @@ jobs:
           set -euo pipefail
           chmod +x LOSAT/fuzz/target/x86_64-unknown-linux-gnu/release/readers
           LOSAT/fuzz/fuzz.sh seeds
-      # From the newest earlier run of this workflow on the same branch, scheduled or started by hand,
-      # that still has the target's corpus, whatever its result: a run with a finding is red and kept
-      # its corpus. When GitHub does not give a corpus that is there, or the list of them, the
-      # search goes on from the seeds, but keeps nothing: the old corpus stays the newest.
+      # From the newest run of this workflow that searched the same branch (a scheduled run searches dev)
+      # and still has the target's corpus, whatever its result: a run with a finding is red and kept
+      # its corpus. That is this run itself when its jobs are run again, so a finding of the first
+      # attempt stays. When GitHub does not give a corpus that is there, or the list of them, the
+      # search goes on from the seeds, but keeps nothing (the old corpus stays the newest), and
+      # step `Result` fails.
       - name: Corpus of the earlier runs
         id: corpus
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.build.outputs.branch }}
         run: |
           set -euo pipefail
           name=corpus-$TARGET
           # `gh api` prints the body of an error to its standard output: only an answer is passed on.
           find_run() {
             local runs run
-            runs=$(gh run list --workflow fuzz.yml --branch "$GITHUB_REF_NAME" --limit 100 \
-              --json databaseId,event --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)
-                | select(.event == \"schedule\" or .event == \"workflow_dispatch\") | .databaseId]") &&
+            runs=$(gh run list --workflow fuzz.yml --limit 100 --json databaseId,event,headBranch --jq '[.[]
+              | select((.event == "schedule" and env.BRANCH == "dev")
+                  or (.event == "workflow_dispatch" and .headBranch == env.BRANCH)) | .databaseId]') &&
             run=$(gh api "repos/$GH_REPO/actions/artifacts?name=$name&per_page=100" --jq "[.artifacts[]
               | select(.expired | not) | .workflow_run
               | select(.head_repository_id == .repository_id) | .id | select(IN($runs[]))] | max // empty") &&
@@ -191,7 +201,8 @@ jobs:
           fi
           echo "keep=$keep" >> "$GITHUB_OUTPUT"
           echo "$(find "LOSAT/fuzz/corpus/$TARGET" -type f | wc -l) inputs with the seeds"
-      # libFuzzer's exit status is the step's.
+      # libFuzzer's exit status is the step's. With `-fork` it can be 0 although a search that ended
+      # last wrote a finding: step `Result` looks for the files.
       - name: Search
         env:
           DURATION: ${{ needs.build.outputs.seconds }}
@@ -232,3 +243,21 @@ jobs:
           path: LOSAT/fuzz/artifacts/${{ matrix.target }}/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Result
+        if: ${{ !cancelled() }}
+        env:
+          KEEP: ${{ steps.corpus.outputs.keep }}
+        run: |
+          set -euo pipefail
+          status=0
+          mkdir -p "LOSAT/fuzz/artifacts/$TARGET"
+          findings=$(find "LOSAT/fuzz/artifacts/$TARGET" -type f ! -name 'slow-unit-*' -printf '%f ')
+          if [ -n "$findings" ]; then
+            echo "::error::$TARGET: findings: $findings"
+            status=1
+          fi
+          if [ "$KEEP" != true ]; then
+            echo "::error::$TARGET: the kept corpus was not read, so a finding in it was not tried again"
+            status=1
+          fi
+          exit "$status"

@@ -41,8 +41,9 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 ## The weekly run
 
 `.github/workflows/fuzz.yml` builds the program and searches each target for 6 minutes on every CPU of a
-runner, on Saturdays (17:37 UTC) on `dev`, or on a branch when it is started there by hand (`gh workflow run fuzz.yml
---ref <branch> -f seconds=<n>`). The job of a target with a finding is red. Its input is kept 30 days:
+runner, every week on `dev` (due on Saturdays at 17:37 UTC; GitHub starts it up to half a day late), or on a
+branch when it is started there by hand (`gh workflow run fuzz.yml --ref <branch> -f seconds=<n>`; on `dev`
+it goes on from the weekly run's corpus). The job of a target with a finding is red. Its input is kept 30 days:
 
 ```sh
 gh run list --workflow fuzz.yml

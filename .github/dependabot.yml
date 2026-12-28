@@ -26,8 +26,9 @@
 #   puts the update of a dependency of both directories into one pull request (`group-by`); without
 #   it each directory would get its own, and dev would hold two versions between their merges. When a
 #   package that only other packages need moves in one of the two lock files, move it in the other with
-#   the command above; no check compares them. libfuzzer-sys is a dependency of LOSAT/fuzz alone. No pull
-#   request builds LOSAT/fuzz: fuzz.yml does, weekly or when dispatched.
+#   the `--precise` command above; no check compares them. No pull request builds LOSAT/fuzz: fuzz.yml
+#   does, weekly or when dispatched. So a pull request for libfuzzer-sys, a dependency of LOSAT/fuzz alone,
+#   passes the checks without a build with it: dispatch fuzz.yml on its branch before the merge.
 # - npm: minor and patch updates of web/ (the npm workspaces web/app and web/packages/losat, one lock
 #   file web/package-lock.json) in one pull request; each major update in its own. @playwright/test
 #   has a pull request of its own, which fails until web.yml's container image has its version, so

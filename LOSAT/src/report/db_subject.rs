@@ -659,15 +659,32 @@ fn made_order<'p>(
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
 pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
+    crate::seqid::mask_handle::with_handle_key(id, handle_hash)
+}
+
+/// [`handle_key`] of a Textseq-id with the accession of `id` alone, without its version, name and
+/// release; `None` for an id that has no accession.
+pub(crate) fn accession_key(id: &ParsedSeqId) -> Option<HandleKey> {
+    let accession = id.textseq()?.accession.as_deref()?;
+    crate::seqid::mask_handle::with_textseq_handle_key(
+        id,
+        Some(accession),
+        None,
+        None,
+        None,
+        handle_hash,
+    )
+}
+
+/// The [`HandleKey`] of the bytes `key` of a handle's key.
+fn handle_hash(key: &[u8]) -> HandleKey {
     use std::hash::{Hash, Hasher};
-    crate::seqid::mask_handle::with_handle_key(id, |key| {
-        let mut low = std::hash::DefaultHasher::new();
-        key.hash(&mut low);
-        let mut high = std::hash::DefaultHasher::new();
-        0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
-        key.hash(&mut high);
-        (u128::from(high.finish()) << 64) | u128::from(low.finish())
-    })
+    let mut low = std::hash::DefaultHasher::new();
+    key.hash(&mut low);
+    let mut high = std::hash::DefaultHasher::new();
+    0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
+    key.hash(&mut high);
+    (u128::from(high.finish()) << 64) | u128::from(low.finish())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498

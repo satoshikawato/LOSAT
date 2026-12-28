@@ -10300,10 +10300,16 @@ fn check_batch_subject_finds(
         };
         let asked = finds.asked_by(writers);
         if asked {
+            let has_rows = |query: usize| {
+                let list = query
+                    .checked_sub(start)
+                    .and_then(|at| batch_hit_lists.get(at));
+                list.is_some_and(|list| list.as_ref().is_some_and(|list| list.hsplist_count > 0))
+            };
             crate::report::query_bioseq::check_replaced_queries(
                 query_bioseqs,
                 finds.records(parsed),
-                (scopes, start),
+                (scopes, start, &has_rows),
                 &run,
                 program,
             )?;

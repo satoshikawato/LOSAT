@@ -7446,7 +7446,8 @@ fn described_over_batches(
                 continue;
             }
             let records = [(name, &sequence)];
-            let start = (&scopes, searched.start);
+            let has_rows = |query: usize| input[searched_at[query]].1 == 'r';
+            let start = (&scopes, searched.start, &has_rows as &dyn Fn(usize) -> bool);
             if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err() {
                 return shown + "!";
             }
@@ -7587,6 +7588,11 @@ fn a_query_that_is_not_looked_up_by_a_reported_id_is_not_replaced() {
             let shown = described_over_batches(batches, (false, held), lookup);
             assert_eq!(shown, wanted, "{batches} {held}");
         }
+    }
+    // SAM names a query that has rows by its accession, and looks it up by that.
+    for (batches, wanted) in [("qr | gu | qr", "=="), ("qr | gr | qr", "=!")] {
+        let shown = described_over_batches(batches, (false, true), DisplayLookup::Rows);
+        assert_eq!(shown, wanted, "{batches}");
     }
 }
 

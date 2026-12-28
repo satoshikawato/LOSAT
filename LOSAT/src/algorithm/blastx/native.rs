@@ -1542,7 +1542,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         crate::report::query_bioseq::check_replaced_queries(
             &seen,
             finds.records(parsed),
-            (scopes.run(), first),
+            (scopes.run(), first, &|_| true),
             &run,
             options.program().refusal,
         )?;

@@ -4693,8 +4693,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `gb|AAQ00004.1|NMX first` (100 random bases, then bases 1-200 of the record), `lcl|rep reports` and `gb|AAQ00004.1| second`
   (90 random bases), in query batches of one: the first batch's description line binds the record's display ID to the first
   query, which NCBI finds for the last too (row `db.qlo.bn.sub.names.bound.f1`). `qnn_names_dust.fna`: `gb|AAQ00004.1| first`
-  (as before, then 60 bases of `AT`) and `gb|AAQ00004.1|NMX second` (90 random bases): DUST binds the ID so (row
-  `db.qlo.bn.sub.names.dust.f0`). In both, LOSAT shows the first for the second, as it does for every such pair; where the
+  (300 random bases, then 60 of `AT`) and `gb|AAQ00004.1|NMX second` (90 random bases): no query reports the record, but
+  DUST binds the second's ID to the first (row `db.qlo.bn.sub.names.dust.f0`). In both, LOSAT shows the first for the second, as it does for every such pair; where the
   second has a hit, that is not NCBI's report. `qnn_dust_unnamed.fna`: `gb|AAQ00004.1|NMX first` and `gb|AAQ00004.1| second`,
   both masked: no warning in the archive, since NCBI finds the first for the second (row
   `db.qlo.bn.sub.dust.unnamed.f11`). `qnn_ownidgi.fna`: `lcl|rep reports` (bases 1-300 of

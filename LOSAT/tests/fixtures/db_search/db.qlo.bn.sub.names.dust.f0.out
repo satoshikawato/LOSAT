@@ -15,34 +15,9 @@ Database: User specified sequence set (Input: tests/db_search/qlo/sn_ver.fa).
 Query= AAQ00004.1 first
 
 Length=360
-                                                                      Score     E
-Sequences producing significant alignments:                          (Bits)  Value
-
-AAQ00004.1 first                                                      370     5e-107
 
 
->AAQ00004.1 subject with a version
-Length=480
-
- Score = 370 bits (200),  Expect = 5e-107
- Identities = 200/200 (100%), Gaps = 0/200 (0%)
- Strand=Plus/Plus
-
-Query  101  CTTGTCTCCAAGTACCCATTTAGTAGACAAATCGTTCCATCACCAATTCGCTGGTTGTTG  160
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  1    CTTGTCTCCAAGTACCCATTTAGTAGACAAATCGTTCCATCACCAATTCGCTGGTTGTTG  60
-
-Query  161  AACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTAC  220
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   AACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTAC  120
-
-Query  221  GCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCCCCTCAAATTATCCGGACTCG  280
-            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  121  GCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCCCCTCAAATTATCCGGACTCG  180
-
-Query  281  GTAAGGGCAGCGAGTAAATA  300
-            ||||||||||||||||||||
-Sbjct  181  GTAAGGGCAGCGAGTAAATA  200
+***** No hits found *****
 
 
 

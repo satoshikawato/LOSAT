@@ -4603,10 +4603,12 @@ fn check_found_records(
             other_batches: None,
         };
         let mut seen = reports.seen.borrow_mut();
+        let has_rows =
+            |query: usize| (ordered.iter()).any(|hsp| start + hsp.hit.q_idx as usize == query);
         crate::report::query_bioseq::check_replaced_queries(
             &seen,
             finds.records(parsed),
-            (scopes, start),
+            (scopes, start, &has_rows),
             &run,
             program,
         )?;

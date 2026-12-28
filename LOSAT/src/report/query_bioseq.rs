@@ -1393,8 +1393,8 @@ impl FoundShown {
         Ok(holder)
     }
 
-    /// The first of the queries of `span` that the Seq-align id `id` finds, where they have one
-    /// accession and version and the reports show nothing that tells them apart ([`HiddenParts`]).
+    /// The first of the queries of `span` that the id `id` finds, where they have one accession and
+    /// version and the reports show nothing that tells them apart ([`HiddenParts`]).
     fn alike_holder<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -1560,9 +1560,16 @@ impl FoundShown {
         };
         let first = span.start;
         let several = OfSeveral::FirstAdded;
-        let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display)
-        })?;
+        let held = (&record, skipped);
+        let holders = self.span_holders(span.clone(), known.clone(), held)?;
+        let found = holders.index.display_found(keys);
+        let holder = holders
+            .taken((found, display), held, several)
+            .or_else(|refused| {
+                let alike = self.alike_holder(display, (span, known), held);
+                let weak = found.is_some_and(crate::seqid::relation::Found::weak);
+                alike.map(|holder| (holder, weak)).ok_or(refused)
+            })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
         self.note_display_holder(
             (query, ordinal),
@@ -1769,11 +1776,17 @@ impl FoundShown {
         if first.possible > query {
             return Ok(());
         }
-        // A title found among several queries, which LOSAT refused before in every run.
+        // A title found among several of the queries that the caller holds, which LOSAT refused
+        // before in every run.
         let several =
             !twin && lookup == DisplayLookup::Lines && matches!(found, Found::Several { .. });
         if several && scopes.refuses_shown_find() {
-            return Err(NotNoted::NoHolder);
+            let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
+            let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
+            match self.span_find(span, run.known.clone(), held, find) {
+                Ok(None | Some(Found::Query { .. })) => {}
+                _ => return Err(NotNoted::NoHolder),
+            }
         }
         // The two reports, one report where the caller knows the first.
         let lookups = [first.possible, first.sure.min(query)];
@@ -1819,7 +1832,7 @@ impl FoundShown {
                 && took_another
                 && !repeat
                 && scopes.later_searched_holds(query, &keys.display)
-                && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run)
+                && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run, None)
         {
             return Err(NotNoted::NoHolder);
         }
@@ -2013,7 +2026,7 @@ impl FoundShown {
         let held = (&run.record, run.skipped);
         let kept = self.holders.contains_key(&span);
         let holders = self.span_holders(span.clone(), run.known.clone(), held)?;
-        let pick = holders.index.display_found(keys).map(|found| ReadPick {
+        let mut pick = holders.index.display_found(keys).map(|found| ReadPick {
             weak: found.weak(),
             holder: match found {
                 Found::Query { item, .. } => Ok(holders.holder(item)),
@@ -2022,6 +2035,10 @@ impl FoundShown {
             },
             alone: false,
         });
+        if let Some(pick) = pick.as_mut().filter(|pick| pick.holder.is_err()) {
+            let alike = self.alike_holder(id, (span.clone(), run.known.clone()), held);
+            pick.holder = alike.ok_or(NotNoted::NoHolder);
+        }
         if !reads_on && !kept {
             self.holders.remove(&span);
         }
@@ -5597,20 +5614,34 @@ fn repeats_alone(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
-/// Whether the id of the Seq-loc of a searched query from `from` on, of those that the caller `run`
-/// holds, has the handle of `id`: NCBI looks that query up by it. `true` where the caller holds none.
-/// Another id of the query (`gi|7|gb|X.1|` for `gb|X.1|`) is not looked up.
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187, 212-243
+/// Whether NCBI looks a searched query from `from` on, of those that the caller `run` holds, up by
+/// the id `id`: where its Seq-loc's id has the handle, not another id of it (`gi|7|gb|X.1|` for
+/// `gb|X.1|`), but in SAM, which names a query that has rows (`has_rows`; `None`: not known) by its
+/// accession and looks it up by that. `true` where the caller holds no query.
 fn is_looked_up_from(
     from: usize,
     id: &crate::seqid::model::ParsedSeqId,
     run: &SeenRun<'_, '_>,
+    has_rows: Option<&dyn Fn(usize) -> bool>,
 ) -> bool {
+    let sam = |writer: &FoundWriter<'_>| matches!(writer, FoundWriter::Sam { .. });
+    let sam = run
+        .writers
+        .is_some_and(|writers| writers.writers.iter().any(sam));
     let from = from.max(run.known.start);
-    let mut later = (from..run.known.end).map_while(run.record).peekable();
+    let mut later = (from..run.known.end)
+        .map_while(|query| Some((query, (run.record)(query)?)))
+        .peekable();
     later.peek().is_none()
-        || later.any(|query| {
-            let own = query.believed.map(|own| std::slice::from_ref(&own.best));
-            own.is_some_and(|own| has_handle_of(own, id))
+        || later.any(|(query, record)| {
+            let ids = match record.believed {
+                Some(own) if !(sam && has_rows.is_none_or(|has_rows| has_rows(query))) => {
+                    std::slice::from_ref(&own.best)
+                }
+                _ => record.bioseq_ids(),
+            };
+            has_handle_of(ids, id)
         })
 }
 
@@ -5625,13 +5656,18 @@ fn is_looked_up_from(
 /// Bioseq for the run, sets the later query up with its letters and shows it as that query. Not
 /// where the lookup took the record and the query repeats it ([`Named::Twin`]), nor by the display
 /// id for a description line where that repeat alone holds it ([`repeats_alone`]): SAM looks the
-/// repeat itself up by that id for the length and the letters of its own record. In a
+/// repeat itself up by that id for the length and the letters of its own record. `has_rows`: whether
+/// a query of the batch has rows in the reports ([`is_looked_up_from`]). In a
 /// program that reads its queries batch by batch; one that reads them before its search refuses
 /// the record at that first report ([`check`]).
 pub(crate) fn check_replaced_queries<'s>(
     seen: &FoundShown,
     records: impl IntoIterator<Item = (Named<'s>, &'s ParsedSubject)>,
-    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
+    (scopes, start, has_rows): (
+        &crate::blastinput::query_batch::QueryScopes,
+        usize,
+        &dyn Fn(usize) -> bool,
+    ),
     run: &SeenRun<'_, '_>,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -5653,7 +5689,7 @@ pub(crate) fn check_replaced_queries<'s>(
             first < start
                 && scopes.later_searched_holds(start, own)
                 && scopes.taken_at(first, own, weak).unwrap_or(!twin)
-                && is_looked_up_from(start, id, run)
+                && is_looked_up_from(start, id, run, Some(has_rows))
         };
         let own = || {
             let id = subject.alignment_id();

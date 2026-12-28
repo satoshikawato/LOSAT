@@ -13282,9 +13282,13 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
             "-sorthits {hits}"
         );
-        // The two hits' lines read 0 and 2, then the alignments the joined hit's other record.
-        assert_eq!(reads.len(), 3, "-sorthits {hits}");
-        assert_eq!(reads[2], 1, "-sorthits {hits}");
+        // The two hits' lines read the first Seq-align's id of each, then the alignments the
+        // joined hit's other record. NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1549-1556
+        // `-sorthits 3` sorts the HSPs inside the hits that it compares too, by percent
+        // identity: 1 (100 %) stands before 0 (50 %), whose hit's percent identity, that of its
+        // best-scoring HSP, puts it after 2 (80 %).
+        let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
+        assert_eq!(reads, expected, "-sorthits {hits}");
         if hits == 3 {
             assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
         }

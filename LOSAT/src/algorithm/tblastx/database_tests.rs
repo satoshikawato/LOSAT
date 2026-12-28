@@ -303,8 +303,16 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     "{reading:?}"
                 );
                 // One hit, its subjects in the order of its HSPs, in which the alignments load
-                // their ids: `-sorthsps 1` (NCBI's SortHspByScoreDescending) puts 1's best first.
-                let hit = if hsps == Some(1) { [1, 0] } else { [0, 1] };
+                // their ids. NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+                // 1's HSP has the best score and the best E-value: it is first by score
+                // (`-sorthsps 1`, and `-sorthits 1`, whose comparison sorts the HSPs too, :1303)
+                // and, of the HSPs of one query and subject start, by those starts (2 and 4,
+                // whose ties the E-value decides, :1426, :1453); it has the lowest percent
+                // identity (3).
+                let hit = match (hits, hsps) {
+                    (_, Some(1 | 2 | 4)) | (Some(1), None | Some(0)) => [1, 0],
+                    _ => [0, 1],
+                };
                 assert!(joined.hits.iter().any(|s| s[..] == hit), "{reading:?}");
             }
         }

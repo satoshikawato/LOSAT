@@ -3451,8 +3451,8 @@ fn shift_hsp_to_records(hsp: &mut BlastpHsp, ranges: &BlastpRanges<'_>) {
 /// `-out_pssm` and/or `-out_ascii_pssm`, `psiblast_pssms`), by query, from the hit lists before
 /// the formatter's cut (`None` for a query without results), kept for the PSSMs that the call
 /// makes after its reports (`psi_round::PssmMaking`). The rows of each query's PSSM are the
-/// handles of the Seq-align ids that it takes (`SubjectKeys`): keys that NCBI's handles can take
-/// for one, and giim ids, are refused here, before any PSSM is made (`rounds::HandleIndex`).
+/// handles of the Seq-align ids that it takes (`SubjectKeys`): an id that NCBI's handles never take
+/// for one with an equal id is refused here, before any PSSM is made (`SetKey::check_handles`).
 fn psiblast_pssm_aligns(
     args: &ResolvedBlastpArgs,
     hit_lists: &[Option<BlastpHitList>],
@@ -3465,8 +3465,10 @@ fn psiblast_pssm_aligns(
         let rows: std::collections::BTreeSet<crate::algorithm::psiblast::rounds::SetKey> = hit_list
             .hsplist_array[..count]
             .iter()
-            .flat_map(|hsp_list| &hsp_list.hsps)
-            .filter(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
+            .filter_map(|hsp_list| {
+                (hsp_list.hsps.iter())
+                    .find(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
+            })
             .map(|hsp| keys.key(hsp.s_idx))
             .collect();
         crate::algorithm::psiblast::rounds::SetKey::check_handles(&rows, args.app)?;

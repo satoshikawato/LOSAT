@@ -5,3 +5,6 @@
   but for the archive (`-outfmt 11`). Where NCBI's prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails and its reports
   can show one record in the other's place, or where the archive cannot tell which record NCBI lists, LOSAT stops
   with a named error.
+- `psiblast` and `deltablast` with `-db`: two reported sequences whose IDs are one sequence to NCBI's rounds (IDs that
+  differ only in letter case, or one accession under `gb`, `emb` and `dbj`) are now counted as one, as in NCBI BLAST+
+  2.17.0, where LOSAT refused the run.

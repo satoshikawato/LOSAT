@@ -6740,6 +6740,7 @@ pub(super) fn report_values<'a>(
     let subject_keys = psi_round::SubjectKeys {
         listed_ordinals,
         parsed,
+        records: psi_round::id_records(args, shown_subjects),
         reads: &pssm_reads,
         held: None,
         found: psi_round::FoundReads::Keys,

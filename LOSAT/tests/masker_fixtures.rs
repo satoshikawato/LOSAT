@@ -3758,7 +3758,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where several -subject Bioseqs hold a subject id of the report",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
     RefusedRow {
         program: "blast_formatter",

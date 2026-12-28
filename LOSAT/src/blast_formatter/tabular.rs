@@ -3799,7 +3799,7 @@ impl SubjectSource {
     }
 
     /// Whether the subject is a query Bioseq or a `-subject` Bioseq without binary definition
-    /// lines (`Bioseq::binary_deflines`).
+    /// lines (`ScopeBioseqs::deflines_field`).
     pub(super) fn is_bioseq_without_deflines(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
         matches!(self, SubjectSource::Bioseq(_) | SubjectSource::Query(_)) && !self.held_in(scope)
     }

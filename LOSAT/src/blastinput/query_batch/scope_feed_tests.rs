@@ -48,19 +48,20 @@ fn masks(letters: &[u8]) -> bool {
 }
 
 /// The records `subjects` and the queries `queries` as the readers of a search read them, in that
-/// order, with the scope of their ids. `beside_queries`: `subjects` are `-subject` records.
+/// order, with the scope of their ids. `archive`: whether the run writes the archive, where
+/// `subjects` are `-subject` records (`None`: a database's sequences).
 fn inputs(
     queries: &[Case],
     subjects: &[Case],
-    beside_queries: bool,
+    archive: Option<bool>,
 ) -> (Vec<FastaRecord>, Vec<FastaRecord>, Arc<IdScope>) {
     use crate::blastinput::fasta_reader::ReaderConfig;
     let scope = Arc::new(IdScope::new());
-    let of_subjects = match beside_queries {
-        true => ReaderConfig::subject("BLASTN", false, false),
-        false => ReaderConfig::query("BLASTN", false, false),
+    let of_subjects = match archive {
+        Some(archive) => ReaderConfig::subject("BLASTN", false, false).with_archive(archive),
+        None => ReaderConfig::query("BLASTN", false, false),
     };
-    let subjects = records(subjects, of_subjects, beside_queries.then_some(&scope));
+    let subjects = records(subjects, of_subjects, archive.map(|_| &scope));
     let queries = records(
         queries,
         ReaderConfig::query("BLASTN", false, false),
@@ -110,7 +111,8 @@ struct Read {
 }
 
 fn read(run: &Run<'_>) -> Read {
-    let (queries, subjects, id_scope) = inputs(run.queries, run.subjects, run.subject);
+    let archive = run.subject.then(|| run.outfmts.contains(&11));
+    let (queries, subjects, id_scope) = inputs(run.queries, run.subjects, archive);
     let mut headers = Headers::new();
     for (index, record) in (0..).zip(&subjects) {
         if !run.subject {
@@ -236,7 +238,8 @@ fn parse(line: &str) -> (Vec<Case>, Vec<Case>, Vec<String>) {
 }
 
 // Runs as review RVD2's simulator of NCBI's lookups plays them (`sim3.py`, which agrees with 2,129
-// runs of NCBI BLAST+ 2.17.0 over every format; the cases are `h/lead151/ST3D/p/gen3.py`'s), one a
+// runs of NCBI BLAST+ 2.17.0 over every format; the cases are `h/lead151/ST3D/p/gen3.py`'s, of
+// which `h/lead152/ST3F/p/reach.py` keeps those whose `-subject` records the reader takes), one a
 // line: `<outfmt> <-subject|-db> <batch size> <-query_loc> <d: DUST>`, the queries (their ids, `t`
 // with a title, letters, `m` where DUST masks them, their hits), the `-subject` records or the
 // database's sequences, and what NCBI's scope reads each query as: `q0` and so on, `.` for one
@@ -586,7 +589,7 @@ fn a_repeat_by_another_id_is_played_too() {
 #[test]
 fn a_record_that_a_query_is_needs_no_log_where_no_other_has_its_ids() {
     let own = |queries: &[Case], subjects: &[Case]| {
-        let (queries, subjects, _) = inputs(queries, subjects, true);
+        let (queries, subjects, _) = inputs(queries, subjects, Some(false));
         let ids = queries.iter().filter_map(FastaRecord::believed_shared);
         let own = super::own_links(&subjects, ids);
         let is_own = |record: &FastaRecord| super::of_own(&own, &record.believed().unwrap().ids);

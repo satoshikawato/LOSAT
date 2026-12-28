@@ -1,0 +1,236 @@
+//! What the tests of a stopped search share (`stop.rs` for TBLASTX and the library's own part, and
+//! `stop_*.rs` for the other programs): the inputs, the watchdog, and the stops at the looks of a
+//! whole run.
+//!
+//! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+
+use crate::api::{
+    read_fasta, run, run_batches, run_collect, run_to_file, validate, Error, FastaRecord, Inputs,
+    Outcome, Program, Role, Search, StopSignal,
+};
+
+/// Runs `test`, and ends the process with the test's name where it hangs: a stop that leaves a
+/// waiter asleep never returns.
+pub(super) fn watched(name: &'static str, test: impl FnOnce()) {
+    let (done, waits) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let limit = std::time::Duration::from_secs(120);
+        if waits.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            eprintln!("{name}: still running after {limit:?}");
+            std::process::abort();
+        }
+    });
+    test();
+    drop(done);
+}
+
+fn records(program: Program, role: Role, sequences: &[&[u8]]) -> Vec<FastaRecord> {
+    let mut fasta = Vec::new();
+    for (index, sequence) in sequences.iter().enumerate() {
+        fasta.extend_from_slice(format!(">s{index}\n").as_bytes());
+        fasta.extend_from_slice(sequence);
+        fasta.push(b'\n');
+    }
+    read_fasta(program, role, &fasta).expect("records")
+}
+
+/// A search's program and inputs.
+pub(super) struct Case {
+    program: Program,
+    pub(super) query: Vec<FastaRecord>,
+    pub(super) subject: Vec<FastaRecord>,
+    /// The `-db` name of `subject`'s sequences, which the case searches instead.
+    database: Option<String>,
+}
+
+impl Case {
+    pub(super) fn new(program: Program, queries: &[&[u8]], subjects: &[&[u8]]) -> Self {
+        Case {
+            program,
+            query: records(program, Role::Query, queries),
+            subject: records(program, Role::Subject, subjects),
+            database: None,
+        }
+    }
+
+    /// The case with a database of its subjects, made in `folder`.
+    pub(super) fn of_database(self, folder: &std::path::Path) -> Self {
+        std::fs::create_dir_all(folder).expect("database folder");
+        let fasta = folder.join("subject.fa");
+        let mut text = Vec::new();
+        for (index, record) in self.subject.iter().enumerate() {
+            text.extend_from_slice(format!(">s{index}\n").as_bytes());
+            text.extend_from_slice(record.seq());
+            text.push(b'\n');
+        }
+        std::fs::write(&fasta, text).expect("subject file");
+        let protein = matches!(
+            self.program,
+            Program::Blastp | Program::Blastx | Program::Psiblast
+        );
+        let database = folder.join("db").display().to_string();
+        crate::api::run_makeblastdb(
+            &[
+                "-in",
+                &fasta.display().to_string(),
+                "-dbtype",
+                if protein { "prot" } else { "nucl" },
+                "-out",
+                &database,
+            ],
+            &mut std::io::empty(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        Case {
+            database: Some(database),
+            ..self
+        }
+    }
+
+    pub(super) fn inputs(&self) -> Inputs<'_> {
+        match &self.database {
+            Some(database) => Inputs::database(&self.query, database),
+            None => Inputs::new(&self.query, &self.subject),
+        }
+    }
+}
+
+/// `letters` letters of `sequence` from `start`, both cut to its length.
+pub(super) fn part(sequence: &[u8], start: usize, letters: usize) -> &[u8] {
+    let start = start.min(sequence.len());
+    &sequence[start..(start + letters).min(sequence.len())]
+}
+
+/// A search of `program` with `options` at `threads` threads.
+pub(super) fn search(program: Program, options: &[&str], threads: usize) -> Search {
+    let threads = threads.to_string();
+    let argv = [options, &["-num_threads", &threads]].concat();
+    validate(program, &argv).expect("argv")
+}
+
+pub(super) const FORMATS: [&str; 4] = ["0", "5", "6", "11"];
+
+pub(super) fn collect(search: &Search, case: &Case) -> Outcome {
+    run_collect(search, case.inputs(), &FORMATS).expect("search")
+}
+
+/// Some of the looks of a whole run, from the first to the last, with the first two inside each of
+/// the engine's paths that it took; and these paths.
+fn looks(search: &Search, case: &Case, whole: &Outcome) -> (Vec<usize>, Vec<&'static str>) {
+    let counting = StopSignal::at_look(0);
+    let counted = run_collect(search, case.inputs().stop(&counting), &FORMATS).expect("search");
+    assert_eq!(&counted, whole, "a signal that nobody sets changes nothing");
+    let n = counting.looks();
+    assert!(n > 2, "{n} looks");
+    let mut at = vec![1, 2, n / 4, n / 2, 3 * n / 4, n - 1, n];
+    let took = counting.took();
+    at.extend(took.values().flat_map(|before| [before + 1, before + 2]));
+    at.retain(|&at| at > 0);
+    at.sort_unstable();
+    at.dedup();
+    (at, took.into_keys().collect())
+}
+
+/// Stops `search` at some of its looks (`looks`): the call gives `Stopped`, and the same search
+/// after it, on the same thread, the result of one on a thread that saw no stop. Gives the
+/// engine's paths that the search took.
+pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&'static str> {
+    let whole =
+        std::thread::scope(|scope| scope.spawn(|| collect(search, case)).join().expect("fresh"));
+    assert!(!whole.hsps.is_empty(), "{name}: hits");
+    let (at, took) = looks(search, case, &whole);
+    for at in at {
+        let signal = StopSignal::at_look(at);
+        let result = run_collect(search, case.inputs().stop(&signal), &FORMATS);
+        // The number of looks may differ between two runs of several threads.
+        if signal.is_stopped() {
+            assert_eq!(result, Err(Error::Stopped), "{name}: look {at}");
+        } else {
+            assert_eq!(result.as_ref(), Ok(&whole), "{name}: no look {at}");
+        }
+        assert_eq!(
+            collect(search, case),
+            whole,
+            "{name}: the search after a stop at look {at}"
+        );
+    }
+    took
+}
+
+/// Stops `run_batches` of `search` (of `threads` threads) in the second of the `count` batches of
+/// `case`: the first is whole, the second is `Stopped`, and there is no third.
+pub(super) fn stop_in_the_second_batch(search: &Search, case: &Case, threads: usize, count: usize) {
+    let counting = StopSignal::at_look(0);
+    let mut ends = Vec::new();
+    let mut whole = Vec::new();
+    for batch in run_batches(search, case.inputs().stop(&counting)).expect("start") {
+        whole.push(batch.expect("batch"));
+        ends.push(counting.looks());
+    }
+    assert_eq!(whole.len(), count, "batches");
+    // The second look of the second batch: it comes before the batch's end at any threads.
+    for at in [ends[0] + 1, ends[0] + 2, (ends[0] + ends[1]) / 2] {
+        let signal = StopSignal::at_look(at);
+        let mut batches = run_batches(search, case.inputs().stop(&signal)).expect("start");
+        let first = batches.next().expect("a batch");
+        if threads == 1 {
+            assert_eq!(first.as_ref(), Ok(&whole[0]));
+        }
+        if first.is_ok() {
+            let next = batches.next().expect("the stopped batch");
+            if threads == 1 || signal.is_stopped() {
+                assert_eq!(next, Err(Error::Stopped));
+                assert_eq!(batches.next(), None);
+            }
+        }
+    }
+}
+
+/// Stops `search` at some looks of the report `outfmt` of `case`: the writer of `run` and the
+/// `-out` file of `run_to_file` hold a prefix of the whole report, and nothing is posted.
+pub(super) fn stop_while_written(
+    search: &Search,
+    case: &Case,
+    outfmts: &[&str],
+    path: &std::path::Path,
+) {
+    for &outfmt in outfmts {
+        let written = |signal: &StopSignal| {
+            let mut report = Vec::new();
+            let mut diagnostics = Vec::new();
+            let inputs = case.inputs().stop(signal);
+            let result = run(
+                search,
+                inputs,
+                &mut [(outfmt, &mut report)],
+                &mut diagnostics,
+            );
+            assert!(!diagnostics.windows(11).any(|text| text == b"interrupted"));
+            (result, report)
+        };
+        let counting = StopSignal::at_look(0);
+        let (result, whole) = written(&counting);
+        assert_eq!(result, Ok(()));
+        let n = counting.looks();
+        for at in [1, n / 3, n / 2, 2 * n / 3, n] {
+            let signal = StopSignal::at_look(at);
+            let (result, cut) = written(&signal);
+            assert_eq!(result.is_err(), signal.is_stopped());
+            assert!(whole.starts_with(&cut), "outfmt {outfmt} at look {at}");
+
+            let signal = StopSignal::at_look(at);
+            let inputs = case.inputs().stop(&signal);
+            let result = run_to_file(search, inputs, outfmt, path, &mut Vec::new());
+            if signal.is_stopped() {
+                assert_eq!(result, Err(Error::Stopped));
+            }
+            let cut = std::fs::read(path).expect("the -out file");
+            assert!(
+                whole.starts_with(&cut),
+                "-out, outfmt {outfmt} at look {at}"
+            );
+        }
+    }
+}

@@ -1,14 +1,16 @@
 //! blastx stopped by its caller inside a query batch (`Inputs::stop`), on each of the engine's
 //! schedules: the call ends, gives no part of a result, and leaves the `Search` and the thread as
-//! they were (`stop.rs` has the tests of what is the same for every program).
+//! they were (`stop_support.rs`; `stop.rs` has the tests of what is the same for every program).
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
 use std::path::Path;
 
-use super::stop::{part, stop_everywhere, watched, Case};
+use super::stop_support::{
+    part, search, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched, Case,
+};
 use super::support::{fixture_sequence, read_records, temp_path};
-use crate::api::{run, run_batches, run_to_file, validate, Error, Program, Search, StopSignal};
+use crate::api::Program;
 
 /// The genome of AvCLPV and its 120 proteins.
 fn genome_and_proteins() -> (Vec<u8>, Vec<Vec<u8>>) {
@@ -22,7 +24,7 @@ fn genome_and_proteins() -> (Vec<u8>, Vec<Vec<u8>>) {
 
 fn case(queries: &[&[u8]], subjects: &[Vec<u8>]) -> Case {
     let subjects: Vec<&[u8]> = subjects.iter().map(Vec::as_slice).collect();
-    Case::of(Program::Blastx, queries, &subjects)
+    Case::new(Program::Blastx, queries, &subjects)
 }
 
 /// Two queries of one batch and more subjects than a task of the subject flow holds.
@@ -48,19 +50,12 @@ fn batches(count: usize) -> Case {
     case(&queries, &proteins[..30])
 }
 
-fn search(threads: usize, options: &[&str]) -> Search {
-    let threads = threads.to_string();
-    let mut argv = vec!["-num_threads", &threads];
-    argv.extend_from_slice(options);
-    validate(Program::Blastx, &argv).expect("argv")
-}
-
 /// Stops the search of `case` at some of its looks at 1, 2 and 4 threads; with a pool it takes
 /// every path of `paths`.
 fn stop_at_threads(name: &str, case: &Case, options: &[&str], paths: &[&str]) {
     for threads in [1, 2, 4] {
         let name = &format!("{name} {options:?} -num_threads {threads}");
-        let took = stop_everywhere(name, &search(threads, options), case);
+        let took = stop_everywhere(name, &search(Program::Blastx, options, threads), case);
         for path in paths.iter().filter(|_| threads > 1) {
             assert!(took.contains(path), "{name}: {path} not in {took:?}");
         }
@@ -151,37 +146,8 @@ fn a_stopped_blastx_batch_gives_no_part_of_its_result() {
     watched("a_stopped_blastx_batch_gives_no_part_of_its_result", || {
         let case = batches(3);
         for threads in [1, 2] {
-            let search = &search(threads, &[]);
-            let counting = StopSignal::at_look(0);
-            let mut ends = Vec::new();
-            let mut whole = Vec::new();
-            for batch in run_batches(search, case.inputs().stop(&counting)).expect("start") {
-                whole.push(batch.expect("batch"));
-                ends.push(counting.looks());
-            }
-            assert_eq!(whole.len(), 3, "batches");
-            for at in [ends[0] + 1, ends[0] + 2, (ends[0] + ends[1]) / 2] {
-                let signal = StopSignal::at_look(at);
-                let mut batches = run_batches(search, case.inputs().stop(&signal)).expect("start");
-                let mut given = 0;
-                let end = loop {
-                    match batches.next() {
-                        Some(Ok(batch)) => {
-                            assert_eq!(batch, whole[given], "batch {given}, look {at}");
-                            given += 1;
-                        }
-                        end => break end,
-                    }
-                };
-                // With one thread the looks have an order: the second batch is the stopped one.
-                if threads == 1 {
-                    assert_eq!(given, 1, "look {at}");
-                }
-                if signal.is_stopped() {
-                    assert_eq!(end, Some(Err(Error::Stopped)), "look {at}");
-                    assert_eq!(batches.next(), None);
-                }
-            }
+            let search = search(Program::Blastx, &[], threads);
+            stop_in_the_second_batch(&search, &case, threads, 3);
         }
     });
 }
@@ -193,39 +159,9 @@ fn a_stopped_blastx_report_is_a_prefix_of_the_whole_one() {
         || {
             let case = batches(3);
             let path = temp_path("blastx_stop.out");
-            for (threads, outfmt) in [(1, "0"), (1, "6"), (2, "0"), (2, "6")] {
-                let search = &search(threads, &[]);
-                let written = |signal: &StopSignal| {
-                    let mut report = Vec::new();
-                    let mut diagnostics = Vec::new();
-                    let result = run(
-                        search,
-                        case.inputs().stop(signal),
-                        &mut [(outfmt, &mut report)],
-                        &mut diagnostics,
-                    );
-                    assert!(!diagnostics.windows(11).any(|text| text == b"interrupted"));
-                    (result, report)
-                };
-                let counting = StopSignal::at_look(0);
-                let (result, whole) = written(&counting);
-                assert_eq!(result, Ok(()));
-                let n = counting.looks();
-                for at in [1, n / 3, n / 2, 2 * n / 3, n] {
-                    let signal = StopSignal::at_look(at);
-                    let (result, cut) = written(&signal);
-                    assert_eq!(result.is_err(), signal.is_stopped());
-                    assert!(whole.starts_with(&cut), "outfmt {outfmt} at look {at}");
-
-                    let signal = StopSignal::at_look(at);
-                    let inputs = case.inputs().stop(&signal);
-                    let result = run_to_file(search, inputs, outfmt, &path, &mut Vec::new());
-                    if signal.is_stopped() {
-                        assert_eq!(result, Err(Error::Stopped));
-                    }
-                    let cut = std::fs::read(&path).expect("the -out file");
-                    assert!(whole.starts_with(&cut), "-out, {outfmt} at look {at}");
-                }
+            for threads in [1, 2] {
+                let search = search(Program::Blastx, &[], threads);
+                stop_while_written(&search, &case, &["0", "6"], &path);
             }
             let _ = std::fs::remove_file(&path);
         },

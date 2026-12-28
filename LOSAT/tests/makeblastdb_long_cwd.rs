@@ -31,9 +31,10 @@
 //! `[BLAST] BLASTDB` of `.` from `~/.ncbirc` or `NCBI_CONFIG__BLAST__BLASTDB` puts `.` on the
 //! search path too, so the same departures follow (Q-DELDB-LONGCFG=A), and they are the same for
 //! makeprofiledb's databases, nucleotide databases and the `-hash_index` files
-//! (Q-DELDB-LONG3B=A), and for one volume built again as several and a `BLASTDB` folder with the
-//! database before the `.` (Q-DELDB-LONG4=A). These tests pin LOSAT's behaviour of today (no
-//! fail-before); each names NCBI's different result.
+//! (Q-DELDB-LONG3B=A), and for one volume built again as several (Q-DELDB-LONG4=A). With a
+//! `BLASTDB` folder that holds the database before the `.`, the end of some builds differs: the
+//! exit status and the metadata file, or the message (Q-DELDB-LONG4=A). These tests pin LOSAT's
+//! behaviour of today (no fail-before); each names NCBI's different result.
 //!
 //! Where `BLASTDB` names another folder that holds a database of the name, NCBI takes the working
 //! directory's volume of a name without a path separator, and of each volume that an alias file

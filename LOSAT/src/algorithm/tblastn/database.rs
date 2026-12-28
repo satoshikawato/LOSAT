@@ -1239,7 +1239,9 @@ impl ScopedSubject {
 /// (`ReportedSubjects::scoped_at`). The Seq-align formats and the archive (outfmt 8, 9, 11 and 12)
 /// read no subject record, so a call of those alone has no scoped subject and never comes here; a
 /// call that pairs them with a format that keeps the scopes (a library call) is refused by the
-/// `_` arm. The one place that line DBID hlb's later steps narrow as each other format reads a
+/// `_` arm. Outfmt 5 beside a format that empties its scope has no scoped subject either (its walk
+/// is of one scope): `refuse_scopes_apart` refuses such a call where the scopes differ. The one
+/// place that line DBID hlb's later steps narrow as each other format reads a
 /// subject's record by query.
 fn refuse_scoped_records(
     database: &TblastnDatabase,
@@ -2647,7 +2649,85 @@ fn report_loads(
         pairwise_order,
         titled,
     );
+    if batches.len() > 1 && after.keeps_scope() == Some(true) {
+        if let Some(batch_throw) = batch_scope_throw(formats.all, call.1)
+            .filter(|_| (titles.values()).any(|header| matches!(header, ReportedHeader::Parsed(_))))
+        {
+            let batch_loads = hit_loads(
+                &database.db,
+                hitlists,
+                (&prefetch, seen),
+                (batch_throw, database.taxdb.calls_before()),
+                Vec::new(),
+                titled,
+            );
+            refuse_scopes_apart(database, hitlists, (&loads, &batch_loads), titled)?;
+        }
+    }
     Ok((prefetch, reads, loads))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The throw answer of those of the formats `formats` that read the subjects in a scope that
+/// NCBI's formatter empties after each query batch (every one but outfmt 5,
+/// `RunThrow::keeps_scope`), as a call of them alone has it (`after_throw`); `None` without one.
+fn batch_scope_throw(
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    html: bool,
+) -> Option<crate::report::db_subject::FormatThrow> {
+    formats
+        .iter()
+        .map(|format| after_throw(std::slice::from_ref(format), (&[], html)))
+        .filter(|throw| throw.run().is_some_and(|run| !run.keeps_scope))
+        .reduce(crate::report::db_subject::FormatThrow::and)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// LOSAT's refusal of a library call of outfmt 5, whose formatter keeps one scope for the run,
+/// beside a format whose formatter empties its scope after each query batch, where the two scopes
+/// give a subject that a query reports different records: `run_loads` are the loads of the one
+/// scope, by which the call's one search writes every format, and `batch_loads` those of the
+/// other formats' run (`batch_scope_throw`). Either scope may be the one that gives a holder: the
+/// run's, which holds an earlier batch's load (pq_12 of `db.hlb.tn.o2.*`), or the batch's, whose
+/// own load gives the holder where the run's holds the subject's own (pq_21). What the reports
+/// write of a subject (ids, title, letters, length, taxids and names) follows its load, so loads
+/// that are alike (`ScopeLoads::reads_alike`) write the same; the texts of the call's loads are
+/// those of its first format's scope (`TblastnDatabase::keeping_scope`). The
+/// refusal is one of the shared search, after which the library gives each format its run alone
+/// (`ReportOutputs::search_formats_alone`). A pairwise report cannot be here: beside outfmt 5 the
+/// call's throw answer refuses (`FormatThrow::and`) and tells no scope.
+fn refuse_scopes_apart<'p>(
+    database: &TblastnDatabase,
+    hitlists: &[KappaResultHitList],
+    (run_loads, batch_loads): (&HitLoads, &HitLoads),
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+) -> Result<()> {
+    for (query, hitlist) in hitlists.iter().enumerate() {
+        let (run, batch) = (run_loads.in_report(query), batch_loads.in_report(query));
+        for list in hitlist
+            .lists()
+            .iter()
+            .filter(|list| !list.hsps.hsps.is_empty())
+        {
+            let key = usize::try_from(list.oid)?;
+            let Some(subject) = parsed(key) else {
+                continue;
+            };
+            // Such a subject's rows are the found query's in both.
+            if run_loads.found(query, key) || run.reads_alike(batch, key) {
+                continue;
+            }
+            return Err(shared::parsed_refusal(
+                database.db.oid(u32::try_from(key)?),
+                &format!(
+                    "has the Seq-align id {}, for which outfmt 5 and another format of the call may write different records",
+                    String::from_utf8_lossy(&subject.alignment_fasta()),
+                ),
+                PROGRAM,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// How the scopes of the queries of the final hit lists `hitlists` (subjects named by ordinal id)

@@ -4029,12 +4029,12 @@ impl BatchPrefetch {
     /// not fail at a subject that a query of the batch's scope takes ([`PrefetchQueries::hides`]),
     /// so TBLASTN writes no warning there, as NCBI, but its loads still count the batch as failed;
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
+    /// `stops_report`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every
     /// TBLASTN report that would read a found subject's throw is refused (its call spans the
     /// query batches): `report::pairwise`'s
-    /// `TblastnSections::thrown` and `write_blastn_description_table` (with BLASTN's and
-    /// TBLASTX's), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
+    /// `TblastnSections::thrown` and the `-html` rows of `write_blastn_description_table` (its
+    /// lines ask the report's, `describes_thrown_in`), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
     /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
     /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
     /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is line RG-KB's item x73-finds, the

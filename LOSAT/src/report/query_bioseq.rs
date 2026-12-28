@@ -3369,8 +3369,8 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load, and of
     /// TBLASTN, which read the call's throws (`FoundWriters::reads_found_loads`; a generated-id
     /// find keeps their refusal anyway, `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds
-    /// passes the finds of BLASTX and RPSTBLASTN to their walks and those of the three to their
-    /// prefetches, and removes this guard
+    /// passes the finds of BLASTX and RPSTBLASTN to their walks and TBLASTN's to its prefetch
+    /// (`PrefetchQueries::finding`), and removes this guard
     /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,

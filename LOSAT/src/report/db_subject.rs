@@ -9928,10 +9928,12 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// format), so that a sequence that NCBI's scope finds for a subject whose lookup fails holds it
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
-/// run for all ([`FormatThrow::and`]): a subject that that run holds is refused whatever the other
-/// format (LOSAT does not write the holder's record for it), and one that it does not hold is held
-/// in no run of those formats, whose scope holds no more, so each run throws where the search
-/// throws. The call's searches by hit list size each walk with their own formats' answer
+/// run for all ([`FormatThrow::and`]), whose loads may give a subject another record than the
+/// other format's own run does, whose scope holds no more: another sequence that an earlier batch
+/// loaded, or the subject's own that one loaded before a holder. TBLASTN walks the other formats'
+/// scope too and refuses such a subject (`tblastn::database::refuse_scopes_apart`: the library
+/// then runs each format alone); BLASTP walks once for each answer ([`FormatAnswers`]). The
+/// call's searches by hit list size each walk with their own formats' answer
 /// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
 /// run (review 3 of line DBID pfoff-4, L1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14578,6 +14580,25 @@ impl<'l> ScopeLoads<'l> {
             Some(report) => self.loads.thrown_in(report, key),
             None => self.loads.thrown(key),
         }
+    }
+
+    /// Whether the writers write the same record of the subject `key` by these answers as by
+    /// `other`'s, those of another walk of the same reports: the same holder's by the same line,
+    /// read alike by the checks of its lines (`common::database::ShownHolders::holder_lines`: by a
+    /// weak match or not, and loaded for the id or not), or no holder's and the same answer of the
+    /// load. Not of what the pairwise reports alone read ([`ScopeLoads::described_line`],
+    /// [`ScopeLoads::anchored_row`]).
+    pub fn reads_alike(&self, other: ScopeLoads<'_>, key: usize) -> bool {
+        let holder = self.written_holder(key);
+        if holder != other.written_holder(key) {
+            return false;
+        }
+        let (load, other_load) = (self.load(key), other.load(key));
+        if holder.is_none() {
+            return load == other_load && self.thrown(key).is_some() == other.thrown(key).is_some();
+        }
+        let weak = |load| matches!(load, HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
+        weak(load) == weak(other_load) && self.loaded_for_id(key) == other.loaded_for_id(key)
     }
 
     /// [`HitLoads::stops_report`] (or [`HitLoads::stops_report_in`]).

@@ -27,8 +27,9 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
                   (one call error of the library, `FailsCall`: not an over-refusal)
   BOTH-REFUSE     the format fails alone and the multi call fails; if it is the list's first format (in list
                   order) to fail alone, the call's standard error is that format's alone standard error (after the posts
-                  of the list's first format where that one writes alone: the call's diagnostics are its, and the
-                  failing format's own warnings may be missing: `fails_as_alone`)
+                  of the call's first format where that is another one: the call's diagnostics are its, and the
+                  failing format's own warnings may be missing: `fails_as_alone`; the call's first format is the
+                  list's, or with -num_descriptions or -num_alignments its first above 4: `lead_format`)
   ERROR-TEXT      the list's first format to fail alone, the multi call fails with another standard error: the
                   call error of a library call that refuses (`FailsCall`) is the first refused format's own
                   error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
@@ -137,6 +138,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -450,9 +452,10 @@ def list_text(formats: tuple[str, ...]) -> str:
 
 
 def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[str, Result], multi: Result,
-             kept: str | None = None) -> str:
+             kept: str | None = None, argv: Sequence[str] = ()) -> str:
     """The class of `format` at `position` of the call `formats` (module docstring). `kept`: the format whose
-    alone error the call keeps (`KEPT_ERROR_TEXT` of the cell and list), or None."""
+    alone error the call keeps (`KEPT_ERROR_TEXT` of the cell and list), or None. `argv`: the cell's words, which
+    decide the format whose posts are the call's (`lead_format`)."""
     one = alone[format]
     if one.rc == 0:
         if multi.rc == 0:
@@ -461,12 +464,30 @@ def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[s
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
     first_refused = next(other for other in formats if alone[other].rc != 0)
-    lead = None if position == 0 else alone[formats[0]].stderr
+    first = lead_format(formats, argv)
+    lead = None if position == first else posts_before_error(alone[formats[first]])
     if format != first_refused or fails_as_alone(one.stderr, multi.stderr, lead):
         return "BOTH-REFUSE"
     if kept is not None and multi.stderr == alone[kept].stderr:
         return "ERROR-TEXT-KEPT"
     return "ERROR-TEXT"
+
+
+def lead_format(formats: tuple[str, ...], argv: Sequence[str]) -> int:
+    """The position of the format whose posts are the call's diagnostics (`api::run_collect`): the first above 4 where
+    `-num_descriptions` or `-num_alignments` is given and the call has one (its search comes first), else the first."""
+    if "-num_descriptions" in argv or "-num_alignments" in argv:
+        return next((at for at, format in enumerate(formats) if int(format.split()[0]) > 4), 0)
+    return 0
+
+
+def posts_before_error(lead: Result) -> bytes:
+    """What the call's first format (`lead_format`), of the run alone `lead`, posts before a failing format's error: its
+    whole standard error where it writes alone, else its warnings before its own error (`OWN_WARNINGS`)."""
+    if lead.rc == 0:
+        return lead.stderr
+    warnings = OWN_WARNINGS.match(lead.stderr)
+    return warnings.group() if warnings else b""
 
 
 def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
@@ -493,7 +514,7 @@ def table_rows(case: Case, alone: dict[str, Result], multis: dict[tuple[str, ...
         kept = KEPT_ERROR_TEXT.get((case.stem, list_text(formats)))
         for position, format in enumerate(formats):
             one = alone[format]
-            cls = classify(format, position, formats, alone, multi, kept)
+            cls = classify(format, position, formats, alone, multi, kept, case.argv)
             note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(multi.stderr) if multi.rc else "")
             rows.append([case.stem, list_text(formats), format, cls, case.program, str(one.rc),
                          str(multi.rc), str(len(one.streams[0])), str(len(multi.streams[position])),

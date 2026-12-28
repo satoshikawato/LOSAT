@@ -658,11 +658,13 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
         0
     );
 
+    // Of a scope without that location, whose answer the row's query id takes (review 20 M-2).
+    let no_location = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
     let mut err_lookups = QueryLookups::new();
     let mut err_subjects = Subjects::default();
     let err = err_lookups
         .database(
-            &scope,
+            &no_location,
             &local,
             &err_inputs,
             (&err_name, &err_db),

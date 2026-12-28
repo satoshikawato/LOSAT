@@ -1095,10 +1095,8 @@ impl DiagHashTable {
         // `HISTORY`).
         debug_assert!(!HISTORY || self.spec.is_none());
         if !HISTORY && self.spec.is_some() {
-            if self.insert_past_run(bucket, diag, level, hit_len, hit_saved, s_off, window_size) {
-                return true;
-            }
-            return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
+            return self.insert_first(bucket, diag, level, hit_len, hit_saved, s_off, window_size)
+                || self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
         }
         let mut index = self.backbone[bucket];
         while index != 0 {

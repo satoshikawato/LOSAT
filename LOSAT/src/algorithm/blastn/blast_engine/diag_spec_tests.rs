@@ -22,7 +22,7 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
     assert_eq!(w, -27);
     let s_off_pos = hit.s_off + h.offset;
     let last_hit = h.retrieve(hit.diag).map_or(0, |c| c.0);
-    let last_hit = h.decided(hit.diag, s_off_pos, last_hit);
+    let last_hit = h.decided::<false>(hit.diag, s_off_pos, last_hit);
     if s_off_pos < last_hit {
         return false;
     }
@@ -49,11 +49,11 @@ fn hit(diag: i32, s_off: i32, end: i32) -> Hit {
 fn lengths_of(h: &DiagHashTable) -> Vec<u32> {
     let mut l = ChainLengths::new(h.window);
     l.take_table(h);
-    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.chain_len(b)).collect()
+    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.of(b as u16)).collect()
 }
 
 fn lengths(l: &ChainLengths) -> Vec<u32> {
-    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.chain_len(b)).collect()
+    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.of(b as u16)).collect()
 }
 
 /// The chunk of three diagonals in one bucket where the chain's order decides: X ends at 1010, A
@@ -129,6 +129,12 @@ fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> V
     decisions
 }
 
+/// The chunks that `found` hands over.
+fn chunks_in(found: &Packed) -> usize {
+    let mut left = found.chunks();
+    std::iter::from_fn(|| next_chunk(&mut left)).count()
+}
+
 /// How a sequence was settled at its hand-over: every reach was at most its length, the second scan
 /// found the one-thread decisions, or it did not and the sequence was searched again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +157,7 @@ fn settle(
     passed_over: &mut usize,
 ) -> Settled {
     let first_search = match &found {
-        HandOver::Searched(found) => found.unpacked().counts,
+        HandOver::Searched(found) => found.counts(),
         _ => ChunkCounts::default(),
     };
     let mut table = DiagHashTable::new(0);
@@ -204,7 +210,7 @@ fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
             let HandOver::Searched(searched) = &found else {
                 panic!("a table without the history hands over chunks");
             };
-            let buckets: Vec<_> = searched.unpacked().buckets_of(0).collect();
+            let buckets = histories(searched.chunks());
             let [history] = buckets[..] else {
                 panic!("one bucket");
             };
@@ -213,7 +219,7 @@ fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
             let mut ncbi = table_after(b, cells);
             let mut check = OrdinalCheck::new(0);
             check.lengths = ChainLengths::of_table(&ncbi);
-            assert_eq!(check.lengths.chain_len(bucket_of(b)), cells as u32);
+            assert_eq!(check.lengths.of(bucket_of(b) as u16), cells as u32);
             let want = search(&mut ncbi, &chunks, &mut 0);
             settle(&mut check, found, &chunks, (&got, &want), &ncbi, &mut 0)
         })
@@ -285,102 +291,118 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
     assert_eq!(settled, [Again, Again, SecondScan, SecondScan, SecondScan]);
 }
 
-/// `BucketWords` gives back what was put in, in order, on both sides of the largest numbers that a
-/// word has room for; a history that fits takes one word.
-#[test]
-fn bucket_words_keep_every_history() {
-    let (made, reach) = (1 << MADE_BITS, ONES);
+/// What `chunks` (`Searched::chunks`) say of each bucket, chunk after chunk: those with two cells
+/// or more, then those with one.
+fn histories(mut chunks: &[u32]) -> Vec<BucketHistory> {
     let mut all = Vec::new();
-    let mut words = BucketWords::default();
+    while let Some(chunk) = next_chunk(&mut chunks) {
+        all.extend(chunk.histories());
+        for (lane, ones) in chunk.ones() {
+            let set = (0..64).filter(|i| ones >> i & 1 == 1);
+            all.extend(set.map(|i| BucketHistory {
+                bucket: (64 * lane + i) as u16,
+                made: 1,
+                reach: 0,
+            }));
+        }
+    }
+    all
+}
+
+/// A history comes back as it was put in, on both sides of the largest numbers that a word has room
+/// for; one that fits takes one word.
+#[test]
+fn chunk_words_keep_every_history() {
+    let (made, reach) = (1 << MADE_BITS, WIDE);
+    let mut all = Vec::new();
+    let mut words = vec![9, 0];
     for bucket in [0, 1, 300, DIAGHASH_NUM_BUCKETS as u16 - 1] {
         for made in [0, 1, made - 1, made, u32::MAX] {
-            for reach in [0, 1, reach - 1, reach, WIDE, WIDE + 1, u32::MAX] {
+            for reach in [0, 1, reach - 1, reach, reach + 1, u32::MAX] {
                 let history = BucketHistory {
                     bucket,
                     made,
                     reach,
                 };
-                let before = words.0.len();
-                words.push(history);
-                let fits = made < 1 << MADE_BITS && reach < ONES;
-                assert_eq!(words.0.len() - before, if fits { 1 } else { 3 });
-                assert_eq!(histories(&words, before), [history]);
+                let before = words.len();
+                push_history(&mut words, history);
+                let fits = made < 1 << MADE_BITS && reach < WIDE;
+                assert_eq!(words.len() - before, if fits { 1 } else { 3 });
                 all.push(history);
             }
         }
     }
-    assert_eq!(histories(&words, 0), all);
+    words[1] = (words.len() as u32 - 2) << LANE_BITS;
+    // (The next chunk's words are not this one's.)
+    words.extend([7, 0]);
+    let mut left = &words[..];
+    let chunk = next_chunk(&mut left).expect("a chunk");
+    assert_eq!((chunk.len, chunk.ones().count()), (9, 0));
+    assert!(chunk.histories().eq(all));
+    assert_eq!(left, [7, 0]);
 }
 
-/// The histories in `words` from word `start` on, bucket by bucket (`Searched::buckets_of`).
-fn histories(words: &BucketWords, start: usize) -> Vec<BucketHistory> {
-    let ends = [start, words.0.len()].map(|end| ChunkEnd {
-        len: 0,
-        buckets_end: end as u32,
-    });
-    let found = Searched {
-        chunks: ends.to_vec(),
-        buckets: words.clone(),
-        ..Searched::default()
-    };
-    found.buckets_of(1).collect()
+/// The diagonal of bucket `bucket` that is the `k`-th one of it from 0 on.
+fn diag_in(bucket: usize, k: usize) -> i32 {
+    let mut diags = (0..).filter(|&diag| bucket_of(diag) == bucket);
+    diags.nth(k).expect("a diagonal of each bucket")
 }
 
-/// The buckets with one cell made and no reach share a word per group, and come back each as one,
-/// beside the words of other buckets; the lengths after the check are those of one at a time.
+/// A worker's chunk that makes one cell in some buckets and three in another hands over each of
+/// them, and the lengths after its check are those of NCBI's table, also once that is emptied.
 #[test]
-fn buckets_with_one_cell_share_words() {
-    let last = DIAGHASH_NUM_BUCKETS as u16 - 1;
-    for (buckets, taken) in [
-        (vec![0u16], 1),
-        (vec![0, 1, 15], 1),
-        (vec![15, 16, 300, 303, last], 4),
-        ((0..=last).collect::<Vec<_>>(), GROUPS),
+fn buckets_with_one_cell_are_handed_over_as_bits() {
+    let last = DIAGHASH_NUM_BUCKETS - 1;
+    for (buckets, lanes) in [
+        (vec![0], 1),
+        (vec![0, 1, 63], 1),
+        (vec![31, 32, 64, 300, 303, last], 4),
+        ((0..=last).filter(|&b| b != 5).collect::<Vec<_>>(), LANES),
     ] {
-        let mut ones = OnesOfChunk::NONE;
-        buckets.iter().for_each(|&bucket| ones.add(bucket));
-        let mut words = BucketWords::default();
-        words.push(BucketHistory {
+        let mut worker = DiagHashTable::new(0);
+        worker.begin_spec();
+        // Bucket 5: three live cells, then a hit past the first two.
+        let ends = [1000, 1000, 1100, 2000];
+        let several = (0..4).map(|k| hit(diag_in(5, k), 100 + 950 * i32::from(k == 3), ends[k]));
+        let ones = buckets.iter().map(|&b| hit(diag_in(b, 0), 200, 300));
+        let chunk = (5000, several.chain(ones).collect::<Vec<_>>());
+        search(&mut worker, std::slice::from_ref(&chunk), &mut 0);
+        let HandOver::Searched(found) = worker.hand_over(false) else {
+            panic!("a table without the history hands over chunks");
+        };
+        assert_eq!(found.chunks().len(), 2 + 2 * lanes + 1);
+        let mut want = vec![BucketHistory {
             bucket: 5,
             made: 3,
             reach: 2,
-        });
-        words.push_ones(&ones);
-        assert_eq!(words.0.len(), 1 + taken);
-        let one = |&bucket: &u16| BucketHistory {
-            bucket,
+        }];
+        want.extend(buckets.iter().map(|&bucket| BucketHistory {
+            bucket: bucket as u16,
             made: 1,
             reach: 0,
-        };
-        assert!(histories(&words, 1).into_iter().eq(buckets.iter().map(one)));
-        let found = Searched {
-            chunks: vec![ChunkEnd {
-                len: 9,
-                buckets_end: words.0.len() as u32,
-            }],
-            buckets: words,
-            ..Searched::default()
-        };
+        }));
+        assert_eq!(histories(found.chunks()), want);
+        let words = next_chunk(&mut found.chunks()).expect("a chunk");
         let mut check = ChainLengths::new(0);
-        assert!(!check.take(&found, 0), "a reach of 2 on an empty chain");
-        check.len[5] = 2;
+        assert!(!check.take(&words), "a reach of 2 on an empty chain");
+        assert!(lengths(&check).iter().all(|&len| len == 0), "unchanged");
         for _ in 0..2 {
-            assert!(check.take(&found, 0));
-            for bucket in 0..=last {
-                let want = match bucket {
-                    5 => 3,
-                    _ => u32::from(buckets.contains(&bucket)),
-                };
-                assert_eq!(check.chain_len(bucket as usize), want, "{bucket}");
+            check.len[5] = 2;
+            for _ in 0..2 {
+                assert!(check.take(&words));
+                for bucket in 0..=last {
+                    let want = match bucket {
+                        5 => 3,
+                        _ => u32::from(buckets.contains(&bucket)),
+                    };
+                    assert_eq!(check.of(bucket as u16), want, "{bucket}");
+                }
             }
+            // An emptied table forgets them (blast_extend.c:174-179).
+            check.offset = i32::MAX;
+            check.end_chunk(9);
+            assert!(lengths(&check).iter().all(|&len| len == 0));
         }
-        // An emptied table forgets them (blast_extend.c:174-179).
-        check.offset = i32::MAX;
-        check.end_chunk(9);
-        assert!(check.len.iter().all(|&len| len == 0));
-        check.len[5] = 2;
-        assert!(check.take(&found, 0));
-        assert_eq!(check.chain_len(buckets[0] as usize), 1);
     }
 }
 
@@ -403,7 +425,7 @@ fn second_scan_of_other_chunks_is_refused() {
             panic!("a table without the history hands over chunks");
         };
         let mut table = DiagHashTable::new(0);
-        table.begin_verify(ChainLengths::new(0), Box::new(found.unpacked()));
+        table.begin_verify(ChainLengths::new(0), found);
         search(&mut table, &scanned, &mut 0);
         let (after, counts) = table.end_verify();
         assert_eq!(after.is_some(), stands);
@@ -412,26 +434,14 @@ fn second_scan_of_other_chunks_is_refused() {
     }
 }
 
-/// What waits for the hand-over comes back whole, into buffers that hold another sequence's, and
-/// the worker's buffers are empty for the next one.
+/// What waits for the hand-over comes back whole, and the worker's buffers are empty for the next
+/// sequence.
 #[test]
 fn a_packed_sequence_comes_back_whole() {
-    let mut buckets = BucketWords::default();
-    for (bucket, made, reach) in [(0, 1, 0), (511, 5000, u32::MAX), (7, 2047, 4094)] {
-        buckets.push(BucketHistory {
-            bucket,
-            made,
-            reach,
-        });
-    }
-    let ends = |ends: &[(u32, u32)]| {
-        let end = |&(len, buckets_end): &(u32, u32)| ChunkEnd { len, buckets_end };
-        ends.iter().map(end).collect::<Vec<_>>()
-    };
     let whole = Searched {
         before: vec![3, u32::MAX, 5],
-        chunks: ends(&[(4_999_999, 0), (12, 1), (0, 5)]),
-        buckets,
+        chunks: vec![4_999_999, 0, 12, 1, 7, 8],
+        hit: true,
         counts: ChunkCounts {
             extended: (1 << 32) + 1,
             saved: 2 << 33,
@@ -439,23 +449,20 @@ fn a_packed_sequence_comes_back_whole() {
             gapped: u64::MAX,
         },
     };
-    let mut quiet = Searched {
+    let quiet = Searched {
         before: vec![9],
-        chunks: ends(&[(30, 0)]),
+        chunks: vec![30, 0],
         ..Searched::default()
     };
-    let mut buffers = Searched::default();
-    for found in [whole.clone(), quiet.clone(), whole] {
-        let packed = Packed::of(&found);
-        packed.unpack(&mut buffers);
-        assert_eq!(buffers, found);
-        assert_eq!(packed.unpacked(), found);
+    for mut found in [whole, quiet] {
+        let want = found.clone();
+        let HandOver::Searched(packed) = found.hand_over() else {
+            panic!("a sequence and the ones before it");
+        };
+        assert_eq!(packed.parts(), (&want.before[..], &want.chunks[..]));
+        assert_eq!(packed.counts(), want.counts);
+        assert_eq!(found, Searched::default());
     }
-    let HandOver::Searched(packed) = quiet.hand_over() else {
-        panic!("a sequence and the one before it");
-    };
-    assert_eq!(packed.unpacked().before, [9]);
-    assert_eq!(quiet, Searched::default());
 }
 
 /// A xorshift64* stream for the chunks below.
@@ -551,8 +558,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 }
                 HandOver::Searched(searched) => {
                     assert!(!known);
-                    let searched = searched.unpacked();
-                    assert_eq!(searched.chunks.len(), chunks.len(), "one end per chunk");
+                    assert_eq!(chunks_in(searched), chunks.len(), "one record per chunk");
                     let made = chunks.iter().zip(&got).flat_map(|((_, hits), got)| {
                         let kept =
                             |(hit, kept): &(&Hit, &bool)| **kept && !hit.masked && !hit.bounded;
@@ -562,8 +568,10 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                         extended: made.count() as u64,
                         ..ChunkCounts::default()
                     };
-                    assert_eq!(searched.counts, expected, "the worker's extensions");
-                    (0..chunks.len()).any(|i| searched.buckets_of(i).any(|b| b.reach == u32::MAX))
+                    assert_eq!(searched.counts(), expected, "the worker's extensions");
+                    histories(searched.chunks())
+                        .iter()
+                        .any(|b| b.reach == u32::MAX)
                 }
                 HandOver::Nothing | HandOver::Quiet { .. } => panic!("a sequence has hits"),
             };
@@ -769,9 +777,7 @@ fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
             assert!(worker.take_over(ordinal).is_none(), "its chunks wait");
             let want = search(&mut ncbi, &chunks, &mut 0);
             let found = worker.hand_over(false);
-            assert!(
-                matches!(&found, HandOver::Searched(found) if found.unpacked().chunks.len() == 3)
-            );
+            assert!(matches!(&found, HandOver::Searched(found) if chunks_in(found) == 3));
             let decisions = (&got[..], &want[..]);
             let check = &mut *handed_over.check();
             settle(check, found, &chunks, decisions, &ncbi, &mut 0);

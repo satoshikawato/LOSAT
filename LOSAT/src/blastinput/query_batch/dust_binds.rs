@@ -441,8 +441,7 @@ impl QueryScopes {
         })
     }
 
-    /// Reads the queries of the batch `records` (`skipped`, `first_searched` as
-    /// `add_counted_batch`'s) that DUST binds to another query of their scope as repeats of that
+    /// Reads the queries of the batch `records` (`skipped` as `add_counted_batch`'s) that DUST binds to another query of their scope as repeats of that
     /// one, in what the batch's count read of them (`counted`), before the scopes take it. The
     /// warnings that NCBI's scope writes while DUST asks for its queries' synonyms: after the
     /// batch's request, before its search. No letter is read in a batch whose records share no
@@ -452,11 +451,10 @@ impl QueryScopes {
         counted: &mut CountedBatch,
         records: &[FastaRecord],
         skipped: &[bool],
-        first_searched: usize,
         asks: &DustAsks<'_>,
     ) -> Vec<u8> {
         let handed = self.dust_warnings.take();
-        let own = self.bind_batch(counted, records, skipped, first_searched, asks);
+        let own = self.bind_batch(counted, records, skipped, asks);
         handed.unwrap_or(own)
     }
 
@@ -466,7 +464,6 @@ impl QueryScopes {
         counted: &mut CountedBatch,
         records: &[FastaRecord],
         skipped: &[bool],
-        first_searched: usize,
         asks: &DustAsks<'_>,
     ) -> Vec<u8> {
         let of_run = self.span == QueryScopeSpan::Run;

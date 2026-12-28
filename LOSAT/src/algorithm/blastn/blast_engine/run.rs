@@ -9549,7 +9549,7 @@ fn add_batch_to_scopes<'a>(
     };
     // The queries that DUST binds to another of their scope are repeats of that one too.
     if let (Some(counted), Some(asks)) = (counted.as_mut(), dust) {
-        *warnings = scopes.bind_dusted(counted, batch.input(), skipped, searched.start, asks);
+        *warnings = scopes.bind_dusted(counted, batch.input(), skipped, asks);
     }
     if let Err(refusal) = scopes.add_counted_batch(batch.input(), skipped, searched.start, counted)
     {

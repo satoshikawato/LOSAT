@@ -284,7 +284,7 @@ impl ScopeLog {
     }
 
     /// The first record of `source` with the handle `form`: one that a lookup resolved before.
-    fn holder(&self, form: &[u8], source: impl Fn(Taken) -> bool) -> Option<usize> {
+    fn holder(&self, form: &[u8], source: fn(Taken) -> bool) -> Option<usize> {
         let mut holders =
             (self.holders.get(form)?.iter().copied()).filter(|&at| source(self.peers[at].taken));
         let first = holders.next()?;
@@ -298,7 +298,7 @@ impl ScopeLog {
     fn pick(&self, id: &ParsedSeqId, form: &[u8]) -> Option<Answer> {
         let queries = |taken: Taken| matches!(taken, Taken::Query(_));
         let records = |taken: Taken| matches!(taken, Taken::Record(_));
-        let sources: [&dyn Fn(Taken) -> bool; 2] = [&queries, &records];
+        let sources: [fn(Taken) -> bool; 2] = [queries, records];
         (sources.into_iter()).find_map(|source| match self.holder(form, source) {
             Some(at) => Some(Answer::Of(self.peers[at].taken)),
             None => self.weak_pick(id, source),
@@ -306,7 +306,7 @@ impl ScopeLog {
     }
 
     /// The pick among the records of `source` with a handle that `id` matches weakly.
-    fn weak_pick(&self, id: &ParsedSeqId, source: &dyn Fn(Taken) -> bool) -> Option<Answer> {
+    fn weak_pick(&self, id: &ParsedSeqId, source: fn(Taken) -> bool) -> Option<Answer> {
         let peers = || self.peers.iter().filter(|peer| source(peer.taken));
         let ids = || {
             let ids = peers().filter_map(|peer| Some((peer.taken, peer.ids.as_ref()?)));

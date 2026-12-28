@@ -697,10 +697,8 @@ impl Batches<'_> {
                 let batch = &self.inputs.query[range.clone()];
                 let skipped = &self.skipped[range.clone()];
                 dust_warnings = with_dust(self.dust, self.inputs, |asks| {
-                    asks.map(|asks| {
-                        scopes.bind_dusted(counted, batch, skipped, first_searched, asks)
-                    })
-                    .unwrap_or_default()
+                    asks.map(|asks| scopes.bind_dusted(counted, batch, skipped, asks))
+                        .unwrap_or_default()
                 });
             }
             match self.run_scopes.as_mut().map(|scopes| {

@@ -82,7 +82,7 @@ fn read_beside(
         let mut counted = count.take_counted();
         count.end_batch();
         let skipped: Vec<bool> = batch.iter().map(skips).collect();
-        warnings.extend(scopes.bind_dusted(&mut counted, batch, &skipped, first, &asks));
+        warnings.extend(scopes.bind_dusted(&mut counted, batch, &skipped, &asks));
         if let Err(refusal) = scopes.add_counted_batch(batch, &skipped, first, Some(counted)) {
             let warnings = String::from_utf8(warnings).unwrap();
             return (letters, Some(refusal.to_string()), warnings);

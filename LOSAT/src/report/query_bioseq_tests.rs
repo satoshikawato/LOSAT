@@ -11059,7 +11059,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
             assert_eq!(read, (end, false));
             let mut counted = count.as_mut().unwrap().take_counted();
             let (records, skipped) = (&queries[start..end], &skipped[start..end]);
-            scopes.bind_dusted(&mut counted, records, skipped, start, &asks);
+            scopes.bind_dusted(&mut counted, records, skipped, &asks);
             if (scopes.add_counted_batch(records, skipped, start, Some(counted))).is_err() {
                 return false;
             }

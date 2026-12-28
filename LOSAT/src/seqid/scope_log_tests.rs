@@ -7,7 +7,8 @@ use std::sync::Arc;
 fn believed(ids: &str) -> Arc<BelievedIds> {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     let config = ReaderConfig::query("BLASTP", false, false).with_parse_deflines(true);
-    let mut source = FastaInputSource::from_bytes(format!(">{ids} x\nMKV\n").as_bytes(), config);
+    let fasta = format!(">{ids} x\nMKV\n");
+    let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
     let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
     records[0].believed_shared().unwrap()
 }

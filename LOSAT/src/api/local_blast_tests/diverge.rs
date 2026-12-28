@@ -1788,7 +1788,8 @@ fn a_later_blastx_search_has_its_own_replaced_title_posts_only() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
 /// The lines of a PSSM's reads in a later search are in the receivers of its formats alone, once
 /// (`psi_round::write_pssm_messages`; `-out_pssm`: `ReportedPrefetch::add_pssm_messages`), as each
-/// format's run alone writes them (finding L1 of round 8 of PR #2426's review: twice).
+/// format's run alone writes them (finding L1 of round 8 of PR #2426's review: twice). Outfmt 13
+/// and 14 are not here: their runs alone refuse standard output.
 #[test]
 fn a_later_search_has_the_warnings_of_its_pssms_reads_once() {
     let test = "a_later_search_has_the_warnings_of_its_pssms_reads_once";
@@ -1797,16 +1798,9 @@ fn a_later_search_has_the_warnings_of_its_pssms_reads_once() {
     }
     let query = repeated_query("prd_q.faa", "tests/db_search/ids/prd_q.faa", &["q"]);
     let warning = "Failed to retrieve sequence gnl|BL_ORD_ID|0\n";
-    let lists: [&[&str]; 6] = [
-        &["5", "15"],
-        &["5", "16"],
-        &["5", "16", "15"],
-        &["15", "5"],
-        &["5", "13"],
-        &["5", "14"],
-    ];
+    let lists: [&[&str]; 4] = [&["5", "15"], &["5", "16"], &["5", "16", "15"], &["15", "5"]];
     let argv = ["losat", "psiblast", "-db", "tests/db_search/ids/prd_otag"];
-    let counts = ["5", "13", "14", "15", "16"].map(|outfmt| (outfmt, 2));
+    let counts = ["5", "15", "16"].map(|outfmt| (outfmt, 2));
     assert_message_counts_searched_apart(
         &[&argv[..], &["-num_iterations", "2"]].concat(),
         &query,

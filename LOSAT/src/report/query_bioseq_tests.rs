@@ -7640,7 +7640,7 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
 // id matches that one query weakly; a find of several versions reads both.
 #[test]
 fn a_display_id_that_one_query_has_reads_no_other_query() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::BatchQueries;
     let sequence = subject("gi|91011|gb|KCW91004|");
     let named = id("gb|KCW91004.1|");
     let writers = blastn_writers(FoundWriter::Pairwise);
@@ -7741,7 +7741,7 @@ fn a_find_of_one_query_looks_its_scope_up_once() {
 // no query read by then is read again into holders, though a later batch's queries match the id.
 #[test]
 fn a_display_id_first_looked_up_before_its_queries_reads_none() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::BatchQueries;
     let sequence = subject("gi|91011|gb|KCW91004|");
     let named = id("gb|KCW91004.1|");
     let writers = blastn_writers(FoundWriter::Pairwise);
@@ -8227,7 +8227,7 @@ fn a_query_that_a_find_does_not_name_is_passed_over_once() {
 // the query found alone, not the queries up to the first lookup, for each record at each call.
 #[test]
 fn a_later_call_reads_no_query_again_for_a_first_lookup() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::BatchQueries;
     let sequence = subject("gi|91011|gb|KCW91004|");
     let named = id("gb|KCW91004.1|");
     let writers = blastn_writers(FoundWriter::Pairwise);
@@ -8295,7 +8295,7 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
 // from the call before for the display ids first looked up at it, not from the first query again.
 #[test]
 fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::BatchQueries;
     const RECORDS: usize = 8;
     let writers = blastn_writers(FoundWriter::Pairwise);
     let ids = (0..2 * RECORDS).map(|n| format!("gb|KCW91{:03}.{}|", n / 2, n % 2 + 1));

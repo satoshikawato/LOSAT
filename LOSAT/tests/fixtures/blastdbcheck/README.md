@@ -36,7 +36,7 @@ depends on the time-seeded random sample (`-random N` with 0 < N < 200: `combo`,
 else `-`; the test skips the rows with a seed (a crate-internal test covers them); `args` are bash words with
 single quotes only, `<RUN>` standing for the run directory.
 
-Families (215 rows, 84 case directories): command line and frame (`help`, `xmlhelp`,
+Families (217 rows, 86 case directories): command line and frame (`help`, `xmlhelp`,
 `noargs`, `arg_*`, `m_bad_lf`); verbosity, sampling and selection on `p5` (`t_p5*`, `t_*_full_v4`, `rnd*`, `ends*`,
 `stride*`, `combo`, `fx_*`, `noisam`, `taxids_*`, `cdd`, `t_abs_p5`, `t_dir_v4`); MetaData (`nt_p5*`, `t_*` taxdb
 variants, `lf0`, `lf1`, `*legacy*`, `d_*_date`, `d_p4_totlen0`, `d_*_zero_oids*`); damaged volumes (`d_p4_*`,
@@ -49,7 +49,8 @@ volumes, in both orders; `d_p4_pin_nucl_prot`, `d_p4_pin_nucl_dir`: an index of 
 CDD (`c_*`, including `c_nucl`, `c_noloo`, `c_norps`, `c_noobsr`, `c_*magic`, `c_rps2`, `c_freq2`, `c_rps0`,
 `c_two_diff`); widened overflow and shared-reader rows of 2026-11-26 (`ends_intmin`, `ends_intmin_near`,
 `stride_intmax`, `d_p4_nonasc_seq`, `d_p4_nonasc_hdr`, `d_p4_badchar`, `d_p4_badchar_lf`, `d_p4_utf8`, `a_msk1`);
-other versions (`ord4`, `ord5`, `ca4`, `ca5`, `t_pmv_full_v4`).
+other versions (`ord4`, `ord5`, `ca4`, `ca5`, `t_pmv_full_v4`); a malformed `-conffile` (`conf_malformed`,
+`conf_malformed_log`: NCBI's report once, on the standard error or in the `-logfile`, exit status 2; below).
 
 `legacy`, `legacy_atm`, `legacy_ab` and `nolegacy` each have one extra file next to `p5` (empty `p5.ptm`, non-empty
 `p5.atm`, empty `p5.ab` (not matched: two letters), empty `p5.zzz`), so no output depends on the order in which the
@@ -83,6 +84,15 @@ themselves: their exception texts are NCBI's words, which the test maps to LOSAT
 digest. The freeze was run twice: the same bytes (the `.made` files were added on 2026-11-25 by a third run of the four
 `-logfile` rows, whose other files came out unchanged). The 12 review rows of 2026-11-25 (above) were frozen once more
 on that day, in a run of those rows only.
+
+`conf_malformed` and `conf_malformed_log` (item WQA-LOG-ENVREPLAY) were frozen on 2026-12-25 from the official
+`ncbi-blast-2.17.0+-x64-linux` build on the local development host, outside the RG-D2b oracle: in a fresh run
+directory holding `home/` and `cases/conf_malformed/malformed.ini` (`[BLAST]`, `BLASTDB=db`, `garbage`), run in
+`<RUN>/cases/conf_malformed` as `env -i PATH=/usr/bin:/bin TZ=UTC LC_ALL=C BLAST_USAGE_REPORT=false
+HOME=<RUN>/home NCBI_CONFIG_PATH=<RUN>/home unshare -cn prlimit --as=4294967296 --core=1 timeout 60 blastdbcheck
+-conffile ./malformed.ini [-logfile lf.txt]`, standard input `/dev/null` (the variables of the test's own
+command). The conda build of 2.17.0 gave the same bytes, and dustmasker under the same command writes the report
+twice.
 
 `-version` and `-version-full` are not rows here: `tests/ncbi_toolkit_version.rs` checks them with LOSAT's own version
 line (the Owner, 2026-11-21).

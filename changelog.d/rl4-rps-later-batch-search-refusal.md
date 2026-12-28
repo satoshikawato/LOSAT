@@ -7,11 +7,7 @@
   is refused only at a query whose search finds an alignment (also one that `-evalue` would not
   report), where NCBI BLAST+ fails: a query whose search finds no alignment gets NCBI's report,
   and a search over an alias file of one volume with a negative sequence count (`NSEQ`) gets,
-  with `-searchsp` or `OLD_FSC`, NCBI's error `Unknown error code 1` (exit status 3). A
-  profile database whose scale makes NCBI BLAST+ change its statistics from hit to hit is likewise
-  refused only at a query whose search finds an alignment, and is searched as NCBI does with
-  `-searchsp` or `OLD_FSC` together with composition-based statistics, where NCBI BLAST+ does not
-  use that scale for its statistics.
+  with `-searchsp` or `OLD_FSC`, NCBI's error `Unknown error code 1` (exit status 3).
   A refusal that concerns the database or the options comes at the first query batch with a query
   that can be searched, so a run whose queries cannot be searched at all (for example queries of X
   only for `rpsblast`, or of N only for `rpstblastn`) now ends as NCBI's does, with its warnings and

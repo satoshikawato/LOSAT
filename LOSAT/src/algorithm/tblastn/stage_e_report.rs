@@ -554,6 +554,9 @@ pub(super) fn render(
     .filter(|_| !query_records.is_empty())
     {
         for format in outputs.formats.iter_mut() {
+            if format.refusal.refused() {
+                continue;
+            }
             if let Some(kind) = xml2_kind(format.outfmt) {
                 let mut writer = format.sink.open()?;
                 writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
@@ -957,7 +960,15 @@ pub(super) fn render(
                 formatting.report_sort(),
                 report_counts.num_alignments,
                 |_| crate::report::pairwise::SectionRows::Tblastn,
-                (rows, &titles, shown.parsed_subjects()),
+                (
+                    rows,
+                    &titles,
+                    shown.parsed_subjects(),
+                    match shown {
+                        ShownSubjects::Fasta { .. } => None,
+                        ShownSubjects::Database { reported, .. } => Some(&reported.loads),
+                    },
+                ),
                 |q_idx| query_records[q_idx].seq_loc_believed(),
                 program,
             )?;

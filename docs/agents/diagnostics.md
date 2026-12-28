@@ -3294,7 +3294,8 @@ Rebuilding less:
   subject has not yet put its units on the board; a chain's thread does the same with its groups and sorts,
   with `rayon::spawn` helper jobs that take one group of any set each and are spawned one after the other
   (at most one queued per board). An
-  item makes no pool call and waits for nothing, so a thread that waits for the items others took blocks
+  item makes no pool call and waits for nothing (the windows of a subject's frames, `LOSAT_X_TBXFRAMEPAR`, which go
+  on the board too, wait only for the short locks that hand them out), so a thread that waits for the items others took blocks
   outside the pool, and no subject's chain runs nested inside an item (the caller of a batch's subject
   loop still waits for its broadcast in the pool, as before): before, the chain of a batch that was not
   the last one (`LOSAT_X_TBXPIPE`'s pipe chains, which link without the pool) linked its groups one after
@@ -4188,14 +4189,16 @@ Rebuilding less:
   (`XResolvedWindows`). So a thread that makes every window takes no draw twice but those of the two letters past a
   window's end, and no draw is stored.
   Memory beyond the frames: one window of letters (192 KiB) per thread, allocated once and kept to the end of the
-  search (the pool's threads end with it, the calling thread frees its own), and one number per window of a record of
-  two or more windows that keeps its letters.
+  run (the pool's threads end with it: the command's one search, or all the searches of a library or Web call; the
+  calling thread frees its own at the end of its search), and one number per window of a record of two or more windows
+  that keeps its letters.
   The form holds for every subject at every thread count (no rule). The windows help one long subject, several
   subjects while a thread of the loop has no subject of its own, and LOSAT Web. They do not help at one thread, for
   subjects of one window (up to 196,610 bases), while every thread searches a subject of its own, or where the search
   of a long query takes most of the run.
   `LOSAT_TIMING`'s translate phase measures the same span; with `LOSAT_X_STATS=1` a `[X_STATS] TBXFRAMEPAR
-  board_sets= pool_sets= caller_sets= one_pass_sets=` line gives the sets of frames made in windows on the board, in
+  board_sets= pool_sets= caller_sets= one_pass_sets=` line gives the sets of frames made in windows on the board (a set
+  of one window, which stays on its thread, counts there too), in
   windows as jobs of the pool, in windows by a search of one thread, and in the one pass.
   Tests: the lib tests of `tblastx::translation` (`frames_on_the_pool_are_the_frames_of_the_one_pass`: lengths 0 to 10
   and around the window borders, every IUPAC code, three genetic codes; `codon_words_give_the_residues_of_every_byte`;

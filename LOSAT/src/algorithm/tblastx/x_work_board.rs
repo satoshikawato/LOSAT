@@ -35,10 +35,11 @@
 //! the items others took have run. A helper (a thread of the batch's subject loop without a subject)
 //! takes items until there is nothing left it may take, and sleeps while a subject of its batch has
 //! not yet put its units on the board; a `rayon::spawn` job of the board takes one group.
-//! Items are pure work: a unit's scan and a group's kernel make no pool call and wait for nothing,
-//! so an item that was taken always ends, and a blocked owner always wakes. Taking an item never
-//! runs a pool job, so no subject or chain runs nested inside another (the problem of
-//! x_batch_pipe.rs item 6).
+//! Items are pure work: a unit's scan and a group's kernel make no pool call and wait for nothing
+//! (a window of a subject's frames waits only for the short locks that hand out the windows, whose
+//! holder waits for nothing), so an item that was taken always ends, and a blocked owner always
+//! wakes. Taking an item never runs a pool job, so no subject or chain runs nested inside another
+//! (the problem of x_batch_pipe.rs item 6).
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the board holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner
@@ -319,9 +320,9 @@ impl XBoard {
         *batch.slots[s].lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// A linking call's groups, or the windows of a subject's frames: `run(i, taker)` for every `i < n` (the largest group first is the
-    /// caller's order), on this thread, on the board's takers before any unit, and on the board's
-    /// helper jobs. Returns when every group has run.
+    /// A linking call's groups, or the windows of a subject's frames: `run(i, taker)` for every
+    /// `i < n` (the largest group first is the caller's order), on this thread, on the board's
+    /// takers before any unit, and on the board's helper jobs. Returns when every group has run.
     pub(crate) fn run_groups(&self, n: usize, run: &Run<'_>) {
         self.run_set(n, run, true);
     }

@@ -388,8 +388,9 @@ pub(crate) fn x_each_on_pool(pool: &SearchPool<'_>, n: usize, run: &(dyn Fn(usiz
 
 thread_local! {
     /// This thread's letters of a window of `x_frames_on_pool`, kept from window to window and from
-    /// subject to subject: one allocation per thread and search. The threads of a search's pool end
-    /// with it; the thread that called the search frees its own (`XWindowLettersOfRun`).
+    /// subject to subject: one allocation per thread and run. A run's pool threads end with the run
+    /// (the command's one search, or all the searches of a library or Web call); the thread that
+    /// called the search frees its own (`XWindowLettersOfRun`).
     static X_WINDOW_LETTERS: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
@@ -472,10 +473,10 @@ impl<F: Fn(usize, &mut [u8]) + Sync + ?Sized> XWindowLetters for F {
 /// forward frame q % 3 follow the earlier windows' (index q / 3), those of the reverse frame
 /// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of
 /// `pool` (`x_each_on_pool`), each item taking the next one (`XCodonsLeft`); each fills its letters
-/// (`XWindowLetters::fill` from `w * window`) in a buffer that its thread keeps for the next window. The frames are
-/// those of `x_generate_frames_in_windows` (the same residues at the same indices, the same lengths
-/// and sentinels), whichever thread translates which window and in which order: one form for every
-/// subject, at every thread count.
+/// (`XWindowLetters::fill` from `w * window`) in a buffer that its thread keeps for the next
+/// window. The frames are those of `x_generate_frames_in_windows` (the same residues at the same
+/// indices, the same lengths and sentinels), whichever thread translates which window and in which
+/// order: one form for every subject, at every thread count.
 pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
     len: usize,
     window: usize,

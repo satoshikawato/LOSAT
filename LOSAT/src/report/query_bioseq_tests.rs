@@ -8582,6 +8582,34 @@ fn an_archive_that_lacks_a_synonym_warning_is_refused_beside_a_find() {
         (pair, "gb|KCW910050|", false),
         (["gb|KCW99010.1|", "gb|KCW99011.1|"], "gb|KCW91005|", false),
         (["gb|KCW99010.1|", "ref|KCW99010.2|"], "gb|KCW91005|", false),
+        // Every other type has a series of its own (`y10_cells.txt` of h/lead151/RVQLY/ws).
+        (
+            ["ref|NM_000010.1|", "ref|NM_000010.2|"],
+            "ref|NM_000099|",
+            true,
+        ),
+        (
+            ["ref|NM_000010.1|", "ref|NM_000010.2|"],
+            "ref|XM_000099|",
+            false,
+        ),
+        (
+            ["tpg|BK000010.1|", "tpg|BK000010.2|"],
+            "tpg|BK000099|",
+            true,
+        ),
+        (
+            ["tpg|BK000010.1|", "tpg|BK000010.2|"],
+            "tpe|BK000099|",
+            false,
+        ),
+        (
+            ["tpg|BK000010.1|", "tpg|BK000010.2|"],
+            "gb|BK000099|",
+            false,
+        ),
+        (["sp|P00010.1|", "sp|P00010.2|"], "sp|P00099|", false),
+        (["prf|AB00010.1|", "prf|AB00010.2|"], "prf|AB00099|", false),
     ] {
         let fasta = [&queries[..], &[other]].concat();
         let fasta: String = fasta.iter().map(|id| format!(">{id} q\nACGT\n")).collect();
@@ -11171,8 +11199,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 
 /// What BLASTN's check gives for the database sequence `sequence`, which the first query of each
 /// batch of `batches` reports (separated by `|` between spaces, the ids of its queries by spaces;
-/// after a `*` where DUST masks the query, after a `^` of the title of the query before; a batch
-/// after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
+/// after a `*` where DUST masks the query, after a `^` of the title of the query before, after a `%` of
+/// letters that no other has; a batch after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
 /// batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!` LOSAT's refusal,
 /// which ends the run. `ranged`: under a `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
 /// (BLASTN's set-up reads a repeat within the earlier record), or with `alike` as every other. After
@@ -11198,9 +11226,10 @@ fn found_by_reporter(
         .collect();
     let fasta: String = (batches.iter().flatten().enumerate())
         .map(|(n, id)| {
-            let letters = "ACGT".repeat(if alike { 1 } else { 9 - n });
+            let unit = if id.contains('%') { "TGCA" } else { "ACGT" };
+            let letters = unit.repeat(if alike { 1 } else { 9 - n });
             let title = n - usize::from(id.contains('^'));
-            let id = id.trim_start_matches(['~', '*', '^']);
+            let id = id.trim_start_matches(['~', '*', '^', '%']);
             format!(">{id} q{title}\n{letters}\n")
         })
         .collect();
@@ -11380,6 +11409,32 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
     assert_eq!(last(batches, FoundWriter::TaxReport, true), "!");
     let batches = "gi|7|gb|KCW91010.1|KCNB gi|7|gb|KCW91010.1|KCNA";
     assert_eq!(last(batches, table(), false), "0");
+    // Fields of ids that show nothing of two names of one accession and version, but the GI of one
+    // where the other has none; and a coverage of the length that LOSAT searches (review RVQLY Y9).
+    let pair = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
+    let of_gi = "gi|7|gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
+    for (list, batches, wanted) in [
+        ("6 sallacc", pair, "0"),
+        ("6 sallacc", of_gi, "0"),
+        ("6 sgi", pair, "0"),
+        ("6 saccver sallgi", pair, "0"),
+        ("6 sallgi", of_gi, "!"),
+        ("6 sallseqid", pair, "!"),
+        ("6 qgi saccver", pair, "0"),
+        ("6 qgi saccver", of_gi, "!"),
+        ("6 saccver qcovhsp", pair, "0"),
+        ("6 saccver qcovs", pair, "!"),
+    ] {
+        assert_eq!(last(batches, fields(list), false), wanted, "{list}");
+    }
+    // A query of letters that the first does not have, which LOSAT searches in the first's: a table of
+    // the search's rows alone is written as before, but not under a range (review RVQLY Y8).
+    let batches = "gb|KCW91010.1|KCNB %gb|KCW91010.1|KCNA";
+    for (list, wanted) in [("6 saccver", "0"), ("6 slen", "!"), ("6 qseq", "!")] {
+        assert_eq!(last(batches, fields(list), true), wanted, "{list}");
+    }
+    let ranged = found_by_reporter((own, batches), table(), (true, false, true), true);
+    assert_eq!(ranged, "!");
 }
 
 // Line RG-XT item qloc-ownid: NCBI's scope finds a reported sequence for the id of a query that it

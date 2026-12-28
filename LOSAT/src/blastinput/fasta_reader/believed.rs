@@ -53,6 +53,8 @@ pub(crate) struct Unlike {
     pub(crate) title: bool,
     pub(crate) length: bool,
     pub(crate) letters: UnlikeLetters,
+    /// The GI of the ids, or that only one of the two has one (`RecordSource::mark_apart`).
+    pub(crate) gi: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +72,7 @@ impl Apart {
         title: true,
         length: true,
         letters: UnlikeLetters::Other,
+        gi: true,
     });
 
     /// Of a repeated query of the letters `own` that NCBI keeps apart from the earlier record of the
@@ -85,6 +88,7 @@ impl Apart {
                 (true, true) => UnlikeLetters::Start,
                 (true, false) => UnlikeLetters::Same,
             },
+            gi: false,
         })
     }
 }

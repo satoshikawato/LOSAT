@@ -3210,6 +3210,7 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
             title,
             length,
             letters,
+            gi: false,
         })
     };
     let repeat = RepeatQuery {

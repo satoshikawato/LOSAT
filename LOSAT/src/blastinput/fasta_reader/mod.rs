@@ -314,9 +314,13 @@ impl RecordSource {
     /// `believed` holds (`BelievedIds::apart`), as `mark` says of the two records' contents; a record
     /// already marked, whose contents are the earlier one's now, keeps its mark.
     pub(crate) fn mark_apart(&mut self, mark: believed::Apart) {
-        let apart = match (self.own_ids(), self.believed.as_deref()) {
-            (Some(Some(own)), Some(first)) => own.is_apart_from(first),
-            _ => false,
+        let (apart, gi) = match (self.own_ids(), self.believed.as_deref()) {
+            (Some(Some(own)), Some(first)) => (own.is_apart_from(first), own.gi != first.gi),
+            _ => (false, false),
+        };
+        let mark = match mark {
+            believed::Apart::Yes(unlike) => believed::Apart::Yes(believed::Unlike { gi, ..unlike }),
+            believed::Apart::No => mark,
         };
         let uncut = self.uncut.as_mut().filter(|_| apart);
         if let Some(Some(own)) = uncut.and_then(|uncut| {

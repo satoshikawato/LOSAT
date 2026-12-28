@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
-use crate::seqid::mask_handle::{packed_genbank_family, PackedGenbankFamily};
+use crate::seqid::mask_handle::{packed_family, PackedFamily};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, OwnKeys};
 
@@ -82,11 +82,11 @@ struct Noted {
     /// scope with it: [`QueryId::written`].
     queries: FxHashMap<u64, u64>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
-    /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
-    /// accessions of one prefix, digit count and version, which keep one: of the family last asked, and
-    /// of all where the run has several.
-    last: Option<(PackedGenbankFamily, u8)>,
-    types: FxHashMap<PackedGenbankFamily, u8>,
+    /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
+    /// digit count and version, which keep one (GenBank, EMBL and DDBJ share a tree): of the family last
+    /// asked, and of all where the run has several.
+    last: Option<(PackedFamily, u8)>,
+    types: FxHashMap<PackedFamily, u8>,
     /// By its key, the first id read of another handle that does not give back what it is asked by.
     first: FxHashMap<u64, ParsedSeqId>,
 }
@@ -128,7 +128,7 @@ impl Noted {
             None => matches!(id, ParsedSeqId::Patent(_)),
         };
         if !named {
-            if let Some(family) = packed_genbank_family(id) {
+            if let Some(family) = packed_family(id) {
                 self.note_type(family, id.alternative());
             }
             return;
@@ -145,7 +145,7 @@ impl Noted {
     }
 
     /// Notes the type `read` of an accession of the family `family`.
-    fn note_type(&mut self, family: PackedGenbankFamily, read: u8) {
+    fn note_type(&mut self, family: PackedFamily, read: u8) {
         match self.last {
             Some((last, first)) if last == family => self.misread |= read != first,
             last => {
@@ -276,7 +276,7 @@ impl ShownIds {
     }
 
     /// Whether the run has read an id of the family `family`.
-    pub(crate) fn has_read(&self, family: &PackedGenbankFamily) -> bool {
+    pub(crate) fn has_read(&self, family: &PackedFamily) -> bool {
         let noted = self.noted();
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
     }

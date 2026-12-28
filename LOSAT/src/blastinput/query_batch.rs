@@ -3690,7 +3690,7 @@ impl QueryScopes {
     }
 
     /// Whether the run, where it notes its ids, has read one of the family `family`.
-    pub(crate) fn has_read(&self, family: &crate::seqid::mask_handle::PackedGenbankFamily) -> bool {
+    pub(crate) fn has_read(&self, family: &crate::seqid::mask_handle::PackedFamily) -> bool {
         self.shown
             .as_deref()
             .is_some_and(|shown| shown.has_read(family))

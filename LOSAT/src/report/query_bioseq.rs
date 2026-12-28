@@ -355,9 +355,12 @@ struct HiddenParts {
     /// The title of the reporting query.
     reporter: bool,
     /// The ids of the reporting query, which a table writes as those of the query that it repeats.
-    reporter_ids: bool,
+    reporter_ids: HiddenIds,
     /// The length of the reporting query's Bioseq.
     reporter_length: bool,
+    /// Whether the rows of a reporting query that LOSAT searches in an earlier one's letters stay as
+    /// before ([`Self::in_search`]).
+    reporter_letters: bool,
 }
 
 /// [`HiddenParts::ids`].
@@ -377,8 +380,9 @@ impl HiddenParts {
         length: true,
         letters: true,
         reporter: true,
-        reporter_ids: true,
+        reporter_ids: HiddenIds::All,
         reporter_length: true,
+        reporter_letters: false,
     };
 
     /// What the lookups `lookup` of a display id do not show of the query found: the description
@@ -418,8 +422,19 @@ impl HiddenParts {
             length: self.length && other.length,
             letters: self.letters && other.letters,
             reporter: self.reporter && other.reporter,
-            reporter_ids: self.reporter_ids && other.reporter_ids,
+            reporter_ids: self.reporter_ids.min(other.reporter_ids),
             reporter_length: self.reporter_length && other.reporter_length,
+            ..Self::ALL
+        }
+    }
+
+    /// These of the reports of a search with a `-query_loc` range (`ranged`) or without one: without
+    /// one, reports that show nothing of either query but the rows of the search were written before,
+    /// also of a query whose letters LOSAT does not search (line RG-XT's ruling of 2026-12-29).
+    fn in_search(self, ranged: bool) -> Self {
+        Self {
+            reporter_letters: !ranged && self == Self::ALL,
+            ..self
         }
     }
 }
@@ -448,7 +463,7 @@ struct DustedQueries {
     rebinds: bool,
     /// The families of the ids without a version that a query would bind again so, where NCBI has them
     /// ([`check_unposted_synonyms`]).
-    rebound: Vec<crate::seqid::mask_handle::PackedGenbankFamily>,
+    rebound: Vec<crate::seqid::mask_handle::PackedFamily>,
 }
 
 /// The masked queries of each scope that the call's reports keep at the batch noted last
@@ -534,8 +549,7 @@ impl DustedQueries {
                         if another {
                             held.other = Some(query);
                             self.rebinds = true;
-                            let family =
-                                id.and_then(crate::seqid::mask_handle::unversioned_genbank_family);
+                            let family = id.and_then(crate::seqid::mask_handle::unversioned_family);
                             self.rebound.extend(family);
                         }
                     }
@@ -1553,10 +1567,14 @@ impl FoundShown {
         let other = |own: &&BelievedIds| match own.apart {
             Apart::No => false,
             Apart::Yes(unlike) => {
-                !hidden.reporter_ids
-                    || unlike.title && !hidden.reporter
+                let ids = match hidden.reporter_ids {
+                    HiddenIds::None => true,
+                    HiddenIds::Names => unlike.gi,
+                    HiddenIds::All => false,
+                };
+                ids || unlike.title && !hidden.reporter
                     || unlike.length && !hidden.reporter_length
-                    || unlike.letters == UnlikeLetters::Other
+                    || unlike.letters == UnlikeLetters::Other && !hidden.reporter_letters
             }
         };
         let Some(own) = own.filter(other) else {
@@ -3324,13 +3342,16 @@ impl FoundWriters<'_> {
     /// as in every run before, LOSAT shows there the title of the query that it repeats.
     fn hidden_parts(&self) -> HiddenParts {
         use crate::report::tabular::{TabularField::*, TabularKind};
-        const FOUND: &[crate::report::tabular::TabularField] = &[
-            SubjectSeqId,
-            SubjectAllSeqIds,
-            SubjectGi,
-            SubjectAllGis,
-            SubjectAllAccessions,
-        ];
+        // Every other field of ids writes an accession, with or without its version.
+        let ids = |spec: &crate::report::tabular::TabularSpec, whole: &[_], gis: &[_]| {
+            if spec.has_any(whole) {
+                HiddenIds::None
+            } else if spec.has_any(gis) {
+                HiddenIds::Names
+            } else {
+                HiddenIds::All
+            }
+        };
         let organisms = HiddenParts {
             reporter: false,
             ..HiddenParts::ALL
@@ -3356,32 +3377,34 @@ impl FoundWriters<'_> {
             FoundWriter::Table(Some(spec)) => {
                 let fields = found_fields(spec, self.program, 1);
                 HiddenParts {
-                    ids: match spec.has_any(FOUND) {
-                        true => HiddenIds::None,
-                        false => HiddenIds::All,
-                    },
+                    ids: ids(
+                        spec,
+                        &[SubjectSeqId, SubjectAllSeqIds],
+                        &[SubjectGi, SubjectAllGis],
+                    ),
                     title: true,
                     length: !(fields.length || fields.frames || fields.throws),
                     letters: !(fields.letters || fields.throws),
                     reporter: spec.kind != TabularKind::Commented,
-                    reporter_ids: !spec.has_any(&[QuerySeqId, QueryGi]),
+                    reporter_ids: ids(spec, &[QuerySeqId], &[QueryGi]),
+                    // `qcovhsp` is of the length searched, the query's own.
                     reporter_length: !spec.has_any(&[
                         QueryLength,
                         QueryCovSubject,
-                        QueryCovHsp,
                         QueryCovUniqSubject,
                     ]),
+                    ..HiddenParts::ALL
                 }
             }
             // Their labels are an accession and its version, or with `-show_gis` the GI.
             FoundWriter::Pairwise | FoundWriter::Anchored => HiddenParts {
                 ids: HiddenIds::Names,
-                reporter_ids: true,
+                reporter_ids: HiddenIds::All,
                 ..HiddenParts::default()
             },
             FoundWriter::Xml | FoundWriter::Structured | FoundWriter::SubjectArchive => {
                 HiddenParts {
-                    reporter_ids: true,
+                    reporter_ids: HiddenIds::All,
                     ..HiddenParts::default()
                 }
             }
@@ -5500,7 +5523,7 @@ pub(crate) fn check(
         {
             return Err(NotNoted::NoHolder);
         }
-        seen.hidden = run.verdict().hidden;
+        seen.hidden = run.verdict().hidden.in_search(ranged_scope.is_some());
         seen.note_found(
             (query, repeat),
             ordinal,
@@ -6015,9 +6038,9 @@ pub(crate) fn check_dusted_archive<'s>(
 /// Of the queries `record` of one batch of a `-db` search, from the searched query `first`, which
 /// BLASTN writes to its archive, LOSAT's refusal of a run with a find that was refused before
 /// (`shown_ids::ShownIds`) where DUST masks two queries `gb|X.1|` and `gb|X.2|`: NCBI posts the warning of [`check_dusted_archive`] for `gb|X|`,
-/// which no record has, once the process has read any GenBank, EMBL or DDBJ id without a version of
-/// that prefix and number of digits. A run without such a find is written without the warning, as
-/// before.
+/// which no record has, once the process has read any id of that handle tree (one type, or GenBank,
+/// EMBL and DDBJ) without a version, of that prefix and number of digits. A run without such a find is
+/// written without the warning, as before.
 pub(crate) fn check_unposted_synonyms<'r>(
     seen: &mut FoundShown,
     (first, record): (usize, impl Fn(usize) -> Option<QueryRecordRef<'r>>),

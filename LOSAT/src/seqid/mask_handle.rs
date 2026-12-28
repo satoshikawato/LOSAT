@@ -289,12 +289,13 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
-/// The shared info family of a packed GenBank, EMBL or DDBJ accession (`mask_info_key` for the
-/// three alternatives that share one tree, `handle_tree`): lower-cased prefix (at most 7 bytes),
-/// prefix length, packed digit count and optional version. Fixed-size so callers test whether a
-/// run mixes these three alternatives without heap allocation.
+/// The shared info family of a packed accession (`mask_info_key`): its tree (`handle_tree`, one for
+/// GenBank, EMBL and DDBJ), lower-cased prefix (at most 7 bytes), prefix length, packed digit count
+/// and optional version. Fixed-size so callers test whether a run mixes the three alternatives of the
+/// GenBank tree without heap allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct PackedGenbankFamily {
+pub(crate) struct PackedFamily {
+    tree: u8,
     prefix: [u8; 7],
     prefix_len: u8,
     digits: u8,
@@ -303,42 +304,45 @@ pub(crate) struct PackedGenbankFamily {
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
-/// Returns the [`PackedGenbankFamily`] of `id` when `id` is a GenBank, EMBL or DDBJ id whose
+/// Returns the [`PackedFamily`] of `id` when `id` is a GenBank, EMBL or DDBJ id whose
 /// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
 /// a `mask_info_key` across two alternatives).
-pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
-    let text = genbank_text(id)?;
+pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedFamily> {
+    matches!(
+        id,
+        ParsedSeqId::Genbank(_) | ParsedSeqId::Embl(_) | ParsedSeqId::Ddbj(_)
+    )
+    .then(|| packed_family(id))?
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The [`PackedFamily`] of a text Seq-id whose accession packs, in its own tree.
+pub(crate) fn packed_family(id: &ParsedSeqId) -> Option<PackedFamily> {
+    let text = id.textseq()?;
     if text.name.is_some() || text.release.is_some() {
         return None;
     }
-    genbank_family(text, text.version)
+    family_of(id, text, text.version)
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1301-1328, 1581-1628
-/// The family of the id without a version that NCBI's reverse match of `id` gives once it has read any
-/// id of that family (`FindReverseMatch`): `gb|X|` of `gb|X.1|NAME`; `None` where it does not pack.
-pub(crate) fn unversioned_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
-    genbank_family(genbank_text(id)?, None)
+/// The family of the id without a version that NCBI's reverse match of the text Seq-id `id` gives once
+/// it has read any id of that family (`FindReverseMatch`): `gb|X|` of `gb|X.1|NAME`; `None` where it
+/// does not pack.
+pub(crate) fn unversioned_family(id: &ParsedSeqId) -> Option<PackedFamily> {
+    family_of(id, id.textseq()?, None)
 }
 
-fn genbank_text(id: &ParsedSeqId) -> Option<&TextseqId> {
-    match id {
-        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => {
-            Some(text)
-        }
-        _ => None,
-    }
-}
-
-/// The family of the accession of `text` with the version `version`.
-fn genbank_family(text: &TextseqId, version: Option<i32>) -> Option<PackedGenbankFamily> {
+/// The family of the accession of `text`, the Textseq-id of `id`, with the version `version`.
+fn family_of(id: &ParsedSeqId, text: &TextseqId, version: Option<i32>) -> Option<PackedFamily> {
     let acc = text.accession.as_deref()?;
     let (prefix_len, digits) = textseq_packed_split(acc)?;
     let mut prefix = [0u8; 7];
     for (dst, &src) in prefix.iter_mut().zip(&acc[..prefix_len]) {
         *dst = src.to_ascii_lowercase();
     }
-    Some(PackedGenbankFamily {
+    Some(PackedFamily {
+        tree: handle_tree(id),
         prefix,
         prefix_len: prefix_len as u8,
         digits: digits as u8,

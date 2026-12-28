@@ -13103,7 +13103,9 @@ fn made_title_finds(
     };
     let record = |subject: usize| {
         let record = run_records.get(subject)?;
-        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+        Some(crate::report::query_bioseq::QueryRecordRef::of_subject(
+            record,
+        ))
     };
     seen.note_made_titles(finds, formats, reported, record, true)?;
     Ok(Some((seen, first)))

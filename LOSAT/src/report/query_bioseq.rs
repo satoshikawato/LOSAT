@@ -65,6 +65,17 @@ pub struct ReadSource<'r> {
 }
 
 impl<'r> QueryRecordRef<'r> {
+    /// The `-subject` record `record` as NCBI's scope holds it, whole where `-subject_loc` cut it
+    /// (`FastaRecord::archive_letters`: a record with parsed ids keeps its letters).
+    pub(crate) fn of_subject(record: &'r crate::record::FastaRecord) -> Self {
+        let letters = record.archive_letters();
+        QueryRecordRef {
+            length: letters.len(),
+            letters,
+            ..QueryRecordRef::of(record)
+        }
+    }
+
     /// The query record `record` as the FASTA reader read it.
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
@@ -625,8 +636,10 @@ impl FoundShown {
     /// title that an earlier batch made (`made_titles::MadeTitles`): `formats` by the call's
     /// formats; `reported` gives the searched queries (the run's numbers) that report the record of
     /// an index of the run within a format's batch, each with the record's ordinal in the call;
-    /// `record` the run's record of an index (a protein where `protein`). Every report of the call
-    /// reads these notes: where its formats find different records (a table makes no title), a
+    /// `record` the run's record of an index (a protein where `protein`). A query that reports the
+    /// record found itself, too, has its pair as well: the query-anchored sections tell Bioseqs
+    /// apart by the records found (`pairwise::section_hsps_of`), and both are one. Every report of
+    /// the call reads these notes: where its formats find different records (a table makes no title), a
     /// record is found for a query, or LOSAT does not make the record found, each format with a
     /// find is refused.
     #[cold]
@@ -667,8 +680,13 @@ impl FoundShown {
                 else {
                     continue;
                 };
-                for (query, ordinal) in reported(queries, subject) {
+                for (query, ordinal) in reported(queries.clone(), subject) {
                     self.add_pair(query, ordinal, Arc::clone(found));
+                }
+                for (query, ordinal) in reported(queries, find.found) {
+                    if self.notes.of(query, ordinal).is_none() {
+                        self.add_pair(query, ordinal, Arc::clone(found));
+                    }
                 }
             }
         }

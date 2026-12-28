@@ -9541,10 +9541,11 @@ fn a_record_found_by_a_made_title_is_shown_in_the_others_place() {
     seen.note_made_titles(
         vec![made_title_finds(1..3), made_title_finds(1..3)],
         &mut refusals[..],
-        // Query 2 of the batch does not report the record; the call's subject 0 is ordinal 5.
+        // Query 2 of the batch reports the record found alone, query 1 both; the run's record 0
+        // is the call's ordinal 5.
         |queries, subject| {
-            assert_eq!((queries, subject), (1..3, 0));
-            vec![(1, 5)]
+            assert_eq!(queries, 1..3);
+            [vec![(1, 5)], vec![(1, 6), (2, 6)]][subject].clone()
         },
         records(&run),
         true,
@@ -9554,6 +9555,24 @@ fn a_record_found_by_a_made_title_is_shown_in_the_others_place() {
     assert_eq!(found.length(), 40);
     assert_eq!(found.tabular_ids()[0], b"gb|AAA00001.1|".to_vec());
     assert!(seen.of(0, 5).is_none() && seen.of(2, 5).is_none());
+    // The record found is one Bioseq with itself, whose rows a query-anchored section joins.
+    assert!(std::ptr::eq(found, seen.of(1, 6).unwrap()));
+    assert!(std::ptr::eq(found, seen.of(2, 6).unwrap()));
+}
+
+/// NCBI's scope holds a `-subject` record whole, also where `-subject_loc` cut its search.
+#[test]
+fn a_found_subject_record_is_read_whole() {
+    let record = crate::record::FastaRecord {
+        local_id: "Subject_1".into(),
+        sequence: b"MKVLAMKVLA"[..].into(),
+        source: Some(Default::default()),
+        ..Default::default()
+    };
+    let cut = record.cut(4, 8);
+    assert_eq!(QueryRecordRef::of(&cut).length, 4);
+    let whole = QueryRecordRef::of_subject(&cut);
+    assert_eq!((whole.length, whole.letters), (10, &b"MKVLAMKVLA"[..]));
 }
 
 /// The notes are the call's: a format that finds another record than the others (a table makes no

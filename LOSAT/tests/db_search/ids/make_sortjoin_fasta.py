@@ -73,6 +73,10 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 second and the fourth in psiblast's second round, the third, found by both rounds, between them
   psort_v0.faa, psort_v1.faa  gb|JHT00001| (residues 11-150 of Q1) and gb|JHT00001.1| (151-200); another record
                 gb|JHT00001.1| (151-190): three sequences of one hit, all ids of which match, in two databases
+  psort_w0.faa, psort_w1.faa  psort_hs.faa's first two records, and its third: the three in two databases
+  psort_fl.faa  gb|JHT00001.1| (no piece of Q1; its title holds a byte 0xE9), gb|JHT00001.2| (residues 61-155 of Q1),
+                gb|JHT00001| (1-58), gb|JHT00001.3| (101-125): the first two hits have matching ids, and the lookup of
+                gb|JHT00001| gives the first record, which is no hit
   psort_qw.faa, psort_q1.faa  Q1 as gb|JHT00001.3| and as gb|JHT00001.1|
   psort_qh.faa  gb|JHT00001.3| as in psort_qf.faa, then residues 1-58 of Q1, which find gb|JHT00001.1| alone
 Line WPUB S50:
@@ -247,6 +251,15 @@ def main() -> int:
             ("psort_v1", (("gb|JHT00001.1| record one, second volume", fill + q1[150:190] + "AC"),))):
         (out / f"{name}.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in titled))
     (out / "psort_4p.map").write_text("JHT00001.1 9606\n")
+    for name, records_of in (("psort_w0.faa", pieces[:2]), ("psort_w1.faa", pieces[2:])):
+        (out / name).write_text("".join(
+            f">{title}\n{wrap(''.join(pair[0] for pair in record))}" for title, record in records_of))
+    model = random.Random(96)
+    (out / "psort_fl.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in (
+        ("gb|JHT00001.1| record \xe9 one", letters(120)),
+        ("gb|JHT00001.2| record one, new", letters(20) + q1[60:155] + letters(20)),
+        ("gb|JHT00001| record one again", letters(20) + q1[:58] + letters(20)),
+        ("gb|JHT00001.3| record one, newer", letters(20) + q1[100:125] + letters(20)))), encoding="latin-1")
     (out / "psort_qw.faa").write_text(f">gb|JHT00001.3| whole query\n{wrap(q1)}")
     (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0

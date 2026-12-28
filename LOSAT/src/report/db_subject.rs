@@ -7123,7 +7123,7 @@ impl ParsedSubject {
             );
         let all =
             printed.all
-                && !self.record
+                && !self.is_record()
                 && self.set.deflines.iter().any(|defline| {
                     shows_word(&defline.ids, &[TabularId::Full, TabularId::Accession])
                 });
@@ -7705,7 +7705,7 @@ impl ParsedSubject {
     /// `title` (`x_FillDispParams`: an empty one; every line of a `-subject` record, whose
     /// title is the record's own, as `heading_skipped_id` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
-        title.is_empty() || self.record
+        title.is_empty() || self.is_record()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981

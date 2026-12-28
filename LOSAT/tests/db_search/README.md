@@ -3330,8 +3330,9 @@ domain database, asked first with `-show_domain_hits`, serves the id or throws f
 `pdbchain/pdbcopya` to `pdbchain/pdbcopyd` (line PS, PS-FQB-O3, 2026-12-28; rows `db.fqb.o3.dl.copy.*`;
 `make_pdbchain.py`) are version 5 databases of `q_norm0.faa`'s letters in two swapped parts, two alignments a record:
 `gb|AB600003.1|` and `gb|AB609998.1|`; `gb|AB600003.1|`; `gb|AB600003|`; `gb|AB600003.3|`. With `-show_domain_hits` and
-`pdbdualdomn`, whose `gb|AB600003.1|` answers the first and the third id, `-outfmt` 1 to 4 show which hits NCBI takes for
-one sequence: those of one id, and read one by one also `gb|AB600003|`'s.
+`pdbdualdomn`, whose `gb|AB600003.1|` answers `gb|AB600003.1|` and `gb|AB600003|`, `-outfmt` 1 to 4 show which hits NCBI
+takes for one sequence: those of one id, and read one by one also `gb|AB600003|`'s. `pdbcopyd`'s `gb|AB600003.3|`, which
+`-db` gives, changes nothing of the domain database's answer for `gb|AB600003|` (row `db.fqb.o3.dl.copy.dc.pf0.it1.6`).
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's

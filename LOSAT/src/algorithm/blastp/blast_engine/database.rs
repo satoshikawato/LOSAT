@@ -2827,7 +2827,8 @@ pub(super) struct LoaderAnswers {
     by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskRecord>>,
     /// The asks of ids with an accession, by the handle of the accession alone: the ids of the
     /// answering sequences with a version, and the asked ids without one
-    /// (`LoaderAnswers::version_joins`).
+    /// (`LoaderAnswers::version_joins`). Of this batch and the one before, whose last report's
+    /// asks may be in this batch's scope, or of the run where NCBI keeps the scope.
     versions: std::collections::HashMap<crate::report::db_subject::HandleKey, VersionAsks>,
     /// The number of ids recorded so far (`AskRecord::first_join`).
     recorded: u64,
@@ -2850,6 +2851,21 @@ struct VersionAsks {
     loaded: Vec<AskRecord>,
     /// The asked ids without a version.
     bare: Vec<AskRecord>,
+}
+
+impl VersionAsks {
+    /// Drops the asks before the batch `batch`, and returns whether any is left.
+    fn keep_from(&mut self, batch: u32) -> bool {
+        for records in [&mut self.loaded, &mut self.bare] {
+            records.retain_mut(|record| {
+                if record.first.1.batch < batch {
+                    record.first = record.latest;
+                }
+                record.first.1.batch >= batch
+            });
+        }
+        !(self.loaded.is_empty() && self.bare.is_empty())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
@@ -2893,6 +2909,9 @@ pub(super) struct LoaderAsk {
     domain: bool,
     /// The answering sequence's ordinal id in its database.
     ordinal: u32,
+    /// The definition line of that sequence that its loader builds the Bioseq of: another line is
+    /// another Bioseq (0 for a sequence without parsed Seq-ids).
+    line: u32,
     /// For a main report's ask: whether the batch's prefetch makes it (the subjects of the
     /// reports, and psiblast's further prefetched ones; not the PSSMs' later reads).
     prefetched: bool,
@@ -3058,20 +3077,32 @@ impl AskEntry {
             .filter(move |scope| !prefetched || scope.batch != self.batch)
     }
 
-    /// Whether the ask `self` of an accession without a version, answered by one sequence, may
+    /// Whether the ask `self` of an accession without a version, answered by one Bioseq, may
     /// show another of the same database, `load`, whose id has the accession and a version
     /// (`LoaderAnswers::version_joins`; the scope asks each loader's sequences apart, the domain
     /// database's first, so a version that `-db` gave changes nothing of the domain database's
-    /// answer: rows `db.fqb.o3.dl.copy.dc.*`). Not for two asks of one kind of call that its own
-    /// database answers: the walk's (`report::db_subject::ScopeWalk`).
-    fn shows_version_of(self, load: AskEntry) -> bool {
+    /// answer: rows `db.fqb.o3.dl.copy.dc.*`): in one scope, one batch's or the run's where NCBI
+    /// keeps it (`keeps_scope`), as the scope knows only the Bioseqs that it holds. Two domain
+    /// sections are made in the order of their asks (`load_first`: `load` was recorded before
+    /// `self`), but where one of the two is made in the next batch's scope. Not for two main
+    /// reports' subjects that `-db` answers: the walk's (`report::db_subject::ScopeWalk`), which
+    /// goes through all reports of a call, while each domain section is a call of its own.
+    fn shows_version_of(self, load: AskEntry, load_first: bool, keeps_scope: bool) -> bool {
         let (x, y) = (self.ask, load.ask);
-        x.domain == y.domain
-            && x.ordinal != y.ordinal
-            && !(x.section == y.section && x.own())
-            && self
-                .one_by_one()
-                .any(|ask| load.scopes().any(|load| ask.shows_load_of(load)))
+        if x.domain != y.domain
+            || (x.ordinal, x.line) == (y.ordinal, y.line)
+            || !(x.section || y.section || x.domain)
+        {
+            return false;
+        }
+        self.one_by_one().any(|ask| {
+            load.scopes().any(|loaded| {
+                let deferred = (ask.batch != self.batch, loaded.batch != load.batch);
+                (keeps_scope || ask.batch == loaded.batch)
+                    && (load_first || !(x.section && y.section) || deferred.0 != deferred.1)
+                    && ask.shows_load_of(loaded)
+            })
+        })
     }
 }
 
@@ -3110,6 +3141,10 @@ impl LoaderAnswers {
         self.sections_first = sections_first;
         self.keeps_scope = keeps_scope;
         self.last_report = last_report;
+        if !keeps_scope {
+            let before = self.batch - 1;
+            self.versions.retain(|_, asks| asks.keep_from(before));
+        }
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
@@ -3154,36 +3189,30 @@ impl LoaderAnswers {
         None
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1434-1475
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
     /// Records the ids of the ask `ask` (`ask_joins`' `id` and `held`) that have an accession, and
     /// returns an earlier ask of another version of one of them where one of the two asks for the
     /// accession without a version and reads one by one (`AskEntry::one_by_one`) what the scope
-    /// holds for it: the scope finds such an id in each sequence of that accession that it has
-    /// loaded from the database and takes the highest version, not the one that the loader's
-    /// lookup gives first, which LOSAT shows. NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast
-    /// `-show_domain_hits` with the domain sequences `gb|AB600003.1|` and `gb|AB600003.3|`: `-db`'s
-    /// `gb|AB600003|` shows the second.
+    /// holds for it: the scope finds such an id in each Bioseq of that accession that it holds
+    /// from the database (until its reset, `AskEntry::shows_version_of`) and takes the highest
+    /// version, not the one that the loader's lookup gives first, which LOSAT shows. NCBI BLAST+
+    /// 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast `-show_domain_hits` with the domain
+    /// sequences `gb|AB600003.1|` and `gb|AB600003.3|`: `-db`'s `gb|AB600003|` shows the second.
+    /// Joined also where the lookup's sequence has the highest version, or NCBI may make the ask
+    /// before the other version's load: LOSAT does not know the order of the loads of one batch.
     fn version_joins<'a>(
         &mut self,
         id: &'a crate::seqid::ParsedSeqId,
         held: impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
         ask: LoaderAsk,
     ) -> Option<LoaderAsk> {
-        // The handle of an id's accession alone, and whether the id has a version.
-        let accession = |id: &crate::seqid::ParsedSeqId| {
-            let versioned = id.textseq()?.version.is_some();
-            id.textseq()?.accession.as_ref()?;
-            let mut id = id.clone();
-            let text = id.textseq_mut()?;
-            (text.name, text.release, text.version) = (None, None, None);
-            Some((crate::report::db_subject::handle_key(&id)?, versioned))
-        };
         let ids = std::iter::once((id, false)).chain(held.into_iter().map(|id| (id, true)));
         for (id, held) in ids {
-            let Some((key, versioned)) = accession(id) else {
+            let Some(key) = crate::report::db_subject::accession_key(id) else {
                 continue;
             };
+            let versioned = id.textseq().is_some_and(|text| text.version.is_some());
             // An id of a loaded sequence answers as its other ids do, also the asked one.
             let later = self.entry(ask, versioned);
             if held && !versioned {
@@ -3196,8 +3225,8 @@ impl LoaderAnswers {
             };
             let joined = earlier.iter().find_map(|record| {
                 record.first_join(|earlier| match versioned {
-                    true => earlier.shows_version_of(later),
-                    false => later.shows_version_of(earlier),
+                    true => earlier.shows_version_of(later, false, self.keeps_scope),
+                    false => later.shows_version_of(earlier, true, self.keeps_scope),
                 })
             });
             if let Some((_, earlier)) = joined {
@@ -3321,14 +3350,14 @@ impl LoaderAnswers {
 /// The ids of the Bioseq that the domain loader builds of the definition lines `set` of a
 /// sequence that it keeps for the id `id` and whose Bioseq the scope finds by the id's handle
 /// (`shared::scope_bioseq`'s `ScopeBioseq::letters`, a sure answer: `LoadedFind::Unsure` is
-/// refused there): those of the first line that holds `id` or its local form; none where no line
-/// does (the load throws).
+/// refused there): the first line that holds `id` or its local form and its ids; none where no
+/// line does (the load throws).
 fn served_bioseq_ids<'s>(
     set: &'s crate::seqid::DeflineSet,
     id: &crate::seqid::ParsedSeqId,
-) -> &'s [crate::seqid::ParsedSeqId] {
+) -> (usize, &'s [crate::seqid::ParsedSeqId]) {
     set.bioseq_defline(id)
-        .map_or(&[], |line| set.deflines[line].ids.as_slice())
+        .map_or((0, &[]), |line| (line, set.deflines[line].ids.as_slice()))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-748
@@ -3838,15 +3867,21 @@ impl ListedTitles<'_> {
             (0..hit_lists.len()).all(|query| !batch_prefetch.loads_one_by_one(query));
         let prefetch_runs = prefetch_runs(batch_prefetch, hit_lists.len());
         self.domain_walk(hit_lists, (prefetched, after), (domain, main), |answer| {
-            let ordinal = match answer.served {
-                Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
-                Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
-                None => self.listed.ordinals[answer.rank],
+            let (ordinal, line) = match answer.served {
+                Some(LoaderShown::Bioseq(bioseq)) => {
+                    (bioseq.ordinal(), bioseq.record.bioseq_line())
+                }
+                Some(LoaderShown::Ordinal(sequence)) => (sequence.ordinal, 0),
+                None => (
+                    self.listed.ordinals[answer.rank],
+                    (self.parsed_subject(answer.rank)).map_or(0, |subject| subject.bioseq_line()),
+                ),
             };
             let ask = LoaderAsk {
                 section: false,
                 domain: answer.served.is_some(),
                 ordinal,
+                line: line as u32,
                 prefetched: batch_prefetches && !answer.read_after,
                 batch_load: prefetch_runs || answer.pssm_read,
                 pssm_read: answer.pssm_read,
@@ -4192,18 +4227,12 @@ impl ListedTitles<'_> {
             // that sequence's ids, as `domain_shown` records the sequence that it serves (review
             // 1 of line DBID item dlzpdb, S2).
             if let Some(served) = read.letters() {
-                let ask = LoaderAsk {
-                    section: true,
-                    domain: true,
-                    ordinal: served,
-                    prefetched: false,
-                    batch_load,
-                    pssm_read: false,
-                    last_report,
-                };
                 let set;
-                let held = match served == ordinal {
-                    true => subject.bioseq_defline().ids.as_slice(),
+                let (line, held) = match served == ordinal {
+                    true => (
+                        subject.bioseq_line(),
+                        subject.bioseq_defline().ids.as_slice(),
+                    ),
                     false => {
                         set = domain
                             .seqdb()
@@ -4211,6 +4240,16 @@ impl ListedTitles<'_> {
                             .map_err(|error| shared::database_error(error, self.program))?;
                         served_bioseq_ids(&set, &subject.loader_id())
                     }
+                };
+                let ask = LoaderAsk {
+                    section: true,
+                    domain: true,
+                    ordinal: served,
+                    line: line as u32,
+                    prefetched: false,
+                    batch_load,
+                    pssm_read: false,
+                    last_report,
                 };
                 let id = subject.alignment_id();
                 self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
@@ -4256,6 +4295,7 @@ impl ListedTitles<'_> {
                     section: true,
                     domain: false,
                     ordinal: bioseq.ordinal(),
+                    line: bioseq.record.bioseq_line() as u32,
                     prefetched: false,
                     batch_load,
                     pssm_read: false,

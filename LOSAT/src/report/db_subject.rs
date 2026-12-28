@@ -86,8 +86,9 @@ pub struct ParsedSubject {
     scope_finds_none: bool,
     /// Whether the data loader's build of the Bioseq throws: another id of the sequence holds the
     /// Seq-id of the Seq-align id's handle, but no definition line does as the load reads the
-    /// ids (`HandleLookup::Throws`, `bioseq_load_throws`).
-    load_throws: bool,
+    /// ids (`HandleLookup::Throws`, `bioseq_load_throws`); with it, whether deltablast's domain
+    /// database gives the length ([`OwnBuild`]).
+    own_build: OwnBuild,
     /// The sequence of the database that this subject is (`in_database`; `None` for a `-subject`
     /// record), by which the run's loads name it ([`ScopeWalk`]).
     sequence: Option<DbSequence>,
@@ -152,6 +153,54 @@ enum ListedBy {
     Description,
     /// Both of the archive's.
     HeadingAndDescription,
+}
+
+/// The data loader's build of a subject's own Bioseq, with whether the lookup of deltablast's
+/// domain database (`-show_domain_hits`), asked before `-db`'s, gives a length for the Seq-align
+/// id, whose load throws ([`ParsedSubject::length_by_domain`]). The two do not depend on each
+/// other (`-db`'s lookup can throw where the own build would not); one value holds both, so that
+/// a subject takes no more bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum OwnBuild {
+    /// It does not throw.
+    #[default]
+    Built,
+    /// It does not throw, and the domain database gives the length.
+    BuiltDomainLength,
+    /// It throws.
+    Throws,
+    /// It throws, and the domain database gives the length.
+    ThrowsDomainLength,
+}
+
+impl OwnBuild {
+    /// The build that throws where `throws`, without a length of the domain database.
+    fn throwing(throws: bool) -> Self {
+        if throws {
+            Self::Throws
+        } else {
+            Self::Built
+        }
+    }
+
+    /// Whether the build throws.
+    fn throws(self) -> bool {
+        matches!(self, Self::Throws | Self::ThrowsDomainLength)
+    }
+
+    /// Whether the domain database gives the length.
+    fn domain_length(self) -> bool {
+        matches!(self, Self::BuiltDomainLength | Self::ThrowsDomainLength)
+    }
+
+    /// The same build, with the length of the domain database.
+    fn with_domain_length(self) -> Self {
+        if self.throws() {
+            Self::ThrowsDomainLength
+        } else {
+            Self::BuiltDomainLength
+        }
+    }
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -329,11 +378,6 @@ pub struct ScopeResolution {
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
-    /// Whether the lookup of deltablast's domain database (`-show_domain_hits`), asked before
-    /// `-db`'s, gives a length for the Seq-align id, whose load throws
-    /// ([`ParsedSubject::length_by_domain`]). Here, not a field of the subject, whose size it
-    /// would grow.
-    pub domain_length: bool,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
@@ -5113,7 +5157,7 @@ impl ParsedSubject {
         let mut subject = Self::new(set)?;
         subject.unfetchable = false;
         subject.scope_finds_none = false;
-        subject.load_throws = false;
+        subject.own_build = OwnBuild::Built;
         Ok(subject)
     }
 
@@ -5161,7 +5205,7 @@ impl ParsedSubject {
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
-            load_throws: lookup == Some(HandleLookup::Throws),
+            own_build: OwnBuild::throwing(lookup == Some(HandleLookup::Throws)),
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5210,7 +5254,7 @@ impl ParsedSubject {
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
-            load_throws: false,
+            own_build: OwnBuild::Built,
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
@@ -5356,7 +5400,7 @@ impl ParsedSubject {
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
-            load_throws: false,
+            own_build: OwnBuild::Built,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5410,7 +5454,7 @@ impl ParsedSubject {
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
-            load_throws: false,
+            own_build: OwnBuild::Built,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5942,7 +5986,7 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1355
     /// Whether NCBI's load of the Seq-align id gets a sequence whose Bioseq's build
     /// (`CSeqDBVol::GetBioseq`) then throws `crate::seqdb::NO_TARGET_IN_HEADERS` (line DBID
-    /// pfoff-9): this record, or a copy of it, that the lookup finds (`load_throws` not superseded
+    /// pfoff-9): this record, or a copy of it, that the lookup finds (`own_build` not superseded
     /// by a `SeqidToOid` failure, miss, or another sequence), or another sequence that the lookup
     /// gives first and the data loader keeps (`GivenBuild::Throws`; review 2 of
     /// pfoff-9, M1). The load throws the same exception at the same place either way, so every
@@ -5959,7 +6003,7 @@ impl ParsedSubject {
     fn build_throws(&self, found: Option<&FoundInstead>) -> bool {
         match found {
             None | Some(FoundInstead::OtherTaxids(_) | FoundInstead::CopyApart(..)) => {
-                self.load_throws
+                self.own_build.throws()
             }
             Some(FoundInstead::Sequence(_)) => {
                 self.resolution.gives_build.thrown_length().is_some()
@@ -6047,7 +6091,7 @@ impl ParsedSubject {
     /// (`bioseq_load_throws`), and `sequence` is the sequence that the lookup gives
     /// (`throwing_blob`: this record, a copy of it that the lookup gives first, or another
     /// sequence, `FoundInstead::Sequence`), or this record where its own build throws
-    /// (`load_throws`). `x_GetOid` then gives that OID, whose build throws the same exception at
+    /// (`own_build`). `x_GetOid` then gives that OID, whose build throws the same exception at
     /// the same place, so the batch's prefetch stops the same way without the lookup
     /// (`common::database::stop_lookup_unsure`; review of line DBID pf9b, M1). Never where the
     /// lookup itself fails on a file (`FoundInstead::Failed`): a sequence that `m_Ids` holds for
@@ -6055,7 +6099,7 @@ impl ParsedSubject {
     pub fn throws_alike_from(&self, sequence: DbSequence) -> bool {
         self.bioseq_load_throws()
             && (self.throwing_blob() == Some(sequence)
-                || (self.load_throws && self.sequence == Some(sequence)))
+                || (self.own_build.throws() && self.sequence == Some(sequence)))
     }
 
     /// Whether NCBI's load of the Seq-align id by the loader throws, whatever the cause and
@@ -6079,7 +6123,7 @@ impl ParsedSubject {
     /// ([`ParsedSubject::length_by_domain`]). What a report writes and whether it goes on after
     /// the throw follow it (`RunThrow::end`); a lookup's throw else throws again at the length.
     pub fn throw_keeps_length(&self) -> bool {
-        self.resolution.domain_length || self.bioseq_load_throws()
+        self.own_build.domain_length() || self.bioseq_load_throws()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -6092,7 +6136,7 @@ impl ParsedSubject {
     /// (`ParsedSubject::mine`), and would refuse the run for it otherwise.
     pub fn loaded_by_domain(&self) -> Self {
         let mut subject = self.clone();
-        subject.load_throws = false;
+        subject.own_build = OwnBuild::Built;
         subject.resolution.found = None;
         subject.resolution.gives_build = GivenBuild::default();
         subject
@@ -6104,7 +6148,7 @@ impl ParsedSubject {
     /// gives.
     pub fn thrown_by_domain(&self, found: Option<FoundInstead>) -> Self {
         let mut subject = self.loaded_by_domain();
-        subject.load_throws = found.is_none();
+        subject.own_build = OwnBuild::throwing(found.is_none());
         subject.resolution.found = found;
         subject
     }
@@ -6115,7 +6159,7 @@ impl ParsedSubject {
     /// database's ([`ParsedSubject::throw_keeps_length`]).
     pub fn length_by_domain(&self) -> Self {
         let mut subject = self.clone();
-        subject.resolution.domain_length = true;
+        subject.own_build = subject.own_build.with_domain_length();
         subject
     }
 
@@ -6729,7 +6773,7 @@ impl ParsedSubject {
     /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
     /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
     /// the data loader's load of it gives no Bioseq, throws at the build of one
-    /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
+    /// (`scope_finds_none`, `own_build`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
     /// pfoff-9) or throws on the id itself (`ParsedSubject::prefetch_fails`; line DBID
     /// pig-rps-range, rows db.dlz.rtpig.two.qxyz.mts1). Such a subject is neither loaded nor looked
     /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one
@@ -6745,7 +6789,7 @@ impl ParsedSubject {
         &self,
         surely_finds: impl FnOnce(&crate::seqid::relation::ReportedKeys) -> bool,
     ) -> bool {
-        (self.load_throws
+        (self.own_build.throws()
             || self.scope_finds_none
             || self.bioseq_load_throws()
             || self.prefetch_fails())
@@ -7525,7 +7569,7 @@ impl ParsedSubject {
                 (shown.index, gi)
             })
         };
-        !(self.unfetchable || self.scope_finds_none || self.load_throws)
+        !(self.unfetchable || self.scope_finds_none || self.own_build.throws())
             && shown(aln_id) == shown(&self.alignment_id)
     }
 

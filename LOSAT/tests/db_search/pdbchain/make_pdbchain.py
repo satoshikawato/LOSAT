@@ -394,6 +394,13 @@ TITLES = {
 TITLES_TAIL, TITLES_SEED = 12, 4343
 TITLES_OWN, TITLES_OWN_SEED = 207, 4444
 TITLES_LESS, TITLES_LESS_SEED = 40, 4545
+# The -db database `pdbtitlev` (line PS, PS-FQB-O3-L; review r13 of #2266), as makeblastdb writes it: a filler, `own`
+# (the query `qdn`'s letters and TITLEV_TAIL), and a sequence of two definition
+# lines whose second holds `gb|AB700001.3|`. FAR and the filler are the first TITLEV_FAR and the next TITLEV_FILLER
+# letters that one generator of the standard library seeded with TITLEV_FAR_SEED draws, and hit no query.
+TITLEV_TAIL = "C" * 12
+TITLEV_FAR, TITLEV_FILLER, TITLEV_FAR_SEED = 207, 180, 9
+TITLEV_SECOND = "pdb|1AB1|A loaded\x01gb|AB700001.3| second"
 
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
@@ -436,6 +443,7 @@ DATABASES = {
     "pdbtitleg": False,
     "pdbtitlem": False,
     "pdbtitlen": False,
+    "pdbtitlev": False,
     "pdbdualu": False,
     "pdbdualdomnu": False,
     "pdbv5ids": False,
@@ -916,6 +924,17 @@ def main(ncbi_bin, names):
             less = hit[:-TITLES_LESS] + alt_letters(TITLES_LESS, TITLES_LESS_SEED)
             with open(fasta, "w") as f:
                 f.write(f">{line}\n" + {"DN": near, "OWN": titles_own, "LESS": less}[kind] + "\n")
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
+        if db == "pdbtitlev":
+            rng = random.Random(TITLEV_FAR_SEED)
+            far, filler = ("".join(rng.choice("ACDEFGHIKLMNPQRSTVWY") for _ in range(n))
+                           for n in (TITLEV_FAR, TITLEV_FILLER))
+            own = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + TITLEV_TAIL
+            with open(fasta, "w") as f:
+                f.write(f">gb|AB610001.1| filler\n{filler}\n>gb|AB700001| own\n{own}\n>{TITLEV_SECOND}\n{far}\n")
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
                             "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
                            check=True, env=env, stdout=subprocess.DEVNULL)

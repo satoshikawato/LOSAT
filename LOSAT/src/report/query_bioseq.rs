@@ -626,8 +626,9 @@ impl FoundShown {
     /// formats; `reported` gives the searched queries (the run's numbers) that report the record of
     /// an index of the run within a format's batch, each with the record's ordinal in the call;
     /// `record` the run's record of an index (a protein where `protein`). Every report of the call
-    /// reads these notes: where its formats find different records (a table makes no title), or
-    /// LOSAT does not make the record found, each format with a find is refused.
+    /// reads these notes: where its formats find different records (a table makes no title), a
+    /// record is found for a query, or LOSAT does not make the record found, each format with a
+    /// find is refused.
     #[cold]
     pub(crate) fn note_made_titles<'r>(
         &mut self,
@@ -637,6 +638,7 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> anyhow::Result<()> {
+        use super::made_titles::Holder;
         let live = |format: &usize| !refusals.refused(*format);
         let mut read = (0..formats.len()).filter(live).map(|at| &formats[at].finds);
         let one = read
@@ -648,7 +650,9 @@ impl FoundShown {
                 FoundBioseq::of_query(record(find.found)?, protein).map(Arc::new)
             });
         }
-        let shown = one && made.values().all(Option::is_some);
+        let mut finds = formats.iter().flat_map(|format| &format.finds);
+        let for_records = finds.all(|(_, find)| matches!(find.looked_up, Holder::Subject(_)));
+        let shown = one && for_records && made.values().all(Option::is_some);
         for (at, format) in formats.into_iter().enumerate() {
             if refusals.refused(at) {
                 continue;
@@ -658,10 +662,12 @@ impl FoundShown {
                 continue;
             }
             for (queries, find) in format.finds {
-                let Some(Some(found)) = made.get(&find.found) else {
+                let (Holder::Subject(subject), Some(Some(found))) =
+                    (find.looked_up, made.get(&find.found))
+                else {
                     continue;
                 };
-                for (query, ordinal) in reported(queries, find.subject) {
+                for (query, ordinal) in reported(queries, subject) {
                     self.add_pair(query, ordinal, Arc::clone(found));
                 }
             }

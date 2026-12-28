@@ -144,7 +144,7 @@ fn only_a_later_batch_is_refused() {
 fn a_batch_gives_the_record_found_in_anothers_place_once() {
     let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
     let find = RecordFind {
-        subject: 0,
+        looked_up: Subject(0),
         found: 1,
     };
     let mut run = scope(&records).unwrap();
@@ -156,6 +156,21 @@ fn a_batch_gives_the_record_found_in_anothers_place_once() {
     let finds = run.batch_finds([(Some(&query), true)], [1], [1], true);
     assert!(finds.is_empty());
     assert!(run.batch_finds([], [0], [0], true).is_empty());
+}
+
+/// u_s1 with qxa (`gb|X|`, a query of the batch after the title of `gb|X.1|`): NCBI reads the
+/// record found as the query, "cannot locate segment" past its end or a crash (psiblast).
+#[test]
+fn a_query_whose_id_a_title_holds_is_refused() {
+    let mut run = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
+    run.batch_finds([], [1], [1], true);
+    let query = ids(gb(X, None));
+    let error = run
+        .refuse_batch([(Some(&query), true)], [], [], true, "BLASTP")
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("the query gb|AAA00001| and the subject record gb|AAA00001.1| have Seq-ids"));
 }
 
 #[test]

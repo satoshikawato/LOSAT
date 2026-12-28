@@ -34,12 +34,12 @@ pub struct SynonymWarning {
     pub holder: Holder,
 }
 
-/// A `-subject` record looked up by a batch's report and the one that the scope finds for its id,
-/// by the title of `found` made in an earlier batch ([`MadeTitles::batch_finds`]); both by their
-/// indices in the run.
+/// A `-subject` record looked up by a batch's report, or a query by its search's set-up, and the
+/// record that the scope finds for its id, by the title of `found` made in an earlier batch
+/// ([`MadeTitles::batch_finds`]); all by their indices in the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordFind {
-    pub subject: usize,
+    pub looked_up: Holder,
     pub found: usize,
 }
 
@@ -313,13 +313,12 @@ impl MadeTitles {
         MadeTitles::of(subjects.iter().map(ids_and_title))
     }
 
-    /// Adds the next query of the run, which its batch reads and looks up.
+    /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
     pub fn add_query(&mut self, ids: &BelievedIds, titled: bool) -> Holder {
         ids.ids.iter().for_each(|id| self.handles.add(id));
         let query = Holder::Query(self.queries.len());
         self.queries.push(Bioseq::of(ids, titled));
-        self.load(query);
-        query
+        self.load(query)
     }
 
     /// [`MadeTitles::batch_finds`] of a program whose reports do not show the record found: LOSAT's
@@ -343,7 +342,8 @@ impl MadeTitles {
     /// `loads` of its Seq-aligns, all before the batch's first title, then the titles of the records
     /// `titled` in the report's order. The records looked up where the title of another one, made
     /// in an earlier batch, holds their id, each once with that record: the batch's report shows
-    /// it in their place, and titles it.
+    /// it in their place, and titles it. A query whose id such a title holds comes first: NCBI's
+    /// set-up reads the record found as that query, which no report of LOSAT's can show.
     pub fn batch_finds<'r>(
         &mut self,
         queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
@@ -351,25 +351,29 @@ impl MadeTitles {
         titled: impl IntoIterator<Item = usize>,
         last: bool,
     ) -> Vec<RecordFind> {
+        let mut finds: Vec<RecordFind> = Vec::new();
+        let mut note = |looked_up: Holder, found: Holder| match found {
+            Holder::Subject(found) if looked_up != Holder::Subject(found) => {
+                let find = RecordFind { looked_up, found };
+                if !finds.contains(&find) {
+                    finds.push(find);
+                }
+            }
+            _ => {}
+        };
         for (ids, titled) in queries {
             if let Some(ids) = ids {
-                self.add_query(ids, titled);
+                let query = Holder::Query(self.queries.len());
+                note(query, self.add_query(ids, titled));
             }
         }
-        let mut finds: Vec<RecordFind> = Vec::new();
         for subject in loads {
-            match self.load(Holder::Subject(subject)) {
-                Holder::Subject(found) if found != subject => {
-                    let find = RecordFind { subject, found };
-                    if !finds.contains(&find) {
-                        finds.push(find);
-                    }
-                }
-                _ => {}
-            }
+            let subject = Holder::Subject(subject);
+            note(subject, self.load(subject));
         }
         self.pending.extend(titled.into_iter().map(|subject| {
-            let find = finds.iter().find(|find| find.subject == subject);
+            let looked_up = Holder::Subject(subject);
+            let find = finds.iter().find(|find| find.looked_up == looked_up);
             find.map_or(subject, |find| find.found)
         }));
         if last {
@@ -380,27 +384,42 @@ impl MadeTitles {
         finds
     }
 
-    /// The refusal of the record `subject`, in whose place NCBI's report shows `found`
+    /// The refusal of the record or query `looked_up`, in whose place NCBI finds the record `found`
     /// (`db_subject::weak_refusal`'s words).
     pub(crate) fn refusal(
         &self,
-        RecordFind { subject, found }: RecordFind,
+        RecordFind { looked_up, found }: RecordFind,
         program: &str,
     ) -> anyhow::Error {
-        let name = |subject: usize| {
-            let bioseq = self.subjects[subject].as_ref();
+        let name = |holder: Holder| {
+            let bioseq = self.bioseq(holder);
             let mut fasta = Vec::new();
             crate::seqid::label::fasta(
-                &bioseq.expect("a record looked up has ids").best,
+                &bioseq.expect("a Bioseq looked up has ids").best,
                 &mut fasta,
             );
             String::from_utf8_lossy(&fasta).into_owned()
         };
+        let titled = name(Holder::Subject(found));
+        let (pair, shown) = match looked_up {
+            Holder::Subject(subject) => (
+                format!(
+                    "the subject records {} and {}",
+                    name(Holder::Subject(subject.min(found))),
+                    name(Holder::Subject(subject.max(found))),
+                ),
+                "a later batch's report shows the record found in the other's place",
+            ),
+            Holder::Query(_) => (
+                format!(
+                    "the query {} and the subject record {titled}",
+                    name(looked_up)
+                ),
+                "a later batch searches the record found in the query's place",
+            ),
+        };
         crate::algorithm::common::database::parsed_records_refusal(format!(
-            "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other (where the report of an earlier query batch made a title for {}, which has none, a later batch's report shows the record found in the other's place); this is not supported by LOSAT's {program}",
-            name(subject.min(found)),
-            name(subject.max(found)),
-            name(found),
+            "{pair} have Seq-ids by which NCBI BLAST+ finds one for the other (where the report of an earlier query batch made a title for {titled}, which has none, {shown}); this is not supported by LOSAT's {program}",
         ))
     }
 

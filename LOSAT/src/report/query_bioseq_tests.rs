@@ -9518,7 +9518,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 /// The formats' finds of `gb|X.1|` (record 1) for `gb|X|` (record 0) in the call's queries `queries`.
 fn made_title_finds(queries: std::ops::Range<usize>) -> crate::report::made_titles::FormatFinds {
     let find = crate::report::made_titles::RecordFind {
-        subject: 0,
+        looked_up: crate::report::made_titles::Holder::Subject(0),
         found: 1,
     };
     crate::report::made_titles::FormatFinds {
@@ -9586,4 +9586,12 @@ fn formats_with_different_made_titles_refuse_the_find() {
         .note_made_titles(formats, &mut refusals[..], reported, unmade, true)
         .unwrap_err();
     assert_eq!(error.to_string(), "a title was made");
+    // A record found for a query of the batch: the search itself is another one.
+    let mut formats = vec![made_title_finds(0..1)];
+    formats[0].finds[0].1.looked_up = crate::report::made_titles::Holder::Query(0);
+    let mut refusals = [FormatRefusal::FailsCall];
+    assert!(seen
+        .note_made_titles(formats, &mut refusals[..], reported, records(&run), true)
+        .is_err());
+    assert!(seen.is_empty());
 }

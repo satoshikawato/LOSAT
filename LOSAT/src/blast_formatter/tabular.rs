@@ -4472,12 +4472,21 @@ impl<'db> Subjects<'db> {
     }
 
     /// Whether the choice among all matches of `id` is another Bioseq than `at` (that of the id's
-    /// own key, `loaded_by_own_key`) that the report has loaded by the read decided now.
+    /// own key, `loaded_by_own_key`) that the report has loaded by the read decided now; where the
+    /// choice is several, whether the loaded matches give another one.
     fn best_match_loaded(&self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) -> bool {
         match scope.subjects_holding(&OwnKeys::of(id), id) {
             Ok(Some(Finds::One(best))) => {
                 let index = self.subject_of_bioseq(scope, best);
                 best != at && index.is_some_and(|index| self.is_loaded(index))
+            }
+            Ok(Some(Finds::Several)) => {
+                let loaded = |at: usize| {
+                    let index = self.subject_of_bioseq(scope, at);
+                    index.is_some_and(|index| self.is_loaded(index))
+                };
+                found_bioseqs(scope, loaded, id)
+                    .map_or(true, |found| found.iter().any(|&found| found != at))
             }
             _ => true,
         }
@@ -5364,19 +5373,20 @@ impl<'db> Subjects<'db> {
                              several",
                         )
                     };
-                    match scope
+                    let mut found = scope
                         .subjects_holding(&own, id)
-                        .map_err(|what| refused_in(inputs.formats(), &what))?
-                    {
-                        Some(Finds::One(mut at)) => {
-                            if shown == Shown::Subject {
-                                let best = at;
-                                at = self.loaded_by_own_key(scope, &own, id, best);
-                                self.took_own_key = at != best;
-                                self.refuse_loaded_match(inputs.formats(), scope, id, at)?;
-                            }
-                            SubjectSource::Bioseq(at)
+                        .map_err(|what| refused_in(inputs.formats(), &what))?;
+                    if let Some(best) = found.filter(|_| shown == Shown::Subject) {
+                        if let Some(held) = self.loaded_by_own_key(scope, &own, id, best) {
+                            self.took_own_key = true;
+                            found = Some(Finds::One(held));
                         }
+                        if let Some(Finds::One(at)) = found {
+                            self.refuse_loaded_match(inputs.formats(), scope, id, at)?;
+                        }
+                    }
+                    match found {
+                        Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
                         None if shown == Shown::Subject => {
                             SubjectSource::no_bioseq(id).ok_or_else(unheld)?
@@ -5432,11 +5442,11 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
     /// The `-subject` Bioseq that a read in turn of `id`, of the own keys `own`, takes in a report
-    /// without the prefetch: `at`, the choice among all matches, but where that one is not loaded
-    /// and the loaded match is the one Bioseq that the own keys find, by another handle, that one
-    /// (`gb|AB000013|LOCN` after `gb|AB000013|`, beside `gb|AB000013.1|LOCN`: NCBI BLAST+ 2.17.0
-    /// shows the Bioseq of `gb|AB000013|` for both). A read of the alignments has before it those
-    /// that the driver looked up before, and `end_query` asks whether the table loads the better
+    /// without the prefetch in the place of `best`, the choice among all matches (or several, of a
+    /// handle that unequal Bioseqs hold): where that one is not loaded and the loaded match is the
+    /// one Bioseq that the own keys find, by another handle, that one (`gb|AB000013|LOCN` after
+    /// `gb|AB000013|`, beside `gb|AB000013.1|LOCN`: NCBI BLAST+ 2.17.0 shows the Bioseq of
+    /// `gb|AB000013|` for both). A read of the alignments has before it those that the driver looked up before, and `end_query` asks whether the table loads the better
     /// match before it (`best_match_loaded`). Under a sort the reads before are those that the
     /// driver looked up before, and `own_key_found_other` decides the others. With query locations
     /// the hits' reads load the Bioseqs in the same way; one that a location loaded is a query's,
@@ -5446,26 +5456,27 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         own: &OwnKeys,
         id: &ParsedSeqId,
-        at: usize,
-    ) -> usize {
+        best: Finds,
+    ) -> Option<usize> {
         let read = |index: usize| match self.when {
             When::Alignments | When::Letters => !self.unnoted.contains(&index),
             _ => self.is_loaded(index),
         };
         if matches!(self.when, When::Unordered | When::Never) || !scope.own_finds.at_reads {
-            return at;
+            return None;
         }
-        match scope.subject_ids.finds_itself(own) {
-            Some(Finds::One(held))
-                if held != at
-                    && self
-                        .others_read(scope, id, at, read)
-                        .is_ok_and(|others| others == [held]) =>
-            {
-                held
+        let Some(Finds::One(held)) = scope.subject_ids.finds_itself(own) else {
+            return None;
+        };
+        let others = match best {
+            Finds::One(at) if at == held => return None,
+            Finds::One(at) => self.others_read(scope, id, at, read),
+            Finds::Several => {
+                let loaded = |at: usize| self.subject_of_bioseq(scope, at).is_some_and(&read);
+                found_bioseqs(scope, loaded, id)
             }
-            _ => at,
-        }
+        };
+        others.is_ok_and(|others| others == [held]).then_some(held)
     }
 
     /// The loaded `-subject` Bioseq that NCBI's scope finds for `id` in the place of the Bioseq

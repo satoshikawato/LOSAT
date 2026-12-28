@@ -3952,6 +3952,13 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             // Two equal Bioseqs are one.
             let (equal, no_version) = (("gb|AB000020.2|", sorted), ("gb|AB000020|", sorted));
             assert!(last(&[&[no_version, equal]]));
+            // Review 20 of PR #2182, M3: an id that matches another Bioseq of the report, beside
+            // copies of any other id, in this query or a later one (probe `sbd`).
+            let (matched, copy) = ([(named, sorted), (own, sorted)], ("gb|AB000018.2|", sorted));
+            assert!(last(&[&matched]));
+            assert!(!last(&[&[matched[0], matched[1], copy]]));
+            assert!(!last(&[&matched, &[copy]]));
+            assert!(last(&[&[matched[0], copy], &[("lcl|b", sorted)]]));
 
             // A hit whose Seq-aligns name two Bioseqs, under a sort: refused beside an id that
             // unequal Bioseqs hold, looked up (`AB000018.2`) or matched by one looked up.
@@ -4091,6 +4098,55 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
             // Nothing is loaded before: the best of all matches.
             let read = [(mixed, table), (best, table)];
             assert_eq!(own_key(&read), (vec![0, 0], true));
+
+            // Under a sort beside a hit of two Bioseqs, the best of all matches in the place of
+            // the own key's is refused (probe `ta`).
+            let joined = |ids: &[&str]| {
+                let mut subjects = Subjects::default();
+                for text in ids {
+                    let index = subjects.index_when(inputs, scope, &seq_id(text), When::Sorted);
+                    index.unwrap();
+                }
+                subjects.note_joined_in_sort();
+                subjects.end_query(inputs.formats(), scope).is_err()
+            };
+            assert!(joined(&["lcl|b", mixed]));
+            assert!(!joined(&["lcl|b", bare]));
+            // A read of `mixed` first in the sort finds the best of all, a later one may not.
+            let sorted = When::Sorted;
+            assert!(own_key(&[(mixed, sorted), ("lcl|b", sorted)]).1);
+            assert!(!own_key(&[(mixed, sorted), (bare, sorted)]).1);
+        });
+    });
+    // Review 20 of PR #2182, M5: the best of all matches is one of two unequal Bioseqs of one
+    // handle, but the loaded match is the one of the id's own key (probe `va`).
+    let version = "genbank { accession \"AB000013\", version 1 }";
+    let seqs = [
+        seq_text("genbank { accession \"AB000013\" }", "MKVA"),
+        seq_text(version, "MKVL"),
+        seq_text(&format!("local str \"b\", {version}"), "MKVC"),
+    ];
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            let found = |ids: &[(&str, When)]| {
+                let mut subjects = Subjects::default();
+                let mut found = Vec::new();
+                for &(text, when) in ids {
+                    let id = seq_id(text);
+                    found.push(subjects.index_when(inputs, scope, &id, when).ok()?);
+                }
+                subjects.end_query(inputs.formats(), scope).ok()?;
+                Some(found)
+            };
+            let (table, alignments) = (When::InTurn, When::Alignments);
+            assert_eq!(found(&[(bare, table), (mixed, table)]), Some(vec![0, 0]));
+            assert_eq!(
+                found(&[(bare, table), (mixed, alignments)]),
+                Some(vec![0, 0])
+            );
+            assert_eq!(found(&[(mixed, table)]), None);
+            let read = [(bare, table), (mixed, alignments), ("lcl|b", table)];
+            assert_eq!(found(&read), None);
         });
     });
 }

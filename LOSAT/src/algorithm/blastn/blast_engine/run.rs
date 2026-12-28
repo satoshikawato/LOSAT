@@ -10549,7 +10549,7 @@ fn run_in_pool(
     let parsed_shown = if args.hits_only {
         crate::algorithm::common::database::ParsedShown::default()
     } else {
-        database::parsed_shown(&output_formats, args.formatting.report_sort())
+        database::parsed_shown(&output_formats)
     };
     // What the run reads of the subjects' titles after a batch's Seq-aligns
     // (`BlastnDatabase::batch_titles`): the search of the repeats loads none.

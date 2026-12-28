@@ -1471,9 +1471,10 @@ impl SubjectFinds {
             shown.first_added(queries, (index, own), sought, read.end, record)
         };
         // The scope only grows, so what one batch asks the next ones ask too.
-        if asked || !holds {
-            resolved.several = shown.read_to(read.end, records, record);
-        }
+        resolved.several = match asked || !holds {
+            true => shown.read_to(read.end, records, record),
+            false => OfSeveral::Refused,
+        };
         if resolved.several != OfSeveral::Refused
             && asked
             && !(judged.iter()).all(|&(index, subject, keys, found)| match found {

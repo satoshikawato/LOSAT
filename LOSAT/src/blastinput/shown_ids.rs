@@ -34,9 +34,10 @@ use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds
 /// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling
 /// shows only in the formats of [`ButIn`] ([`OfSeveral::FirstAddedBut`]).
 ///
-/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). The ids are read
-/// from the first batch at which a report can write one of several queries, and before it only where the
-/// caller lets a batch's queries go: a run each of whose records one query finds reads none. A query then
+/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). A caller that
+/// holds the queries reads the ids from the first batch at which a report can write one of several
+/// queries: none in a run of which one query, that no later one repeats, finds each record. One that
+/// lets a batch's queries go reads them from the first batch that finds a record. A query then
 /// costs the test of its ids alone ([`Noted::shows_otherwise`]): the scope's index told at the add which
 /// query repeats an earlier one ([`ShownIds::repeats`]), and tells which queries have the key of a record
 /// (`QueryFinds::later_holders`), so no key is made again; the queries that a find of several asks for are

@@ -178,6 +178,11 @@ fn a_query_that_is_gone_refuses_a_find_of_several() {
         ShownIds::of_queries(&queries).read_to(4, none(), &from(2)),
         REFUSED
     );
+    // Without the repeat too.
+    assert_eq!(
+        ShownIds::of_queries(&queries).read_to(3, none(), &from(2)),
+        REFUSED
+    );
     let shown = ShownIds::of_queries(&queries);
     assert_eq!(shown.read_to(2, none(), &from(0)), FIRST);
     assert_eq!(shown.read_to(3, none(), &from(2)), FIRST);
@@ -249,7 +254,7 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
 // later batch adds; one that was read before it went is.
 #[test]
 fn a_query_that_is_gone_is_not_the_first_added() {
-    let queries = all("gb|KCW91004.1| gb|KCW91004.1|NAMEA lcl|a gb|KCW91004.2|");
+    let queries = all("gb|KCW91004.1| gb|KCW91004.1|NAMEA lcl|a gb|KCW91004.1|NAMEA");
     let id = ids("gb|KCW91004.1|").best;
     let keys = ReportedKeys::of(&id, None);
     let index = crate::blastinput::query_batch::index_of_shown(

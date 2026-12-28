@@ -113,35 +113,47 @@ class RustReadsTests(unittest.TestCase):
 
 
 class PullRequestLimitTests(unittest.TestCase):
-    """At most five pull request runs at once (the comment above `jobs` in ci.yml): each job waits in a slot."""
+    """Each long job of a pull request waits in one of five slots (the comment above `jobs` in ci.yml)."""
 
     # Jobs that take no slot: under about two minutes, or only for a run by hand or a push.
-    SHORT = {"ci.yml": {"scope", "workflow-codeql", "review-record", "rust"},
+    SHORT = {"ci.yml": {"scope", "public-api", "semver-checks", "workflow-codeql", "review-record", "rust"},
              "web.yml": {"changes", "deploy-tools", "engine-archive", "site-from-archive", "platform-native",
                          "platforms", "result"}}
-    FIRST = {"ci.yml": "scope", "web.yml": "changes"}
+    # The job that gives the slot, and the gate that fails when it does (a skipped job passes a ruleset).
+    FIRST = {"ci.yml": ("scope", "rust"), "web.yml": ("changes", "result")}
+    # The keys of each matrix: a group without one of them would run the jobs of a run one after the other.
+    MATRIX = {"rust-tests": ["part"], "rust-tests-run": ["part", "shard"],
+              "app": ["project"], "browser-engine": ["project", "shard"]}
+    STEP = """      - id: slot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" != main ]; then
+            slot=$(( GITHUB_RUN_NUMBER % 5 ))
+          else
+            slot="run-$GITHUB_RUN_ID"
+          fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
+"""
 
     def test_each_long_job_waits_in_a_slot(self):
-        commands = set()
         for name, short in self.SHORT.items():
             text = (REPO / ".github/workflows" / name).read_text()
-            commands.update(re.findall(r"^ +if .*GITHUB_RUN_NUMBER.*$", text, re.M))
-            parts = re.split(r"^  ([a-z][a-z0-9-]*):\n", text.split("\njobs:\n", 1)[1], flags=re.M)
+            parts = re.split(r"^  ([\w-]+):.*\n", text.split("\njobs:\n", 1)[1], flags=re.M)
             jobs = dict(zip(parts[1::2], parts[2::2]))
             self.assertLessEqual(short, set(jobs))
+            first, gate = self.FIRST[name]
+            self.assertIn("      slot: ${{ steps.slot.outputs.slot }}\n", jobs[first])
+            self.assertIn(self.STEP, jobs[first])
+            self.assertTrue(re.search(rf"^    needs: \[{first}[],]", jobs[gate], re.M))
             for job, body in jobs.items():
                 with self.subTest(workflow=name, job=job):
-                    found = re.findall(r"^    concurrency:\n      group: (.*)\n      queue: max\n", body, re.M)
                     if job in short:
-                        self.assertEqual(found, [])
+                        self.assertNotIn("\n    concurrency:", "\n" + body)
                         continue
-                    self.assertEqual(len(found), 1)
-                    # Of this job alone, one group for each job of its matrix, and one for each slot.
-                    self.assertTrue(found[0].startswith(f"pr-limit-{name[:-4]}-{job}-${{{{ "), found[0])
-                    self.assertTrue(found[0].endswith(f"${{{{ needs.{self.FIRST[name]}.outputs.slot }}}}"), found[0])
-                    self.assertEqual("matrix." in found[0], "\n      matrix:\n" in body)
-                    self.assertTrue(re.search(rf"^    needs: \[{self.FIRST[name]}[],]", body, re.M))
-        self.assertEqual(len(commands), 1, "both workflows count the slots alike")
+                    keys = "".join(f"-${{{{ matrix.{key} }}}}" for key in self.MATRIX.get(job, []))
+                    self.assertIn(f"    concurrency:\n      group: pr-limit-{name[:-4]}-{job}{keys}-"
+                                  f"${{{{ needs.{first}.outputs.slot || github.run_id }}}}\n      queue: max\n", body)
+                    self.assertEqual(job in self.MATRIX, "\n      matrix:\n" in body)
+                    self.assertTrue(re.search(rf"^    needs: \[{first}[],]", body, re.M))
 
 
 if __name__ == "__main__":

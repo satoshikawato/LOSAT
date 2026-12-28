@@ -6078,8 +6078,9 @@ impl SeqDb {
     /// [`SeqDb::batch_blobs`] of a batch before the first title that posts (`replaced_titles`),
     /// which asks for no answer: the subjects of its Seq-aligns `reads` (repeats allowed), which
     /// its prefetch loads. A later batch whose title posts then finds them as NCBI's caches hold
-    /// them. BLASTP's batches come here; the batches of a run that read their titles in one call
-    /// find `replaced_titles` before the first. A run whose formatter keeps its scope
+    /// them. The batches of BLASTP's calls come here where a later call of the run reads titles
+    /// (`ResolvedBlastpArgs::later_title_reads`); the batches of a run that read their titles in
+    /// one call find `replaced_titles` before the first. A run whose formatter keeps its scope
     /// (`set_formatter_keeps_scope`) would hold every load to its end, and none of its batches asks
     /// after a noted one (`api::run_batches` writes outfmt 6): its loads are not kept, but noted as
     /// ones that no model saw (`note_unmodelled_prefetch`).
@@ -6088,6 +6089,14 @@ impl SeqDb {
             return self.note_unmodelled_prefetch();
         }
         self.with_title_caches(|caches| caches.blobs.note(reads.collect()))
+    }
+
+    /// Whether the models of NCBI's caches are made (`title_caches`).
+    #[cfg(test)]
+    pub(crate) fn has_title_caches(&self) -> bool {
+        (self.title_caches.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

@@ -674,6 +674,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }

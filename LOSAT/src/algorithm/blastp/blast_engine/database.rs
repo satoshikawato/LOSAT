@@ -4753,18 +4753,19 @@ impl ListedTitles<'_> {
     /// (`prefetch`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
     /// (`SeqDb::replaced_titles`), where the loads are noted for a later call of the run that meets
-    /// one (`SeqDb::note_prefetch`: a later batch of `api::run_batches`).
+    /// one (`SeqDb::note_prefetch`; `later_reads`: `ResolvedBlastpArgs::later_title_reads`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         prefetch: bool,
+        later_reads: bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let mut posts = Vec::new();
         let replaced = db.replaced_titles();
-        if !replaced && !prefetch {
+        if !replaced && !(prefetch && later_reads) {
             return Ok(posts);
         }
         for (batch, number) in batches {

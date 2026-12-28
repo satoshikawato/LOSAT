@@ -11,7 +11,7 @@
 //! A held [`SeqDb`], after a search, equals a fresh opening in every value a later search reads.
 //! Each field of `SeqDb` is one of two kinds, and [`SeqDb::search_state`] names every field
 //! (an exhaustive pattern: a new field does not build until it is put in one kind; so do
-//! `Volume::search_state` and `SeqDb::utf8_run_state` for the fields of their types):
+//! `Volume::search_state` and `SeqDb::utf8_run_state` for the fields of `Volume` and `Utf8Post`):
 //!
 //! - Database data: written by the opening and the restriction (`open_tree`,
 //!   `common::database::open_search_database`, `common::database::restrict_database`) from the

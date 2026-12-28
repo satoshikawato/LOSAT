@@ -178,9 +178,6 @@ pub(super) fn note_unfollowed(
 fn several_versions(scope: &QueryScope) -> FxHashSet<AccessionKey> {
     let mut versions: FxHashMap<&[u8], Option<i32>> = FxHashMap::default();
     let mut several = FxHashSet::default();
-    if !scope.index.shares_kinds() {
-        return several;
-    }
     for (_, form) in scope.handles.each() {
         let Some(id) = AccessionForm::of(form) else {
             continue;

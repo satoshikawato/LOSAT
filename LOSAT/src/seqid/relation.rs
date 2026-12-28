@@ -1941,18 +1941,20 @@ fn group_picks(
 /// its family's), and those made in the run's first archive object lie in memory in the order
 /// made (rule 2 of line RG-F3 item WKF-L3); where a later object's scope keeps them (XML2/JSON's
 /// one scope, decision D93-4), a handle of that object that takes one of those records has its
-/// rank there too. A record that a later archive object makes has none, nor has one that no
-/// Bioseq's add makes (a query location's Seq-id alone: no Bioseq holds it, so it is never the
-/// handle a lookup takes).
+/// rank there too. A record that a later archive object makes has none, nor has one that may lie
+/// in memory that NCBI freed before ([`takes_outgrown_list`]), nor one that no Bioseq's add makes
+/// (a query location's Seq-id alone: no Bioseq holds it, so it is never the handle a lookup
+/// takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
-    /// The rank of each info key.
-    ranks: FxHashMap<Box<[u8]>, u64>,
+    /// The rank of each info key; `None` for a record whose place in memory LOSAT does not know.
+    ranks: FxHashMap<Box<[u8]>, Option<u64>>,
 }
 
 impl HandleRanks {
     /// The ranks of the records that the Seq-ids `made` make, in that order ([`add`](Self::add));
     /// none where they are made after the run's first archive object (`first` false).
+    #[cfg(test)]
     pub(crate) fn of<'i>(first: bool, made: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
         let mut ranks = Self::default();
         if first {
@@ -1963,16 +1965,37 @@ impl HandleRanks {
         ranks
     }
 
+    /// Records the records that the Seq-ids `ids` of one Bioseq make, in that order: each of the
+    /// next rank ([`add`](Self::add)), or of none where `known` is false.
+    pub(crate) fn add_bioseq<'i>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+        known: bool,
+    ) {
+        for id in ids {
+            if known {
+                self.add(id);
+            } else {
+                self.insert(id, None);
+            }
+        }
+    }
+
     /// Records the record of the text id `id` (no other), of the next rank, where it is the first
     /// of its info.
     pub(crate) fn add(&mut self, id: &ParsedSeqId) {
+        self.insert(id, Some(self.ranks.len() as u64));
+    }
+
+    /// Records the record of the text id `id` (no other), of the rank `rank`, where it is the
+    /// first of its info.
+    fn insert(&mut self, id: &ParsedSeqId, rank: Option<u64>) {
         if id.textseq().is_none() {
             return;
         }
         let Ok(Some(key)) = mask_info_key(id) else {
             return;
         };
-        let rank = self.ranks.len() as u64;
         self.ranks.entry(key.into_boxed_slice()).or_insert(rank);
     }
 
@@ -1982,8 +2005,28 @@ impl HandleRanks {
             return None;
         }
         let key = mask_info_key(id).ok()??;
-        self.ranks.get(key.as_slice()).copied()
+        self.ranks.get(key.as_slice()).copied().flatten()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:211-218, 232-246
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:49-81
+/// Whether the Seq-id records that the `nth` Bioseq (from 1) of a request's queries or `-subject`
+/// Bioseqs makes may lie in the memory of a list that NCBI has outgrown, so that their address
+/// order is not the order made. NCBI puts each Bioseq, once added, into a vector (`entry` bytes
+/// each), which doubles when it is full: Bioseq `n + 1` outgrows the list of `n` entries, and what
+/// Bioseq `n + 2` makes can take its memory. glibc gives a list of 64 bytes to the next block of
+/// that size, as a record is; one of 2048 bytes or more, which its thread cache does not keep, to
+/// all that fits, for a few Bioseqs (each takes 2560 bytes or more); one of 128 KiB or more goes
+/// back to the system. LOSAT does not follow the allocator (decision D135-1 of line RG-F3, row
+/// `wkfl3_WD1`).
+pub(crate) fn takes_outgrown_list(nth: usize, entry: usize) -> bool {
+    let Some(doublings) = nth.checked_sub(2).and_then(usize::checked_ilog2) else {
+        return false;
+    };
+    let list = 1 << doublings;
+    let (bytes, after) = (list * entry, nth - 2 - list);
+    (bytes == 64 && after == 0) || ((2048..128 << 10).contains(&bytes) && after <= bytes / 2560)
 }
 
 /// LOSAT's words for a lookup that [`weak_pick`] finds several for, after the words that name the

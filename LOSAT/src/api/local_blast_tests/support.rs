@@ -979,7 +979,8 @@ fn search_group(
     let (others, later_search) = owner.unwrap_or((&[], false));
     let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
     let command_of = |files: bool| call_command(&argv, outfmt, files);
-    let mut command = command_of(true);
+    // The call's strategy file is its first search's, as in LOSAT Web.
+    let mut command = command_of(!later_search);
     let program = match command {
         Commands::Blastp(_) if argv[1] != "psiblast" => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,

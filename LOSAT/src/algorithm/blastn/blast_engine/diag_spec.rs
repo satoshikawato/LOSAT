@@ -243,7 +243,7 @@ impl SpecBucket {
     /// The last writable cell of an insert, of rank `rank` (0 for an insert with one writable cell),
     /// in the open run, which counts when it is above the cells the run started with.
     #[inline]
-    fn reaches(&mut self, rank: u32) {
+    fn note_rank(&mut self, rank: u32) {
         if rank > self.run_made {
             self.reach = self.reach.max(rank);
         }
@@ -1500,7 +1500,7 @@ impl DiagHashTable {
         if first != 0 {
             // (0 in a bucket with one cell.)
             if last_rank != 0 {
-                spec.buckets[bucket].reaches(last_rank);
+                spec.buckets[bucket].note_rank(last_rank);
             }
             let cell = &mut self.chain[first as usize];
             cell.diag = diag;

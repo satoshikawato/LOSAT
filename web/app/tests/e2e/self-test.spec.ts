@@ -11,6 +11,7 @@ import type { Release } from '../../src/domain/release';
 import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { focused, forget, listen, told } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { reportProcessors } from './support/processors';
@@ -315,8 +316,7 @@ test.describe('the self-test on the engine', () => {
   });
 });
 
-test('a build without the engine says that the self-test cannot run', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'this build has the engine');
+test('a build without the engine says that the self-test cannot run', fakeEngineOnly('only a build without the engine says so'), async ({ page }) => {
   await listen(page);
   await openSearch(page);
   await openSelfTest(page);

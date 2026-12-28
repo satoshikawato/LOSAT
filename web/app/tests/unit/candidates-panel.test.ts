@@ -13,6 +13,7 @@ import CandidatesPanel from '../../src/ui/CandidatesPanel.vue';
 import { CANDIDATES_PLACE, type FastaFiles } from '../../src/ui/fasta-files';
 import { runSetup } from './support/component-setup';
 import { inputTag, inputValue, renderHtml } from './support/ssr';
+import { withoutTags } from '../../src/domain/made-outfmt0';
 
 /** The window is as narrow as a phone's. */
 let narrow = false;
@@ -152,9 +153,7 @@ function cell(html: string, row: number, field: string): string {
   expect(from, `row ${row}`).toBeGreaterThan(0);
   const start = html.indexOf(`data-field="${field}"`, from);
   const end = html.indexOf('role="gridcell"', start);
-  return html
-    .slice(html.indexOf('>', start) + 1, end < 0 ? undefined : html.lastIndexOf('<', end))
-    .replace(/<[^>]*>/g, '')
+  return withoutTags(html.slice(html.indexOf('>', start) + 1, end < 0 ? undefined : html.lastIndexOf('<', end)))
     .replace(/&#32;|\s+/g, ' ')
     .trim();
 }
@@ -223,7 +222,7 @@ describe('what the Candidates tab shows', () => {
     const text = (number: number) => {
       const from = html.indexOf(`data-testid="candidate-origin-${number}"`);
       const list = html.slice(html.indexOf('>', from) + 1, html.indexOf('</dl>', from));
-      return list.replace(/<\/d[td]>/g, ' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+      return withoutTags(list.replaceAll('</dt>', ' ').replaceAll('</dd>', ' ')).replace(/\s+/g, ' ').trim();
     };
     expect(html.indexOf('candidate-origin-1')).toBeLessThan(html.indexOf('candidate-origin-3'));
     expect(text(1)).toMatch(/^Mode BLASTN Options defaults Query q\.fa Subject s\.fa Build losat-web 0\.2\.0 Submitted /);

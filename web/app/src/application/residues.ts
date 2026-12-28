@@ -2,7 +2,7 @@
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
 // worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`). Their
 // titles come from the same places: the definition lines in the run's input, and those blastdbcmd gives with the letters.
-import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKey } from 'losat/domain';
+import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
@@ -149,13 +149,13 @@ function wholeInputs(): (bytes: Uint8Array) => Blob {
 type RecordPlaces = Pick<InputIndex, 'recordStarts' | 'recordEnds'>;
 
 /** `enginePlaces` of the runs asked for, by the records that the engine read (`RunRecord.readRecords`): one index scan a run. */
-const scanned = new WeakMap<readonly RecordKey[], Promise<RecordPlaces>>();
+const scanned = new WeakMap<RecordKeys, Promise<RecordPlaces>>();
 
 /**
  * Where the records are that the engine read of a run's input, where they are others than the files alone give: the starts
  * and ends of the files' records do not tell. The index scan of the whole input must find the records that the run read.
  */
-function enginePlaces(engineRead: readonly RecordKey[], scan: () => Promise<InputIndex>): Promise<RecordPlaces> {
+function enginePlaces(engineRead: RecordKeys, scan: () => Promise<InputIndex>): Promise<RecordPlaces> {
   let places = scanned.get(engineRead);
   if (places === undefined) {
     places = scan().then(({ records, recordStarts, recordEnds }) => {

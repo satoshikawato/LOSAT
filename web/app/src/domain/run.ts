@@ -1,6 +1,6 @@
 // Run records (plan §5.2). A RunSnapshot is fixed when a job is queued and never
 // changes; what actually happened is appended to the RunRecord.
-import type { CountsFile, CountsUse, FastaReader, MessagePlace, PrintedKind, ProgramId, RecordKey, RunFile, SequenceKind, ShownIds } from 'losat/domain';
+import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
 import type { ToolId, ToolStage } from './tools';
 
@@ -52,8 +52,8 @@ export interface InputSnapshot {
    * `records` are the run's input.
    */
   readonly revisionIds: readonly string[];
-  /** ID and length of each record from the per-file record tables; the engine checks them at `register`. */
-  readonly records: readonly RecordKey[];
+  /** ID and length of each record from the per-file record tables, as columns; the engine checks them at `register`. */
+  readonly records: RecordKeys;
   /**
    * Where each of `records` starts and ends in `bytes` (`header_offset` and `end_offset` of the index scan, in `bytes`),
    * to read its letters after the run (domain/extraction.ts). Absent for an input without FASTA records.
@@ -247,8 +247,8 @@ export interface RunRecord {
    * per-file record tables (`InputSnapshot.records`; line WQA's D17). Absent when they agree.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
   /**
    * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
@@ -266,8 +266,18 @@ export interface RunRecord {
 export function runInputRecords(
   run: { readonly snapshot: RunSnapshot; readonly record: RunRecord },
   role: 'query' | 'subject',
-): readonly RecordKey[] {
+): RecordKeys {
   return run.record.readRecords?.[role] ?? run.snapshot[role].records;
+}
+
+/** Record `index` of what a run searched for `role` (`runInputRecords`), if the run has it: made when it is read. */
+export function runInputRecord(
+  run: { readonly snapshot: RunSnapshot; readonly record: RunRecord },
+  role: 'query' | 'subject',
+  index: number,
+): RecordKey | undefined {
+  const records = runInputRecords(run, role);
+  return Number.isInteger(index) && index >= 0 && index < records.count ? recordKeyAt(records, index) : undefined;
 }
 
 export function isTerminal(status: RunStatus): boolean {

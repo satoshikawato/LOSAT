@@ -1,7 +1,7 @@
 // The results screen (S13, W4; plan §5.7, design §11): Run -> Query -> Subject -> HSP through
 // the real application, in NCBI BLAST's order and words since W4b (docs/web/ncbi_ui_mapping.md
 // §2): the header block, "Results for", and the tabs Hits (Graphic Summary, Descriptions, Alignments),
-// Dot Plot, Run details and Outputs. The tests run with the FakeEngine build and with the engine
+// Dot Plot, Run details and Outputs. The tests can run with the FakeEngine build and with the engine
 // build (LOSAT_WEB_REACTORS); what only the engine can show (outfmt 0's frames, a run that the
 // engine refuses, the bins of real bit scores) is checked in the engine build. The lists, the Alignments, the Graphic Summary and the dot plot are compared
 // with the stored outputs as the Outputs view shows them (the outfmt 6 rows and the outfmt 0
@@ -32,6 +32,7 @@ import { repeats } from './support/synthetic';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 import { axeViolations } from './support/axe';
+import { fakeEngineOnly } from './support/fake-engine';
 
 type ProgramId = 'blastn' | 'blastp' | 'blastx' | 'tblastn' | 'tblastx';
 type Unit = 'nt' | 'aa';
@@ -2109,8 +2110,7 @@ test('a Range that could not be read is read again each time it comes back into 
 // watch of the made text) while it is out of view, is read once as it comes back while the reads fail: its read on
 // its return is the one that its leave asked for. It was read twice: the leave was still told after the first read had
 // failed, and that read the section again at once.
-test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the engine build makes no text from this run's archive (no outfmt0-partial notice)");
+test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', fakeEngineOnly("the engine build makes no text from this run's archive (no outfmt0-partial notice)"), async ({ page }) => {
   // The reads of the made text (the run's third subject's) are held from the start: it is made when the test says so.
   await page.evaluate(() => {
     const w = window as unknown as { __madeHeld?: (() => void)[] | null };
@@ -3043,12 +3043,15 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
 /**
- * Where an element's top is drawn in the window: at the px nearest its top in the layout (a device px, at the scale these
- * tests run at). A change above the plot by a fraction of a px leaves it up to a px from its place in the layout, drawn
- * where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each change's fraction was added
- * to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
+ * Where a canvas's top is drawn in the window: at the px nearest its top in the layout, in WebKit too, whose pages here have
+ * two device px to a px (a box: drawnBoxTop). A change above the plot by a fraction of a px leaves it up to a px from its
+ * place in the layout, drawn where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each
+ * change's fraction was added to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
  */
 const drawnTop = async (locator: Locator): Promise<number> => Math.round(await topIn(locator));
+/** Where a box's top is drawn in the window: at the device px nearest its top in the layout. */
+const drawnBoxTop = (locator: Locator): Promise<number> =>
+  locator.evaluate((element) => Math.round(element.getBoundingClientRect().top * devicePixelRatio) / devicePixelRatio);
 /**
  * Scrolls the page so that `locator`'s top is `y` in the window, to a whole px, which every browser draws at the px nearest
  * the layout (Firefox goes to a fraction of a px too, where it drew a canvas a px off).
@@ -3133,14 +3136,14 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('detail-heading')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
   const rows = page.getByTestId('hsp-list');
-  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll by whole px
-  // draws the table where it was, and leaves the rows less than a px from where they were.
+  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll that
+  // keeps the table leaves the rows less than a px from where they were.
   const table = page.getByTestId('hsp-table').getByRole('grid');
   await scrollTopTo(rows, 300);
   const box = (await rows.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 10);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await drawnTop(table);
+  const before = await drawnBoxTop(table);
   const rowsBefore = await topIn(rows);
   const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
   const height = await above();
@@ -3154,7 +3157,10 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect((await above()) - height, 'the heading is higher than the line in its place').toBeGreaterThan(12);
-  expect(await drawnTop(table)).toBe(before);
+  // Drawn where it was, or at the device px next to it: WebKit scrolls by whole px, so after a change of 43.5 px above the
+  // table no scroll draws it closer than half a px. With one device px to a px (Chromium, Firefox) that is where it was.
+  const after = await drawnBoxTop(table);
+  expect(Math.abs(after - before), `the table drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
   expect(Math.abs((await topIn(rows)) - rowsBefore)).toBeLessThan(1);
 });
 
@@ -3749,8 +3755,7 @@ test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every 
   }
 });
 
-test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", fakeEngineOnly(`the FakeEngine writes them for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
   // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
   // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
@@ -3840,8 +3845,7 @@ test('phones: the Descriptions show the E value without a sideways scroll, whate
   }
 });
 
-test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', fakeEngineOnly("the FakeEngine's HSPs run over the first half of their subject"), async ({ page }) => {
   // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
   // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
   // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
@@ -3919,8 +3923,7 @@ const cutInBoth = async (page: Page) => [
   ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
 ];
 
-test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
   // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
   // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
@@ -3931,8 +3934,7 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
   // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
   // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
@@ -3947,8 +3949,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", fakeEngineOnly('the FakeEngine writes the values "0" and "FAKE", narrower than their headers'), async ({ page }) => {
   // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
   // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
   // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
@@ -3997,8 +3998,7 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
 });
 
 for (const width of [390, 1280]) {
-  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
-    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
     // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
     // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
     // measured: they have no widths of their own, or those of the run before. They are measured
@@ -4709,8 +4709,7 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
 // 2026-12-09): before it is made the Outputs say that Download makes it; Download shows its progress, which Cancel ends
 // with nothing to tell; a second Download of a made format saves it at once. SAM's tags go in the order they were ticked.
 // The made bytes are made-formats.spec.ts's (engine build); here the FakeEngine's tool run waits on the page's timers.
-test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await page.clock.install();
   await openSearch(page);
   // Run 1 writes -outfmt 5 as its own value (stored, served as written); run 2 is a default run, whose archive the

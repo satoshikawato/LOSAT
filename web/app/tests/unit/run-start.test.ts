@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { instantiateSerial, reactorControl, reopening, RunDirectory, RunOutputReceiver, WasmEngine } from 'losat';
-import { ARCHIVE_STREAM, readStoredZip, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
+import { ARCHIVE_STREAM, readStoredZip, recordIds, recordKeys, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   FileReadError,
@@ -627,16 +627,16 @@ function fakeAbi(
     memoryBytes: () => 1,
     register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
-      return { handle: ++handle, records: [{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.size }] };
+      return { handle: ++handle, records: recordKeys([{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.size }]) };
     },
     registerInputs: (argv: readonly string[], query: InputPieces, subject: InputPieces) => {
       calls.push(`register inputs ${argv.join(' ')}`);
       // A run of -db reads the query alone (ABI v2 §9 *inputs*, `subject` null).
       const database = argv.includes('-db');
       return {
-        query: { handle: ++handle, records: [{ id: 'q', length: query.size }] },
-        subject: database ? undefined : { handle: ++handle, records: [{ id: 's', length: subject.size }] },
-        shownIds: { query: ['Q.1'], subject: database ? [] : ['S.1'] },
+        query: { handle: ++handle, records: recordKeys([{ id: 'q', length: query.size }]) },
+        subject: database ? undefined : { handle: ++handle, records: recordKeys([{ id: 's', length: subject.size }]) },
+        shownIds: { query: recordIds(['Q.1']), subject: recordIds(database ? [] : ['S.1']) },
       };
     },
     release: (h: number) => void calls.push(`release ${h}`),
@@ -703,7 +703,7 @@ function runtimeWith(abi: ReactorAbi) {
 function workerRun(words: readonly string[], conffile?: RegistryFile) {
   const received: Array<{ readonly type: string }> = [];
   const sink = { postMessage: (message: { readonly type: string }) => void received.push(message) };
-  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: [{ id: role, length: 3 }], key: `k-${role}` });
+  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: recordKeys([{ id: role, length: 3 }]), key: `k-${role}` });
   const run: WorkerRun = {
     type: 'run',
     generation: 1,
@@ -819,7 +819,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const parsed = workerRun(['-parse_deflines']);
     const result = await runtime.run(parsed.run, parsed.sink, () => undefined);
     expect(result.subjectRetained).toBe(false);
-    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['S.1'] });
+    expect(result.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds(['S.1']) });
     parsed.close();
     expect(calls).toEqual([
       'validate tblastx -query q.fa -subject s.fa -num_threads 1',
@@ -849,7 +849,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const found = workerRun(['-parse_deflines']);
     const result = await runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(found.run, found.sink, () => undefined);
     found.close();
-    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['Q.1'], subjectLengths: { 0: 960 } });
+    expect(result.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds(['S.1']), foundIds: { 0: 'Q.1' }, subjectLengths: { 0: 960 } });
     // Only a run that read the IDs of its inputs finds one.
     const plain = workerRun([]);
     await expect(runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(plain.run, plain.sink, () => undefined)).rejects.toThrow(
@@ -1165,7 +1165,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       'run without a subject',
       'release 102',
     ]);
-    expect(together.shownIds).toEqual({ query: ['Q.1'], subject: [] });
+    expect(together.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds([]) });
     // The engine's answer on whether the search's list restricted the database goes with the result; none where it sent none.
     expect(result).not.toHaveProperty('databaseListApplied');
     for (const applied of [true, false]) {
@@ -1272,7 +1272,7 @@ describe('the gateway and the files of a run', () => {
       createWorker: () => worker as unknown as Worker,
       loadModule: async (module) => ({ asset: assets[module] }),
     });
-    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
     const request = (runId: string): EngineRunRequest => ({
       runId,
       argv: ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-conffile', 'c.ini', '-logfile', 'run.log'],

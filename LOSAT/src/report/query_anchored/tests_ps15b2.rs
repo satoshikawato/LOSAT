@@ -132,11 +132,19 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
 /// The widths of the merged Dense-seg of `hsps` with one gapless HSP of 10 letters added, whose
 /// subject's Bioseq NCBI's scope finds a protein or not (`found`, `Hsps::set_subject_proteins`;
 /// `None`: the program's). None: empty.
-fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+fn merged_widths(hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+    let molecules = FoundMolecules {
+        subjects: found.as_ref().map(std::slice::from_ref),
+        ..FoundMolecules::default()
+    };
+    merged_widths_of(hsps, molecules)
+}
+
+/// `merged_widths` with the molecules `found`, set after the HSP is added, as the sections do
+/// (`Hsps::set_found`).
+fn merged_widths_of(mut hsps: Hsps, found: FoundMolecules<'_>) -> Vec<u32> {
     push_btop(&mut hsps, 0, 1, 1, "10");
-    if let Some(found) = found {
-        hsps.set_subject_proteins(&[found]);
-    }
+    hsps.set_found(found);
     aln_mix::merge(&hsps, &[0])
         .ok()
         .flatten()
@@ -156,6 +164,31 @@ fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
         HspStrands::default(),
     );
     hsps
+}
+
+/// A TBLASTX HSP whose rows are a protein and a nucleotide sequence is left out of the merge
+/// (`CAlnMix::x_ExtendDSWithWidths` throws), so a section of such HSPs merges no group; one whose
+/// rows are both proteins is merged at width 1 with its Dense-seg's lengths in nucleotides, one
+/// whose rows are both nucleotide sequences at width 3 with lengths in residues.
+#[test]
+fn a_tblastx_hsp_of_both_molecules_is_not_merged() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:176-225
+    let merged = |query: bool, subject: bool| {
+        let mut hsps = Hsps::of_translated_nucleotides(60);
+        push_btop(&mut hsps, 0, 1, 1, "10");
+        hsps.set_subject_proteins(&[subject]);
+        if query {
+            hsps.set_other_query_row(SeqKey::Query, true);
+        }
+        match aln_mix::merge(&hsps, &[0]) {
+            Ok(merged) => merged.map(|merged| (merged.widths, merged.lens)),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(merged(true, false), None);
+    assert_eq!(merged(false, true), None);
+    assert_eq!(merged(true, true), Some((vec![1, 1], vec![30])));
+    assert_eq!(merged(false, false), Some((vec![3, 3], vec![10])));
 }
 
 /// Each row's sequence and width in the merged Dense-seg of the HSPs `group` of `hsps`
@@ -340,9 +373,10 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     assert_eq!(refusal.failure, MergeFailure::Crash);
     assert_eq!(
         error.to_string(),
-        "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
-         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
-         alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
+        "-outfmt 1 to 4 with a query id that names a nucleotide sequence where the program or the \
+         subjects call for a protein sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+         cannot merge the query's alignments (it reads the query's rows as nucleotide rows there, \
+         and crashes)"
     );
     assert_eq!(early.to_string(), error.to_string());
     let protein = UnreadableMergeRefusal {
@@ -350,7 +384,8 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
         failure: MergeFailure::Wraps,
     };
     assert!(protein.to_string().contains(
-        "with a blastn alignment whose query id names a protein query sequence is not supported"
+        "with a query id that names a protein sequence where the program or the subjects call for \
+         a nucleotide sequence is not supported"
     ));
 }
 
@@ -495,30 +530,30 @@ fn widths_follow_the_found_query_molecule() {
     // database sequence (line RG item X7-3, review8 probe n1/n2): NCBI's scope finds a nucleotide
     // query, so the mix holds nucleotides only and its rows have no widths (NCBI shows the
     // subjects' rows as untranslated nucleotides).
-    let mut found = Hsps::of_translated_subjects();
-    found.set_found(FoundMolecules {
-        query: Some(false),
-        subjects: None,
-    });
-    assert_eq!(merged_widths(found, None), Vec::<u32>::new());
+    let found = FoundMolecules {
+        other_rows: &[(SeqKey::Query, false)],
+        ..FoundMolecules::default()
+    };
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), found);
+    assert_eq!(widths, Vec::<u32>::new());
     // The searches' sequences tell nothing (`None`): the program's protein query, 1 and 3.
-    let mut program = Hsps::of_translated_subjects();
-    program.set_found(FoundMolecules::default());
-    assert_eq!(merged_widths(program, None), [1, 3]);
+    let program = FoundMolecules::default();
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), program);
+    assert_eq!(widths, [1, 3]);
     // A found query of the program's molecule changes nothing.
-    let mut same = Hsps::of_translated_subjects();
-    same.set_found(FoundMolecules {
-        query: Some(true),
-        subjects: None,
-    });
-    assert_eq!(merged_widths(same, None), [1, 3]);
+    let same = FoundMolecules {
+        other_rows: &[(SeqKey::Query, true)],
+        ..FoundMolecules::default()
+    };
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), same);
+    assert_eq!(widths, [1, 3]);
     // BLASTX's archive whose query location names a protein database sequence: proteins only.
-    let mut blastx = Hsps::of_translated_query(30);
-    blastx.set_found(FoundMolecules {
-        query: Some(true),
-        subjects: None,
-    });
-    assert_eq!(merged_widths(blastx, None), Vec::<u32>::new());
+    let blastx = FoundMolecules {
+        other_rows: &[(SeqKey::Query, true)],
+        ..FoundMolecules::default()
+    };
+    let widths = merged_widths_of(Hsps::of_translated_query(30), blastx);
+    assert_eq!(widths, Vec::<u32>::new());
 }
 
 #[test]
@@ -541,8 +576,8 @@ fn a_row_of_another_query_keeps_the_program_molecule() {
         );
     }
     hsps.set_found(FoundMolecules {
-        query: Some(true),
-        subjects: None,
+        other_rows: &[(SeqKey::Query, true)],
+        ..FoundMolecules::default()
     });
     let molecules = |hsps: &Hsps| [hsps.hsp(0).query_protein, hsps.hsp(1).query_protein];
     assert_eq!(molecules(&hsps), [true, false]);
@@ -902,7 +937,7 @@ fn a_length_below_zero_is_refused() {
 }
 
 /// The HSPs of `rows` (subject, qstart, sstart, BTOP) of a blast_formatter archive's BLASTN
-/// section whose query row names a protein (`pairwise::archive_section_hsps` marks it so): its
+/// section whose query row names a protein (blast_formatter's `archive_hsps` marks it so): its
 /// rows of the width 1, the subjects' 3.
 fn protein_row_section(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     let mut hsps = Hsps::of_nucleotides();
@@ -1163,9 +1198,10 @@ fn a_walk_that_does_not_move_is_refused() {
     assert_eq!(failure, MergeFailure::Endless);
     assert_eq!(
         text,
-        "-outfmt 1 to 4 with a blastn alignment whose query id names a protein query sequence is \
-         not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it \
-         mixes the protein's rows with nucleotide rows there, and never ends)"
+        "-outfmt 1 to 4 with a query id that names a protein sequence where the program or the \
+         subjects call for a nucleotide sequence is not supported by LOSAT where NCBI BLAST+ \
+         2.17.0 cannot merge the query's alignments (it reads the query's rows as protein rows \
+         there, and never ends)"
     );
 }
 

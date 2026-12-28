@@ -10,7 +10,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { forget, listen, told } from './support/live';
 import { holdReads, reads } from './support/read-gate';
 import { chooseRun, fasta, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, waitStatus } from './support/search';
@@ -224,9 +225,7 @@ const Q1_HITS = [
 
 // --- FakeEngine build ----------------------------------------------------------------------------
 
-test.describe('FakeEngine build', () => {
-  test.skip(BUILD_HAS_ENGINE, "the expected files follow the FakeEngine's HSPs");
-
+test.describe('FakeEngine build', fakeEngineOnly("the expected files follow the FakeEngine's HSPs"), () => {
   test('candidates are added from the Descriptions, the Alignments and the Dot Plot, of two runs, which the tab names', async ({ page }) => {
     await listen(page);
     await openSearch(page);
@@ -778,7 +777,7 @@ test.describe('FakeEngine build', () => {
 
   test('a run whose results the browser removed: its candidates say so and keep their sequences, not their alignments', async ({ page }) => {
     await openSearch(page);
-    test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+    test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
     await blastnRun(page);
     await addAllOfQuery(page, 4);
     await openCandidates(page, 4);

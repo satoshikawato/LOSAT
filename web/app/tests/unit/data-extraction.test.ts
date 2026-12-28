@@ -4,7 +4,7 @@
 // their letters (support/fasta-writer.ts); the readers are the fakes, or stubs that show what they were given.
 import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import { OUTPUT_FORMATS, type FastaReader } from 'losat/domain';
+import { OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, type FastaReader } from 'losat/domain';
 import type { HspRecord, LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
 import { residues } from '../../src/application/residues';
 import type { Interval } from '../../src/domain/coordinates';
@@ -70,7 +70,7 @@ function oneBlob(reads: readonly Reading[]): [Blob, ResidueRead[]] {
 
 /** What to read for `intervals` of the record at `position` of a run's input: the record's own bytes. */
 const recordRead = (input: RunInput, position: number, intervals?: readonly Interval[], reader = NUCLEOTIDE): Reading => {
-  const length = input.records[position]!.length;
+  const length = input.records.lengths[position]!;
   const bytes = new CountingBlob([input.bytes.slice(input.recordStarts[position], input.recordEnds[position])]);
   return { reader, bytes, records: [{ record: 0, length, intervals: intervals ?? [{ from: 1, to: length }] }] };
 };
@@ -107,7 +107,7 @@ describe('where the records of a run input are in its bytes', () => {
   /** Checks each record of the input against the text and the letters that the test wrote for it. */
   async function check(data: DataService, revisions: readonly string[], written: ReadonlyArray<{ readonly text: string; readonly letters: string }>, reader = NUCLEOTIDE) {
     const input = await data.buildRunInput(revisions);
-    expect(input.records.map((record) => record.length)).toEqual(written.map(({ letters }) => letters.length));
+    expect([...input.records.lengths]).toEqual(written.map(({ letters }) => letters.length));
     expect(input.recordStarts).toBeInstanceOf(Float64Array);
     expect(Array.from(input.recordStarts, (start, i) => text(input.bytes.subarray(start, input.recordEnds[i])))).toEqual(written.map((record) => record.text));
     expect(await lettersOf(data, written.map((_, i) => recordRead(input, i, undefined, reader)))).toBe(written.map(({ letters }) => letters).join(''));
@@ -177,7 +177,7 @@ describe('the records of a run input as one reading finds them', () => {
     const data = service({ readChunkBytes: 5 });
     const input = 'AC\n>b one\nGG\n>?3\nTT\r\n>c\n>d\nA';
     const { records, recordStarts, recordEnds } = await data.indexInput(NUCLEOTIDE, new Blob([input]));
-    expect(records).toEqual([{ id: '', length: 2 }, { id: 'b', length: 7 }, { id: 'c', length: 0 }, { id: 'd', length: 1 }]);
+    expect(recordKeyList(records)).toEqual([{ id: '', length: 2 }, { id: 'b', length: 7 }, { id: 'c', length: 0 }, { id: 'd', length: 1 }]);
     expect([...recordStarts].map((start, i) => input.slice(start, recordEnds[i]))).toEqual(['AC\n', '>b one\nGG\n>?3\nTT\r\n', '>c\n', '>d\nA']);
   });
 
@@ -185,13 +185,13 @@ describe('the records of a run input as one reading finds them', () => {
     const data = service();
     const text = '>a\nACGT\n>b\n%%%%%%%%%%\n>c\nTT\n';
     const input = await data.buildRunInput([await source(data, text)]);
-    expect(input.records).toHaveLength(1);
+    expect(input.records.count).toBe(1);
     expect(await data.indexInput(NUCLEOTIDE, new Blob([text]))).toEqual({ records: input.records, recordStarts: input.recordStarts, recordEnds: input.recordEnds });
   });
 
   it('refuses a scan whose records are not in their order in the input', async () => {
     const record = { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 9, length: 4, residue_counts: {} };
-    const data = service({ scanner: { scan: async () => ({ records: [record] }) } });
+    const data = service({ scanner: { scan: async () => ({ records: recordColumns([record]) }) } });
     await expect(data.indexInput(NUCLEOTIDE, new Blob(['>a\nACGT\n']))).rejects.toThrow('invalid record table');
   });
 });
@@ -289,7 +289,7 @@ describe('the letters of records', () => {
   it('gives a gap line of the record as the letters that the reader counts for it', async () => {
     const data = service();
     const input = await data.buildRunInput([await source(data, '>a\nACGT\n>?6\nuu\n>b\nGG\n')]);
-    expect(input.records[0]!.length).toBe(12);
+    expect(input.records.lengths[0]).toBe(12);
     expect(await lettersOf(data, [recordRead(input, 0, [{ from: 3, to: 6 }, { from: 10, to: 12 }])])).toBe('GTNNNTT');
   });
 
@@ -458,7 +458,7 @@ describe('an extraction from the bytes of its runs', () => {
       const { run, subject, query } = pick(random, inputs);
       const role = pick(random, ['query', 'subject'] as const);
       const position = between(random, 0, 2);
-      const { id, length } = (role === 'query' ? query : subject).records[position]!;
+      const { id, length } = recordKeyAt((role === 'query' ? query : subject).records, position);
       const [start, end] = [between(random, 1, length), between(random, 1, length)];
       return extractionTarget(run, { q_idx: position, s_idx: position, rank, q_start: start, q_end: end, s_start: start, s_end: end, query_frame: null, subject_frame: null }, role, { id, length });
     });

@@ -2,7 +2,7 @@
 // the user writes, the IDs, titles and letters of the sequences in the files, a file that is cancelled or cannot be written, a
 // database's sequences, and a reload that loses the notes.
 import { expect, type Page } from '@playwright/test';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { reload } from './support/navigate';
 import { downloaded, jobTitle, MARKER, nucleotides, record, test } from './support/privacy';
 import { chooseRun, described, openFiles, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -145,7 +145,7 @@ test('the FASTA files of the Descriptions and of the candidates: saved, cancelle
 
   // The gapped alignments are in the stored results, which the browser can remove. In a browser that keeps them in memory
   // no file of the candidates fails.
-  if ((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs') return;
+  if ((await storageStarted(page)) !== 'opfs') return;
   await removeStored(page, 'all');
   await page.getByTestId('extract-aligned').click();
   await expect(page.getByTestId('fasta-problem')).toContainText('The alignments could not be written: ');

@@ -4,7 +4,7 @@
 // `openRunResidues` that the code writing the files (application/sequence-writing.ts) opens for each file
 // (residues.test.ts tests that one).
 import { describe, expect, it, vi } from 'vitest';
-import type { ProgramId, ShownIds } from 'losat/domain';
+import { recordIds, recordKeys, type ProgramId, type ShownIds } from 'losat/domain';
 import { UnavailableError, type HspRecord } from 'losat/ports';
 import { ALIGNMENTS_FILE, candidateKey, Candidates, SEQUENCES_FILE, type CandidateSource } from '../../src/application/candidates';
 import type { AppState, RunView } from '../../src/application/coordinator';
@@ -74,13 +74,13 @@ const HSPS: readonly HspSpec[] = [
 ];
 
 function runView(spec: RunSpec): RunView {
-  const recordKeys = (records: Records) => records.map(([id, length]) => ({ id, length }));
+  const keys = (records: Records) => recordKeys(records.map(([id, length]) => ({ id, length })));
   const input = (name: string, records: Records) => ({
     name,
     bytes: new Uint8Array(),
     sha256: `sha-${spec.runId}-${name}`,
     revisionIds: [],
-    records: recordKeys(records),
+    records: keys(records),
   });
   const { query, subject } = spec.readRecords ?? {};
   const program = spec.program ?? 'blastn';
@@ -104,7 +104,7 @@ function runView(spec: RunSpec): RunView {
       ...(spec.shownIds === undefined ? {} : { shownIds: spec.shownIds }),
       ...(spec.readRecords === undefined
         ? {}
-        : { readRecords: { ...(query === undefined ? {} : { query: recordKeys(query) }), ...(subject === undefined ? {} : { subject: recordKeys(subject) }) } }),
+        : { readRecords: { ...(query === undefined ? {} : { query: keys(query) }), ...(subject === undefined ? {} : { subject: keys(subject) }) } }),
     },
   };
 }
@@ -274,7 +274,7 @@ describe('what the results give the candidates', () => {
   });
 
   it('gives a subject found as a query the ID and length that the results show, and that query', async () => {
-    const shownIds = { query: ['A.1', 'B.1'], subject: ['A.1', 'x', 'B.1'], subjectLengths: { 0: 300, 2: 999 } };
+    const shownIds = { query: recordIds(['A.1', 'B.1']), subject: recordIds(['A.1', 'x', 'B.1']), subjectLengths: { 0: 300, 2: 999 } };
     const { sources } = setup([{ runId: 'f', number: 1, shownIds, hsps: [{ q: 0, s: 0, coords: [1, 9, 250, 258] }, { q: 0, s: 2, coords: [1, 9, 1, 9] }, { q: 0, s: 1, coords: [1, 9, 1, 9] }] }]);
     expect((await sources('f')).map((source) => source.subject)).toEqual([
       { position: 0, id: 'A.1', length: 300, unit: 'nt', foundAs: 0 },
@@ -287,7 +287,7 @@ describe('what the results give the candidates', () => {
     const { sources } = setup([{
       ...{ runId: 'm', number: 1, queries: [['a', 200], ['b', 100], ['c', 90]], subjects: [['x', 40], ['y', 100]] },
       readRecords: { query: [['a', 300], ['c', 90]], subject: [['x', 45], ['y', 100]] },
-      shownIds: { query: ['a', 'c'], subject: ['x', 'c'], subjectLengths: { 1: 90 } },
+      shownIds: { query: recordIds(['a', 'c']), subject: recordIds(['x', 'c']), subjectLengths: { 1: 90 } },
       hsps: [{ q: 1, s: 1, coords: [1, 9, 1, 9] }, { q: 0, s: 0, coords: [250, 258, 1, 9] }],
     }]);
     expect((await sources('m')).map(({ query, subject }) => [query.position, query.id, query.length, subject.id, subject.length, subject.foundAs])).toEqual([
@@ -494,7 +494,7 @@ describe('the sequences of the candidates', () => {
 
   it('reads database subjects by OID and a subject found as a query from that query, and lists what cannot be written', async () => {
     const found: RunSpec = {
-      ...{ runId: 'f', number: 1, shownIds: { query: ['A', 'B', 'B'], subject: ['A', 'x', 'B'], subjectLengths: { 0: 300, 2: 200 } } },
+      ...{ runId: 'f', number: 1, shownIds: { query: recordIds(['A', 'B', 'B']), subject: recordIds(['A', 'x', 'B']), subjectLengths: { 0: 300, 2: 200 } } },
       queries: [['A', 300], ['B', 200], ['B', 200]],
       hsps: [{ q: 0, s: 0, coords: [1, 9, 250, 258] }, { q: 0, s: 2, coords: [1, 9, 1, 9] }, { q: 1, s: 2, coords: [1, 9, 1, 9] }],
     };
@@ -707,7 +707,7 @@ describe('the sequences of the candidates', () => {
 describe('the gapped alignments of the candidates', () => {
   const TWO: readonly RunSpec[] = [
     { runId: 'r1', number: 1 },
-    { runId: 'r2', number: 2, shownIds: { query: ['q0', 'q1'], subject: ['s0', 'x', 'q0'], subjectLengths: { 2: 300 } }, hsps: [{ q: 1, s: 2, coords: [50, 41, 200, 209], aligned: ['GGTTAACCAA', 'GGTTAACCTA'] }] },
+    { runId: 'r2', number: 2, shownIds: { query: recordIds(['q0', 'q1']), subject: recordIds(['s0', 'x', 'q0']), subjectLengths: { 2: 300 } }, hsps: [{ q: 1, s: 2, coords: [50, 41, 200, 209], aligned: ['GGTTAACCAA', 'GGTTAACCTA'] }] },
   ];
 
   it('writes the aligned rows as the engine wrote them, and lists the HSPs whose records have none', async () => {

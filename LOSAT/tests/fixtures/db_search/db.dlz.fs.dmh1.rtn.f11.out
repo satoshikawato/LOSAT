@@ -1,0 +1,21 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "Error: NCBI C++ Exception: T0 ""/home/coremake/release_build/bu
+ild/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRele
+ase_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objistrasnb.cp
+p"", line 177: Error: (CSerialException::eFormatError)
+ ncbi::CObjectIStreamAsnBinary::UnexpectedTagClassByte() - byte 0: unexpected
+ tag: private/constructed/31 (255), should be constructed/None (32) ( at
+ Blast-def-line-set.[])"
+    }
+  }
+}

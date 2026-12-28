@@ -7,11 +7,13 @@ import {
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
   parseToolDescription,
+  recordKeys,
   recordMismatch,
   type DirectoryFile,
   type PrintedKind,
   type ProgramId,
   type RecordKey,
+  type RecordKeys,
   type ToolDescription,
 } from 'losat/domain';
 import {
@@ -630,13 +632,13 @@ export class FakeEngine implements EngineGateway, ToolEngine {
 
   /** Reads the inputs as the Engine worker's `register` does and checks the record tables. */
   private register(request: EngineRunRequest): RuntimeInfo['readRecords'] {
-    let query: readonly RecordKey[] | undefined;
-    let subject: readonly RecordKey[] | undefined;
+    let query: RecordKeys | undefined;
+    let subject: RecordKeys | undefined;
     for (const role of ['query', 'subject'] as const) {
       const input = request[role];
       // A run of -db has no subject.
       if (input === undefined) continue;
-      const actual = fakeRecordKeys(input.bytes, programOf(request), role);
+      const actual = recordKeys(fakeRecordKeys(input.bytes, programOf(request), role));
       const mismatch = recordMismatch(input.records, actual);
       if (mismatch !== undefined) {
         if (input.assembled === true) {

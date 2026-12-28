@@ -3958,7 +3958,7 @@ pub(super) struct Subjects<'db> {
     /// Whether an id found that is not in `copied` matches one that several `-subject` Bioseqs
     /// hold, or is one of a hit that the report does not read (`note_copied`, `index_apart`).
     found_copies: bool,
-    /// Whether the Seq-aligns of a hit under a sort name two `-subject` Bioseqs
+    /// Whether a sort changes a hit whose Seq-aligns name two `-subject` Bioseqs
     /// (`note_joined_in_sort`).
     joined_in_sort: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
@@ -4249,8 +4249,8 @@ impl<'db> Subjects<'db> {
         self.copied_upto = self.keys.len();
     }
 
-    /// Notes a hit under a sort whose Seq-aligns name two `-subject` Bioseqs: LOSAT writes it as
-    /// without the sort, where NCBI's sort can head it with the other Bioseq, or split it. The
+    /// Notes a hit whose Seq-aligns name two `-subject` Bioseqs under a sort that heads it with the
+    /// other Bioseq, or splits it, in NCBI: LOSAT writes it as without the sort. The
     /// report is refused at the query's end (`end_query`) where it also finds an id that several
     /// `-subject` Bioseqs hold.
     pub(super) fn note_joined_in_sort(&mut self) {

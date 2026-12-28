@@ -113,10 +113,10 @@ impl Handles {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1300-1352
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1581-1631
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3200
-    /// The handles that the synonyms of a Bioseq with the id `id` look up, each once with the id
-    /// that NCBI writes for it: its own, those of its accession in its tree with its version or
-    /// without one, never one of its name (`x_FindRevMatchByName` finds none), and that of the
-    /// accession and version alone.
+    /// The handles that the process holds and the synonyms of a Bioseq with the id `id` look up,
+    /// each once with the id that NCBI writes for it: its own and those of its accession in its
+    /// tree with its version or without one, never one of its name (`x_FindRevMatchByName` finds
+    /// none).
     fn reverse_matches(&self, id: &ParsedSeqId) -> Vec<(Vec<u8>, ParsedSeqId)> {
         let mut found: Vec<(Vec<u8>, ParsedSeqId)> = Vec::new();
         let mut take = |id: ParsedSeqId| {
@@ -151,9 +151,6 @@ impl Handles {
             if version.is_none() || version == text.version {
                 take(held.clone());
             }
-        }
-        if text.version.is_some() && (text.name.is_some() || text.release.is_some()) {
-            take(accession_id(id, text.version));
         }
         found
     }
@@ -264,9 +261,8 @@ impl MadeTitles {
         subjects: impl Iterator<Item = (Option<&'r BelievedIds>, bool)> + Clone,
     ) -> Option<Self> {
         // Most sets have titles or no text ids: no handle is made for them.
-        let may_match = |id: &ParsedSeqId| {
-            id.textseq().is_some_and(|text| text.accession.is_some())
-        };
+        let may_match =
+            |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
         subjects
             .clone()
             .any(|(ids, titled)| !titled && ids.is_some_and(|ids| ids.ids.iter().any(may_match)))
@@ -396,7 +392,23 @@ impl MadeTitles {
         };
         self.synonyms.insert(holder);
         for id in &ids {
-            for (key, id) in self.handles.reverse_matches(id) {
+            let mut matches = self.handles.reverse_matches(id);
+            // NCBI also makes the handle of the accession and the version alone.
+            let named = |text: &TextseqId| {
+                text.accession.is_some()
+                    && text.version.is_some()
+                    && (text.name.is_some() || text.release.is_some())
+            };
+            if id.textseq().is_some_and(named) {
+                let alone = accession_id(id, id.textseq().and_then(|text| text.version));
+                self.handles.add(&alone);
+                if let Ok(Some(key)) = mask_handle_key(&alone) {
+                    if matches.iter().all(|(held, _)| *held != key) {
+                        matches.push((key, alone));
+                    }
+                }
+            }
+            for (key, id) in matches {
                 let found = *self.found.entry(key).or_insert(holder);
                 if found != holder {
                     warnings.push(SynonymWarning {

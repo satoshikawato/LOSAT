@@ -37,7 +37,7 @@ use Holder::{Query, Subject};
 fn a_made_title_holds_the_versionless_id() {
     let mut scope = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
     assert_eq!(scope.load(Subject(1)), Subject(1));
-    assert_eq!(scope.title(Subject(1)), []);
+    assert!(scope.title(Subject(1)).is_empty());
     assert_eq!(scope.load(Subject(0)), Subject(1));
     assert_eq!(scope.load(Subject(1)), Subject(1));
 }
@@ -48,14 +48,14 @@ fn an_id_looked_up_before_is_warned_once() {
     let mut scope = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
     scope.load(Subject(0));
     scope.load(Subject(1));
-    assert_eq!(scope.title(Subject(0)), []);
+    assert!(scope.title(Subject(0)).is_empty());
     let warning = SynonymWarning {
         titled: Subject(1),
         id: gb(X, None),
         holder: Subject(0),
     };
     assert_eq!(scope.title(Subject(1)), [warning]);
-    assert_eq!(scope.title(Subject(1)), []);
+    assert!(scope.title(Subject(1)).is_empty());
     assert_eq!(scope.load(Subject(0)), Subject(0));
 }
 
@@ -66,7 +66,11 @@ fn a_run_whose_titles_hold_no_other_id_keeps_nothing() {
     assert!(scope(&[(gb(X, Some(1)), true), (gb(X, None), true)]).is_none());
     assert!(scope(&[(gb(X, Some(1)), false), (gb("AAA0001", None), true)]).is_none());
     let name = |accession, version| ParsedSeqId::Genbank(text(accession, Some("NAMEX"), version));
-    assert!(scope(&[(name(None, None), true), (name(Some("CCC00001"), None), false)]).is_none());
+    assert!(scope(&[
+        (name(None, None), true),
+        (name(Some("CCC00001"), None), false)
+    ])
+    .is_none());
     let pdb = |chain: Option<&str>| {
         ParsedSeqId::Pdb(crate::seqid::model::PdbSeqId {
             mol: b"1ABC".to_vec(),
@@ -85,7 +89,7 @@ fn an_accession_of_the_same_shape_makes_the_versionless_id() {
     assert!(scope(&versions).is_none());
     let [one, two] = versions;
     let mut scope = scope(&[(gb("AAA00009", None), true), one, two]).unwrap();
-    assert_eq!(scope.title(Subject(2)), []);
+    assert!(scope.title(Subject(2)).is_empty());
     let warnings = scope.title(Subject(1));
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].id, gb(X, None));
@@ -119,7 +123,8 @@ fn queries_are_in_the_scope() {
 fn only_a_later_batch_is_refused() {
     let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
     let mut run = scope(&records).unwrap();
-    run.refuse_batch([], [1, 0], [1, 0], true, "BLASTP").unwrap();
+    run.refuse_batch([], [1, 0], [1, 0], true, "BLASTP")
+        .unwrap();
     run.refuse_batch([], [0], [0], true, "BLASTP").unwrap();
     let mut run = scope(&records).unwrap();
     // deltablast: the batch's results, each a call, are looked up before the first title.
@@ -142,7 +147,13 @@ fn each_format_titles_its_records() {
             aligned: 2,
         })
     };
-    let titled = |number| Some(TitledBy::of(number)?.records(0..1, [4, 5, 6, 7], reads).unwrap());
+    let titled = |number| {
+        Some(
+            TitledBy::of(number)?
+                .records(0..1, [4, 5, 6, 7], reads)
+                .unwrap(),
+        )
+    };
     assert_eq!(titled(0), Some(vec![5, 4, 6]));
     assert_eq!(titled(3), Some(vec![5]));
     assert_eq!(titled(5), Some(vec![4, 5, 6, 7]));

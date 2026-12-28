@@ -11293,11 +11293,32 @@ impl TaxdbRun {
     /// the texts of opening to the run's first lookup: the run's own handle over the files of `db`
     /// (`SeqDb::taxdb`, opened once for the database's runs and readers), or the handle of the run
     /// that this one follows ([`TaxdbRun::sequential_after`], [`TaxdbRun::sequential_with`]) or
-    /// shares it with ([`TaxdbRun::share_taxdb_of`]). Each run is NCBI's process, whose first
+    /// shares it with ([`TaxdbRun::share_taxdb_of`]), or the one that a request without a database
+    /// made before in the run ([`TaxdbRun::request_taxdb`]). Each run is NCBI's process, whose first
     /// lookup writes the texts of opening, so another run of the same database writes them again
     /// at its own first lookup. `None` where `db` has no search path.
     fn taxdb(&self, db: &SeqDb) -> Option<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
         self.lazy_taxdb(db).map(std::sync::Arc::clone)
+    }
+
+    /// The run's taxonomy database where a request without a database looks names up, through the
+    /// search path `path` of the run's settings ([`TaxdbSetting::taxdb_search_path`]): one handle
+    /// for the run, as [`TaxdbRun::taxdb`]'s.
+    fn request_taxdb(&self, path: SearchPath) -> std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb> {
+        std::sync::Arc::clone(
+            self.lazy
+                .get_or_init(|| std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(path))),
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+    /// The run's taxonomy database ([`TaxdbRun::request_taxdb`]) for the organism report of a
+    /// request without a database (blast_formatter), where `taxdb.bti` is on the search path of
+    /// the run's settings `setting`: the objects of one archive read one handle, so that the texts
+    /// of opening come once, at the first lookup of any of them.
+    pub(crate) fn request_report_taxdb(&self, setting: &TaxdbSetting) -> Option<SubjectTaxdb> {
+        let path = setting.taxdb_search_path()?;
+        Some(SubjectTaxdb(self.request_taxdb(path)))
     }
 
     /// [`TaxdbRun::taxdb`], borrowed.
@@ -12101,21 +12122,86 @@ where
     } else {
         Vec::new()
     };
-    let taxdb = lazy
-        .database()
+    lazy.database()
         .map_err(|error| taxdb_error(error, program))?;
     let notes = TaxdbNotes {
         program: run.prefix(program),
         open,
     };
-    let mut asked: std::collections::BTreeMap<i32, HitTaxonomy> = Default::default();
-    // The lookup of a `Hit` description (`CSeqDB::GetTaxInfo`).
-    let mut hit_lookup = |taxid: i32| -> Result<HitTaxonomy> {
-        if let std::collections::btree_map::Entry::Vacant(slot) = asked.entry(taxid) {
+    let mut lookups = HitLookups {
+        taxdb: lazy,
+        asked: Default::default(),
+        program,
+        open: Some(Vec::new()),
+    };
+    let mut taxonomy = vec![HitTaxonomy::Unnamed; taxids.len()];
+    let mut parsed_taxonomy = vec![Vec::new(); if parsed.is_empty() { 0 } else { taxids.len() }];
+    for &rank in reported {
+        match parsed_subject(rank) {
+            Some(subject) => parsed_taxonomy[rank] = lookups.of_deflines(subject.deflines())?,
+            None if taxids[rank] == 0 => {}
+            None => taxonomy[rank] = lookups.of(taxids[rank])?,
+        }
+    }
+    Ok((taxids, taxonomy, parsed_taxonomy, notes))
+}
+
+/// The lookups of the taxids of XML2's and JSON's `Hit` descriptions (`CSeqDB::GetTaxInfo`) in
+/// the taxonomy database `taxdb`, each taxid once: those of a report's database sequences
+/// ([`read_reported_taxonomy`]) and of the definition lines that a request's Bioseqs carry
+/// ([`HitLookups::for_request_lines`]), one path for both.
+pub(crate) struct HitLookups<'p> {
+    taxdb: Arc<crate::seqdb::taxdb::LazyTaxDb>,
+    asked: std::collections::BTreeMap<i32, crate::report::blast_xml::HitTaxonomy>,
+    /// The program that refuses ([`taxdb_error`]).
+    program: &'p str,
+    /// The texts of opening, kept for the first `Hit` that asks ([`TaxdbNotes`]), where these
+    /// lookups open the database themselves (`for_request_lines`): `None` before the first
+    /// lookup; [`read_reported_taxonomy`] opens it before its lookups, and returns its texts.
+    open: Option<Vec<String>>,
+}
+
+impl<'p> HitLookups<'p> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:147-151
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-386
+    /// The lookups of the definition lines of a request's Bioseqs (an `ASN1_BlastDefLine` user
+    /// object, `writedb::deflines::decode_request_deflines`), which XML2 and JSON make as for a
+    /// database sequence's lines where `taxdb.bti` is on the search path (`m_TaxDBFound`): that of
+    /// the database `db`, or without one that of the run's settings `setting` (`CSeqDB::GetTaxInfo`
+    /// opens its taxonomy database through it). `None` where it is not found: no name is looked
+    /// up. The database opens at the first lookup, whose texts go to the first `Hit` that asks
+    /// ([`HitLookups::into_notes`]).
+    pub(crate) fn for_request_lines(
+        run: &TaxdbRun,
+        db: Option<&SeqDb>,
+        setting: &TaxdbSetting,
+        program: &'p str,
+    ) -> Option<Self> {
+        let taxdb = match db {
+            Some(db) => run.found(db).then(|| run.taxdb(db)).flatten()?,
+            None => run.request_taxdb(setting.taxdb_search_path()?),
+        };
+        Some(HitLookups {
+            taxdb,
+            asked: Default::default(),
+            program,
+            open: None,
+        })
+    }
+
+    /// What the taxonomy database says about `taxid` (`CSeqDB::GetTaxInfo` of a `Hit`
+    /// description): `Named` with the scientific name, or `NotFound` with the lookup's messages.
+    fn of(&mut self, taxid: i32) -> Result<crate::report::blast_xml::HitTaxonomy> {
+        use crate::report::blast_xml::HitTaxonomy;
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.asked.entry(taxid) {
             let mut messages = Vec::new();
-            let found = taxdb
-                .names(taxid, &mut messages)
-                .map_err(|error| taxdb_error(error, program))?;
+            // The texts of opening were taken before (`open`), or stay for the run's first lookup
+            // (a held report, `read_reported_taxonomy`): these reads take none.
+            let found = self
+                .taxdb
+                .database()
+                .and_then(|taxdb| taxdb.names(taxid, &mut messages))
+                .map_err(|error| taxdb_error(error, self.program))?;
             // The scientific name reaches NCBI's stream as it is (raw bytes of `taxdb.btd`): the
             // XML stream writes or throws on them (`report::serial::xml`), JSON writes them.
             let answer = match found {
@@ -12124,36 +12210,39 @@ where
             };
             slot.insert(answer);
         }
-        Ok(asked[&taxid].clone())
-    };
-    let mut taxonomy = vec![HitTaxonomy::Unnamed; taxids.len()];
-    let mut parsed_taxonomy = vec![Vec::new(); if parsed.is_empty() { 0 } else { taxids.len() }];
-    for &rank in reported {
-        let subject = parsed_subject(rank);
-        match subject {
-            Some(subject) if defline_taxids(subject).iter().all(|&taxid| taxid == 0) => continue,
-            None if taxids[rank] == 0 => continue,
-            _ => {}
-        }
-        let Some(subject) = subject else {
-            taxonomy[rank] = hit_lookup(taxids[rank])?;
-            continue;
-        };
-        let mut answers = Vec::new();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:370-371
-        // The loop throws at a line without a Seq-id before it looks its taxid up.
-        let ends = subject
-            .deflines()
+        Ok(self.asked[&taxid].clone())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:370-386
+    /// What the taxonomy database says about the taxid of each definition line of `deflines`, as
+    /// NCBI's `HitDescr` loop asks it (`SubjectNames::of_parsed`): `Unnamed` for a line without a
+    /// taxid, and no answer after the first `NotFound` nor from the first line without a Seq-id
+    /// on (the loop throws there before it looks its taxid up). Empty where no line has a taxid
+    /// (nothing is asked).
+    pub(crate) fn of_deflines(
+        &mut self,
+        deflines: &[crate::seqid::BlastDefline],
+    ) -> Result<Vec<crate::report::blast_xml::HitTaxonomy>> {
+        use crate::report::blast_xml::HitTaxonomy;
+        if deflines
             .iter()
-            .position(|defline| defline.ids.is_empty());
-        for taxid in defline_taxids(subject)
-            .into_iter()
-            .take(ends.unwrap_or(usize::MAX))
+            .all(|defline| defline.taxid.unwrap_or(0) == 0)
         {
-            let answer = if taxid == 0 {
-                HitTaxonomy::Unnamed
-            } else {
-                hit_lookup(taxid)?
+            return Ok(Vec::new());
+        }
+        if self.open.is_none() {
+            let texts = self
+                .taxdb
+                .open()
+                .map_err(|error| taxdb_error(error, self.program))?;
+            self.open = Some(texts);
+        }
+        let ends = deflines.iter().position(|defline| defline.ids.is_empty());
+        let mut answers = Vec::new();
+        for defline in deflines.iter().take(ends.unwrap_or(usize::MAX)) {
+            let answer = match defline.taxid.unwrap_or(0) {
+                0 => HitTaxonomy::Unnamed,
+                taxid => self.of(taxid)?,
             };
             let stop = matches!(answer, HitTaxonomy::NotFound(_));
             answers.push(answer);
@@ -12161,9 +12250,20 @@ where
                 break;
             }
         }
-        parsed_taxonomy[rank] = answers;
+        Ok(answers)
     }
-    Ok((taxids, taxonomy, parsed_taxonomy, notes))
+
+    /// These lookups' texts of opening the database into `notes`, for the first `Hit` that asks
+    /// (the run's first lookup: NCBI writes a query's whole document after its lookups).
+    pub(crate) fn into_notes(self, run: &TaxdbRun, notes: &mut TaxdbNotes) {
+        let Some(texts) = self.open.filter(|texts| !texts.is_empty()) else {
+            return;
+        };
+        if notes.open.is_empty() {
+            notes.program = run.prefix(self.program);
+        }
+        notes.open.extend(texts);
+    }
 }
 
 /// The `[BLAST] BLASTDB` value of a run's application settings (`ApplicationSettings::blastdb`):
@@ -12178,6 +12278,16 @@ impl TaxdbSetting {
     /// The value of `settings`.
     pub(crate) fn of(settings: &ApplicationSettings) -> Self {
         TaxdbSetting(settings.blastdb.clone())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+    /// The search path of this setting (the current directory, `BLASTDB` and the registry's
+    /// `[BLAST] BLASTDB`, `SeqDB_ResolveDbPath`) where `taxdb.bti` is on it, through which NCBI's
+    /// lookups of a taxid without a database (`CSeqDB::GetTaxInfo`) open the taxonomy database;
+    /// `None` where it is not.
+    pub(crate) fn taxdb_search_path(&self) -> Option<SearchPath> {
+        let path = SearchPath::from_environment(self.0.as_deref());
+        path.resolve_file(b"taxdb.bti").is_some().then_some(path)
     }
 }
 
@@ -12250,10 +12360,10 @@ pub(crate) fn subject_taxonomy<'s>(
             found: Some(false),
         };
     };
-    let path = SearchPath::from_environment(setting.0.as_deref());
-    let found = path.resolve_file(b"taxdb.bti").is_some();
+    let path = setting.taxdb_search_path();
+    let found = path.is_some();
     // The organism report's lookups open the run's own database.
-    let taxdb = (tax_report && found).then(|| {
+    let taxdb = path.filter(|_| tax_report).map(|path| {
         SubjectTaxdb(std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
             path,
         )))
@@ -12268,7 +12378,8 @@ pub(crate) fn subject_taxonomy<'s>(
 /// The taxonomy database of a `-subject` search's organism report (outfmt 18): NCBI's
 /// `GetTaxNames` opens its static `CTaxDBFileInfo` through the search path of NCBI's databases at
 /// the report's first lookup. One per run, as a `-db` search's (`TaxdbRun`), made by
-/// `subject_taxonomy` (none where the search has no settings: every lookup fails).
+/// `subject_taxonomy` (none where the search has no settings: every lookup fails); for
+/// blast_formatter, whose run may print several requests, [`TaxdbRun::request_report_taxdb`].
 #[derive(Clone, Debug)]
 pub struct SubjectTaxdb(std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>);
 
@@ -12338,6 +12449,43 @@ pub(crate) fn tabular_names<'t>(
     }
     let opened = std::mem::take(&mut *run.rows_open().lock().expect("the texts of opening"));
     Ok(Some(names.opened_before(opened)))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:578-695
+/// The names that the rows of a tabular report without a database look up
+/// (`report::tabular::TabularNames`) for its subjects `taxonomies`: NCBI's `CSeqDB::GetTaxInfo`
+/// opens the taxonomy database through the search path of the run's settings `setting`
+/// ([`TaxdbSetting::taxdb_search_path`]), as [`tabular_names`] looks them up through the
+/// database's. Only the definition lines that a request's Bioseq carries (an `ASN1_BlastDefLine`
+/// user object) give a subject a taxonomy there; a Bioseq's own is the default one, whose rows
+/// look nothing up. `None` without a name field, where no subject has a taxonomy, or without
+/// `taxdb.bti` on that path. Refused as in [`tabular_names`].
+pub(crate) fn request_tabular_names(
+    setting: &TaxdbSetting,
+    run: &TaxdbRun,
+    spec: &crate::report::tabular::TabularSpec,
+    taxonomies: &[crate::report::tabular::TabularTaxonomy],
+    program: &str,
+) -> Result<Option<crate::report::tabular::TabularNames>> {
+    if !spec.needs().taxonomy_names
+        || spec.kind == crate::report::tabular::TabularKind::TaxReport
+        || taxonomies
+            .iter()
+            .all(|taxonomy| *taxonomy == Default::default())
+    {
+        return Ok(None);
+    }
+    let Some(search_path) = setting.taxdb_search_path() else {
+        return Ok(None);
+    };
+    let names = crate::report::tabular::TabularNames::look_up(
+        spec,
+        &run.request_taxdb(search_path),
+        taxonomies,
+        run.prefix(program).as_deref(),
+    )
+    .map_err(|error| taxdb_error(error, program))?;
+    Ok(names.looks_up().then_some(names))
 }
 
 /// NCBI's messages about the taxonomy database when a query batch prefetches the subjects it

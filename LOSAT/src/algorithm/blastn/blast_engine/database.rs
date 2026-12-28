@@ -220,12 +220,12 @@ fn x_done_bytes(mut bytes: Vec<u8>) {
     }
 }
 
-/// `SequenceBlock::nucleotide_blastna(0)`, mapped with LOSAT_X_BNMAPPED.
-fn x_blastna(block: &SequenceBlock) -> Result<Vec<u8>, SeqDbError> {
+/// `SequenceBlock::nucleotide_blastna(i)`, mapped with LOSAT_X_BNMAPPED.
+fn x_blastna(block: &SequenceBlock, i: usize) -> Result<Vec<u8>, SeqDbError> {
     if super::x_bn_mapped() {
-        block.x_nucleotide_blastna_mapped(0)
+        block.x_nucleotide_blastna_mapped(i)
     } else {
-        block.nucleotide_blastna(0)
+        block.nucleotide_blastna(i)
     }
 }
 
@@ -345,29 +345,37 @@ impl BlastnDatabase {
     /// the sentinel bytes: the subject that an ungapped (`-ungapped`) search re-evaluates its
     /// HSPs on in the preliminary stage (NCBI gets the sequence again, unpacked, for a sequence
     /// whose HSP list is not empty), with `-db_hard_mask` (the algorithm `hard_mask`) its masked
-    /// letters 'B' (`mask_hard_letters`; NCBI's fetch in BLASTNA applies the masks). The letters
-    /// stay in the kernel's buffer with its sentinel bytes (no copy). A read error is the
-    /// preliminary search's.
+    /// letters 'B' (`mask_hard_letters`; NCBI's fetch in BLASTNA applies the masks). NCBI's second
+    /// fetch reads the mapped volume again; the letters here come from the block that the sequence
+    /// was searched in (`block`: its stored data with the ambiguity runs), and the masks from
+    /// `masks`, which holds those of the block since the search of the sequence
+    /// (`seq_ranges_into`), so no file is read. The letters stay in the kernel's buffer with its
+    /// sentinel bytes (no copy). A read error is the preliminary search's.
     pub(super) fn with_blastna<T>(
         &self,
+        block: &PrelimBlock,
         ordinal: u32,
         hard_mask: Option<i32>,
+        masks: &mut MaskBlock,
         use_letters: impl FnOnce(&[u8]) -> T,
     ) -> Result<T> {
-        let read_error = |error| search_read_error(error, self.program);
-        let block = x_read_sequence(&self.db, ordinal).map_err(read_error)?;
-        let length = block.nucleotide_len(0).map_err(read_error)?;
-        let mut blastna = x_blastna(&block).map_err(read_error)?;
+        let i = (ordinal - block.range.first_ordinal) as usize;
+        let mut blastna = x_blastna(&block.sequences, i)
+            .map_err(|error| search_read_error(error, self.program))?;
+        // The kernel's BLASTNA has a sentinel byte at each end.
+        let length = blastna.len() - 2;
         if let Some(algo_id) = hard_mask {
-            let mut masks = MaskBlock::default();
-            let stored =
-                self.sequence_masks(ordinal, algo_id, &mut masks, shared::search_read_error_of)?;
+            let stored = self.stored_masks(
+                block.range,
+                ordinal,
+                algo_id,
+                masks,
+                shared::search_read_error_of,
+            )?;
             mask_hard_letters(&mut blastna, stored, &[(0, length)]);
         }
-        // The kernel's BLASTNA has a sentinel byte at each end.
         let result = use_letters(&blastna[1..=length]);
         x_done_bytes(blastna);
-        x_done_block(block);
         Ok(result)
     }
 
@@ -1245,19 +1253,18 @@ impl BlastnDatabase {
     }
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone
-    /// (a block of one sequence in `masks`), with the reader's errors as `error` reports them
-    /// (`stored_masks`): those of the letters of a hard-masked search's fetch.
+    /// (a block of one sequence in `masks`), with the reader's errors as the reports' (`stored_masks`):
+    /// those of the letters of the traceback's fetch in a hard-masked search.
     fn sequence_masks<'m>(
         &self,
         ordinal: u32,
         algo_id: i32,
         masks: &'m mut MaskBlock,
-        error: fn(&SeqDbError, &str) -> anyhow::Error,
     ) -> Result<&'m [(u32, u32)]> {
         let Some(block) = self.db.x_block_range(ordinal, ordinal.saturating_add(1)) else {
             anyhow::bail!("LOSAT internal error: sequence {ordinal} is not in the database");
         };
-        self.stored_masks(block, ordinal, algo_id, masks, error)
+        self.stored_masks(block, ordinal, algo_id, masks, shared::database_error_of)
     }
 
     /// The stored masks of database sequence `ordinal` of the block `block` for the algorithm
@@ -1326,20 +1333,33 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 // ambiguous bases already replaced by makeblastdb's random bases), in the layout of the
 // subject set's packed letters (four bases per byte from the high bits down, the count of
 // the last byte's bases in its two low bits; `encode_subject_ncbi2na_packed`).
-/// Sequence `i` of a block as the preliminary stage reads it: its length and its stored
-/// 2-bit data, and the block (`range`), whose masks a search with `-db_soft_mask` reads once for
-/// all its sequences (`BlastnDatabase::seq_ranges_into`). The block is lent, not copied: every
-/// sequence of every database search carries it, and a copy of its 24 bytes into each sequence's
-/// reference cost megablast's default path 0.3 % of its instructions (ws, SILVA, ad-M4a-5).
+/// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what that
+/// stage reads of a sequence after its scan (the letters of an `-ungapped` search's re-evaluation)
+/// comes from here, without a read of the files again.
+pub(super) struct PrelimBlock {
+    /// The sequences of the block, whose masks are read once for all of them
+    /// (`BlastnDatabase::stored_masks`).
+    pub(super) range: BlockRange,
+    /// The stored data of those sequences (held here, not behind a second reference: every sequence
+    /// of every database search reads its place through it).
+    sequences: SequenceBlock,
+}
+
+/// Sequence `i` of `block` as the preliminary stage reads it: its length and its stored 2-bit data,
+/// and the block, whose masks a search with `-db_soft_mask` reads once for all its sequences
+/// (`BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped` search re-evaluates a
+/// sequence's HSPs on (`BlastnDatabase::with_blastna`). The block is lent, not copied: every
+/// sequence of every database search carries it, and a copy of its range's 24 bytes into each
+/// sequence's reference cost megablast's default path 0.3 % of its instructions (ws, SILVA,
+/// ad-M4a-5).
 /// A read error is returned as the reader gives it; the caller reports it (`search_read_error`,
 /// in the running application's name), so that this function stays as small as dev's, which its
 /// callers inline (an out-of-line call per sequence cost megablast 0.02 % of its instructions).
 fn block_subject<'a>(
-    block: &'a SequenceBlock,
-    range: &'a BlockRange,
+    block: &'a PrelimBlock,
     i: usize,
 ) -> std::result::Result<BlastnSubjectRef<'a>, SeqDbError> {
-    let (packed, length) = block.nucleotide_packed_len(i)?;
+    let (packed, length) = block.sequences.nucleotide_packed_len(i)?;
     Ok(BlastnSubjectRef {
         length,
         packed,
@@ -1347,8 +1367,42 @@ fn block_subject<'a>(
         blastna: None,
         store: None,
         x_fenced: None,
-        block: Some(range),
+        block: Some(block),
     })
+}
+
+/// Reads the block `range` into the buffer `bytes` (`x_read_block`) and searches its sequences in
+/// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
+/// Whether the block stopped at a negative length is returned; the first read error ends the block.
+/// The one loop over a block's sequences, for one thread, the rounds and the window
+/// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
+/// per sequence.
+fn search_block<T, R>(
+    database: &BlastnDatabase,
+    range: BlockRange,
+    bytes: &mut Vec<u8>,
+    scratch: &mut T,
+    search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+    mut found: impl FnMut(u32, R),
+) -> Result<bool> {
+    let read_error = |error| search_read_error(error, database.program);
+    let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    let stopped = sequences.stopped_at_negative();
+    let block = PrelimBlock { range, sequences };
+    for i in 0..block.sequences.len() {
+        let ordinal = block.range.first_ordinal + i as u32;
+        let subject = block_subject(&block, i).map_err(read_error)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+        if subject.length == 0 {
+            continue;
+        }
+        if let Some(result) = search(scratch, ordinal, subject) {
+            found(ordinal, result);
+        }
+    }
+    x_done_kept_block(block.sequences, bytes);
+    Ok(stopped)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
@@ -1466,7 +1520,7 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R),
 {
-    let (db, program) = (&database.db, database.program);
+    let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
     let mut next_ordinal = 0u32;
     loop {
@@ -1487,24 +1541,18 @@ where
                 .map_init(
                     || XWorker::new(new_scratch()),
                     |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
-                        let block = x_read_block(db, range, &mut worker.bytes)
-                            .map_err(|error| search_read_error(error, program))?;
-                        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                        let stopped = block.stopped_at_negative();
+                        let XWorker { scratch, bytes } = worker;
                         let mut kept = Vec::new();
-                        for i in 0..block.len() {
-                            let ordinal = range.first_ordinal + i as u32;
-                            let subject = block_subject(&block, &range, i)
-                                .map_err(|error| search_read_error(error, program))?;
-                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-                            if subject.length == 0 {
-                                continue;
-                            }
-                            if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
+                        let stopped = search_block(
+                            database,
+                            range,
+                            bytes,
+                            scratch,
+                            search,
+                            |ordinal, result| {
                                 kept.push((ordinal, result));
-                            }
-                        }
-                        x_done_kept_block(block, &mut worker.bytes);
+                            },
+                        )?;
                         Ok((kept, stopped))
                     },
                 )
@@ -1546,7 +1594,7 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
-    let (db, program) = (&database.db, database.program);
+    let db = &database.db;
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1593,23 +1641,14 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
-        let block = x_read_block(db, range, &mut bytes)
-            .map_err(|error| search_read_error(error, program))?;
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
-        for i in 0..block.len() {
-            let ordinal = range.first_ordinal + i as u32;
-            let subject = block_subject(&block, &range, i)
-                .map_err(|error| search_read_error(error, program))?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-            if subject.length == 0 {
-                continue;
-            }
-            if let Some(result) = search(&mut scratch, ordinal, subject) {
-                merge(ordinal, result);
-            }
-        }
-        x_done_kept_block(block, &mut bytes);
+        let stopped = search_block(
+            database,
+            range,
+            &mut bytes,
+            &mut scratch,
+            search,
+            &mut *merge,
+        )?;
         if stopped {
             break;
         }
@@ -1714,7 +1753,7 @@ where
     let hard_masks = |ordinal: u32, algo_id: i32| -> Result<Vec<(u32, u32)>> {
         let mut masks = MaskBlock::default();
         Ok(database
-            .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
+            .sequence_masks(ordinal, algo_id, &mut masks)?
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565

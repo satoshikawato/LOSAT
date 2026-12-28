@@ -2873,7 +2873,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         let obj1 = self.obj1_ids.as_ref().map(|obj1| &obj1.index);
         let indexes = [Some(&self.subject_ids), Some(&self.query_ids), obj1];
         let indexes = || indexes.into_iter().flatten();
-        let names_alone = || indexes().any(ScopeIndex::holds_name_alone);
+        let names_alone = || indexes().any(|index| index.holds_name_alone());
         // A query of object 1 counts as related to itself.
         let possible = |bioseq: Bioseq<'_>, places: [Option<usize>; 3]| {
             let shared =
@@ -4453,7 +4453,7 @@ impl LoaderRun {
     /// object of an `-outfmt 5` document of several objects. A packed accession's record keeps
     /// the type of the Seq-id that made it while a handle holds it: the first object's to the
     /// end (the formatter's scope), a later object's until the object after it has made its query
-    /// Bioseqs (`queries.Reset(x_ExtractQueries())`), which take the record again.
+    /// Bioseqs (`x_ExtractQueries`), which take the record again.
     pub(super) fn note_packed_types<'i>(&self, bioseqs: impl Iterator<Item = Bioseq<'i>>) {
         if !self.several_objects() {
             return;

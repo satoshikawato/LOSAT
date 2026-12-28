@@ -465,6 +465,8 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
       await expect(page.getByTestId(`${ids.download}-complete`)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(progress).toBeVisible();
+      // The focus is on Download again; the button of the candidates is between it and the Cancel.
+      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
     };

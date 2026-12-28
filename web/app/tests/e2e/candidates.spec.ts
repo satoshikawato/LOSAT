@@ -525,13 +525,14 @@ test.describe('FakeEngine build', fakeEngineOnly("the expected files follow the 
     const radio = (name: string) => page.getByTestId(`extract-${name}`);
     await radio('region-whole').check();
     await radio('role-query').check();
-    await radio('role-query').press('ArrowDown');
+    // Up from a group's last button to the one before it: WebKit does not go round a group.
+    await radio('role-query').press('ArrowUp');
     await expect(radio('role-subject')).toBeFocused();
     await expect(radio('role-subject')).toBeChecked();
     await expect(radio('region-whole')).toBeChecked();
     await page.keyboard.press('Tab');
     await expect(radio('region-whole')).toBeFocused();
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
     await expect(radio('region-hit')).toBeChecked();
     await expect(radio('role-subject')).toBeChecked();
     await expect(radio('join-separate')).toBeChecked();

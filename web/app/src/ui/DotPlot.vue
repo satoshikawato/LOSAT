@@ -119,18 +119,24 @@ const box = computed<Box>(() => ({ left: MARGIN.left, top: MARGIN.top, width: si
 
 /** What a protein axis's title adds against a nucleotide axis while the axes are to scale (S13b decision 26). */
 const scaleNote = (weight: number): string => (weight !== 1 && size.value.toScale ? `; drawn at ${withUnit(weight, 'nt')} per aa` : '');
-/** A context that measures the query's axis title (in its font) before the canvas is sized. */
+/** A context that measures the query's axis title (in its font) before the first drawing. */
 const measuring = document.createElement('canvas').getContext('2d');
 if (measuring !== null) measuring.font = TITLE_FONT;
+/** The query's axis title in the unit of the whole query (the longest it gets), its ID whole. */
+const wholeXTitle = computed(() => `Query ${queryId.value} (${axisUnit(extent.value.x, units.value.query).name}${scaleNote(weights.value?.x ?? 1)})`);
 /**
- * The width of the query's axis title in the unit of the whole query (the longest it gets). The
- * canvas of a narrow plot (a protein against a long nucleotide sequence) is widened to it, within
- * the stage, so that the title is not cut.
+ * The title's width as the canvas itself measured it when it was drawn, which takes the place of `measuring`'s: Firefox
+ * can give the same title another width there (it cut the ID of a title that had been measured as fitting).
+ */
+const drawnXTitle = shallowRef<{ readonly title: string; readonly width: number }>();
+/**
+ * The width of that title. The canvas of a narrow plot (a protein against a long nucleotide sequence)
+ * is widened to it, within the stage, so that the title is not cut.
  */
 const xTitleWidth = computed(() => {
-  if (measuring === null) return 0;
-  const title = `Query ${queryId.value} (${axisUnit(extent.value.x, units.value.query).name}${scaleNote(weights.value?.x ?? 1)})`;
-  return Math.ceil(measuring.measureText(title).width) + 2 * PAD + 4;
+  const title = wholeXTitle.value;
+  const width = drawnXTitle.value?.title === title ? drawnXTitle.value.width : (measuring?.measureText(title).width ?? 0);
+  return Math.ceil(width) + 2 * PAD + 4;
 });
 const canvasWidth = computed(() => Math.max(MARGIN.left + size.value.width + MARGIN.right, Math.min(stageWidth.value, xTitleWidth.value)));
 const canvasHeight = computed(() => MARGIN.top + size.value.height + MARGIN.bottom);
@@ -393,6 +399,9 @@ function drawBase(): void {
 
   context.font = TITLE_FONT;
   context.textBaseline = 'top';
+  // Another width than the canvas was sized for sizes it again, and the watch of `canvasWidth` draws it.
+  const whole = { title: wholeXTitle.value, width: context.measureText(wholeXTitle.value).width };
+  if (drawnXTitle.value?.title !== whole.title || drawnXTitle.value.width !== whole.width) drawnXTitle.value = whole;
   const xTitle = axisTitle(context, 'Query', queryId.value, xTicks.unit.name, weights.value?.x ?? 1, W - 2 * PAD);
   context.fillText(xTitle, within(b.left + b.width / 2, context.measureText(xTitle).width, W), PAD);
   const yTitle = axisTitle(context, 'Subject', subjectId.value, yTicks.unit.name, weights.value?.y ?? 1, H - 2 * PAD);

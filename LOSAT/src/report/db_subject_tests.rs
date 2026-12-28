@@ -4245,23 +4245,6 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
         ),
         [L, T, U, U, U, U]
     );
-    // A hit that shows copies of its record: a thrown first subject loads none of them (1 and
-    // 2, in hits that are not shown, are not read).
-    let copies = (
-        true,
-        ReportKeys::Pairwise(PairwiseReads {
-            hits: vec![vec![4, 5], vec![3, 0], vec![1], vec![2]],
-            described: vec![0, 1],
-            aligned: 0,
-        }),
-    );
-    assert_eq!(
-        loads(
-            run(AfterThrow::SkipsAlignment { html: false }),
-            vec![copies]
-        ),
-        [U, U, U, T, L, L]
-    );
     // A later call's reports read nothing after the end (`RunLoads`).
     let calls = RunLoads::new(run(AfterThrow::SkipsAlignment { html: false }));
     let first = calls.loads(
@@ -4279,6 +4262,74 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
         none,
     );
     assert_eq!(later.load(5), HitLoad::Unread);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
+// A hit that the reread after a sort joined of several records: its description line loads its
+// first subject alone, its alignments each subject that is no copy of the one before it, in their
+// order; one that throws is skipped (outfmt 0) or ends the run (outfmt 1 to 4), whatever its place
+// in the hit; the copies of a subject that throws throw as well.
+#[test]
+fn a_joined_hit_loads_each_of_its_subjects_that_is_no_copy() {
+    let throws = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    // 1 is a copy of 0, 4 of 3; 3 and 4 throw.
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001"),
+        plain("AAA00001"),
+        plain("AAA00002"),
+        plain("AAA00003").found_instead(throws()),
+        plain("AAA00003").found_instead(throws()),
+        plain("AAA00005"),
+    ];
+    let loads = |after, hits: &[&[usize]], described: usize, aligned: usize| {
+        let reads = PairwiseReads {
+            hits: hits.iter().map(|hit| hit.to_vec()).collect(),
+            described: (0..described).collect(),
+            aligned,
+        };
+        let subjects = reads.subjects();
+        let loads = HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
+            [(true, ReportKeys::Pairwise(reads))],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+        );
+        let answers = (0..6).map(|key| loads.load(key)).collect::<Vec<_>>();
+        (answers, subjects)
+    };
+    use HitLoad::{Loaded as L, Throws as T, Unread as U};
+    let skips = AfterThrow::SkipsAlignment { html: false };
+    let ends = AfterThrow::EndsAtAlignment { html: false };
+    let joined: [&[usize]; 2] = [&[0, 1, 2, 3, 4], &[5]];
+    // The texts of the reads come in the order of the loads.
+    assert_eq!(
+        loads(skips, &joined, 2, 2),
+        (vec![L, L, L, T, T, L], vec![0, 5, 1, 2, 3, 4])
+    );
+    // The description lines alone: the first subject of each hit (its copy counts as it).
+    assert_eq!(
+        loads(skips, &joined, 2, 0),
+        (vec![L, L, U, U, U, L], vec![0, 5])
+    );
+    // Outfmt 1 to 4: the later subject that throws ends the run, before the next hit loads.
+    assert_eq!(
+        loads(ends, &joined, 0, 2),
+        (vec![L, L, L, T, T, U], vec![0, 1, 2, 3, 4, 5])
+    );
+    // A first subject that throws: the later ones of its hit load in outfmt 0 where it is not the
+    // report's first alignment, and not after the end of outfmt 1 to 4.
+    let first_throws: [&[usize]; 2] = [&[5], &[3, 4, 0]];
+    assert_eq!(loads(skips, &first_throws, 0, 2).0, [L, U, U, T, T, L]);
+    assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, T, L]);
+    // Subjects of one record that another parts are two loads.
+    assert_eq!(loads(skips, &[&[0, 2, 1]], 1, 1).0, [L, L, L, U, U, U]);
 }
 
 // Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with

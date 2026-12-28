@@ -6274,10 +6274,13 @@ impl ListedTitles<'_> {
                     hit_list.hsplist_array[..count]
                         .iter()
                         .map(|hsp_list| hsp_list.oid as usize),
-                    |rank| {
-                        self.parsed_subject(rank)
-                            .map(|subject| (self.listed.ordinals[rank], subject))
-                    },
+                    (
+                        |rank| {
+                            self.parsed_subject(rank)
+                                .map(|subject| (self.listed.ordinals[rank], subject))
+                        },
+                        |rank| self.parsed_subject(rank),
+                    ),
                     || Ok(sorted(query)),
                     self.oids,
                     self.program,
@@ -6453,6 +6456,11 @@ impl ListedTitles<'_> {
                 database.and_then(|database| shared::holder_lines(&database.db, holder))
             }),
         )
+    }
+
+    /// The subjects' ordinal ids, by rank.
+    pub(super) fn ordinals(&self) -> &[u32] {
+        &self.listed.ordinals
     }
 
     /// The parsed subject of rank `rank` (`None` without parsed Seq-ids) and its ordinal id, for

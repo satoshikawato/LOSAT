@@ -4016,6 +4016,43 @@ fn a_subject_found_as_a_query_is_another_bioseq_than_its_hit_s_subject() {
     assert_eq!(shown(&of_both(q2), 0), own);
 }
 
+// Line WQA item D63-sh1, H2 of review r8 of #2271: where the lookup gives the sequence of
+// `gb|AAA00001.1|` for the Seq-align id `gb|AAA00001|` of another database sequence, `parsed` holds
+// that sequence's record for both, each with its own Seq-align id. A sort shows them in one hit;
+// they are two loads, whose rows the loads give (`HitLoads::anchored_row_in`), not copies of one
+// record. Two subjects of one Seq-align id are.
+#[test]
+fn two_seq_align_ids_shown_by_one_record_are_no_copies() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let subject = |version| {
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![ParsedSeqId::Genbank(TextseqId {
+                    accession: Some(b"AAA00001".to_vec()),
+                    version,
+                    ..TextseqId::default()
+                })],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let (holder, other) = (subject(Some(1)), subject(None));
+    let shown = || {
+        Some(Arc::new(
+            ParsedSubject::shown_by(&holder, 0, &other).unwrap(),
+        ))
+    };
+    let parsed = vec![Some(Arc::new(subject(Some(1)))), shown(), shown()];
+    let bioseq = |shown, own| section_bioseq_in_hit(&parsed, FoundRecords::new(&[]), 0, shown, own);
+    assert_eq!((bioseq(0, 1), bioseq(1, 0)), (1, 0));
+    assert_eq!((bioseq(1, 2), bioseq(2, 1)), (1, 2));
+}
+
 // Line RG-KB item X7-3 PR-D review D7 LOW-A: the search's check before the report's first byte
 // (`AnchoredFinds::refuse_aborts`, which asks a query with `has_other_molecule_find`, and
 // `anchored_section_stop`, whose `merged` names a subject found of the other molecule) merges a

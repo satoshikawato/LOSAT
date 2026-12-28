@@ -8483,21 +8483,17 @@ pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     }
 }
 
-// No NCBI counterpart: NCBI reads its hits as it writes them; LOSAT models a pairwise report's
-// reads before the rows exist, and this is the one owner of the joins of a search's models and
-// writers.
-/// The two joins of a search's subjects that its pairwise report makes and that every model of
-/// the report's reads makes as it does (`QueryGroup::read_order`, `QueryGroup::sorted`,
-/// `writer_reads`; each program's `pairwise_read_order`, for the loads of a database's subjects
-/// and the reads of the `-subject` records, `SeqAlignReads::of_batch`; the described subjects;
-/// the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the keys whose subjects
-/// with parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): before the
-/// sort, a subject joins the hit before as the writer shows it (`joins_in_hit`: two `-subject`
-/// records whose Seq-align ids match, line DBID item s7sort; copies of one database record); in
-/// the reread after it, a subject whose Seq-align id matches continues the hit before
-/// (`rejoins_in_hit`: for `-subject` records the same join, for database sequences also two that
-/// are no copies of one record, line WQA item D63-sh1).
-pub fn search_joins<'p, P>(
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+/// The joins (before a sort, and in the reread after it) of the models of what a pairwise report
+/// reads (each program's `pairwise_read_order`, for the loads of a database's subjects and the
+/// reads of the `-subject` records, `SeqAlignReads::of_batch`), of the keys whose subjects with
+/// parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): both NCBI's, by the
+/// Seq-align ids alone (`rejoins_in_hit`). The writer joins two database sequences before the sort
+/// only where they are copies of one record (`rank_search_joins`); a model that parted others
+/// there would load the second one's id at a description line that NCBI does not write, before
+/// the alignments load the first one's again. Which record the loads give each of them decides
+/// after that whether the writer joins them too (`common::database::refuse_joined_hits`).
+pub fn read_joins<'p, P>(
     parsed: P,
 ) -> (
     impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
@@ -8506,27 +8502,39 @@ pub fn search_joins<'p, P>(
 where
     P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
 {
-    (
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
-            _ => false,
-        },
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
-            _ => false,
-        },
-    )
+    let joins = move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+        (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+        _ => false,
+    };
+    (joins, joins)
 }
 
-/// `search_joins` of the subjects of ranks (or subject indices) of `parsed` (the subjects with
-/// parsed Seq-ids).
+// No NCBI counterpart: LOSAT's writers join before the sort only what they can show in one hit.
+/// The two joins of a search's subjects that its pairwise report makes (`QueryGroup::sorted`; the
+/// described subjects; the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the
+/// subjects of ranks (or subject indices) of `parsed` (the records that the report writes; one
+/// without parsed Seq-ids joins nothing): before the sort, a subject joins the hit before as the
+/// writer shows it (`joins_in_hit`: two `-subject` records whose Seq-align ids match, line DBID
+/// item s7sort; copies of one database record); in the reread after it, a subject whose Seq-align
+/// id matches continues the hit before (`rejoins_in_hit`: for `-subject` records the same join, for
+/// database sequences also two that are no copies of one record, line WQA item D63-sh1).
 pub fn rank_search_joins(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
 ) -> (
     impl Fn(u32, u32) -> bool + Copy + '_,
     impl Fn(u32, u32) -> bool + Copy + '_,
 ) {
-    search_joins(move |at: u32| parsed.get(at as usize).and_then(Option::as_deref))
+    let subject = move |at: u32| parsed.get(at as usize).and_then(Option::as_deref);
+    (
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+            _ => false,
+        },
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+            _ => false,
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
@@ -8534,10 +8542,13 @@ pub fn rank_search_joins(
 /// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
 /// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), a
-/// database sequence (no `hit`) that is no copy of `shown`'s record (`joins_as_copy`), which only
-/// the reread after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's
-/// reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
-/// subject of blast_formatter's hits ([`ParsedSubject::in_hit`]), which makes one subject of each
+/// database sequence (no `hit`) of another Seq-align id or that is no copy of `shown`'s record
+/// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
+/// sequence, but each id loads by itself, and the section takes the row that the loads give,
+/// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
+/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is
+/// another, whose Bioseq the scope gives), or another subject of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]), which makes one subject of each
 /// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
 /// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
 /// one sequence `AAA00001.1` and `AAA00001.2`, blast_formatter row `sh1_ids_one_hs2_3`). Copies of
@@ -8553,7 +8564,7 @@ pub fn rank_own_bioseq_in_hit(
     let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
         (Some(shown), Some(own)) => match (shown.hit, own.hit) {
-            (None, None) => !joins_as_copy(shown, own),
+            (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),
             (Some(_), Some(_)) => true,
             _ => false,
         },
@@ -10069,8 +10080,8 @@ pub struct Shown {
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
 /// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for [`HitLoads::of_call`] and
-/// the texts of its reads): its hits in its order, each the subjects that it shows (its own
-/// first, then those of the copies of its record shown in it, each once), the hits whose
+/// the texts of its reads): its hits in its order, each the subjects that it shows (each once, in
+/// the order of its HSPs, also where a sort orders those), the hits whose
 /// description lines it shows (indices of `hits`, in the order of the lines:
 /// `x_pairwise_par::described_subjects`), and the number of its first hits whose alignments it
 /// shows (`QueryGroup::aligned`). Where its lines or alignments end the run is the run's answer
@@ -10083,20 +10094,49 @@ pub struct PairwiseReads {
 }
 
 impl PairwiseReads {
-    /// The subjects in the order that the report reads them, each hit's once: those of its
-    /// description lines, then those of its alignments (the texts of the reads one by one,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700 (cited at
+    // `HitLoads::pairwise_report`)
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984 (cited at
+    // `report::x_pairwise_par::heading_state`)
+    /// The subjects in the order that the report reads them, each hit's once: the first of each
+    /// hit of its description lines (a line loads its hit's first Seq-align id alone), then those
+    /// of its alignments, which load the id of each Seq-align (the texts of the reads one by one,
     /// `common::database::subject_read_texts`). A subject that a sort splits into two hits
     /// (`blast_formatter`'s, `x_pairwise_par::read_sorted_hits`) comes once per hit; a subject of
     /// a hit that neither shows is never read.
     pub fn subjects(&self) -> Vec<usize> {
         let mut read = vec![false; self.hits.len()];
         let mut subjects = Vec::new();
-        for hit in self.described.iter().copied().chain(0..self.aligned) {
+        for &hit in &self.described {
             if !std::mem::replace(&mut read[hit], true) {
-                subjects.extend(&self.hits[hit]);
+                subjects.extend(self.hits[hit].first());
             }
         }
+        for (hit, &described) in self.hits.iter().zip(&read).take(self.aligned) {
+            subjects.extend(hit.iter().skip(usize::from(described)));
+        }
         subjects
+    }
+
+    /// The loads of the report by its Seq-align ids: each hit's subjects parted before each that is
+    /// no copy of the one before it (`copy` of the two), so that the first of each part (the lead)
+    /// loads and the rest are its copies. The first part of hit `h` is at `h`, the later parts of
+    /// all hits after those, in the order of the hits; and the places of the parts that the
+    /// alignments load, in their order (`aligned`).
+    fn leads(&self, copy: impl Fn(usize, usize) -> bool) -> (Vec<&[usize]>, Vec<usize>) {
+        let mut leads: Vec<&[usize]> = vec![&[]; self.hits.len()];
+        let mut order = Vec::with_capacity(self.aligned);
+        for (hit, subjects) in self.hits.iter().enumerate() {
+            let mut parts = subjects.chunk_by(|&earlier, &later| copy(earlier, later));
+            leads[hit] = parts.next().unwrap_or_default();
+            let later = leads.len();
+            leads.extend(parts);
+            if hit < self.aligned {
+                order.push(hit);
+                order.extend(later..leads.len());
+            }
+        }
+        (leads, order)
     }
 }
 
@@ -13447,8 +13487,12 @@ impl HitLoads {
     /// answer too; then nothing after it loads), then its alignments those of its first
     /// `reads.aligned` hits up to the one whose load ends the run (`AfterThrow::alignment_end`),
     /// each in that order in the walk `walk` ([`ScopeWalk::load`]); `ended` records either end. A
-    /// hit whose load throws (`lookup_throws`) loads nothing there, nor do the copies in it, and is
-    /// loaded again at its next read; one for which a load gives another sequence is shown
+    /// description line loads the first subject of its hit alone; the alignments load each subject
+    /// of the hit that is no copy of the one before it (`PairwiseReads::leads`: a hit that the
+    /// reread after a sort joined shows subjects of several records), each with an answer and a
+    /// row of its own. Below, `hit` is such a lead with its copies, as if it were a hit of its own.
+    /// A hit whose load throws (`lookup_throws`) loads nothing there, nor do the copies in it, and
+    /// is loaded again at its next read; one for which a load gives another sequence is shown
     /// (`HitLoad::Shown`: an alignment of it ends nothing); every subject that neither loads is
     /// passed. A hit's first subject that a read gives is `loaded` (its holder noted, or none where
     /// it loads itself: `note_shown`, `note_own`), the copies in its hit `counted`, as the other
@@ -13487,25 +13531,32 @@ impl HitLoads {
             Shown(ShownInstead),
             Found,
         }
-        let first = |hit: usize| reads.hits[hit].first().copied().and_then(parsed);
-        let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
-        // The hits whose read threw before a later one gave a sequence: the description line
+        // The subjects that load, each with its copies: `leads[hit]` is the first of the hit
+        // `hit`, whose load the description line makes; those after `reads.hits.len()` are the
+        // others, in the order of the hits (`PairwiseReads::leads`).
+        let (leads, order) = reads.leads(|earlier, later| match (parsed(earlier), parsed(later)) {
+            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
+            _ => true,
+        });
+        let first = |lead: usize| leads[lead].first().copied().and_then(parsed);
+        let state = std::cell::RefCell::new(vec![None::<Read>; leads.len()]);
+        // The leads whose read threw before a later one gave a sequence: the description line
         // wrote the line of NCBI's `catch`, the alignment the other sequence's record
-        // (`Described::Thrown`). Few hits throw or show another sequence: sets, not a slot per hit.
+        // (`Described::Thrown`). Few throw or show another sequence: sets, not a slot per lead.
         let threw = std::cell::RefCell::new(std::collections::HashSet::new());
         let walk = std::cell::RefCell::new(walk);
-        // The Bioseq of each hit's load: its sequence and line (`ScopeWalk::load_place`), kept
+        // The Bioseq of each lead's load: its sequence and line (`ScopeWalk::load_place`), kept
         // only where the report notes its rows (`EndsAtAlignment`, `note_rows` below).
         let rows = matches!(run.after, AfterThrow::EndsAtAlignment { .. });
-        let places = std::cell::RefCell::new(vec![None; if rows { reads.hits.len() } else { 0 }]);
-        // A read of the hit `hit` where the report reaches it, in the report's order: a hit that
+        let places = std::cell::RefCell::new(vec![None; if rows { leads.len() } else { 0 }]);
+        // A read of the lead `hit` where the report reaches it, in the report's order: one that
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
             let mut state = state.borrow_mut();
             if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
                 return done;
             }
-            let key = reads.hits[hit].first().copied();
+            let key = leads[hit].first().copied();
             let now = match key.and_then(parsed) {
                 // The scope finds a query for the hit's id before the data loader is asked.
                 Some(_) if key.is_some_and(found) => Read::Found,
@@ -13559,8 +13610,8 @@ impl HitLoads {
                 None => now,
             }
         };
-        // The alignments that the report writes (outfmt 1 to 4: their rows, `note_rows`).
-        let mut aligned = 0..0;
+        // The leads whose alignments the report writes (outfmt 1 to 4: their rows, `note_rows`).
+        let mut aligned: &[usize] = &[];
         if !ended.get() {
             // With `-html` the description lines end the run at the first whose load throws
             // (`AfterThrow::description_end`, the writer's answer): nothing after it loads.
@@ -13579,15 +13630,15 @@ impl HitLoads {
                     describe(hit);
                 }
                 let end = run.after.alignment_end(
-                    0..reads.aligned,
-                    |hit| matches!(read(hit), Read::Throws),
-                    |hit| first(hit).is_some_and(ParsedSubject::alignment_id_is_local),
+                    order.iter().copied(),
+                    |lead| matches!(read(lead), Read::Throws),
+                    |lead| first(lead).is_some_and(ParsedSubject::alignment_id_is_local),
                 );
                 // The alignments that the report reaches, each read once more where the end above
                 // did not read it (`SkipsAlignment` reads the first alone there).
-                aligned = 0..end.unwrap_or(reads.aligned);
-                for hit in 0..end.map_or(reads.aligned, |end| end + 1) {
-                    read(hit);
+                aligned = &order[..end.unwrap_or(order.len())];
+                for &lead in &order[..end.map_or(order.len(), |end| end + 1)] {
+                    read(lead);
                 }
                 ended.set(end.is_some());
             }
@@ -13596,14 +13647,14 @@ impl HitLoads {
             let state = state.borrow();
             let places = places.borrow();
             self.note_rows(
-                aligned.filter_map(|hit| {
-                    let key = *reads.hits[hit].first()?;
-                    let subject = first(hit)?;
-                    let row = match state[hit]? {
+                aligned.iter().filter_map(|&lead| {
+                    let key = *leads[lead].first()?;
+                    let subject = first(lead)?;
+                    let row = match state[lead]? {
                         Read::Shown(shown) => AnchoredRow::of_shown(shown, subject),
                         Read::Loads(_) => AnchoredRow::Own {
-                            sequence: places[hit].map(|(sequence, _)| sequence),
-                            line: places[hit].map_or(NO_LINE, |(_, line)| line),
+                            sequence: places[lead].map(|(sequence, _)| sequence),
+                            line: places[lead].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
                         },
                         Read::Throws | Read::Found => return None,
@@ -13613,27 +13664,35 @@ impl HitLoads {
                 false,
             );
         }
-        for (hit, keys) in reads.hits.iter().enumerate() {
-            let now = state.borrow()[hit];
+        for (lead, keys) in leads.iter().enumerate() {
+            let now = state.borrow()[lead];
             match (now, keys.split_first()) {
-                (Some(Read::Throws), Some((&first, copies))) => {
-                    let exception = parsed(first)
-                        .and_then(ParsedSubject::lookup_throws)
-                        .expect("a subject that throws");
-                    self.throws.insert(first, exception);
-                    passed.extend(copies);
+                (Some(Read::Throws), Some(_)) => {
+                    // Each Seq-align looks its own id up: a copy's, the same id, throws as well.
+                    for &key in keys.iter() {
+                        match parsed(key).and_then(ParsedSubject::lookup_throws) {
+                            Some(exception) => {
+                                self.throws.insert(key, exception);
+                            }
+                            None => {
+                                passed.insert(key);
+                            }
+                        }
+                    }
                 }
-                (Some(Read::Shown(shown)), Some((&first, copies))) => {
-                    self.show(first, shown);
-                    self.note_shown(first, shown, loaded);
-                    if let Some(&line) = titles.borrow().get(&hit) {
+                (Some(Read::Shown(shown)), Some((&first, _))) => {
+                    // A copy's Seq-align id is the same, by which the scope gives the same Bioseq.
+                    for &key in keys.iter() {
+                        self.show(key, shown);
+                        self.note_shown(key, shown, loaded);
+                    }
+                    if let Some(&line) = titles.borrow().get(&lead) {
                         self.note_described(first, line.map(Described::Line));
                     }
-                    if threw.borrow().contains(&hit) {
+                    if threw.borrow().contains(&lead) {
                         self.note_described(first, Some(Described::Thrown));
                     }
-                    loaded.insert(first);
-                    counted.extend(copies);
+                    loaded.extend(keys.iter().copied());
                 }
                 (Some(Read::Loads(answer)), Some((&first, copies))) => {
                     if let Some(subject) = parsed(first) {
@@ -13643,7 +13702,25 @@ impl HitLoads {
                     counted.extend(copies);
                 }
                 (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
-                _ => passed.extend(keys),
+                _ => passed.extend(keys.iter().copied()),
+            }
+        }
+        // The later leads of a hit whose description line is written and whose alignments are not
+        // are never read. The line is the first one's, so they take that one's record, by which
+        // the writer joins them to it (`rank_search_joins`).
+        for &hit in reads.described.iter().filter(|&&hit| hit >= reads.aligned) {
+            let shown = match (state.borrow()[hit], first(hit)) {
+                (Some(Read::Shown(shown)), _) => Some(shown),
+                (Some(Read::Loads(_)), Some(subject)) => subject
+                    .database_sequence()
+                    .map(|own| ShownInstead::unlined(Some(own), ShownBy::Order)),
+                _ => None,
+            };
+            let Some(shown) = shown else { continue };
+            for &key in reads.hits[hit].iter().skip(leads[hit].len()) {
+                self.show(key, shown);
+                self.note_shown(key, shown, loaded);
+                loaded.insert(key);
             }
         }
     }

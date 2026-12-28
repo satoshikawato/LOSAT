@@ -6054,20 +6054,33 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// that the other hit lists build no order (each caller's order holds subjects of its hit list
 /// alone). `keys` gives the key of the subject of each HSP list of the hit list, in its order, as
 /// `sorted` names the subjects; `subject` the ordinal id and the parsed subject of a key (`None`
-/// for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// for a sequence without parsed Seq-ids), the record that the reports write for it (a holder's
+/// where the loads give one); `own` the key's own parsed subject, whose Seq-align id NCBI compares
+/// whatever its loads give (line WQA item D63-sh1: with the holder's id, two records of one id
+/// passed for copies or for strangers); `oids` the OIDs, by which the refusal names them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     keys: impl IntoIterator<Item = usize>,
-    subject: impl Fn(usize) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+    (subject, own): (
+        impl Fn(usize) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+        impl Fn(usize) -> Option<&'a crate::report::db_subject::ParsedSubject>,
+    ),
     sorted: impl FnOnce() -> Result<Option<crate::report::db_subject::PairwiseReads>>,
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
 ) -> Result<()> {
-    let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
+    let mut previous: Option<ListedRecord<'a>> = None;
     let mut empty_handle = false;
     for key in keys {
-        let subject = subject(key);
-        empty_handle |= subject.is_some_and(|(_, subject)| subject.scope_finds_none_of_other());
+        let subject = subject(key).and_then(|(ordinal, written)| {
+            let own = own(key)?;
+            Some(ListedRecord {
+                ordinal,
+                own,
+                written,
+            })
+        });
+        empty_handle |= subject.is_some_and(|subject| subject.written.scope_finds_none_of_other());
         if let Some((before, ordinal)) = joined_apart(previous, subject) {
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its XML and outfmt 0 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
@@ -6196,7 +6209,14 @@ pub(crate) fn joined_cut<'a>(
         max_target_seqs,
         subjects.into_iter().map(Ok),
         |&previous, &subject| {
-            if let Some((before, ordinal)) = joined_apart(previous, subject) {
+            // The cut is made before any load: each subject's own record.
+            let listed = |(ordinal, own)| ListedRecord {
+                ordinal,
+                own,
+                written: own,
+            };
+            if let Some((before, ordinal)) = joined_apart(previous.map(listed), subject.map(listed))
+            {
                 return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                     "database sequences {} and {} follow each other in the hits of query {} that the cut to -max_target_seqs {max_target_seqs} counts and have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record (it counts them as one sequence and keeps one more); this is not supported by LOSAT's {program}",
                     oids.oid(before),
@@ -6212,19 +6232,29 @@ pub(crate) fn joined_cut<'a>(
     )
 }
 
+/// A parsed subject of a hit list: its ordinal id, its own record, whose Seq-align id its
+/// Seq-aligns hold, and the record that the reports write for it (its own, or a holder's).
+#[derive(Clone, Copy)]
+struct ListedRecord<'a> {
+    ordinal: u32,
+    own: &'a crate::report::db_subject::ParsedSubject,
+    written: &'a crate::report::db_subject::ParsedSubject,
+}
+
 /// The ordinal ids of `previous` and `subject`, parsed subjects that follow each other in a hit
-/// list, where their Seq-align ids match (`report::db_subject::joined_in_reports`) but they are
-/// not copies of one record (`joins_as_copy`).
+/// list, where their Seq-align ids match (`report::db_subject::joined_in_reports`) but the records
+/// that the reports write for them are not copies of one record (`joins_as_copy`).
 fn joined_apart(
-    previous: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
-    subject: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
+    previous: Option<ListedRecord<'_>>,
+    subject: Option<ListedRecord<'_>>,
 ) -> Option<(u32, u32)> {
     use crate::report::db_subject::{joined_in_reports, joins_as_copy};
     match (previous, subject) {
-        (Some((before, a)), Some((ordinal, b)))
-            if joined_in_reports(a.alignment_id(), b.alignment_id()) && !joins_as_copy(a, b) =>
+        (Some(a), Some(b))
+            if joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
+                && !joins_as_copy(a.written, b.written) =>
         {
-            Some((before, ordinal))
+            Some((a.ordinal, b.ordinal))
         }
         _ => None,
     }

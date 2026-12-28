@@ -704,7 +704,7 @@ fn shown_records(
 /// reports' order, `HspList::evalue_order`, with the values of their rows, `report::hsp_scores`
 /// of the query of `query_length` letters; `parsed` gives the subject with parsed Seq-ids of a
 /// key, which joins the hit before as the writer joins it before the sort and in the reread after
-/// it, `db_subject::search_joins`): the one model of those reads, for the loads of a database's
+/// it, `db_subject::read_joins`): the one model of those reads, for the loads of a database's
 /// subjects and the reads of the `-subject` records
 /// (`report::db_subject::SeqAlignReads::of_batch`).
 pub(super) fn pairwise_read_order<'p>(
@@ -728,7 +728,7 @@ pub(super) fn pairwise_read_order<'p>(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         hits,
         |scores| *scores,
-        crate::report::db_subject::search_joins(&parsed),
+        crate::report::db_subject::read_joins(&parsed),
         crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
@@ -807,7 +807,7 @@ fn cut_to_shown(
                         .iter()
                         .filter(|list| super::report::reported(list, gapped))
                         .map(|list| list.oid),
-                    subject,
+                    (subject, |oid| subject(oid).map(|(_, own)| own)),
                     sorted,
                     database.db.oid_map(),
                     database.program,

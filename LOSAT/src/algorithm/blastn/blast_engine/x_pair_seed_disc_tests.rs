@@ -2058,7 +2058,7 @@ fn the_bounded_list_hands_every_seed_to_the_fold_in_order() {
         let run: Vec<u32> = (q..q + len).collect();
         q += len;
         // (every seventh pair gives no seed)
-        let seed = |q: u32| (q % 7 != 0).then(|| of(q));
+        let seed = |q: u32| (!q.is_multiple_of(7)).then(|| of(q));
         want.extend(run.iter().filter_map(|&q| seed(q)));
         if rng.below(3) == 0 {
             run.iter()

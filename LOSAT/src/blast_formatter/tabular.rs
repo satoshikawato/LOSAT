@@ -2157,7 +2157,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// Whether several `-subject` Bioseqs hold `id`, or, where none does, an id that it matches.
+    /// None does where no own key is of several Bioseqs (`ScopeIndex::holds_shared`): asked first,
+    /// so that a report without copies looks no id up for it.
     fn finds_copies(&self, id: &ParsedSeqId) -> bool {
+        if !self.subject_ids.holds_shared() {
+            return false;
+        }
         if self.subject_ids.first_holding(id).is_some() {
             return self.several_hold(id);
         }

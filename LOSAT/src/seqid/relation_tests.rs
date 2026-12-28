@@ -856,12 +856,13 @@ fn the_holders_of_an_own_key_are_kept_where_it_turns_several() {
     assert_eq!(holders("lcl|C"), [4]);
     assert!(holders("lcl|Z").is_empty());
     assert_eq!(index.shared_own.len(), 1);
+    assert!(index.holds_shared());
     let mut records = ScopeIndex::default();
     for item in 0..3 {
         let each = id("lcl|A");
         records.add_keys(item, OwnKeys::of(&each).keys(), &each);
     }
-    assert!(records.shared_own.is_empty());
+    assert!(!records.holds_shared());
 }
 
 // Review 3 of PR #2182 (line WQA-AR item D75), M2 (i) and (ii): an index of ids that are not text

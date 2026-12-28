@@ -290,9 +290,11 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:986-1035
     // The report drops a Bioseq without a Blast-def-line (taxid 0) and shows nothing of it, so
     // which of the matching `-subject` Bioseqs NCBI's scope loaded before decides nothing. For a
-    // protein its title can still end the report (below).
+    // protein its title can still end the report (below). Asked only where the reads can decide
+    // (`OwnHandleFinds::at_reads`), as it reads the descriptors of every `-subject` Bioseq.
     let holds_lines = |at| scope.deflines_field(&SubjectSource::Bioseq(at)).is_some();
-    let drops_all = !protein && !(0..scope.subjects.len()).any(holds_lines);
+    let asks_all = !protein && scope.own_finds.at_reads;
+    let drops_all = asks_all && !(0..scope.subjects.len()).any(holds_lines);
     let when = if drops_all { When::Never } else { When::InTurn };
     'queries: for (q, set) in sets.iter().enumerate() {
         let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;

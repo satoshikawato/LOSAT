@@ -1119,6 +1119,12 @@ impl ScopeIndex {
         }
     }
 
+    /// Whether several Bioseqs hold one own key (`shared_own`): where none does, an id's own key
+    /// ([`OwnKeys::of`] gives one at most) has one Bioseq in [`ScopeIndex::own_holders`].
+    pub(crate) fn holds_shared(&self) -> bool {
+        !self.shared_own.is_empty()
+    }
+
     /// The Bioseqs that hold an own key of `own` ([`OwnKeys::of`] of an id), key by key, each
     /// key's in their order: those that `shared_own` keeps of a key that several hold, else the
     /// key's one Bioseq (a Bioseq that holds both keys of `own` comes twice). Complete for the

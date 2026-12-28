@@ -1526,10 +1526,9 @@ fn written_formats(
 /// Writes `post`, NCBI's warning of the call's first read of a UTF8String header
 /// (`native::batch_titles`), of a batch that writes `formats` ([`written_formats`]). Where a load
 /// of the first format's posted it before (`Posts::archive_alone`), it is a line of the formats of
-/// the other answer, whose runs alone make this read and not that load: of the first written
-/// format's as the other programs' (`Posts::led_by`), of a later one's receiver
-/// (`Posts::write_own`), which are given it before their own batch's prefetch texts
-/// ([`write_prefetch_posts`]) as theirs.
+/// the other answer, whose runs alone make this read and not that load (`Posts::write_own`): of the
+/// first written format's standard error, of a later one's receiver. The archive's handle, which
+/// `write_own` does not feed, saves it once, whichever format comes first.
 fn write_read_post(
     post: &crate::report::diag_log::Posts,
     formats: &[(usize, Option<usize>)],
@@ -1545,18 +1544,23 @@ fn write_read_post(
     if post.has_text() {
         return post.write(diagnostics, archive);
     }
+    post.write(&mut io::sink(), archive)?;
+    if let Some(handle) = archive {
+        handle.set_muted(true);
+    }
+    let mut written = Ok(());
     for (place, &(index, by_other)) in formats.iter().enumerate() {
-        let of = (&mut *later, index, later_search);
-        let mut quiet = io::sink();
-        let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics, &mut quiet);
-        match (place, by_other) {
-            (0, Some(_)) => post.led_by(by_other, false).write(&mut stderr, archive)?,
-            (0, None) => post.write(&mut stderr, archive)?,
-            (_, Some(_)) => post.write_own(None, false, by_other, &mut stderr)?,
-            (_, None) => {}
+        if by_other.is_some() && written.is_ok() {
+            let of = (&mut *later, index, later_search);
+            let mut quiet = io::sink();
+            let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics, &mut quiet);
+            written = post.write_own(None, false, by_other, &mut stderr);
         }
     }
-    Ok(())
+    if let Some(handle) = archive {
+        handle.set_muted(false);
+    }
+    written
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753

@@ -21,8 +21,8 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, refused_inputs, run_end, run_local, searched_queries,
-    CountingWriter, Failed, HspRecord, QueryRounds, QueryStats, RunEnd,
+    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, Failed,
+    HspRecord, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
@@ -321,22 +321,14 @@ pub fn run_batches_written<'a>(
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
     // nor a query-anchored format, so the call makes no copies of the query records; the batches
     // hold the end that the call gives them (`CallQueries`). A refusal ends the start as it ends
-    // `run`'s (`run::refused_inputs`).
+    // `run`'s (`run::searches`).
     let queries = match check_inputs(
         search,
         inputs,
         &[crate::blastinput::app::output_format::TABULAR],
     ) {
         Ok(queries) => queries,
-        Err(refused) => {
-            let before = |lines: &mut dyn std::io::Write| {
-                super::strategy::before_inputs(command, &[b"6".as_slice()], lines, || Ok(()))
-            };
-            match refused_inputs(command, refused, &mut log, &mut start_messages, before) {
-                Ok(queries) => queries,
-                Err(error) => return Err(failed(error, start_messages)),
-            }
-        }
+        Err(refusal) => return Err(failed(refusal, start_messages)),
     };
     let (inputs, call_end) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);

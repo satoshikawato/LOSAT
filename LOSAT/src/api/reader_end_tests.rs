@@ -1230,9 +1230,8 @@ fn a_failed_call_gives_what_run_wrote_before_its_error() {
 
 // A refusal of the records at the start of the call (`run::check_inputs`) fails
 // `run_collect_written` and `run_batches_written` with what `run` writes to its diagnostics for
-// the same refusal (`run::refused_inputs`, the one end of all three), and no report: under
-// `-parse_deflines`, records read without their ids, which every call refuses, whatever its
-// formats.
+// the same refusal, and no report: under `-parse_deflines`, records read without their ids, which
+// every call refuses, whatever its formats.
 #[test]
 fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
     let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();

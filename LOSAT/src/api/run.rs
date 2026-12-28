@@ -1023,12 +1023,11 @@ fn psiblast_args(
 /// tabular format). Records that carry the options of their reading (`InputRecords`) are refused
 /// first where those differ from the search's (`ReadOptions::refusal`, `Error::Argv`): the
 /// query's, then the subject's. Records read without their ids for a search with `-parse_deflines`
-/// are refused (the reports would show the local ids of a search without the option). The refusal
-/// comes with whether the command line's run meets it (`refusal_end`): `false` for these, the
-/// call's own refusals, which no run of the command line meets; `true` is for a refusal of the
-/// subject records that its reader makes for some formats only, before the database arguments:
-/// there is none now (NCBI's reader reads the subject records of every search alike, line DBID
-/// item s7v and line RG-XT unit U11).
+/// are refused (the reports would show the local ids of a search without the option). These are the
+/// call's own refusals, which no run of the command line meets: the call ends with them at once,
+/// without what the run of an imported strategy writes before its inputs. No format refuses a
+/// subject record that was read (NCBI's reader reads the subject records of every search alike,
+/// line DBID item s7v and line RG-XT unit U11).
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
 /// one that is one record with a subject carries that mark in a call of a query-anchored format
@@ -1037,7 +1036,7 @@ pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
     numbers: &[i32],
-) -> Result<CallQueries, (Error, bool)> {
+) -> Result<CallQueries, Error> {
     let records = || inputs.query.iter().chain(inputs.subject);
     // One parse of the command line (`Search::any_subject` parses it at each call).
     let options = ReadOptions::of(search.program(), &search.any_subject());
@@ -1048,7 +1047,7 @@ pub(super) fn check_inputs(
         (inputs.subject_read, Role::Subject),
     ] {
         if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
-            return Err((Error::Argv(refusal), false));
+            return Err(Error::Argv(refusal));
         }
     }
     let parse_deflines = options.parse_deflines();
@@ -1056,11 +1055,8 @@ pub(super) fn check_inputs(
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
     {
-        return Err((
-            Error::Argv(
-                "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
-            ),
-            false,
+        return Err(Error::Argv(
+            "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
         ));
     }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
@@ -1198,58 +1194,6 @@ impl CallQueries {
     }
 }
 
-/// How a search ends whose records `check_inputs` refuses (`refused`): a refusal of the subject
-/// records (`of_subjects`; none now, `check_inputs`) where the command line's reader meets them,
-/// after what the run of an imported strategy writes before its inputs, which `lines` gets (written
-/// by `before`, `strategy::before_inputs`), as the command line reads the subjects before its
-/// database arguments (a query that the call refuses ends the query records that `CallQueries`
-/// gives, which the search's run meets); the call's own refusal at once. `Some(Ok(refusal))` ends
-/// the search with the refusal, `Some(Err(error))` with the error of the thread count, which the
-/// command line checks before the others and the search's run after `-query_loc`; `None` where the
-/// command line's run ends with an earlier error of the import: the search goes on, and its run
-/// meets that error where the command line's does, with what the command line writes for it (the
-/// error archive of `-outfmt 11`).
-fn refusal_end(
-    command: &Commands,
-    (refusal, of_subjects): (Error, bool),
-    lines: &mut Vec<u8>,
-    before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
-) -> Option<Result<Error, anyhow::Error>> {
-    use crate::utils::threading::validate_threads;
-    if !of_subjects {
-        return Some(Ok(refusal));
-    }
-    match before(lines) {
-        Ok(()) => Some(Ok(refusal)),
-        Err(error) if validate_threads(num_threads(command)).is_err() => Some(Err(error)),
-        Err(_) => None,
-    }
-}
-
-/// The end of a call whose records `check_inputs` refuses (`refused`), the one of `searches` and
-/// of `run_batches`' start: the lines that the command line's run writes before its reader meets
-/// them (`refusal_end`) go where the run's messages go (`log`, `diagnostics`), then the refusal,
-/// or the error of the thread count, is the call's error; where the command line's run ends with
-/// an earlier error of the import, the call goes on with its records (`CallQueries::default`).
-pub(super) fn refused_inputs(
-    command: &Commands,
-    refused: (Error, bool),
-    log: &mut RunLog,
-    diagnostics: &mut (dyn Write + Send),
-    before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
-) -> Result<CallQueries, Error> {
-    let mut lines = Vec::new();
-    let end = refusal_end(command, refused, &mut lines, before);
-    if end.is_some() && !lines.is_empty() {
-        let _ = log.sink(diagnostics, true).write_all(&lines);
-    }
-    match end {
-        Some(Ok(refusal)) => Err(refusal),
-        Some(Err(error)) => Err(log.failed(&error)),
-        None => Ok(CallQueries::default()),
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// The call's reading of the records of `inputs`, searched without the ids of a reading
@@ -1353,8 +1297,8 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
 /// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
 /// `open` makes, and an earlier format's), which are then the call's. The call's own refusal of its
-/// records ends it here, without those lines (`refusal_end`); no format refuses a subject record
-/// that was read (`check_inputs`). A query that the subjects find as a record with other contents
+/// records ends it here, without those lines, and no format refuses a subject record that was read
+/// (`check_inputs`). A query that the subjects find as a record with other contents
 /// is refused in the search's run, which meets the end of the query records that `CallQueries`
 /// gives after what the run writes after its database arguments (`strategy::after_database`: the
 /// index arguments' error, the warnings of the options that the strategy replaces). A search that
@@ -1395,10 +1339,7 @@ fn searches(
             });
         }
     };
-    let queries = match check_inputs(search, inputs, &numbers) {
-        Ok(queries) => queries,
-        Err(refused) => refused_inputs(command, refused, log, diagnostics, before_inputs)?,
-    };
+    let queries = check_inputs(search, inputs, &numbers)?;
     let groups = search_groups(command, &numbers, None);
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {

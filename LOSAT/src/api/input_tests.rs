@@ -142,7 +142,7 @@ fn call_marks(
 ) -> (Vec<bool>, Result<(), (String, Option<usize>)>) {
     let queries = match crate::api::run::check_inputs(search, inputs, &[number]) {
         Ok(queries) => queries,
-        Err((refusal, _)) => return (Vec::new(), Err((refusal.to_string(), None))),
+        Err(refusal) => return (Vec::new(), Err((refusal.to_string(), None))),
     };
     let searched = queries.of(inputs);
     let marks = searched
@@ -294,8 +294,7 @@ fn a_query_that_the_subjects_find_ends_a_search_of_a_weak_family_and_a_ranged_id
     }
 }
 
-// The call's own refusal, which no run of the command line meets (`Error::Argv`, the flag `false`:
-// `run::refusal_end` writes no line of an imported strategy's run before it): records read
+// The call's own refusal, which no run of the command line meets (`Error::Argv`): records read
 // without their ids (`read_fasta`) for a search with `-parse_deflines`.
 #[test]
 fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
@@ -303,15 +302,13 @@ fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
     let query = read_fasta(Program::Blastp, Role::Query, PROTEIN).unwrap();
     let subject = read_fasta(Program::Blastp, Role::Subject, PROTEIN).unwrap();
-    let (error, of_subjects) =
-        crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
-            .unwrap_err();
+    let error = crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
+        .unwrap_err();
     assert!(matches!(error, Error::Argv(_)), "{error:?}");
     assert_eq!(
         error.to_string(),
         "-parse_deflines needs the records of read_inputs, which reads the ids"
     );
-    assert!(!of_subjects, "the call's own refusal");
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
@@ -498,9 +495,8 @@ fn two_readings_mark_what_one_reading_marks() {
             .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
             .collect()
     };
-    let check = |inputs: Inputs<'_>, number: i32| {
-        crate::api::run::check_inputs(&search, inputs, &[number]).map_err(|(refusal, _)| refusal)
-    };
+    let check =
+        |inputs: Inputs<'_>, number: i32| crate::api::run::check_inputs(&search, inputs, &[number]);
     let cases: [(&[u8], &[u8], &[bool]); 5] = [
         (own, own, &[true]),
         (&own_first, own, &[true, false]),
@@ -763,7 +759,7 @@ fn records_read_with_other_options_are_refused_by_name() {
     // `Error::Argv`, which no run of the command line meets.
     assert!(matches!(
         crate::api::run::check_inputs(&tblastx, records.inputs(), &[TABULAR]),
-        Err((Error::Argv(_), false))
+        Err(Error::Argv(_))
     ));
     // Records without the options: as before (taken; the search's precondition).
     assert_eq!(

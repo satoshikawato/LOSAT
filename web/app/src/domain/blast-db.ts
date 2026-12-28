@@ -23,6 +23,23 @@ const GI_MASK_EXTENSIONS = ['gni', 'gno', 'gnd'] as const;
 /** Safety cap for reading small `.nal`/`.pal` alias text files during folder discovery. */
 const MAX_ALIAS_BYTES = 256 * 1024;
 
+/**
+ * The files of a volume's IDs, after the letter of its molecule type (`.pos`, `.nsi`), that makeblastdb writes only with
+ * -parse_seqids (NCBI BLAST+ 2.17.0): the GI of each OID (`og`), the IDs of each OID of version 5 (`os`, whose accessions its
+ * LMDB file holds), and the string, GI, trace ID and PIG indexes (`si`/`sd`, `ni`/`nd`, `ti`/`td`, `pi`/`pd`). A volume made
+ * without -parse_seqids has none of them, and blastdbcmd finds none of its sequences by an ID.
+ */
+const ID_FILE_EXTENSIONS = ['og', 'os', 'si', 'sd', 'ni', 'nd', 'ti', 'td', 'pi', 'pd'] as const;
+
+/**
+ * Whether a database of `kind` in a run's directory (`fileNames`) may have IDs of its own: false where no volume of that kind
+ * has a file of its IDs (`ID_FILE_EXTENSIONS`), as in a directory of a database made without -parse_seqids.
+ */
+export function databaseFilesHaveIds(fileNames: readonly string[], kind: SequenceKind): boolean {
+  const molecule = kind === 'protein' ? 'p' : 'n';
+  return fileNames.some((name) => ID_FILE_EXTENSIONS.some((extension) => name.endsWith(`.${molecule}${extension}`)));
+}
+
 export type DbMaskMode = 'none' | 'soft' | 'hard';
 
 export interface DbMaskState {

@@ -12,6 +12,7 @@
 use super::blastp::{command_line_error, drawn_protein};
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
+    assert_receivers_as_alone,
     search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
@@ -1539,6 +1540,42 @@ fn a_taxids_names_beside_outfmt_5_are_the_sequences() {
         let databases = [(&database[..], &["-taxid", "9606"][..])];
         one_query_batches(program, &queries, &databases, &[], |argv| {
             assert_formats_as_alone(argv, &[("5", false), ("6 qseqid ssciname", true)]);
+        });
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// Outfmt 5 after outfmt 8, which prefetches nothing: the prefetch of its own run loads no sequence
+// that its scope, which keeps the first batch's query, finds weakly by the id (`gb|AF123456|` and
+// the query `gb|AF123456.1|`), so its receiver holds no offset error of the taxonomy database;
+// outfmt 6's scope holds the second batch alone, whose prefetch loads the sequence.
+#[test]
+fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly() {
+    let test = "a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly";
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = taxdb.join("tests/seqdb/taxdb/offset_last_past_end");
+    let taxdb = taxdb.display().to_string();
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    for program in ["blastp", "blastn"] {
+        let whole = drawn(program != "blastp", 11);
+        let queries = [
+            ("gb|AF123456.1| earlier", whole.clone()),
+            ("lcl|q plain", whole.clone()),
+        ];
+        let database = [("gb|AF123456| database sequence", whole)];
+        let databases = [(&database[..], &["-taxid", "99990"][..])];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            for (outfmt, errors) in [("5", 0), ("6", 1)] {
+                let (refused, later) = assert_receivers_as_alone(argv, &["8", outfmt]);
+                assert_eq!(refused, [None, None], "{program}, outfmt {outfmt}");
+                let later = String::from_utf8_lossy(&later[1]);
+                let found = later.matches("Offset error at end of taxdb file").count();
+                assert_eq!(found, errors, "{program}, outfmt {outfmt}: {later}");
+            }
         });
     }
 }

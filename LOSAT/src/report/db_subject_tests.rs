@@ -7672,6 +7672,61 @@ fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it(
     assert_eq!(HitLoads::default().anchored_bioseq_in(0, 0, 1), 0);
 }
 
+// Rows `db.fqb.o3.dl.copy.*`: the subjects that deltablast's domain database serves
+// (`CallReads::domain`) share a row where they are one Bioseq. The prefetch loads a blob for each
+// Seq-align id handle: the copies 0 and 1 of `gb|AB600003.1|` join, `gb|AB600003|` (2) is another.
+// One by one the scope finds the id of 2 in the sequence loaded for 0: one Bioseq by its sequence
+// and line, whatever hit comes between (3, which `-db` serves).
+#[test]
+fn the_subjects_of_one_domain_sequence_share_a_row() {
+    let subjects = [
+        sequence(vec![gb("AB600003", 1)], 0),
+        sequence(vec![gb("AB600003", 1)], 1),
+        sequence(vec![gb_unversioned("AB600003")], 2),
+        sequence(vec![gb("AB609998", 1)], 3),
+    ];
+    let walk = |one_by_one: bool, line_of_two: u32| {
+        let keys = [0, 3, 1, 2];
+        let call = CallReads {
+            found: [0, 1, 2].map(|key| (0, key)).into(),
+            domain: [(0, (7, 0)), (1, (7, 0)), (2, (7, line_of_two))].into(),
+            ..CallReads::default()
+        };
+        let read = ReportRead {
+            one_by_one,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        let reported = if one_by_one {
+            ReportKeys::Pairwise(PairwiseReads {
+                hits: keys.map(|key| vec![key]).to_vec(),
+                described: vec![0, 1, 2, 3],
+                aligned: 4,
+            })
+        } else {
+            ReportKeys::Entries(keys.map(Some).to_vec())
+        };
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsAtAlignment {
+                html: false,
+            })),
+            [(read, reported)],
+            |key| subjects.get(key),
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+        )
+    };
+    let rows = |loads: &HitLoads| [0, 1, 2, 3].map(|key| loads.anchored_row(key));
+    let bulk = walk(false, 0);
+    assert_eq!(rows(&bulk), [None, Some(Some(0)), None, None]);
+    assert_eq!(bulk.anchored_bioseq_in(0, 0, 1), 0);
+    let single = walk(true, 0);
+    assert_eq!(rows(&single), [None, Some(Some(0)), Some(Some(0)), None]);
+    // Another line of the sequence is another Bioseq.
+    assert_eq!(rows(&walk(true, 1)), [None, Some(Some(0)), None, None]);
+}
+
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
 // in each query; where two queries or batches give it two rows (another first copy in each),
 // both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT

@@ -1265,9 +1265,15 @@ impl DomainRecords {
             database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
                 .filter(|&(_, rank)| domain.has(rank)),
         );
-        call_reads
-            .domain
-            .extend(domain.held().map(|(rank, _)| rank));
+        // The Bioseq of a sequence without parsed Seq-ids is one whatever its lines.
+        call_reads.domain.extend(
+            (domain.records.iter())
+                .map(|(rank, bioseq)| {
+                    let line = bioseq.record.bioseq_line() as u32;
+                    (*rank, (bioseq.ordinal(), line))
+                })
+                .chain((domain.ordinals.iter()).map(|(rank, shown)| (*rank, (shown.ordinal, 0)))),
+        );
         domain
     }
 

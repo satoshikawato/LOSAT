@@ -1586,7 +1586,9 @@ impl ShownInstead {
 /// another sequence's Bioseq by a line (`ShownInstead::written`; `None` where LOSAT does not name
 /// it), or the subject's own record: the sequence whose Bioseq its load gave (itself or a copy of
 /// its record; `None` where the prefetch's answers do not say) and the line by which it was loaded
-/// ([`NO_LINE`] where LOSAT does not know it), and the line of its record, `target`.
+/// ([`NO_LINE`] where LOSAT does not know it), and the line of its record, `target`; or the Bioseq
+/// that the domain database serves for its Seq-align id, by that database's sequence and the line
+/// that its loader builds it of ([`CallReads::domain`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AnchoredRow {
     Shown(Option<(DbSequence, usize)>),
@@ -1595,6 +1597,22 @@ enum AnchoredRow {
         line: u32,
         target: u32,
     },
+    Domain {
+        ordinal: u32,
+        line: u32,
+    },
+}
+
+/// A Bioseq in the scope of one query's section, or of a prefetch ([`HitLoads::note_rows`]), in
+/// the order of the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RowBioseq {
+    /// The prefetch's: a blob for each Seq-align id handle.
+    Handle(HandleKey),
+    /// One by one: a sequence of `-db` by one line.
+    Sequence(u32, u32),
+    /// One by one: a sequence of deltablast's domain database by one line.
+    Domain(u32, u32),
 }
 
 impl AnchoredRow {
@@ -11371,7 +11389,7 @@ pub struct HitLoads {
     made_reads: rustc_hash::FxHashSet<usize>,
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
-    domain: std::collections::HashSet<usize>,
+    domain: std::collections::HashMap<usize, (u32, u32)>,
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
@@ -11459,7 +11477,8 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// query's, which look nothing up). Empty where no reported subject is found (one test per report
 /// on an ordinary run). `domain`: the keys of `found` (and of `after`) whose Bioseq NCBI's scope
 /// finds in deltablast's domain database (`-show_domain_hits`, BLASTP's
-/// `ListedTitles::domain_shown`) rather than as a query: `-db`'s loader is not asked for them
+/// `ListedTitles::domain_shown`) rather than as a query, with that database's sequence (its
+/// ordinal id) and the line that its loader builds the Bioseq of: `-db`'s loader is not asked for them
 /// either (nor by the reads after a report, `load_after`), but their Bioseq is the domain
 /// sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
 /// `held`: the call's reports are held until the next report arrives
@@ -11487,7 +11506,7 @@ pub struct CallReads {
     pub after: Vec<Vec<usize>>,
     pub stop: Option<(Option<usize>, Vec<usize>)>,
     pub found: std::collections::HashSet<(usize, usize)>,
-    pub domain: std::collections::HashSet<usize>,
+    pub domain: std::collections::HashMap<usize, (u32, u32)>,
     pub held: bool,
     pub held_in: Vec<HeldHit>,
     /// The `Hit`s of the held reports that the call makes at an arrival (arrival report, `Hit`:
@@ -12300,8 +12319,24 @@ impl HitLoads {
                     if run
                         .is_some_and(|run| matches!(run.after, AfterThrow::EndsAtAlignment { .. }))
                     {
+                        // The subjects that the domain database serves, which `-db`'s loader is
+                        // not asked for (`CallReads::found`): the scope holds their Bioseqs.
+                        let domain: rustc_hash::FxHashSet<usize> = if call.domain.is_empty() {
+                            Default::default()
+                        } else {
+                            reports[report..end]
+                                .iter()
+                                .flat_map(|(_, keys)| keys.keys())
+                                .filter(|key| call.domain.contains_key(key))
+                                .collect()
+                        };
+                        let served = domain.iter().filter_map(|&key| {
+                            let &(ordinal, line) = call.domain.get(&key)?;
+                            let row = AnchoredRow::Domain { ordinal, line };
+                            Some((key, parsed(key)?.id_handle(), row))
+                        });
                         loads.note_rows(
-                            shown_keys.iter().filter_map(|&key| {
+                            served.chain(shown_keys.iter().filter_map(|&key| {
                                 let subject = parsed(key)?;
                                 let row = match answers.get(&key)? {
                                     HitLoad::Shown(shown) => AnchoredRow::of_shown(*shown, subject),
@@ -12313,7 +12348,7 @@ impl HitLoads {
                                     _ => return None,
                                 };
                                 Some((key, subject.id_handle(), row))
-                            }),
+                            })),
                             true,
                         );
                         loads.row_reads.note_prefetched(report..end);
@@ -13218,7 +13253,7 @@ impl HitLoads {
         }
         for &key in call.after(report) {
             // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
-            if call.domain.contains(&key) {
+            if call.domain.contains_key(&key) {
                 continue;
             }
             if let Some(subject) = parsed(key) {
@@ -13416,7 +13451,9 @@ impl HitLoads {
     /// report's batch finds as a query (`found`, [`CallReads::found`]) is read from that query's
     /// Bioseq: it loads nothing, throws nothing, looks no title up and notes no row, and its
     /// subjects are `found_keys`, as in the walk's other reports (line DBID dlz-thr-f0: the hit of
-    /// a subject whose lookup throws on its id had thrown where NCBI writes the query's record).
+    /// a subject whose lookup throws on its id had thrown where NCBI writes the query's record). So
+    /// is a hit that the domain database serves ([`CallReads::domain`]), whose row is noted: the
+    /// hits that one sequence of it answers are one Bioseq ([`AnchoredRow::Domain`]).
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,
@@ -13439,13 +13476,15 @@ impl HitLoads {
     ) {
         /// What the report's reads of a hit gave so far: its own record, with the load's answer
         /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw,
-        /// another sequence, or the query Bioseq that the batch's scope finds for its id.
+        /// another sequence, or the Bioseq that the batch's scope finds for its id before `-db`'s
+        /// loader is asked: a query's, or the domain database's (`CallReads::domain`).
         #[derive(Clone, Copy)]
         enum Read {
             Loads(HitLoad),
             Throws,
             Shown(ShownInstead),
             Found,
+            Domain(u32, u32),
         }
         let first = |hit: usize| reads.hits[hit].first().copied().and_then(parsed);
         let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
@@ -13462,13 +13501,20 @@ impl HitLoads {
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
             let mut state = state.borrow_mut();
-            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
+            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found | Read::Domain(..))) =
+                state[hit]
+            {
                 return done;
             }
             let key = reads.hits[hit].first().copied();
             let now = match key.and_then(parsed) {
                 // The scope finds a query for the hit's id before the data loader is asked.
-                Some(_) if key.is_some_and(found) => Read::Found,
+                Some(_) if key.is_some_and(found) => {
+                    match key.and_then(|key| self.domain.get(&key)) {
+                        Some(&(ordinal, line)) => Read::Domain(ordinal, line),
+                        None => Read::Found,
+                    }
+                }
                 Some(subject) => {
                     let (load, place) = walk.borrow_mut().load_place(subject, true);
                     if let Some(slot) = places.borrow_mut().get_mut(hit) {
@@ -13571,6 +13617,7 @@ impl HitLoads {
                             line: places[hit].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
                         },
+                        Read::Domain(ordinal, line) => AnchoredRow::Domain { ordinal, line },
                         Read::Throws | Read::Found => return None,
                     };
                     Some((key, subject.id_handle(), row))
@@ -13607,7 +13654,9 @@ impl HitLoads {
                     loaded.insert(first);
                     counted.extend(copies);
                 }
-                (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
+                (Some(Read::Found | Read::Domain(..)), Some(_)) => {
+                    found_keys.extend(keys.iter().copied())
+                }
                 _ => passed.extend(keys),
             }
         }
@@ -13684,7 +13733,11 @@ impl HitLoads {
             found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
-            domain: self.domain.into_iter().filter_map(&key).collect(),
+            domain: self
+                .domain
+                .into_iter()
+                .filter_map(|(old, served)| Some((key(old)?, served)))
+                .collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
             reads: self.reads,
@@ -13827,7 +13880,7 @@ impl HitLoads {
         };
         loaded
             && !self.prefetched_only.contains(&key)
-            && (!self.found_only.contains(&key) || self.domain.contains(&key))
+            && (!self.found_only.contains(&key) || self.domain.contains_key(&key))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:605-606
@@ -13838,7 +13891,7 @@ impl HitLoads {
     /// found subject is the found query's, which looks nothing up, though a report of another
     /// batch loads the subject. A domain sequence's ([`CallReads::domain`]) is loaded.
     pub fn loaded_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
-        self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains(&key))
+        self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains_key(&key))
     }
 
     /// Whether NCBI's run reaches the report `report` of those given (counted from 0): false for
@@ -14178,8 +14231,10 @@ impl HitLoads {
     /// the prefetch skips step 2, so each Seq-align id handle loads a blob of its own, and one
     /// handle is one Bioseq. The copies of one record that load one Bioseq as their own share the
     /// first's row ([`HitLoads::bioseq_row`]); a subject whose lookup alone would leave its handle
-    /// empty is such an own row by the line that its load gave ([`AnchoredRow::of_shown`]). Where a
-    /// subject's load gives another sequence's
+    /// empty is such an own row by the line that its load gave ([`AnchoredRow::of_shown`]). So do
+    /// the subjects that one Bioseq of the domain database answers ([`AnchoredRow::Domain`]), one
+    /// by one also those of two handles (`gb|AB600003.1|` and `gb|AB600003|`: the scope finds the
+    /// second in the sequence that it loaded for the first). Where a subject's load gives another sequence's
     /// Bioseq, it joins the row of the first subject that loads that Bioseq as its own record (by
     /// its record's line), or, where none does, of the first of those whose Seq-align id is its
     /// handle; where neither is so (own loads of two handles, one by another line, two handles, a
@@ -14193,23 +14248,26 @@ impl HitLoads {
         // of 200,000 subjects has as many Bioseqs, nearly all of one row, which only a held
         // subject or a copy makes count).
         type Row = (usize, Option<HandleKey>, AnchoredRow);
-        let mut bioseqs: Vec<((u32, u32, HandleKey), Row)> = Vec::new();
+        let mut bioseqs: Vec<(RowBioseq, Row)> = Vec::new();
         // The sequences of own loads whose line LOSAT does not know, and whether one by one an own
         // load's sequence is not known (its Bioseq may be any held subject's).
         let mut unsure = std::collections::HashSet::new();
         let mut unknown_own = false;
         for (key, handle, row) in aligned {
             let bioseq = match (bulk, row) {
-                (true, _) => handle.map(|handle| (0, 0, handle)),
+                (true, _) => handle.map(RowBioseq::Handle),
+                (false, AnchoredRow::Domain { ordinal, line }) => {
+                    Some(RowBioseq::Domain(ordinal, line))
+                }
                 (false, AnchoredRow::Shown(written)) => {
-                    written.map(|(holder, line)| (holder.ordinal(), line as u32, 0))
+                    written.map(|(holder, line)| RowBioseq::Sequence(holder.ordinal(), line as u32))
                 }
                 (false, AnchoredRow::Own { sequence, line, .. }) => {
                     if let Some(sequence) = sequence.filter(|_| line == NO_LINE) {
                         unsure.insert(sequence.ordinal());
                     }
                     unknown_own |= sequence.is_none();
-                    sequence.map(|sequence| (sequence.ordinal(), line, 0))
+                    sequence.map(|sequence| RowBioseq::Sequence(sequence.ordinal(), line))
                 }
             };
             match bioseq {
@@ -14227,14 +14285,17 @@ impl HitLoads {
         // held by another of its Bioseqs keeps a row of its own where it is in the section too
         // (the Bioseqs of one sequence are next to each other in `bioseqs`).
         let owned = |sequence: u32| {
-            let from = bioseqs.partition_point(|&((at, ..), _)| at < sequence);
+            let from = bioseqs.partition_point(|&(at, _)| at < RowBioseq::Sequence(sequence, 0));
             bioseqs[from..]
                 .iter()
-                .take_while(|&&((at, ..), _)| at == sequence)
+                .take_while(|(at, _)| matches!(at, RowBioseq::Sequence(at, _) if *at == sequence))
                 .any(|(_, (_, _, row))| matches!(row, AnchoredRow::Own { .. }))
         };
         for group in bioseqs.chunk_by(|one, other| one.0 == other.0) {
-            let sequence = group[0].0 .0;
+            let sequence = match group[0].0 {
+                RowBioseq::Sequence(sequence, _) => Some(sequence),
+                RowBioseq::Handle(_) | RowBioseq::Domain(..) => None,
+            };
             let held = group
                 .iter()
                 .any(|(_, (_, _, row))| matches!(row, AnchoredRow::Shown(_)));
@@ -14242,7 +14303,9 @@ impl HitLoads {
                 continue;
             }
             let rows: Vec<Row> = group.iter().map(|&(_, row)| row).collect();
-            let unknown = held && !bulk && (unknown_own || unsure.contains(&sequence));
+            let unknown = held
+                && !bulk
+                && (unknown_own || sequence.is_some_and(|sequence| unsure.contains(&sequence)));
             let joined = Self::bioseq_row(&rows, bulk, unknown);
             // The row's own subject keeps its row; one by one, a held subject that no other
             // subject of the section joins is noted only where its holder's own Bioseq is
@@ -14250,11 +14313,13 @@ impl HitLoads {
             // is there the row of the first subject of that Bioseq that the section shows,
             // its own where it is the only one, `pairwise::HitRows::row`). The copies
             // of the row's own subject join it where it is known.
-            let noted = bulk || joined.is_none() || rows.len() > 1 || owned(sequence);
+            let noted = bulk || joined.is_none() || rows.len() > 1 || sequence.is_some_and(owned);
             for (key, _, row) in rows {
                 match (row, joined) {
                     (AnchoredRow::Shown(_), _) if noted => self.note_row(key, joined),
-                    (AnchoredRow::Own { .. }, Some(joined)) if joined != key => {
+                    (AnchoredRow::Own { .. } | AnchoredRow::Domain { .. }, Some(joined))
+                        if joined != key =>
+                    {
                         self.join_copies(key, joined)
                     }
                     _ => {}
@@ -14280,12 +14345,18 @@ impl HitLoads {
         if unknown {
             return None;
         }
+        // One by one, the subjects that one Bioseq of the domain database answers: by whatever
+        // handles, for no subject of `-db` is in it.
+        if let (false, (first, _, AnchoredRow::Domain { .. })) = (bulk, rows[0]) {
+            return Some(first);
+        }
         let own: Vec<(usize, Option<HandleKey>, bool)> = rows
             .iter()
             .filter_map(|&(key, handle, row)| match row {
                 AnchoredRow::Own { line, target, .. } => {
                     Some((key, handle, bulk || line == target))
                 }
+                AnchoredRow::Domain { .. } => Some((key, handle, true)),
                 AnchoredRow::Shown(_) => None,
             })
             .collect();

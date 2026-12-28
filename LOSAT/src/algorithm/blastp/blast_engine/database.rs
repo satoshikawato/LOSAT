@@ -2825,6 +2825,10 @@ struct DomainAnswer<'w> {
 #[derive(Debug, Default)]
 pub(super) struct LoaderAnswers {
     by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskRecord>>,
+    /// The asks of ids with an accession, by the handle of the accession alone: the ids of the
+    /// answering sequences with a version, and the asked ids without one
+    /// (`LoaderAnswers::version_joins`).
+    versions: std::collections::HashMap<crate::report::db_subject::HandleKey, VersionAsks>,
     /// The number of ids recorded so far (`AskRecord::first_join`).
     recorded: u64,
     /// The query batch of the asks to come, numbered from 1 (`LoaderAnswers::next_batch`).
@@ -2837,6 +2841,15 @@ pub(super) struct LoaderAnswers {
     /// Where NCBI formats the batch's last report: in the next batch's scope with `-outfmt` 13 to
     /// 16 (`x_PrintXML2Report`; `AskEntry::scopes`).
     last_report: LastReport,
+}
+
+/// The asks of one accession in `LoaderAnswers::versions`.
+#[derive(Debug, Default)]
+struct VersionAsks {
+    /// The ids with a version of the sequences that answered, asked or held.
+    loaded: Vec<AskRecord>,
+    /// The asked ids without a version.
+    bare: Vec<AskRecord>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
@@ -3032,6 +3045,34 @@ impl AskEntry {
     fn shows_load_of(self, load: AskEntry) -> bool {
         !self.held && self.in_batch == InBatch::Shown && !self.before(load)
     }
+
+    /// The scopes of `self` (`AskEntry::scopes`) in which NCBI reads its id alone, not in a
+    /// prefetch, which loads a blob for each id whatever the scope holds: every one but its
+    /// batch's where the prefetch asks there.
+    fn one_by_one(self) -> impl Iterator<Item = AskEntry> {
+        let prefetched = match self.ask.section {
+            true => self.ask.batch_load,
+            false => self.ask.prefetched,
+        };
+        self.scopes()
+            .filter(move |scope| !prefetched || scope.batch != self.batch)
+    }
+
+    /// Whether the ask `self` of an accession without a version, answered by one sequence, may
+    /// show another of the same database, `load`, whose id has the accession and a version
+    /// (`LoaderAnswers::version_joins`; the scope asks each loader's sequences apart, the domain
+    /// database's first, so a version that `-db` gave changes nothing of the domain database's
+    /// answer: rows `db.fqb.o3.dl.copy.dc.*`). Not for two asks of one kind of call that its own
+    /// database answers: the walk's (`report::db_subject::ScopeWalk`).
+    fn shows_version_of(self, load: AskEntry) -> bool {
+        let (x, y) = (self.ask, load.ask);
+        x.domain == y.domain
+            && x.ordinal != y.ordinal
+            && !(x.section == y.section && x.own())
+            && self
+                .one_by_one()
+                .any(|ask| load.scopes().any(|load| ask.shows_load_of(load)))
+    }
 }
 
 impl LoaderAsk {
@@ -3104,7 +3145,69 @@ impl LoaderAnswers {
             }
         }
         for (_, key, later) in keyed {
-            self.record(key, later);
+            Self::record(
+                &mut self.recorded,
+                self.by_handle.entry(key).or_default(),
+                later,
+            );
+        }
+        None
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1434-1475
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
+    /// Records the ids of the ask `ask` (`ask_joins`' `id` and `held`) that have an accession, and
+    /// returns an earlier ask of another version of one of them where one of the two asks for the
+    /// accession without a version and reads one by one (`AskEntry::one_by_one`) what the scope
+    /// holds for it: the scope finds such an id in each sequence of that accession that it has
+    /// loaded from the database and takes the highest version, not the one that the loader's
+    /// lookup gives first, which LOSAT shows. NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast
+    /// `-show_domain_hits` with the domain sequences `gb|AB600003.1|` and `gb|AB600003.3|`: `-db`'s
+    /// `gb|AB600003|` shows the second.
+    fn version_joins<'a>(
+        &mut self,
+        id: &'a crate::seqid::ParsedSeqId,
+        held: impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
+        ask: LoaderAsk,
+    ) -> Option<LoaderAsk> {
+        // The handle of an id's accession alone, and whether the id has a version.
+        let accession = |id: &crate::seqid::ParsedSeqId| {
+            let versioned = id.textseq()?.version.is_some();
+            id.textseq()?.accession.as_ref()?;
+            let mut id = id.clone();
+            let text = id.textseq_mut()?;
+            (text.name, text.release, text.version) = (None, None, None);
+            Some((crate::report::db_subject::handle_key(&id)?, versioned))
+        };
+        let ids = std::iter::once((id, false)).chain(held.into_iter().map(|id| (id, true)));
+        for (id, held) in ids {
+            let Some((key, versioned)) = accession(id) else {
+                continue;
+            };
+            // An id of a loaded sequence answers as its other ids do, also the asked one.
+            let later = self.entry(ask, versioned);
+            if held && !versioned {
+                continue;
+            }
+            let asks = self.versions.entry(key).or_default();
+            let earlier = match versioned {
+                true => &asks.bare,
+                false => &asks.loaded,
+            };
+            let joined = earlier.iter().find_map(|record| {
+                record.first_join(|earlier| match versioned {
+                    true => earlier.shows_version_of(later),
+                    false => later.shows_version_of(earlier),
+                })
+            });
+            if let Some((_, earlier)) = joined {
+                return Some(earlier.ask);
+            }
+            let records = match versioned {
+                true => &mut asks.loaded,
+                false => &mut asks.bare,
+            };
+            Self::record(&mut self.recorded, records, later);
         }
         None
     }
@@ -3153,15 +3256,15 @@ impl LoaderAnswers {
         }
     }
 
-    /// Records the ask `later` of an id of the handle `key` in its record (`AskRecord`).
-    fn record(&mut self, key: crate::report::db_subject::HandleKey, later: AskEntry) {
-        let at = self.recorded;
-        self.recorded += 1;
-        // Most handles have one record.
-        let records = self
-            .by_handle
-            .entry(key)
-            .or_insert_with(|| Vec::with_capacity(1));
+    /// Records the ask `later` of an id in its record (`AskRecord`) among `records`, those of its
+    /// handle, as the next of the `recorded` ids.
+    fn record(recorded: &mut u64, records: &mut Vec<AskRecord>, later: AskEntry) {
+        let at = *recorded;
+        *recorded += 1;
+        if records.is_empty() {
+            // Most handles have one record.
+            records.reserve_exact(1);
+        }
         let answer = |entry: AskEntry| (entry.ask, entry.held);
         match records
             .iter_mut()
@@ -4188,14 +4291,17 @@ impl ListedTitles<'_> {
             usize,
             (
                 &'a crate::seqid::ParsedSeqId,
-                impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
+                impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId> + Clone,
             ),
             LoaderAsk,
         ),
         databases: (&BlastpDatabase, &BlastpDatabase),
     ) -> Result<()> {
-        let Some((id, earlier, other_id)) = answers.ask_joins(id, held, ask) else {
-            return Ok(());
+        let Some((id, earlier, other_id)) = answers.ask_joins(id, held.clone(), ask) else {
+            return match answers.version_joins(id, held, ask) {
+                Some(earlier) => Err(self.version_refusal((rank, id), (ask, earlier), databases)),
+                None => Ok(()),
+            };
         };
         let mut text = Vec::new();
         crate::seqid::label::fasta(id, &mut text);
@@ -4229,6 +4335,35 @@ impl ListedTitles<'_> {
             ),
             self.program,
         ))
+    }
+
+    /// LOSAT's refusal of `LoaderAnswers::version_joins`: the ask `ask` of the subject of rank
+    /// `rank` for the id `id` and the earlier ask `earlier` of another version of its accession.
+    fn version_refusal(
+        &self,
+        (rank, id): (usize, &crate::seqid::ParsedSeqId),
+        (ask, earlier): (LoaderAsk, LoaderAsk),
+        databases: (&BlastpDatabase, &BlastpDatabase),
+    ) -> anyhow::Error {
+        let mut text = Vec::new();
+        crate::seqid::label::fasta(id, &mut text);
+        shared::parsed_refusal(
+            self.oid(rank),
+            &format!(
+                "in {} is shown as {}, by the id {}, and {} has another version of its accession \
+                 (deltablast -show_domain_hits: NCBI BLAST+ shows the highest version that its \
+                 scope has loaded for an id without a version)",
+                if ask.section {
+                    "the domain database"
+                } else {
+                    "-db"
+                },
+                ask.sequence(databases),
+                String::from_utf8_lossy(&text),
+                earlier.sequence(databases),
+            ),
+            self.program,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424

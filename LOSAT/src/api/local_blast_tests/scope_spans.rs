@@ -252,10 +252,9 @@ fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
 // string at line N`): here the first query's, which the archive's request holds. In a call of
 // outfmt 5 (its own), 11 and 6 whose second batch repeats an earlier batch's query
 // (`BATCH_SIZE=1`, each program's `dup2` rows), the archive is the first format of the later search:
-// what its run alone posts beside outfmt 5's run alone reaches the call, in the archive's receiver
-// (`later_search`, line WUX D-42-2) or, without receivers, in the call's diagnostics, as in the
-// call's one search before line RG-XT item X7-2h V1 (review RV-V1 finding 1); the later search's
-// diagnostics were dropped.
+// what its run alone posts beside outfmt 5's run alone is in the archive's receiver
+// (`later_search`, line WUX D-42-2) or, without receivers, nowhere: the call's diagnostics are
+// outfmt 5's run alone's (`OWNER_DECISIONS.d/2285.md`, row of 2026-12-23).
 #[test]
 fn the_archive_of_the_later_search_posts_as_alone() {
     let test = "the_archive_of_the_later_search_posts_as_alone";
@@ -301,18 +300,20 @@ fn the_archive_of_the_later_search_posts_as_alone() {
             for line in xml_posts.split_inclusive(|&byte| byte == b'\n') {
                 assert!(holds(&called.posts, line), "{program}: outfmt 5's posts");
             }
-            for line in beside.split_inclusive(|&byte| byte == b'\n') {
-                assert!(
-                    holds(&called.posts, line) || holds(&later[1], line),
-                    "{program} ({receives}): the archive's post {:?} reaches the call: {}",
-                    String::from_utf8_lossy(line),
-                    String::from_utf8_lossy(&called.posts)
+            if !receives {
+                assert_eq!(
+                    String::from_utf8_lossy(&called.posts),
+                    String::from_utf8_lossy(&xml_posts),
+                    "{program}: the diagnostics of a call without receivers"
                 );
+                continue;
+            }
+            for line in beside.split_inclusive(|&byte| byte == b'\n') {
                 // Line WUX's receivers of the archive's posts (#2072, D-42-2): the archive, a
                 // later format of the call at the later search's first place too, gives them to
                 // its receiver (`local_blast::later_receivers`, `later_search`).
                 assert!(
-                    !receives || holds(&later[1], line),
+                    holds(&later[1], line),
                     "{program}: the archive's post {:?} in its receiver: {}",
                     String::from_utf8_lossy(line),
                     String::from_utf8_lossy(&later[1])

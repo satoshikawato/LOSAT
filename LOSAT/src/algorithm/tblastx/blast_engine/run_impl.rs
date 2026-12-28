@@ -3170,7 +3170,7 @@ fn write_tblastx_outputs(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 output_format == report::TblastxOutputFormat::Archive,
@@ -3206,7 +3206,8 @@ fn write_tblastx_outputs(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(run.title_decodes));
             let of = (first.is_some(), by_other[format_index]);

@@ -1245,7 +1245,7 @@ pub(super) fn render(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 format_number(format.outfmt) == ARCHIVE_FORMAT,
@@ -1278,7 +1278,8 @@ pub(super) fn render(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&tabular.title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -1515,7 +1516,7 @@ fn write_mapped_empty_prologs(
             continue;
         }
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, _) = format
+        let (mut stderr, _, diagnostics) = format
             .later_receivers(
                 &mut outputs.later_warnings,
                 format_index,
@@ -1549,7 +1550,8 @@ fn write_mapped_empty_prologs(
                         outputs
                             .html_posts
                             .as_deref_mut()
-                            .map(|posts| posts as &mut dyn std::io::Write),
+                            .map(|posts| posts as &mut dyn std::io::Write)
+                            .or(diagnostics),
                     )
                 });
                 write_pairwise(

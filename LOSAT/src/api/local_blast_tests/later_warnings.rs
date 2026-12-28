@@ -440,8 +440,10 @@ fn formats_that_share_the_diagnostics_write_a_warning_once_where_one_stops_after
 // writes the archive. The archive after the call's first format gives the post to its own
 // receiver, not to the shared diagnostics, which hold the first format's run: the command line's
 // run of the archive alone writes it to standard error, and LOSAT Web adds it after the argv's
-// own text (line WUX D-42-2, 2026-12-15). Without receivers (the command line, whose one format is
-// the first) it goes to the diagnostics, as before.
+// own text (line WUX D-42-2, 2026-12-15). Without receivers (the library's calls) it goes nowhere:
+// the diagnostics are what the first format's run alone writes to standard error
+// (`OWNER_DECISIONS.d/2285.md`, row of 2026-12-23), also with every other format after it whose
+// writer posts the byte (outfmt 8, 9, 13, 15) or not.
 #[test]
 fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
     let post = "Bad char [0x81] in string at line ";
@@ -479,11 +481,18 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
             "{program}: {alone:?}"
         );
         assert!(!given.refused[3], "{program}: {given:?}");
-        let dropped = search.run(&["0", "6", "7", "11"], false);
-        assert!(
-            dropped.diagnostics.contains(posted.as_str()),
-            "{program}: {dropped:?}"
-        );
+        // Without receivers: every other format after the first, then the archive first.
+        let formats = ["0", "6", "7", "8", "9", "11", "13", "15", "18"];
+        for lead in ["0", "6", "8", "11"] {
+            let mut call = vec![lead];
+            call.extend(formats.iter().copied().filter(|&format| format != lead));
+            let alone = search.run(&[lead], false);
+            let called = search.run(&call, false);
+            assert_eq!(
+                called.diagnostics, alone.diagnostics,
+                "{program}: {call:?} without receivers"
+            );
+        }
     }
 }
 

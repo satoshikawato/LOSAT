@@ -867,7 +867,6 @@ fn write_run(
         if refusals[index].refused() {
             continue;
         }
-        let mut quiet = io::sink();
         let caller_posts = html_posts
             .as_deref_mut()
             .map(|posts| posts as &mut dyn Write);
@@ -876,15 +875,12 @@ fn write_run(
         // review c C3).
         let (mut warnings, posts) = if index == 0 || later.is_some() {
             let place = (&mut *later, index, later_search);
-            let warnings = run_part_stderr(place, index == 0, &mut **diagnostics, &mut quiet);
+            let warnings = run_part_stderr(place, index == 0, &mut **diagnostics);
             (warnings, caller_posts)
         } else {
             let posts =
                 crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
-            (
-                crate::api::local_blast::ReportStderr::Diagnostics(&mut quiet),
-                Some(posts),
-            )
+            (crate::api::local_blast::ReportStderr::Dropped, Some(posts))
         };
         report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
             .map_err(report_error)?;
@@ -1176,14 +1172,9 @@ fn write_run(
                 handle.set_format(index, options.outfmt == 11);
             }
             // The warnings of the batch's queries are written once, with the first format that
-            // is written; NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8,
-            // 9; the only text that their writer writes to it, `seqalign::write_blastx_seqalign`)
-            // at every format, as the other programs write them.
+            // is written.
             let mut quiet = io::sink();
             let report_format = app::ReportFormat::from_number(i32::from(options.outfmt));
-            let seq_annot = report_format
-                .and_then(crate::report::serial::SerialFormat::of)
-                .is_some();
             let warns = !warned;
             // Each format's standard error of the batch's reports also goes to the caller's
             // receiver of the format (`local_blast::later_receivers`): the first written format's
@@ -1214,10 +1205,8 @@ fn write_run(
                 .as_deref_mut()
                 .map(|posts| posts as &mut dyn Write);
             let mut copied;
-            // The BLAST archive's posts go with the format's standard error where it has a
-            // receiver, else to the diagnostics (the archive after the first format of a call
-            // without receivers too).
-            let received = receivers.copy.is_some() || receivers.own.is_some();
+            // Without receivers a later format's standard error goes nowhere
+            // (`LaterReceivers::dropped`).
             let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) = match receivers
             {
                 crate::api::local_blast::LaterReceivers {
@@ -1237,7 +1226,7 @@ fn write_run(
                     own: Some(receiver),
                     ..
                 } => (receiver, caller_posts.take()),
-                _ if warns || seq_annot => (&mut shared, caller_posts.take()),
+                _ if warns => (&mut shared, caller_posts.take()),
                 _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
             };
             // The values of a custom tabular field list are each format's (`reported_batch`
@@ -1287,10 +1276,7 @@ fn write_run(
                         names,
                     },
                     writer,
-                    match received {
-                        true => warnings,
-                        false => &mut shared,
-                    },
+                    warnings,
                 )
                 .map_err(archive_error)
                 .and_then(|()| writer.flush().map_err(Into::into));
@@ -1473,10 +1459,8 @@ fn write_run(
         if let Some(handle) = archive {
             handle.set_muted(options.outfmt != 11);
         }
-        let mut quiet = io::sink();
         let place = (&mut *later, index, later_search);
-        let mut warnings =
-            run_part_stderr(place, Some(index) == first, &mut **diagnostics, &mut quiet);
+        let mut warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
         let ended = report::write_epilog(
             writer,
             &mut warnings,
@@ -1554,8 +1538,7 @@ fn write_read_post(
     for (place, &(index, by_other)) in formats.iter().enumerate() {
         if by_other.is_some() && written.is_ok() {
             let of = (&mut *later, index, later_search);
-            let mut quiet = io::sink();
-            let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics, &mut quiet);
+            let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics);
             written = post.write_own(None, false, by_other, &mut stderr);
         }
     }
@@ -1596,7 +1579,7 @@ fn write_prefetch_posts(
 /// warnings of the formatters that they make, `x_CheckTaxDB`): as its batches' reports, to the
 /// caller's receiver of the format (`local_blast::later_receivers`), and for the call's `first`
 /// written format, not in a later search of the call, to the diagnostics too. Without receivers
-/// the first format's go to the diagnostics and a later one's nowhere (`quiet`).
+/// the first format's go to the diagnostics and a later one's nowhere.
 fn run_part_stderr<'s>(
     (later, index, later_search): (
         &'s mut Option<&mut [crate::api::local_blast::LaterPosts]>,
@@ -1605,7 +1588,6 @@ fn run_part_stderr<'s>(
     ),
     first: bool,
     diagnostics: &'s mut dyn Write,
-    quiet: &'s mut io::Sink,
 ) -> crate::api::local_blast::ReportStderr<'s> {
     use crate::api::local_blast::{later_receivers, LaterReceivers, ReportStderr};
     // `None`: only the queries' warnings, which neither part writes, ask for the format.
@@ -1624,7 +1606,7 @@ fn run_part_stderr<'s>(
             ..
         } => ReportStderr::Own(receiver),
         _ if first => ReportStderr::Diagnostics(diagnostics),
-        _ => ReportStderr::Diagnostics(quiet),
+        _ => ReportStderr::Dropped,
     }
 }
 

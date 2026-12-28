@@ -16176,7 +16176,7 @@ fn report_call(
         // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
         // first's.
         let by_other = by_other_of(format_index);
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (outfmt == BlastpReport::Archive, by_other),
             &shared_posts,
@@ -16207,7 +16207,8 @@ fn report_call(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
             let of = (first_lines.is_some(), by_other);

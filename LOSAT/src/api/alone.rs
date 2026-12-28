@@ -2065,12 +2065,12 @@ impl ReportOutputs<'_> {
     /// in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's
     /// warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
     /// post at its read); the later search's diagnostics hold no such line where the caller has receivers
-    /// (`later_receivers`). Where it has none the later search's posts without a match (also a
-    /// later format's writer's own lines and the archive's posts) follow the first search's in the
-    /// call's diagnostics. Its `-html` posts come after them. The hit list and the observer's
-    /// events, each query's statistics among them (`FormatObserver::query_stats`), are those of the
-    /// search of the formats of one batch's scope, whose rows they mark. Each format's refusal is
-    /// its own search's. The search of the call's first format runs first. Of the errors with which
+    /// (`later_receivers`). Where it has none the later search's posts without a match go nowhere,
+    /// as every later format's own lines (`LaterReceivers::dropped`), but where the first search's
+    /// first written format stopped, as above. Its `-html` posts come after them. The hit list and
+    /// the observer's events, each query's statistics among them (`FormatObserver::query_stats`), are
+    /// those of the search of the formats of one batch's scope, whose rows they mark. Each format's
+    /// refusal is its own search's. The search of the call's first format runs first. Of the errors with which
     /// its two searches fail the call, each at its own first check that refuses one of its formats,
     /// the call fails with the one of the lowest place (`SpanCalls`): an error of the first search
     /// where no format of the later one that fails the call comes before it (the later search does
@@ -2204,9 +2204,6 @@ impl ReportOutputs<'_> {
                         receiver.append(posts);
                     }
                 }
-                if !first_stopped {
-                    new.clear();
-                }
                 if later && !later_stopped {
                     let of_first = new_posts(&later_lines, &first_copy);
                     for (at, receiver) in receivers.iter_mut().enumerate().take(run_span.len()) {
@@ -2220,6 +2217,11 @@ impl ReportOutputs<'_> {
                         }
                     }
                 }
+            }
+            // They are lines of every format's run where the first search's first format stopped, else
+            // of the later search's formats alone: the call's diagnostics are its first format's.
+            if !first_stopped {
+                new.clear();
             }
             match later {
                 false => first_copy.leave_out(warnings.iter().flat_map(LaterPosts::copies)),

@@ -2097,13 +2097,17 @@ pub(super) fn run(
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
-    // the stage has the bounds, `latest_bound`), unless the chunk's scan ranges step back
-    // (`latest_ranges_ascend`: those go to the chains).
+    // the stage has the bounds, `latest_bound`), unless the search's scan ranges can step back
+    // (`PrelimBatch::ranges_can_step_back`): then every chunk goes to the chains, those that ascend
+    // too, because a later step back reads the cells they leave there.
     let latest = if latest_on() {
+        debug_assert!(
+            x.ranges_can_step_back || latest_ranges_ascend(x, disc.template_length),
+            "LOSAT_X_DCLATEST: scan ranges step back in a search whose ranges ascend"
+        );
         latest_bound(x).filter(|_| {
-            let ascend = latest_ranges_ascend(x, disc.template_length);
-            latest::count_stage(ascend);
-            ascend
+            latest::count_stage(!x.ranges_can_step_back);
+            !x.ranges_can_step_back
         })
     } else {
         None

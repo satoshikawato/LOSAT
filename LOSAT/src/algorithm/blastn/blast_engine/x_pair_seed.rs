@@ -123,6 +123,8 @@ pub(super) struct Inputs<'a> {
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
+    /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
+    pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
 }
 

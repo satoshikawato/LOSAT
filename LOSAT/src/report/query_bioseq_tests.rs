@@ -8362,6 +8362,13 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
         (own, "ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
         (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "=ff", "=ff"),
         (own, "gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
+        // One best id: NCBI shows the first in the second's section too.
+        (
+            own,
+            "lcl|r gi|5|gb|KCW91004.1|NMX gi|5|gb|KCW91004.1|NMY",
+            "f",
+            "f",
+        ),
         // The first of the pair is in a batch where two versions match: no find of one query.
         (
             own,
@@ -11058,7 +11065,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 /// after a `*` where DUST masks the query), in the scope of the run (`xml`) or of one batch, for a
 /// table: by batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!`
 /// LOSAT's refusal, which ends the run. `ranged`: under a `-query_loc` range. Each query has as many
-/// letters as its number tells, or with `alike` as every other. After a `=`, `sequence` is a
+/// letters as its number tells, fewer than the one before (BLASTN's set-up reads a repeat within the
+/// earlier record), or with `alike` as every other. After a `=`, `sequence` is a
 /// `-subject` record, whose scope is the run's.
 fn found_by_batch(
     (sequence, batches): (&str, &str),
@@ -11071,7 +11079,7 @@ fn found_by_batch(
         .collect();
     let fasta: String = (batches.iter().flatten().enumerate())
         .map(|(n, id)| {
-            let letters = "ACGT".repeat(if alike { 1 } else { n + 1 });
+            let letters = "ACGT".repeat(if alike { 1 } else { 9 - n });
             format!(">{} q{n}\n{letters}\n", id.trim_start_matches('*'))
         })
         .collect();

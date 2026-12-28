@@ -457,7 +457,7 @@ pub(crate) fn is_another_bioseq(query: QueryRecordRef<'_>, first: QueryRecordRef
 }
 
 /// Whether one of the ids `ids` has the handle of `id`.
-fn has_handle_of(
+pub(crate) fn has_handle_of(
     ids: &[crate::seqid::model::ParsedSeqId],
     id: &crate::seqid::model::ParsedSeqId,
 ) -> bool {
@@ -1264,7 +1264,10 @@ impl FoundShown {
             return Err(NotNoted::NoHolder);
         }
         let of = |holder| holder_record(holder, first, &record, skipped);
-        let apart = taken.is_ok_and(|(holder, _)| of(holder).is_some_and(QueryRecordRef::is_apart));
+        // No record that the range skips repeats another: none is read again for it.
+        let apart = taken.is_ok_and(|(holder, _)| {
+            holder < SKIPPED_HOLDER && of(holder).is_some_and(QueryRecordRef::is_apart)
+        });
         let mut made = taken.and_then(|taken| {
             let made = self.holder_bioseq(taken, reported, &of, protein)?;
             Ok((taken.0, made))
@@ -1289,7 +1292,8 @@ impl FoundShown {
                     (holders.found(keys), reported)
                 })
             };
-            if refused || bound.is_ok() {
+            let another = |bound: (usize, bool)| taken != Ok(bound);
+            if refused || bound.is_ok_and(another) {
                 made = bound.and_then(|bound| {
                     let made = self.holder_bioseq(bound, reported, &of, protein)?;
                     Ok((bound.0, made))

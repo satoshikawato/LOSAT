@@ -1995,18 +1995,24 @@ impl RepeatsRead<'_> {
     /// (`BelievedIds::apart`), else beside the earlier record. `record` gives none for an earlier
     /// record that no `-subject` record's id matches (BLASTN's and BLASTX's batches no longer hold
     /// it): of its repeat, only an id that the earlier record does not hold can match one, so
-    /// the two are apart where a record's display id finds either here.
+    /// the two are apart where a record's display id finds either here. None of a repeat whose best id
+    /// the earlier record holds (`gi|7|gb|X.1|NAMEB` after `gi|7|gb|X.1|NAMEA`): NCBI finds the
+    /// earlier record for the repeat's own Seq-loc, so its section shows that record as LOSAT's does.
     fn apart<'r>(
         self,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
     ) -> crate::seqid::relation::QueryIndex {
-        use crate::report::query_bioseq::is_another_bioseq;
+        use crate::report::query_bioseq::{has_handle_of, is_another_bioseq};
         let pairs = self.repeats.iter().filter_map(|repeat| {
             let query = record(repeat.item)?;
             let first = record(repeat.first);
             let another =
                 query.is_apart() || first.is_none_or(|first| is_another_bioseq(query, first));
-            another.then_some((query, first))
+            let of_first = || {
+                let best = query.believed.map(|own| &own.best).zip(first);
+                best.is_some_and(|(best, first)| has_handle_of(first.bioseq_ids(), best))
+            };
+            (another && !of_first()).then_some((query, first))
         });
         crate::seqid::relation::QueryIndex::of_shown(pairs.enumerate().flat_map(
             |(pair, (query, first))| {

@@ -1935,6 +1935,12 @@ pub(super) fn print_object(
             (order, prefetched),
             (shown_hits, unread_from),
         );
+        for id in &read_hits.first_spellings {
+            if let Err(error) = subjects.index_of(inputs, &scope, id) {
+                catch_up_tables!(0);
+                return Err(error);
+            }
+        }
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
                 first_global = align.is_global();
@@ -4307,7 +4313,7 @@ fn refuse_hits(
     subjects: &Subjects<'_>,
     (runs, run_ids): (&[u32], &[&ParsedSeqId]),
     joined: &JoinedBioseqs<'_>,
-    read_hits: &ReadHits,
+    read_hits: &ReadHits<'_>,
     (table_runs, sorted): (bool, bool),
     formatting: &super::formatting::Formatting,
     inputs: &ObjectInputs<'_>,
@@ -8532,21 +8538,25 @@ fn joined_hits(aligns: &[ReadAlign<'_>], hits: Vec<Vec<usize>>) -> Vec<Vec<usize
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its
 /// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
 /// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
-struct ReadHits {
+struct ReadHits<'a> {
     /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
     /// it is read). After the prefetch every hit is loaded.
     sorted: Option<Vec<bool>>,
     /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
     unread_from: usize,
+    /// Under a sort, before the prefetch, the first spelling that the report looks up of each
+    /// local subject id that it reads in several letter cases (`tabular::first_spellings`): its
+    /// answer is every spelling's, and the plan reads the Seq-aligns in the set's order.
+    first_spellings: Vec<&'a ParsedSeqId>,
 }
 
-impl ReadHits {
+impl<'a> ReadHits<'a> {
     /// The hits that the report reads of the Seq-aligns `set` of one query, in the report's
     /// order `order` (`prefetched`: after the prefetch): the first `shown`
     /// (`max(-num_descriptions, -num_alignments)`) in the sorted order, or without a sort those
     /// before `unread_from`.
     fn of_query(
-        set: &[crate::report::serial::asn_types::view::V<'_>],
+        set: &[crate::report::serial::asn_types::view::V<'a>],
         (order, prefetched): (ReportOrder, bool),
         (shown, unread_from): (usize, usize),
     ) -> Self {
@@ -8565,9 +8575,11 @@ impl ReadHits {
         } else {
             None
         };
+        let (sorted, first_spellings) = sorted.unzip();
         ReadHits {
             sorted,
             unread_from,
+            first_spellings: first_spellings.unwrap_or_default(),
         }
     }
 
@@ -8699,13 +8711,13 @@ fn sorted_set_hits<'a>(
 /// the sorted set, [`sorted_set_hits`]). A hit that the report never reads is not looked up,
 /// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
 /// review r9m H1 and H2). `None` (every hit read) where the report ends in the query
-/// ([`sorted_set_hits`]' `None`).
+/// ([`sorted_set_hits`]' `None`). With them, [`ReadHits::first_spellings`].
 fn sorted_read_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
     sort: ReportSort,
     tblastx: bool,
     shown: usize,
-) -> Option<Vec<bool>> {
+) -> Option<(Vec<bool>, Vec<&'a ParsedSeqId>)> {
     let sorted = sorted_set_hits(set, sort, tblastx)?;
     let hits = sorted.s_idxs.last().map_or(0, |&last| last as usize + 1);
     let mut read = vec![false; hits];
@@ -8713,7 +8725,9 @@ fn sorted_read_hits<'a>(
     for &at in reported.iter().take(shown).flatten() {
         read[sorted.s_idxs[at] as usize] = true;
     }
-    Some(read)
+    let ids =
+        (reported.iter().take(shown).flatten()).filter_map(|&at| sorted.aligns[at].seq_id(1).ok());
+    Some((read, super::tabular::first_spellings(ids)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118

@@ -3446,6 +3446,35 @@ fn write_local_handle_key(tag: &ObjectId, out: &mut Vec<u8>) {
     }
 }
 
+/// The handle of the local id `id` whose tag is a string, which may be spelled in several letter
+/// cases; `None` for another id.
+fn local_handle(id: &ParsedSeqId) -> Option<ScopeHandle> {
+    match id {
+        ParsedSeqId::Local(ObjectId::Str(_)) => ScopeHandle::of(id),
+        _ => None,
+    }
+}
+
+/// Of the local ids among `ids` whose handle comes in several spellings, the first of each handle:
+/// the one that NCBI's scope looks up where `ids` are the subject ids of a report's hits in the
+/// order in which it reads them ([`Subjects::found_spelling`]).
+pub(super) fn first_spellings<'i>(
+    ids: impl Iterator<Item = &'i ParsedSeqId>,
+) -> Vec<&'i ParsedSeqId> {
+    let mut firsts: FxHashMap<ScopeHandle, (&ParsedSeqId, bool)> = FxHashMap::default();
+    let mut several = Vec::new();
+    for id in ids {
+        let Some(handle) = local_handle(id) else {
+            continue;
+        };
+        let (first, noted) = firsts.entry(handle).or_insert((id, false));
+        if *first != id && !std::mem::replace(noted, true) {
+            several.push(*first);
+        }
+    }
+    several
+}
+
 /// Byte keys kept once each in one block, numbered in the order in which they came
 /// ([`Handles`]): `ends` gives the end of each key in `bytes`, `slots` the number of the key at
 /// its hash (at the next free value where another key has the same hash; no key is taken out).
@@ -5064,6 +5093,9 @@ pub(super) struct Subjects<'db> {
     /// The position in `keys` of each id. Ids are one key where they are equal: two ids that
     /// NCBI's scope may find as two sequences (`gb|X|` and `gb|X.1|`) are never one.
     key_at: FxHashMap<ParsedSeqId, usize>,
+    /// The position in `keys` of the first spelling found of each local id's handle
+    /// ([`Self::found_spelling`]).
+    local_at: FxHashMap<ScopeHandle, usize>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
@@ -5288,6 +5320,28 @@ impl<'db> Subjects<'db> {
         Some(self.keys[at].1)
     }
 
+    // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_tree.hpp:767-770
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2195-2240
+    /// The subject index of the local id `id`, which no equal id found before, where another
+    /// spelling of its handle did (`handle`, [`local_handle`]: local ids that differ in letter
+    /// case alone are one handle, whose first answer the scope keeps, also that no Bioseq holds
+    /// it): `id` finds it from then on. A version 5 database finds a local id by its case, so its
+    /// own lookup could answer otherwise (line RG-F3, review 19 H-1, cells `r19_lc_a5` to `_d5`,
+    /// NCBI BLAST+ 2.17.0 rc 0).
+    fn found_spelling(&mut self, id: &ParsedSeqId, handle: Option<&ScopeHandle>) -> Option<usize> {
+        let (_, index) = self.keys[*self.local_at.get(handle?)?];
+        self.add_key(id, index);
+        Some(self.note_found_id(index, id))
+    }
+
+    /// Adds the Seq-align subject id `id`, which found the subject `index`, to `keys`.
+    fn add_key(&mut self, id: &ParsedSeqId, index: usize) {
+        let key_at = self.keys.len();
+        self.key_at.insert(id.clone(), key_at);
+        self.keys.push((id.clone(), index));
+        self.last = Some(key_at);
+    }
+
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
     /// it: one that a report reads, which loads it where it is (`ScopeWalk::load`). The walk
     /// holds the loads of the reads before this one, which tell the sequence of an id whose lookup
@@ -5363,9 +5417,19 @@ impl<'db> Subjects<'db> {
                 index
             }
             None => {
-                scope.note_handles([id]);
-                let source = self.loaded_source(inputs, scope, id)?;
-                self.admit(inputs, scope, id, source, false)?
+                let handle = local_handle(id);
+                match self.found_spelling(id, handle.as_ref()) {
+                    Some(index) => index,
+                    None => {
+                        scope.note_handles([id]);
+                        let source = self.loaded_source(inputs, scope, id)?;
+                        let index = self.admit(inputs, scope, id, source, false)?;
+                        if let Some(handle) = handle {
+                            self.local_at.insert(handle, self.keys.len() - 1);
+                        }
+                        index
+                    }
+                }
             }
         };
         if let SubjectSource::NoBioseq(subject) = &self.sources[index] {
@@ -5582,8 +5646,26 @@ impl<'db> Subjects<'db> {
         // The lookups of one piece (the order of the ids, no load between them) as the ids come,
         // where the pieces do not decide; else after the pieces are known.
         let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
+        // The first spelling of each local id's handle, and the later ones, which take its answer
+        // (`found_spelling`).
+        let mut spelled: FxHashMap<ScopeHandle, &ParsedSeqId> = FxHashMap::default();
+        let mut respelled: Vec<(&ParsedSeqId, ScopeHandle)> = Vec::new();
         for &id in ids {
             if seen.insert(std::ptr::from_ref(id)) && (!has_known || self.known(id).is_none()) {
+                if let Some(handle) = local_handle(id) {
+                    if self.found_spelling(id, Some(&handle)).is_some() {
+                        continue;
+                    }
+                    match spelled.entry(handle) {
+                        Entry::Occupied(first) => {
+                            respelled.push((id, first.key().clone()));
+                            continue;
+                        }
+                        Entry::Vacant(first) => {
+                            first.insert(id);
+                        }
+                    }
+                }
                 if pieces_decide {
                     todo.push(id);
                 } else {
@@ -5718,6 +5800,12 @@ impl<'db> Subjects<'db> {
                 self.admit(inputs, scope, id, source, loads_noted)?;
             }
         }
+        for (handle, first) in spelled {
+            self.local_at.insert(handle, self.key_at[first]);
+        }
+        for (id, handle) in respelled {
+            self.found_spelling(id, Some(&handle));
+        }
         Ok((finds_none, throws))
     }
 
@@ -5814,10 +5902,7 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
         let index = self.subject_index(inputs, scope, id, source, note)?;
-        let key_at = self.keys.len();
-        self.key_at.insert(id.clone(), key_at);
-        self.keys.push((id.clone(), index));
-        self.last = Some(key_at);
+        self.add_key(id, index);
         Ok(index)
     }
 
@@ -8743,7 +8828,8 @@ impl SamNames {
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
 #[derive(Clone, Copy)]
 pub(super) enum RowIds<'s> {
-    /// The query's, then the subject's (the XML, XML2 and JSON reports).
+    /// The query's, then the subject's (the XML, XML2 and JSON reports;
+    /// [`SubjectScope::hit_rows`]).
     QuerySubject,
     /// The tabular rows' ([`RowLookups`], which the rows' reads follow too, `PrePass::row`).
     Fields(RowLookups<'s>),
@@ -8798,8 +8884,9 @@ impl RowIds<'_> {
     ) -> bool {
         let rows = match self {
             RowIds::Fields(lookups) => return lookups.walk(align, look),
-            RowIds::QuerySubject | RowIds::Pairwise { .. } => [Some(0), Some(1)],
+            RowIds::Pairwise { .. } => [Some(0), Some(1)],
             RowIds::TaxSubjects(_) => [Some(1), None],
+            RowIds::QuerySubject => unreachable!("the hits' lookups (`hit_rows`)"),
             RowIds::RefTarget { .. } => unreachable!("the names' lookups (`sam_rows`)"),
         };
         for row in rows.into_iter().flatten() {
@@ -9306,7 +9393,23 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
-        let entry = self.ids.entry(id);
+        self.find_asked(held, (None, id))
+    }
+
+    /// [`Self::find_after_queries`] of the Seq-id `id` with the number of its entry in this
+    /// scope's table, where the caller has it.
+    fn find_asked(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        (number, id): Asked<'_>,
+    ) -> std::result::Result<ScopeAnswer, Finds> {
+        let entry = match number {
+            Some(number) => {
+                debug_assert_eq!(self.ids.find(id), Ok(number));
+                self.ids.at(number)
+            }
+            None => self.ids.entry(id),
+        };
         if let Some(answer) = (self.state(entry.handle)).and_then(HandleState::answer) {
             return answer;
         }
@@ -9578,7 +9681,49 @@ impl SubjectScope {
         let Ok(kept) = super::archive::prune_seqalign_len(set, cut, |_, _| {}) else {
             return false;
         };
-        self.walk_rows(held, iter_set(&set[..kept], rows.split()), rows)
+        let mut aligns = iter_set(&set[..kept], rows.split());
+        if let RowIds::QuerySubject = rows {
+            return self.hit_rows(
+                held,
+                aligns.map(|align| {
+                    let id = |row| Some((None, align.seq_id(row).ok()?));
+                    Some([id(0)?, id(1)?])
+                }),
+            );
+        }
+        aligns.all(|align| rows.walk(&align, |_, id| self.found_by(held, (None, id))))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:131-164, 372-375, 480-497
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 357-360
+    /// The lookups of the XML, XML2 and JSON reports ([`RowIds::QuerySubject`]) of the Seq-aligns
+    /// whose query and subject ids are `rows`: the first subject id of each hit (the Seq-aligns
+    /// that follow each other whose subject ids match the hit's first), then for each Seq-align
+    /// the query's and, where that finds a Bioseq, the subject's (`IsNa` of the null handle throws
+    /// before it). `false` where a read throws (`None`: the lookups end there). Line RG-F3, review
+    /// 19 H-2 (cell `r19_x5_c`, NCBI BLAST+ 2.17.0 rc 0).
+    fn hit_rows<'i>(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        rows: impl Iterator<Item = Option<[Asked<'i>; 2]>>,
+    ) -> bool {
+        let mut hit: Option<Asked<'i>> = None;
+        for row in rows {
+            let Some([query, subject]) = row else {
+                return false;
+            };
+            let same = hit.is_some_and(|(number, first)| {
+                (number.is_some() && number == subject.0) || compare(first, subject.1) == Sic::Yes
+            });
+            if !same {
+                self.found_by(held, subject);
+                hit = Some(subject);
+            }
+            if self.found_by(held, query) {
+                self.found_by(held, subject);
+            }
+        }
+        true
     }
 
     /// [`Self::rows_of`] the result set `set` of an XML2/JSON object's rows `rows`
@@ -9589,17 +9734,11 @@ impl SubjectScope {
         let Some(kept) = rows.whole_kept(set) else {
             return false;
         };
-        for &number in kept.iter().flatten() {
-            let Some(id) = rows.id(number) else {
-                return false;
-            };
-            debug_assert_eq!(self.ids.find(id), Ok(number));
-            let entry = self.ids.at(number);
-            if !(self.state(entry.handle)).is_some_and(HandleState::is_bound) {
-                let _ = self.find_unbound(held, entry, id);
-            }
-        }
-        true
+        let asked = |number| Some((Some(number), rows.id(number)?));
+        self.hit_rows(
+            held,
+            (kept.iter()).map(|&[query, subject]| Some([asked(query)?, asked(subject)?])),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-173, 420-430
@@ -9700,24 +9839,12 @@ impl SubjectScope {
         Some(numbers.map(|number| self.sam_names.ids.get(&number)))
     }
 
-    /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of `aligns`, in
-    /// that order ([`RowIds::walk`], [`Self::found_by`]); `false` where a read throws (the lookups
-    /// end there).
-    fn walk_rows<'a>(
-        &mut self,
-        held: ScopeHeld<'_, '_>,
-        mut aligns: impl Iterator<Item = ReadAlign<'a>>,
-        rows: RowIds<'_>,
-    ) -> bool {
-        aligns.all(|align| rows.walk(&align, |_, id| self.found_by(held, id)))
-    }
-
-    /// The lookup of `id` ([`Self::find_after_queries`]) and whether it found a Bioseq: a query
+    /// The lookup of `id` ([`Self::find_asked`]) and whether it found a Bioseq: a query
     /// Bioseq, or a `-subject` Bioseq (the first added of an untitled tie,
     /// [`SubjectMiss::taken`]); a miss that LOSAT does not decide counts as found (its row
     /// refuses where it reads the answer).
-    fn found_by(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) -> bool {
-        match self.find_after_queries(held, id) {
+    fn found_by(&mut self, held: ScopeHeld<'_, '_>, asked: Asked<'_>) -> bool {
+        match self.find_asked(held, asked) {
             Err(_) => true,
             Ok(answer) => !matches!(answer.or_else(SubjectMiss::taken), Ok(None)),
         }
@@ -9799,7 +9926,13 @@ impl SubjectScope {
         let Ok(kept) = super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}) else {
             return false;
         };
-        self.walk_rows(held, aligns[..kept].iter().copied(), RowIds::QuerySubject)
+        let rows = RowIds::Pairwise {
+            descriptions,
+            alignments,
+            order,
+        };
+        (aligns[..kept].iter())
+            .all(|align| rows.walk(align, |_, id| self.found_by(held, (None, id))))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588

@@ -431,7 +431,7 @@ fn document() -> OneFile {
             (ENTRIES, TEXT, |name, _| head(name, named::SEQ_ENTRY)),
             (ENTRIES, BINARY, |name, _| head(name, named::SEQ_ENTRY)),
             (ENTRIES, TEXT, |name, _| head(name, named::BIOSEQ_SET)),
-            (MASKS, &[".asn", ".asnb"], |name, _| {
+            (MASKS, &[".asn", ".asnt", ".asnb"], |name, _| {
                 head(name, named::BLAST_DB_MASK_INFO)
             }),
             ("tests/seqdb/db", &[".phr", ".nhr"], |_, _| {
@@ -462,6 +462,11 @@ fn pssm() -> OneFile {
 fn archive() -> OneFile {
     use crate::blast_formatter::exercise_tests::{format_archive_as, FORMATS};
     const RPSBPROC_HEAD: u8 = FORMATS.len() as u8;
+    /// The formats in turn, the turn shifted by one after each round: `one_file_seeds` takes every
+    /// n-th file, which must not take one format alone where n is their number.
+    fn format_of(number: usize) -> u8 {
+        ((number + number / FORMATS.len()) % FORMATS.len()) as u8
+    }
     OneFile {
         head: 1,
         read: |head, file, trace| match head[0] % (RPSBPROC_HEAD + 1) {
@@ -476,17 +481,11 @@ fn archive() -> OneFile {
             ),
         },
         seeds: vec![
-            (ARCHIVES, TEXT, |_, number| {
-                vec![(number % FORMATS.len()) as u8]
-            }),
-            (ARCHIVES, BINARY, |_, number| {
-                vec![(number % FORMATS.len()) as u8]
-            }),
-            (ARCHIVES, XML, |_, number| {
-                vec![(number % FORMATS.len()) as u8]
-            }),
+            (ARCHIVES, TEXT, |_, number| vec![format_of(number)]),
+            (ARCHIVES, BINARY, |_, number| vec![format_of(number)]),
+            (ARCHIVES, XML, |_, number| vec![format_of(number)]),
             ("tests/fixtures/archive_read", &[""], |_, number| {
-                vec![(number % FORMATS.len()) as u8]
+                vec![format_of(number)]
             }),
             (RPSBPROC, TEXT, |_, _| vec![RPSBPROC_HEAD]),
         ],
@@ -527,7 +526,7 @@ fn seq_entry() -> OneFile {
         seeds: vec![
             (ENTRIES, TEXT, |_, _| vec![0]),
             (ENTRIES, BINARY, |_, _| vec![1]),
-            (MASKS, &[".asn", ".asnb"], |_, _| vec![2]),
+            (MASKS, &[".asn", ".asnt", ".asnb"], |_, _| vec![2]),
         ],
     }
 }

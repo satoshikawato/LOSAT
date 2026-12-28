@@ -21,11 +21,12 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 
 A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
 checks are on), a hang, an allocation past the limit and a report of the address sanitizer are findings.
-The targets and the damaged-input tests of `cargo test` call the same functions
-(the `exercise_tests.rs` of each reader's module); `src/fuzz_entry.rs` describes the form of an input. An
-input of a target that reads databases changes the files of a fixture and cannot remove one, so a file that is read only where another is missing is not
-read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No fixture has a GI mask
-(`.gni`, `.gno`, `.gnd`), so the `.?og` files, which only its reader opens, are not read.
+The targets and the damaged-input tests of `cargo test` call the same functions (the `exercise_tests.rs`
+of each reader's module); `src/fuzz_entry.rs` describes the form of an input. An input of a target that
+reads databases changes the files of a fixture and cannot remove one, so a file that is read only where
+another is missing is not read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No
+fixture has a GI mask (`.gni`, `.gno`, `.gnd`), so the `.?og` files, which only its reader opens, are not
+read.
 
 ## Use (Linux x86-64)
 

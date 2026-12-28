@@ -322,8 +322,12 @@ fn dust_binds_an_accession_alone_to_the_version_that_it_masks() {
                 TypesWritten::None,
                 subjects.iter().map(FastaRecord::believed),
             );
-        let (_, refusal, warnings) =
-            read_beside(&mut scopes, &subjects, &batches(), (false, false));
+        let (_, refusal, warnings) = read_beside(
+            &mut scopes,
+            (&subjects, None),
+            &batches(),
+            (false, false),
+        );
         assert_eq!((refusal, &warnings[..]), (None, failed), "{subject}");
     }
 }

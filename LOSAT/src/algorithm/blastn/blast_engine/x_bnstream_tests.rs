@@ -1015,7 +1015,7 @@ fn units_items_with_ordered_claims_hand_over_in_order_without_a_hang() {
 // (`XUnits::to_claim`), two threads, 4 items, a window of 2: on at the start, off once a claim
 // found the window full (item 0's search waits for that), on again when items 0 and 1 are handed
 // over (item 2 may be claimed then, and its search waits for this check; item 3 is left), off after
-// the pass. Catches a source that is not set where the window moves (then the look-ahead helpers
+// the pass; with it the idle count's own mark of a pass (`XIdle::claimable`). Catches a source that is not set where the window moves (then the look-ahead helpers
 // would stay on their loops beside items to claim) or not cleared where a claim finds nothing (no
 // thread would look ahead).
 #[test]
@@ -1027,7 +1027,10 @@ fn units_the_window_is_a_source_while_it_has_an_item() {
         let seen_on = AtomicBool::new(false);
         let search = |_: &mut (), i: usize| match i {
             0 => wait_for(|| !units.to_claim(), "a claim that finds the window full"),
-            1 => assert!(units.to_claim(), "on until a claim finds nothing"),
+            1 => assert!(
+                units.to_claim() && units.idle().claimable(),
+                "on until a claim finds nothing"
+            ),
             2 => wait_for(|| seen_on.load(Ordering::SeqCst), "the window's move"),
             _ => {}
         };
@@ -1047,7 +1050,10 @@ fn units_the_window_is_a_source_while_it_has_an_item() {
             handed
         });
         assert_eq!(handed, vec![0, 1, 2, 3], "hand_any {hand_any}");
-        assert!(!units.to_claim(), "hand_any {hand_any}: on after the pass");
+        assert!(
+            !units.to_claim() && !units.idle().claimable(),
+            "hand_any {hand_any}: on after the pass"
+        );
     }
 }
 

@@ -4046,13 +4046,16 @@ impl PrelimHitCollector {
     }
 }
 
-/// The preliminary HSPs that the traceback reads, for each subject: the kept lists of the
-/// queries, a query after another. NCBI's `BlastHSPStreamClose` sorts the kept lists by
+/// The preliminary HSPs that the traceback reads: the subjects of a subject set with a kept HSP,
+/// ascending, each with the kept lists of the queries, a query after another. NCBI's `BlastHSPStreamClose` sorts the kept lists by
 /// subject, and the traceback reads each subject's lists (`BlastHSPStreamBatchRead`); the
 /// traceback of one query's list does not depend on the lists of the other queries.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
-fn prelim_hits_by_subject(hit_lists: PrelimHitLists, num_subjects: usize) -> Vec<Vec<PrelimHit>> {
+fn prelim_hits_by_subject(
+    hit_lists: PrelimHitLists,
+    num_subjects: usize,
+) -> Vec<(u32, Vec<PrelimHit>)> {
     // No NCBI counterpart: each subject's list is made at its size, so that it is not copied as it
     // grows (with one subject, every kept HSP of the batch was copied again at each doubling).
     let mut sizes = vec![0usize; num_subjects];
@@ -4069,7 +4072,11 @@ fn prelim_hits_by_subject(hit_lists: PrelimHitLists, num_subjects: usize) -> Vec
             by_subject[list.oid as usize].extend(list.hsps);
         }
     }
-    by_subject
+    // (NCBI's stream holds lists of kept HSPs only: a subject without one is not in it)
+    (0u32..)
+        .zip(by_subject)
+        .filter(|(_, kept)| !kept.is_empty())
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203

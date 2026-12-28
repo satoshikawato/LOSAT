@@ -119,8 +119,8 @@ pub(super) struct SubjectPasses<'a> {
 
 impl SubjectPasses<'_> {
     /// The records of a subject set (none for a database). Their count is the number of subjects that
-    /// `search_subjects` searches and the number of lists into which the subject set's traceback pass
-    /// groups the kept HSPs (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
+    /// `search_subjects` searches in the preliminary pass, and its traceback pass groups the kept HSPs by
+    /// them (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
     /// and trace lines (a database's sequences are "unknown" there).
     ///
     /// No NCBI counterpart: an accessor of LOSAT's subject set; NCBI reads each subject through a
@@ -317,6 +317,8 @@ impl SubjectPasses<'_> {
     /// (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707
+    /// The traceback visits the subjects with a kept HSP alone (`kept`, by OID), as the database's
+    /// does (`database::traceback_listed`) and as NCBI's reads the lists of its stream.
     /// Each subject's results go to `sink` in OID order, which fills the hit lists as NCBI's
     /// `Blast_HitListUpdate` does, one HSP list at a time. One thread hands each subject over as
     /// soon as it is searched, so only the HSPs the hit lists keep stay in memory. Two or more
@@ -326,13 +328,20 @@ impl SubjectPasses<'_> {
     /// over; no thread waits for the others' results).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
-        kept: Option<&[Vec<PrelimHit>]>,
+        kept: Option<&[(u32, Vec<PrelimHit>)]>,
         scan: Option<&ScanBatch<'_>>,
         sink: &mut (dyn FnMut(usize, Option<SubjectHits>, Vec<PrelimHit>) + Send),
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
         let new_state = || self.new_scratch();
-        let search_one = |state: &mut SubjectState, s_idx: usize| {
+        // The pass's items: every subject, or in the traceback those with a kept HSP.
+        let num_items = kept.map_or_else(|| self.subject_records().len(), <[_]>::len);
+        let subject_of = |item: usize| kept.map_or(item, |kept| kept[item].0 as usize);
+        let mut sink = |item: usize, hits: Option<SubjectHits>, prelim: Vec<PrelimHit>| {
+            sink(subject_of(item), hits, prelim);
+        };
+        let search_one = |state: &mut SubjectState, item: usize| {
+            let s_idx = subject_of(item);
             self.search_subject::<UNGAPPED>(
                 s_idx,
                 self.subjects
@@ -341,10 +350,9 @@ impl SubjectPasses<'_> {
                     .subject(s_idx),
                 state,
                 scan,
-                kept.map(|kept| &kept[s_idx]),
+                kept.map(|kept| &kept[item].1),
             )
         };
-        let num_subjects = self.subject_records().len();
         if use_parallel {
             #[cfg(all(
                 feature = "parallel",
@@ -363,25 +371,25 @@ impl SubjectPasses<'_> {
                         // also before it claims a subject while a subject's chunk claims are
                         // open (`x_bnunits::XUnits::claims_open`).
                         x_bnstream::search_in_order(
-                            num_subjects,
+                            num_items,
                             window,
                             false,
                             self.prelim_batch.x_units,
                             &new_state,
                             &search_one,
-                            &mut |s_idx, (hits, prelim)| sink(s_idx, hits, prelim),
+                            &mut |item, (hits, prelim)| sink(item, hits, prelim),
                         )
                     });
                 } else {
                     let results: Vec<(Option<SubjectHits>, Vec<PrelimHit>)> =
                         self.prelim_batch.parallel_pool.install(|| {
-                            (0..num_subjects)
+                            (0..num_items)
                                 .into_par_iter()
                                 .map_init(new_state, search_one)
                                 .collect()
                         });
-                    for (s_idx, (hits, prelim)) in results.into_iter().enumerate() {
-                        sink(s_idx, hits, prelim);
+                    for (item, (hits, prelim)) in results.into_iter().enumerate() {
+                        sink(item, hits, prelim);
                     }
                 }
             }
@@ -406,9 +414,9 @@ impl SubjectPasses<'_> {
                 }
             }
             let mut state = new_state();
-            for s_idx in 0..num_subjects {
-                let (hits, prelim) = search_one(&mut state, s_idx);
-                sink(s_idx, hits, prelim);
+            for item in 0..num_items {
+                let (hits, prelim) = search_one(&mut state, item);
+                sink(item, hits, prelim);
             }
         }
     }

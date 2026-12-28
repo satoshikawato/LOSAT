@@ -102,7 +102,7 @@ struct Window<'a, R> {
     /// the window wakes it (`Window::participant`).
     units: Option<&'a super::x_bnunits::XUnits>,
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): the window as a source of items to claim
-    /// (`XUnits::source`), on a pool with the registry (`drive`).
+    /// (`XUnits::pass_source`), on a pool with the registry (`drive`).
     source: Option<super::x_bnunits::XSource<'a>>,
 }
 
@@ -727,7 +727,7 @@ fn drive<S, R: Send>(
     if rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
         let mut shared = shared;
         // (off when the pass ends, also when it unwinds)
-        shared.source = shared.units.map(super::x_bnunits::XUnits::source);
+        shared.source = shared.units.map(super::x_bnunits::XUnits::pass_source);
         let shared = &shared;
         let started = AtomicUsize::new(0);
         let _in_pass = shared.units.map(super::x_bnunits::XUnits::enter_pass);

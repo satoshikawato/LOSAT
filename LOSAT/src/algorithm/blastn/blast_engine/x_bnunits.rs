@@ -66,7 +66,11 @@
 //! a time and a claimed chunk is open at once, so that threads that leave a scan together join
 //! the next chunk instead of claiming one each, and few lists are alive at once. No other
 //! subject's chunk holds a claim up, and the thread stays counted busy while it chooses: a thread is
-//! idle (`XIdle`), and may help any chunk's stage, only when it has nothing to claim. The subject's
+//! idle (`XIdle`), and may help any chunk's stage, only when it has nothing to claim. While the
+//! pass over the subjects has a subject to claim (`XUnits::pass_source`) no chunk is shared: no
+//! thread counts as idle (`XIdle::claimable`) and a claimant claims the next chunk without a look at
+//! the open ones, because a chunk in strips takes about 1.5 times the reference scan's work and
+//! every thread has whole work left (a database of genomes of 5 to 10 Mb was 3 % slower). The subject's
 //! first claim does not offer, nor do those of a subject whose search was stolen in another's
 //! wait. With `=0`, and at one thread, the batches run as before.
 //!
@@ -761,11 +765,32 @@ impl XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(super) fn source(&self) -> XSource<'_> {
-        self.sources.fetch_add(1, Ordering::SeqCst);
-        XSource {
+        self.x_source(false)
+    }
+
+    /// `source` for the window of a pass over the subjects: while it has a subject to claim no
+    /// thread counts as idle (`XIdle::claimable`), and the claimants of a subject's chunks claim
+    /// the next chunk instead of sharing one (`XChunkClaims::choose`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn pass_source(&self) -> XSource<'_> {
+        self.x_source(true)
+    }
+
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn x_source(&self, pass: bool) -> XSource<'_> {
+        let source = XSource {
             units: self,
-            on: AtomicBool::new(true),
-        }
+            pass,
+            on: AtomicBool::new(false),
+        };
+        source.set(true);
+        source
     }
 
     /// Whether a source has an item to claim now: then no look-ahead helper starts, and those on a
@@ -822,6 +847,8 @@ impl Drop for InPass<'_> {
 /// not after it drops (also when its scope unwinds).
 pub(super) struct XSource<'u> {
     units: &'u XUnits,
+    /// the window of a pass (`XUnits::pass_source`)
+    pass: bool,
     on: AtomicBool,
 }
 
@@ -841,6 +868,9 @@ impl XSource<'_> {
         if self.on.swap(on, Ordering::SeqCst) != on {
             let change = if on { 1 } else { -1 };
             self.units.sources.fetch_add(change, Ordering::SeqCst);
+            if self.pass {
+                self.units.idle.claimable_add(change);
+            }
         }
     }
 }
@@ -1133,7 +1163,9 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 
     /// What a claimant does next, `None` with no job left. With `offers` the oldest claimed chunk
     /// whose scan can still take a thread, if there is one; else the next job, whose first chunk is
-    /// open from here. One claimant chooses at a time (no wait but for that), so one that comes next
+    /// open from here. While the pass has a subject to claim (`XIdle::claimable`) it takes the next
+    /// job at once: with whole work left for every thread, a shared scan only costs more. One
+    /// claimant chooses at a time (no wait but for that), so one that comes next
     /// sees the chunk that this one claimed.
     fn choose(&self, offers: bool) -> Option<Next> {
         let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1142,7 +1174,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         }
         // (a closed chunk never opens again)
         scans.retain(|(_, scan)| scan.is_open());
-        if offers {
+        if offers && !self.units.idle.claimable() {
             if let Some((_, scan)) = scans.front() {
                 return Some(Next::Join(scan.clone()));
             }
@@ -1167,7 +1199,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     }
 
     /// Offers this thread to the chunk of `scan` until one pending job of the pool ran here (the
-    /// participant job started for the offer, or one queued with it) or the chunk is closed. The
+    /// participant job started for the offer, or one queued with it), the chunk is closed or the pass
+    /// has a subject to claim again (`choose`). The
     /// offer stands only while the thread sleeps for a wakeup (`x_flow_wait`, at most 1 ms, so a
     /// missed one costs time only), never while it runs a job: a stage that took it then would
     /// start a job for a thread that is not free. The stage wakes it after it starts the job, and
@@ -1176,7 +1209,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         let units = self.units;
         loop {
             let seen = units.seq();
-            if super::x_bnstream::run_pending_job() || !scan.is_open() {
+            if super::x_bnstream::run_pending_job() || !scan.is_open() || units.idle.claimable() {
                 return;
             }
             // (goes back at the end of this turn unless it was taken up)

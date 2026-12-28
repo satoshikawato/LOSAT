@@ -1056,6 +1056,26 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     assert_eq!(prelim_scores(&query1), vec![(0, vec![90])]);
 }
 
+// The traceback of a subject set reads the subjects with a kept HSP alone, ascending, each with the
+// kept lists of the queries, a query after another. Catches a subject without one in the list (a
+// pass over every subject of the set again) and an entry with another subject's index.
+#[test]
+fn the_traceback_reads_the_subjects_with_kept_hsps_alone() {
+    let subject_hits = vec![
+        Vec::new(),
+        vec![query_prelim_hit(1, 90), query_prelim_hit(0, 30)],
+        Vec::new(),
+        vec![query_prelim_hit(0, 50)],
+        Vec::new(),
+    ];
+    let hit_lists = collect_prelim_hit_lists(subject_hits, 2, 5);
+    let kept: Vec<(u32, Vec<i32>)> = prelim_hits_by_subject(hit_lists, 5)
+        .into_iter()
+        .map(|(oid, hits)| (oid, hits.iter().map(|hit| hit.prelim_score).collect()))
+        .collect();
+    assert_eq!(kept, vec![(1, vec![30, 90]), (3, vec![50])]);
+}
+
 // `LOSAT_X_BNHITGROUP`: the lists made from a subject's HSPs alone equal the lists made with
 // one list per query of the batch, in every hit list, with the HSPs of a list in their order
 // (each HSP has its own score). Queries in random order, in runs and all in one query.

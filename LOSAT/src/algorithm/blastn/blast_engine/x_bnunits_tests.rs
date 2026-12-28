@@ -1139,6 +1139,52 @@ mod claims {
         assert_eq!(merged, (vec![0, 1], true));
     }
 
+    // While the pass has a subject to claim a claimant claims the next chunk at once, though chunk 0
+    // is open (chunk 0 waits for chunk 1's start, with no offer standing); a claimant that already
+    // offers itself to chunk 0 when the pass gets one (`late`) stops waiting and claims. Catches
+    // chunks shared in strips while there is whole work for every thread, and a join that outlasts
+    // that.
+    #[test]
+    fn a_pass_with_a_subject_to_claim_shares_no_chunk() {
+        for late in [false, true] {
+            let merged = in_time(move || {
+                let units = XUnits::new(2);
+                let source = units.pass_source();
+                source.set(!late);
+                let one_started = AtomicBool::new(false);
+                let search = |_: &mut (), i: usize| {
+                    let held = XHelpers::new(units.idle());
+                    if i == 1 {
+                        one_started.store(true, Ordering::SeqCst);
+                    } else {
+                        if late {
+                            // (both threads are counted busy: the other one is in `join`)
+                            let start = Instant::now();
+                            while units.idle().idle() > 0 {
+                                assert!(start.elapsed() < Duration::from_secs(60));
+                                std::thread::yield_now();
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                            assert!(!one_started.load(Ordering::SeqCst), "chunk 0 is open");
+                            source.set(true);
+                        }
+                        assert!(set_in_time(&one_started), "chunk 1 beside chunk 0");
+                    }
+                    drop(held);
+                    i
+                };
+                let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                    merged.push(i);
+                    true
+                };
+                pool(2).install(|| {
+                    x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge)
+                })
+            });
+            assert_eq!(merged, (vec![0, 1], true), "late: {late}");
+        }
+    }
+
     // Stage D2c: a chunk of another subject that found no helper, and every idle thread promised to
     // other stages for as long as this subject is searched, hold up none of its claims. Fails on
     // stage D2b (b8cf72021e: `XIdle::try_ask` is `None` meanwhile, and the claims never end).

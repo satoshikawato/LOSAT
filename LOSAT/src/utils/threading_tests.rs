@@ -258,6 +258,27 @@ fn an_idle_token_goes_back_when_it_drops() {
     assert_eq!(idle.idle(), 3);
 }
 
+// While a pass has an item to claim no thread is idle, so no stage takes a token; once it has none
+// (two passes: none in either) the idle threads are there again. Catches a chunk shared in strips
+// beside whole items to claim.
+#[test]
+fn no_thread_is_idle_while_a_pass_has_an_item_to_claim() {
+    let idle = XIdle::new(3);
+    let _busy = idle.busy();
+    idle.claimable_add(1);
+    idle.claimable_add(1);
+    assert_eq!(idle.idle(), 0);
+    assert!(idle.try_take().is_none());
+    let helpers = XHelpers::new(&idle);
+    assert_eq!(helpers.top_up(2), 0);
+    assert!(!helpers.split());
+    idle.claimable_add(-1);
+    assert_eq!(idle.idle(), 0, "the other pass has one");
+    idle.claimable_add(-1);
+    assert_eq!(idle.idle(), 2);
+    assert!(helpers.split(), "an idle thread");
+}
+
 // Nested guards on one thread (a chunk task in its subject's search, a pending helper job run in
 // a wait) count the thread once; a token taken up on a thread already counted only goes back,
 // and one taken up on another thread counts that thread for the job.

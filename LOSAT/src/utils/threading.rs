@@ -809,6 +809,8 @@ pub(crate) struct XIdle {
     /// the threads counted (the low 32 bits) and the tokens out (the high 32 bits): one word, so
     /// that `try_take` reads both and adds its token in one compare-and-swap
     word: std::sync::atomic::AtomicU64,
+    /// the passes of the pool that have an item to claim now (`claimable`)
+    claimable: std::sync::atomic::AtomicIsize,
 }
 
 const X_IDLE_COUNTED: u64 = 1;
@@ -847,6 +849,7 @@ impl XIdle {
         XIdle {
             threads: threads as u64,
             word: std::sync::atomic::AtomicU64::new(0),
+            claimable: std::sync::atomic::AtomicIsize::new(0),
         }
     }
 
@@ -855,8 +858,35 @@ impl XIdle {
             .saturating_sub((word & (X_IDLE_TOKEN - 1)) + (word >> 32))
     }
 
-    /// The idle threads now (the pool's threads less those counted and the tokens out).
+    /// A pass over whole items (blastn's subjects, `x_bnstream`) has one to claim now (`change` 1)
+    /// or none any more (-1).
+    // (a pass has such a window only in a pool build)
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn claimable_add(&self, change: isize) {
+        self.claimable
+            .fetch_add(change, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Whether a pass has an item to claim now. Then no thread is idle, whatever the count says: one
+    /// that is not counted is on its way to that item, and sharing another thread's chunk with it
+    /// costs more than the item it leaves (a chunk in strips takes about 1.5 times the reference
+    /// scan's work).
+    pub(crate) fn claimable(&self) -> bool {
+        self.claimable.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+
+    /// The idle threads now (the pool's threads less those counted and the tokens out; none while a
+    /// pass has an item to claim).
     pub(crate) fn idle(&self) -> usize {
+        if self.claimable() {
+            return 0;
+        }
         self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
     }
 
@@ -874,6 +904,9 @@ impl XIdle {
     /// take more tokens than there were idle threads.
     pub(crate) fn try_take(&self) -> Option<XToken<'_>> {
         use std::sync::atomic::Ordering;
+        if self.claimable() {
+            return None;
+        }
         let mut word = self.word.load(Ordering::Acquire);
         loop {
             if self.idle_in(word) == 0 {

@@ -15026,8 +15026,7 @@ fn prefetch_call<'a>(
         }
         None => Vec::new(),
     };
-    // And the holders' records that the reports of some query batches only write, by the pair of
-    // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
+    // And the holders' records that only some batches' reports write (`scoped_records`, DBID hlb).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
     let next = reports
         .domain_results

@@ -227,7 +227,7 @@ pub(crate) fn write_phi_round_report(
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
                 None,
-                |key| sections.label(group, key),
+                |key| sections.label(group, key, group.description_subject(key)),
                 &mut place,
                 sections.html_rows(&sections.parsed_of(group)),
                 None,

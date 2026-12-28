@@ -1020,26 +1020,17 @@ fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
             phi.occurrence_lists = vec![results];
             phi
         });
-        let checked = titles.check_parsed_reports(
-            None,
+        let checked = titles.check_joined_hits(
             (&lists, phi.as_ref()),
-            false,
-            true,
-            &|_| None,
-            crate::report::db_subject::BioseqReads { taxonomy: false },
-            (&Default::default(), &[]),
             (
-                Default::default(),
-                Default::default(),
-                &crate::report::query_bioseq::FoundWriters {
-                    program: crate::blastinput::app::Program::Blastp,
-                    writers: Vec::new(),
-                    search_reads: crate::report::query_bioseq::SearchReads::None,
-                    finds: crate::report::query_bioseq::WrittenFinds::All,
-                    alone: false,
-                    split: false,
+                crate::algorithm::common::database::JoinedHits {
+                    by_previous: true,
+                    by_first: false,
                 },
+                None,
             ),
+            |_, _, _| unreachable!("no report sorts the hits"),
+            (&Default::default(), &Default::default()),
         );
         match checked {
             Ok(_) => false,

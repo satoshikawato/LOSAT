@@ -4190,9 +4190,12 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
 // A query-anchored section shows the subjects of one Bioseq in one row, whose letters are those of
-// one of them (line WQA item D63-sh1, H2 of review r8 of #2271): a holder's letters reach as far as
-// the HSPs of every subject that shows its Bioseq, the holder's own among them.
+// one of them (line WQA item D63-sh1, H2 of review r8 of #2271; line WPUB, review 12 B3,
+// `PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a holder's letters reach as far as the
+// HSPs of every subject that shows its Bioseq, the holder's own among them, not to the end of one
+// subject's HSPs, where the row wrote gaps for the others' letters.
 #[test]
 fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
     let hit_lists = two_batch_hit_lists();

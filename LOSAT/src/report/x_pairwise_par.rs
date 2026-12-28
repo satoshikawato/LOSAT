@@ -707,13 +707,14 @@ impl<'h> QueryGroup<'h> {
         })
     }
 
-    /// The hits whose description lines the group's report shows, in the order of the lines
-    /// (`described_subjects` of the group's hits and their HSPs' own subjects).
+    /// The hits whose description lines the group's report shows, in the order of the lines, each
+    /// with the subject that the line loads and names (`described_subjects` of the group's hits and
+    /// their HSPs' own subjects).
     pub(crate) fn described_subjects(
         &self,
         num_descriptions: usize,
         found_before: Option<&[bool]>,
-    ) -> Vec<HitKey> {
+    ) -> Vec<(HitKey, u32)> {
         described_subjects(
             &self.subject_order,
             |shown| self.subject_hits[&shown].iter().map(|hit| hit.hit.s_idx),
@@ -902,9 +903,13 @@ impl<'h> QueryGroup<'h> {
                 .map(|own| own as usize)
                 .collect()
         });
+        let hits: Vec<Vec<usize>> = hits.collect();
         super::db_subject::PairwiseReads {
-            hits: hits.collect(),
-            described: described.iter().map(|shown| position[shown]).collect(),
+            described: described
+                .iter()
+                .map(|(shown, own)| line_read(&hits, position[shown], *own))
+                .collect(),
+            hits,
             aligned: first(&order, reading.shown.alignments).len(),
         }
     }
@@ -942,7 +947,10 @@ pub(crate) fn writer_reads(
     ) else {
         return Default::default();
     };
-    let position = |shown: &HitKey| group.subject_order.iter().position(|s| s == shown).unwrap();
+    let position = |shown: HitKey| {
+        let mut order = group.subject_order.iter();
+        order.position(|&s| s == shown).unwrap()
+    };
     // The subjects of each hit's HSPs, in their order (one that a sort split is in two hits).
     let members = |shown: &HitKey| {
         let mut subjects: Vec<usize> = Vec::new();
@@ -954,15 +962,23 @@ pub(crate) fn writer_reads(
         }
         subjects
     };
+    let hits: Vec<Vec<usize>> = group.subject_order.iter().map(members).collect();
     super::db_subject::PairwiseReads {
-        hits: group.subject_order.iter().map(members).collect(),
         described: group
             .described_subjects(reading.shown.descriptions, found_before)
-            .iter()
-            .map(position)
+            .into_iter()
+            .map(|(shown, own)| line_read(&hits, position(shown), own))
             .collect(),
+        hits,
         aligned: group.aligned(reading.shown.alignments).len(),
     }
+}
+
+/// A description line of hit `hit` that loads subject `own`, as `PairwiseReads::described` holds
+/// it: the hit and the place of the subject among the hit's (`hits`).
+fn line_read(hits: &[Vec<usize>], hit: usize, own: u32) -> (usize, usize) {
+    let place = hits[hit].iter().position(|&s| s == own as usize);
+    (hit, place.unwrap_or(0))
 }
 
 /// The first `count` hits of `order` (`-num_descriptions`, `-num_alignments`).
@@ -1004,13 +1020,17 @@ pub(crate) fn two_part_lines<K: PartialEq, T>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 // The description table makes a line of each subject of the Seq-aligns in their order, up to
 // `-num_descriptions` lines.
-/// The subjects whose description lines one query's pairwise report shows, each once, in the order
-/// of the lines: of the report's subjects `order` (in its order, each the subject whose hit shows
-/// its HSPs, `hsps(shown)` the own subjects of those HSPs in the hit's order), the first
-/// `num_descriptions` (`QueryGroup::described`), or after psiblast's first round (`found_before`:
-/// whether each subject, by subject index, is in the previous round's inclusion set) those of the
-/// lines of its two-part table (`two_part_lines`, which count HSPs). The one answer of which
-/// subjects a report's description lines show: for its writer (`psiblast_round`), for the
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4262
+// A line loads, and is labelled with, the subject of its first Seq-align.
+/// The hits whose description lines one query's pairwise report shows, in the order of the lines,
+/// each with the subject that the line loads and names, that of the line's first HSP: of the
+/// report's hits `order` (in its order, `hsps(shown)` the own subjects of the HSPs that hit
+/// `shown` shows, in the hit's order), the first `num_descriptions` (`QueryGroup::described`), or
+/// after psiblast's first round (`found_before`: whether each subject, by subject index, is in the
+/// previous round's inclusion set) those of the lines of its two-part table (`two_part_lines`,
+/// which count HSPs). There a hit that shows subjects of both parts has a line in each, with the
+/// first HSP of that part; no line comes twice (a hit has one line in a part). The one answer of
+/// what a report's description lines show: for its writer (`psiblast_round`), for the
 /// refusals decided before it (`pairwise::blastp_described_subjects`) and for the models of its
 /// loads (`QueryGroup::read_order`).
 pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32>>(
@@ -1018,9 +1038,12 @@ pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32
     hsps: impl Fn(K) -> I,
     num_descriptions: usize,
     found_before: Option<&[bool]>,
-) -> Vec<K> {
+) -> Vec<(K, u32)> {
     let Some(found_before) = found_before else {
-        return first(order, num_descriptions).to_vec();
+        return first(order, num_descriptions)
+            .iter()
+            .filter_map(|&shown| Some((shown, hsps(shown).into_iter().next()?)))
+            .collect();
     };
     let parts = two_part_lines(
         order
@@ -1029,13 +1052,11 @@ pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32
         num_descriptions,
         |&own| found_before.get(own as usize).copied().unwrap_or(false),
     );
-    let mut described: Vec<K> = Vec::new();
-    for (shown, _) in parts.iter().flatten() {
-        if !described.contains(shown) {
-            described.push(*shown);
-        }
-    }
-    described
+    parts
+        .iter()
+        .flatten()
+        .filter_map(|(shown, owns)| Some((*shown, *owns.first()?)))
+        .collect()
 }
 
 /// The title of subject `s_idx` among `subject_titles` (empty where it has none).
@@ -1166,7 +1187,7 @@ impl SortReread<'_> {
 
     /// `read_sorted_hits` of the groups `order`, whose HSPs are compared as `self` says: `hsp`
     /// gives the subject of a group's HSP `k` and its index in the query's hits.
-    fn read<K: Copy + PartialEq>(
+    fn read<K: Copy>(
         self,
         order: &[K],
         len: impl Fn(K) -> usize,
@@ -1177,32 +1198,35 @@ impl SortReread<'_> {
             return None;
         };
         read_sorted_hits(order, len, |(before, b), (group, k)| {
-            let same_group = before == group;
-            hit_continues(ids, same_group, hsp(before, b), hsp(group, k), &rejoins)
+            hit_continues(ids, hsp(before, b), hsp(group, k), &rejoins)
         })
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// `HspListToHitList` compares each Seq-align's subject id with the one before it, never with the
+// hit's first.
 /// Whether HSP `next` of subject `s_idx` continues the hit whose last HSP is `previous` of
 /// subject `before` where a sort puts them next to each other (`read_sorted_hits`): their
 /// Seq-align ids `Match` (`pairwise::seq_align_ids_match`) where the report gives the ids of its
 /// HSPs (`PairwiseConfig::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two
 /// runs of one sequence under ids that do not `Match` two hits, and one run whose ids `Match`
-/// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else HSPs of
-/// one group (`same_group`) or the subjects' `rejoins` (a search's `QuerySections::rejoins`: the
-/// subjects' Seq-align ids match, `db_subject::rejoins_in_hit`, also for two database sequences
-/// that are not copies of one record, which the grouping before the sort refuses where they
-/// follow each other, `common::database::refuse_joined_hits`, but which a sort can make
-/// neighbours: line WQA D63-sh1, DBID pv6).
+/// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else the two
+/// are HSPs of one subject or the subjects' `rejoins` holds (a search's `QuerySections::rejoins`:
+/// the subjects' Seq-align ids match, `db_subject::rejoins_in_hit`, also for two database
+/// sequences that are not copies of one record, which the grouping before the sort refuses where
+/// they follow each other, `common::database::refuse_joined_hits`, but which a sort can make
+/// neighbours: line WQA D63-sh1, DBID pv6). Subjects that one hit showed before the sort are asked
+/// too: copies whose ids `Match` only in a chain (`pdb|1ABC|AA`, `pdb|1ABC|`, `pdb|1ABC|BB`) are
+/// two hits, each with its line and its heading, where the sort puts the last after the first.
 pub(crate) fn hit_continues(
     seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
-    same_group: bool,
     (before, previous): (u32, HspIndex),
     (s_idx, next): (u32, HspIndex),
     rejoins: impl Fn(u32, u32) -> bool,
 ) -> bool {
     if seq_align_ids.is_empty() {
-        same_group || rejoins(before, s_idx)
+        before == s_idx || rejoins(before, s_idx)
     } else {
         super::pairwise::seq_align_ids_match(seq_align_ids, previous, next)
     }

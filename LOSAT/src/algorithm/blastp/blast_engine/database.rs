@@ -6116,41 +6116,31 @@ impl ListedTitles<'_> {
         crate::report::pairwise::stored_source(&self.sources, rank as u32)
     }
 
-    /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked
-    /// for do not write as NCBI, before any format is written: a subject that NCBI's formatters
-    /// cannot find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0, 5,
-    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
-    /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
-    /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`; where a pairwise report, outfmt 0 to 4, sorts the hits with
-    /// `-sorthits` 1 to 4, `sorted` gives a query's hits in that order, by rank, asked only for a
-    /// hit list that holds an empty handle, and an empty handle that the sort puts next to a hit
-    /// whose Seq-align id matches is refused too), and a
-    /// word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
-    /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
-    /// their names, 13 to 16, a table of taxonomy fields and the organism report).
-    /// `hit_lists` are in the order of the reports; of PHI-BLAST's call `phi`, whose reports write
-    /// one result per pattern occurrence, the hits that follow each other are those of each result
-    /// (`PhiCall::lookup_results`). `loads`: what the reports do at each
-    /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
-    /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
-    /// (ascending), the records of deltablast's domain sequences that NCBI's scope gives for
-    /// subjects before `-db`'s loader is asked (`domain_shown`), which take the holders' place.
-    /// Returns, by rank, the records of the holders and domain sequences that the reports write
-    /// for subjects (`shown_record`), whose own checks are made here in each scope whose reports
-    /// read the subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those
-    /// of some query batches only (`ShownRecords`); `holder_tables`: what the
-    /// tables read of a holder besides its record (`shared::HolderTables`); `writers`: the call's
-    /// reports as line RG item X7 sorts them (`shared::ShownHolders`).
-    #[allow(clippy::too_many_arguments)]
+    /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked for
+    /// do not write as NCBI, before any format is written: a subject that NCBI's formatters cannot
+    /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
+    /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
+    /// `ParsedSubject::fetched`), and a word of a title made from the taxids that a table prints
+    /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
+    /// with the records returned (`check_joined_hits`). `reads`: what the formats that read a
+    /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
+    /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
+    /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
+    /// that throws, a subject that no report loads, one for which NCBI's places give another
+    /// sequence); `domain`: by rank (ascending), the records of deltablast's domain sequences that
+    /// NCBI's scope gives for subjects before `-db`'s loader is asked (`domain_shown`), which take
+    /// the holders' place. Returns, by rank,
+    /// the records of the holders and domain sequences that the reports write for subjects
+    /// (`shown_record`), whose own checks are made here in each scope whose reports read the
+    /// subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those of some
+    /// query batches only (`ShownRecords`); `holder_tables`: what the tables read of a holder
+    /// besides its record (`shared::HolderTables`); `writers`: the call's reports as line RG item
+    /// X7 sorts them (`shared::ShownHolders`).
     pub(super) fn check_parsed_reports(
         &self,
         database: Option<&BlastpDatabase>,
-        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
+        hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
-        joined: bool,
-        sorted: &dyn Fn(usize) -> Option<crate::report::db_subject::PairwiseReads>,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6265,37 +6255,94 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        if joined {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
-            let results = (0..hit_lists.len()).flat_map(|query| {
-                super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query)
-                    .iter()
-                    .flatten()
-                    .map(move |hit_list| (query, hit_list))
-            });
-            for (query, hit_list) in results {
+        Ok(shown_records)
+    }
+
+    /// The parsed subject that the reports write for the subject of rank `rank`, by which they
+    /// tell the copies of one record among following hits with matching Seq-align ids
+    /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
+    /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
+    /// its holder or domain sequence that every batch's reports write (`shown`:
+    /// `ShownRecords::call`, ascending by rank, as `check_parsed_reports` keeps them, which
+    /// `show_holders` puts in the subject's place), else its own (`None` for a subject without
+    /// parsed Seq-ids). So two sequences whose holder is one record (NCBI's lookup of the second's
+    /// Seq-align id gives the first) are the copies that the writer shows in one hit. A holder's
+    /// record that only some batches write (`ShownRecords::scoped`) joins no hits: the writers join
+    /// by the subjects' places, where the subject's own record stays. The one reading of the checks
+    /// of the joined hits (`check_joined_hits`).
+    pub(super) fn written_subject<'s>(
+        &'s self,
+        (shown, loads): (&'s ShownRecords, &HitLoads),
+        rank: usize,
+    ) -> Option<&'s ParsedSubject> {
+        if loads.holds_reports() {
+            return self.parsed_subject(rank);
+        }
+        match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
+            Ok(index) => Some(shown.call[index].1.record.as_ref()),
+            Err(_) => self.parsed_subject(rank),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+    /// `shared::check_joined_hits` of the hits of each query's report: of its list of `hit_lists`,
+    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result per
+    /// pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
+    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them, with
+    /// the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what such
+    /// a report reads of a query's result (`report_prep::pairwise_read_order`), asked only where a
+    /// subject has an empty handle. Each subject is asked with its own record, whose Seq-align id
+    /// NCBI compares, and with the record that the writer writes for it (`written_subject` of
+    /// `shown`, the records that `check_parsed_reports` returns, and the loads `loads` of its
+    /// reports): its own again in a call that holds its reports, whose walk joins their `Hit`s by it
+    /// (`db_subject::held_hits`), so a sequence written as the record before it is refused there.
+    pub(super) fn check_joined_hits(
+        &self,
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
+        (joined, reading): (
+            shared::JoinedHits,
+            Option<crate::report::pairwise::PairwiseReading>,
+        ),
+        reads: impl Fn(
+            usize,
+            &Option<BlastpHitList>,
+            crate::report::pairwise::PairwiseReading,
+        ) -> crate::report::db_subject::PairwiseReads,
+        (shown, loads): (&ShownRecords, &HitLoads),
+    ) -> Result<()> {
+        if self.parsed.is_empty() {
+            return Ok(());
+        }
+        let subject = |rank: usize| {
+            Some(shared::ListedRecord {
+                ordinal: self.listed.ordinals[rank],
+                own: self.parsed_subject(rank)?,
+                written: self.written_subject((shown, loads), rank)?,
+            })
+        };
+        for query in 0..hit_lists.len() {
+            for result in super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query) {
+                let Some(hit_list) = result else {
+                    continue;
+                };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                shared::refuse_joined_hits(
+                shared::check_joined_hits(
                     query,
+                    (loads, query, joined),
+                    // A list without HSPs is no hit.
                     hit_list.hsplist_array[..count]
                         .iter()
+                        .filter(|hsp_list| !hsp_list.hsps.is_empty())
                         .map(|hsp_list| hsp_list.oid as usize),
-                    (
-                        |rank| {
-                            self.parsed_subject(rank)
-                                .map(|subject| (self.listed.ordinals[rank], subject))
-                        },
-                        |rank| self.parsed_subject(rank),
-                    ),
-                    || Ok(sorted(query)),
-                    self.oids,
-                    self.program,
+                    subject,
+                    (reading, |reading| Ok(reads(query, result, reading))),
+                    (self.oids, self.program),
                 )?;
             }
         }
-        Ok(shown_records)
+        Ok(())
     }
 
     /// The record of the holder that the reports write for the subject of rank `rank` (with the

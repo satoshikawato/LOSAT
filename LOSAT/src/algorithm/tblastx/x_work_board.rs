@@ -36,8 +36,8 @@
 //! takes items until there is nothing left it may take, and sleeps while a subject of its batch has
 //! not yet put its units on the board; a `rayon::spawn` job of the board takes one group.
 //! Items are pure work: a unit's scan and a group's kernel make no pool call and wait for nothing
-//! (a window of a subject's frames waits only for the short locks that hand out the windows, whose
-//! holder waits for nothing), so an item that was taken always ends, and a blocked owner always
+//! (a window of a subject's frames takes the two short locks that hand out the windows, always in the
+//! same order), so an item that was taken always ends, and a blocked owner always
 //! wakes. Taking an item never runs a pool job, so no subject or chain runs nested inside another
 //! (the problem of x_batch_pipe.rs item 6).
 //!

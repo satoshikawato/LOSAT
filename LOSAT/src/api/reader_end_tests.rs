@@ -1031,6 +1031,78 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
+// The reader's error on a query record after a batch, read once (`read_input_records`), is the
+// error that each search of the records meets in that record's batch (`QueryError::search_error`:
+// kind and bytes, after the reports of the batches before), and the reader's messages about the
+// record that it wrote before the error (`QueryError::warnings`, here NCBI's two warnings of the
+// gap line `>?x`, which has no size and no `[key=value]`) are the last bytes the search writes to
+// its diagnostics; `read_inputs` fails with `Error::Input` of the message instead.
+#[test]
+fn a_query_errors_search_error_and_warnings_are_the_searchs() {
+    for case in cases() {
+        let name = case.program.name();
+        let subject = fasta_named(&["s1".to_string()], &case.subject);
+        let mut query = fasta(case.records, &case.query);
+        query.extend_from_slice(b">bad\n>?x\nACGTAC%%%%\n");
+        let search = validate(case.program, &[]).unwrap();
+        let records = read_input_records(&search, &query, &subject).unwrap();
+        let QueryEnd::Error(error) = &records.query_end else {
+            panic!("{name}: the reader's error on the last record");
+        };
+        let expected = error.search_error();
+        assert!(matches!(expected, Error::Search(_)), "{name}: {expected:?}");
+        assert!(
+            expected.message().starts_with(bad_line().as_bytes()),
+            "{name}"
+        );
+        let warnings = error.warnings();
+        assert!(
+            String::from_utf8_lossy(warnings).contains("Bad gap size at line "),
+            "{name}: {}",
+            String::from_utf8_lossy(warnings)
+        );
+        // `run`: the reports of the batches before, the warnings last, then the error.
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let ran = run(
+            &search,
+            records.inputs(),
+            &mut [("6", &mut report)],
+            &mut diagnostics,
+        );
+        assert_eq!(ran, Err(expected.clone()), "{name}: run");
+        assert!(!report.is_empty(), "{name}: the batches before");
+        assert!(
+            diagnostics.ends_with(warnings),
+            "{name}: {}",
+            String::from_utf8_lossy(&diagnostics)
+        );
+        // `run_collect`, `run_to_file`, `run_batches`.
+        let collected = crate::api::run_collect(&search, records.inputs(), &["6"]);
+        assert_eq!(
+            collected.err(),
+            Some(expected.clone()),
+            "{name}: run_collect"
+        );
+        let path = temp_path("search_error.out");
+        let mut file_diagnostics = Vec::new();
+        let written =
+            crate::api::run_to_file(&search, records.inputs(), "6", &path, &mut file_diagnostics);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written, Err(expected.clone()), "{name}: run_to_file");
+        assert!(file_diagnostics.ends_with(warnings), "{name}: run_to_file");
+        let batches = run_batches(&search, records.inputs()).unwrap();
+        let batch_error = batches.into_iter().find_map(Result::err);
+        assert_eq!(batch_error, Some(expected), "{name}: run_batches");
+        // `read_inputs` fails before any search, with the reader's message.
+        assert_eq!(
+            read_inputs(&search, &query, &subject),
+            Err(Error::Input(error.message().to_vec())),
+            "{name}: read_inputs"
+        );
+    }
+}
+
 /// `run`'s search of `inputs` in the formats `formats`: what its writers hold when it returns, the
 /// report of each format and the diagnostics, and its error.
 fn run_written(
@@ -1159,34 +1231,23 @@ fn a_failed_call_gives_what_run_wrote_before_its_error() {
 // A refusal of the records at the start of the call (`run::check_inputs`) fails
 // `run_collect_written` and `run_batches_written` with what `run` writes to its diagnostics for
 // the same refusal (`run::refused_inputs`, the one end of all three), and no report: under
-// `-parse_deflines`, records read without their ids, which every call refuses, and a `-subject` id
-// with a range in the BLAST archive (outfmt 11), which the batches, a tabular search, read.
+// `-parse_deflines`, records read without their ids, which every call refuses, whatever its
+// formats.
 #[test]
 fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
     let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
     let query: &[u8] = b">q1 other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
-    let subject: &[u8] = b">rs:3-20 r\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
+    let subject: &[u8] = b">s1 r\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let without_ids = validate(Program::Blastp, &[]).unwrap();
     let without_ids =
         read_input_records(&without_ids, query, subject).expect("the records read without ids");
-    let ranged = read_input_records(&search, query, subject).expect("the records read");
-    let cases: [(Inputs<'_>, &[&str], &str); 3] = [
-        (
-            without_ids.inputs(),
-            &["6"],
-            "needs the records of read_inputs",
-        ),
-        (ranged.inputs(), &["11"], "a subject Seq-id with a range"),
-        // The refusal comes before the search of the format that reads the id.
-        (
-            ranged.inputs(),
-            &["6", "11"],
-            "a subject Seq-id with a range",
-        ),
-    ];
-    for (inputs, formats, text) in cases {
+    // Without the options of their reading (`Inputs::new`), which would refuse them first.
+    let inputs = Inputs::new(&without_ids.query, &without_ids.subject);
+    let text = "needs the records of read_inputs";
+    for formats in [&["6"][..], &["11"], &["6", "11"]] {
         let (writers, diagnostics, result) = run_written(&search, inputs, formats);
         let error = result.expect_err(text);
+        assert!(matches!(error, Error::Argv(_)), "{error:?}");
         assert!(error.to_string().contains(text), "{error}");
         assert!(writers.iter().all(Vec::is_empty), "{formats:?}: {text}");
         let failed = run_collect_written(&search, inputs, formats).expect_err(text);
@@ -1194,16 +1255,13 @@ fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
         assert_eq!(failed.diagnostics, diagnostics);
         assert_eq!(failed.reports.len(), formats.len());
         assert!(failed.reports.iter().all(|report| report.bytes.is_empty()));
-        // The batches write no archive, so only the first case's records are refused there.
-        match run_batches_written(&search, inputs) {
-            Ok(_) => assert!(matches!(error, Error::Search(_)), "{error:?}"),
-            Err(failed) => {
-                assert!(matches!(error, Error::Argv(_)), "{error:?}");
-                assert_eq!(failed.error, error);
-                assert_eq!(failed.diagnostics, diagnostics);
-                assert!(failed.reports.is_empty());
-            }
-        }
+        let failed_batches = match run_batches_written(&search, inputs) {
+            Ok(_) => panic!("the start refuses the records"),
+            Err(failed) => failed,
+        };
+        assert_eq!(failed_batches.error, error);
+        assert_eq!(failed_batches.diagnostics, diagnostics);
+        assert!(failed_batches.reports.is_empty());
         // A `Failed` is an error over its error: its text, its source, and `?` into a boxed error.
         let boxed = || -> Result<(), Box<dyn std::error::Error>> {
             run_collect_written(&search, inputs, formats)?;

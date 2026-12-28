@@ -374,6 +374,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     &queries,
                     range,
                     &titles,
+                    FoundRecords::default(),
                     &report,
                     None,
                     None,
@@ -427,13 +428,13 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, 1000).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false, 1000).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
@@ -443,7 +444,7 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
         sum_n: Some(SumN::Score(1)),
         ..tblastx_hit(1)
     };
-    write_tblastx_hsp_info(&mut out, &archived, false).unwrap();
+    write_tblastx_hsp_info(&mut out, &archived, false, 1000).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
@@ -454,10 +455,31 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
         comp_adjust_method: Some(2),
         ..tblastx_hit(4)
     };
-    write_tblastx_hsp_info(&mut out, &adjusted, false).unwrap();
+    write_tblastx_hsp_info(&mut out, &adjusted, false, 1000).unwrap();
     assert!(String::from_utf8(out).unwrap().starts_with(
         " Score = 120 bits (255),  Expect(4) = 2e-30, Method: Compositional matrix adjust.\n"
     ));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332 and 411-423: a
+// minus row past the end of its record (an archive read with a shorter record) shows `s_GetFrame`'s
+// truncating frame, -1, 0 or +1; a frame 0 leaves the other frame alone on the line.
+#[test]
+fn tblastx_hsp_info_shows_the_frames_of_a_row_past_the_record_end() {
+    let frame_line = |query_length: usize| {
+        let mut out = Vec::new();
+        write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, query_length).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        out.lines()
+            .find(|line| line.starts_with(" Frame"))
+            .unwrap_or("")
+            .to_string()
+    };
+    // The query row's high end is 200.
+    assert_eq!(frame_line(200), " Frame = -2/+3");
+    assert_eq!(frame_line(199), " Frame = +3");
+    assert_eq!(frame_line(198), " Frame = +1/+3");
+    assert_eq!(frame_line(197), " Frame = -1/+3");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60
@@ -982,6 +1004,85 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     assert!(table(row(10000, 3e9), false).is_ok());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
+// A computed row of a query of length 0 (an archive whose query has no letters) has no cover: NCBI
+// divides by that length and writes `-2147483648%` and then spaces without end (`blast_formatter
+// -sorthits 0`), so the table is refused before its header (decision D-86-Q1), and never holds the
+// `N/A` of LOSAT Web's table. A given row's cover does not read the query's length.
+#[test]
+fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let titles: std::collections::HashMap<u32, Vec<u8>> = [(0, b"s0".to_vec())].into();
+    let first: std::collections::HashMap<u32, Vec<usize>> = [(0, vec![0])].into();
+    let given = PairwiseConfig {
+        table_values: vec![(
+            0,
+            TableValues {
+                hsp_num: 1,
+                evalue: 1e-5,
+                bit_score: 50.0,
+                total_bit_score: 50.0,
+                percent_coverage: 20,
+                percent_identity: 50.0,
+                sum_n: -1,
+            },
+        )],
+        ..PairwiseConfig::default()
+    };
+    let table = |config: &PairwiseConfig, (num_ident, length), query_length: Option<usize>| {
+        let mut hit = tblastx_hit(1);
+        hit.seqalign_num_ident = num_ident;
+        hit.hit.length = length;
+        let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> = [(0, vec![&hit])].into();
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            (&keys(&[0]), &own),
+            true,
+            &by_key(&hits),
+            GivenRows::of(config, &by_key(&first)),
+            &by_key(&titles),
+            &[],
+            &[],
+            false,
+            true,
+            query_length.map(|query_length| SortColumns {
+                query_length,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .map_err(|error| (error, out.len()))
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    let computed = PairwiseConfig::default();
+    // The cover is written before the identity, whose own refusal does not come first.
+    for counts in [(30, 60), (100, 0)] {
+        let (error, written) = table(&computed, counts, Some(0)).unwrap_err();
+        assert_eq!(written, 0, "refused before the header");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            error.to_string(),
+            "-sorthits: the query cover of a subject of the description table has no value for a \
+             query of length 0, where NCBI BLAST+ 2.17.0 divides by that length and writes spaces \
+             without end; run without -sorthits"
+        );
+        assert!(is_sort_column_refusal(&error.into()));
+    }
+    assert!(table(&computed, (30, 60), Some(300)).is_ok());
+    // Without -sorthits the table has no such column.
+    assert!(table(&computed, (30, 60), None).is_ok());
+    let text = table(&given, (30, 60), Some(0)).unwrap();
+    assert!(text.contains("  20%  "), "{text}");
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3171
 // A computed row's identity (its best HSP's identities over its alignment length) widens the
@@ -1283,6 +1384,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
             None,
             &[],
             &[],
+            crate::report::pairwise::FoundRecords::default(),
             None,
             None,
             0,
@@ -1739,7 +1841,9 @@ fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_
     let title = &b"s1 subject one"[..];
     let heading = |binary_lines: bool| {
         let mut record = crate::report::db_subject::ParsedSubject::of_record(&believed, title);
-        record.set_binary_lines(binary_lines);
+        if binary_lines {
+            record.set_binary_lines(true);
+        }
         assert!(record.shown_as_record());
         let mut out = Vec::new();
         write_blastx_pairwise_report(
@@ -1754,6 +1858,7 @@ fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_
             None,
             &[Some(Arc::new(record))],
             &[title],
+            FoundRecords::default(),
             None,
             None,
             0,
@@ -1869,6 +1974,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
         rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];

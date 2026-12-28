@@ -130,11 +130,10 @@
 //!   command line does: in the query batch that reads the record, after the reports of the
 //!   batches before (and, with `-out`, after making the file, as [`run_to_file`] makes it where
 //!   the command line makes `-out`). A subject's reader error fails the reading, as the command
-//!   line reads every subject before the first query. What the command line's reader refuses for
-//!   some formats only (under `-parse_deflines`, an id with a range, for the archive) is read, and
-//!   the search of such a format refuses it ([`Error::Search`]). Subject records of one weak id
-//!   family (an accession with and without a version, a name with and without an accession) are
-//!   read and searched for every format, as NCBI's reader reads them.
+//!   line reads every subject before the first query. Subject records of
+//!   one weak id family (an accession with and without a version, a name with and without an
+//!   accession) and records of a first word with a range are read and searched for every format,
+//!   as NCBI's reader reads them.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).
@@ -146,7 +145,10 @@
 //!   `-save_pssm_after_last_round` and `-save_each_pssm`) are written where the command line
 //!   writes them, with the argv's names: `-save_each_pssm` numbers them over the call, and over
 //!   the batches of [`run_batches`] as over the command line's run; a call of [`run`](run()) or
-//!   [`run_collect`] whose formats take two searches and that writes them is refused.
+//!   [`run_collect`] whose formats take two searches and that writes them is refused (outfmt 11
+//!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
+//!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
+//!   PSSM or alignment query against subject records).
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:
 //!   [`Inputs::pssm`] and [`Inputs::pssm_database`] name the file, which the search reads; its one
 //!   query is the PSSM's sequence, query 0 of the results, in one batch of [`run_batches`].

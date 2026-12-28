@@ -43,6 +43,34 @@ impl HtmlLinks {
             HtmlPost::InitConfig => std::borrow::Cow::Owned(self.registry.call_posts(report)),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:484-494
+    /// Whether the link of a description row of the Bioseq ids `ids` with the display id
+    /// `display` is another one with the taxid `taxid` than with 0: only a local id's, where
+    /// the registry's `[LOCAL_ID] TOOL_URL` takes a taxid.
+    pub(crate) fn description_link_takes_taxid(
+        &self,
+        ids: &[ParsedSeqId],
+        display: &ParsedSeqId,
+        taxid: i32,
+    ) -> bool {
+        if taxid == 0 {
+            return false;
+        }
+        let mut accession = Vec::new();
+        description_accession(display, &mut accession);
+        let link = |taxid| {
+            let info = SeqUrlInfo {
+                accession: &accession,
+                rank: 1,
+                nucleotide: self.nucleotide,
+                place: LinkPlace::Description,
+                taxid,
+            };
+            id_url(ids, &info, self, &mut Vec::new()).ok()
+        };
+        link(taxid) != link(0)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:4086 (cited at `QueryWarnings`)
@@ -117,7 +145,7 @@ impl HtmlReport {
     /// subject or its load throws, `pairwise::DescriptionLabel::caught`) links the Bioseq's ids
     /// with the label of the Seq-align id as the accession, its GI and taxid 0, and has no score
     /// link; the row of a subject whose Bioseq the scope does not get
-    /// (`ParsedSubject::scope_finds_none`) has no links. The link calls `InitConfig` (`id_url`,
+    /// (`ParsedSubject::empty_handle`) has no links. The link calls `InitConfig` (`id_url`,
     /// which adds its `HtmlPost` to `posts`); the registry's exception is the error.
     pub(crate) fn description_links(
         &self,
@@ -131,9 +159,9 @@ impl HtmlReport {
         let (ids, display, gi, taxid) = match parsed {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
             // An empty Bioseq handle leaves the row without links.
-            Some(subject) if subject.scope_finds_none() => return Ok((Vec::new(), Vec::new())),
+            Some(subject) if subject.empty_handle() => return Ok((Vec::new(), Vec::new())),
             Some(subject) if caught => {
-                let id = subject.alignment_id();
+                let id = subject.described_id();
                 (subject.bioseq_ids(), id, id.gi().unwrap_or(0), 0)
             }
             Some(subject) => match subject.description_ids() {

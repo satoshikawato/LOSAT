@@ -30,7 +30,7 @@
 NCBI BLAST+ on Windows prints makeblastdb's times with UCRT's `localtime`. LOSAT ports UCRT's
 `_tzset` and `_localtime64_s` (LOSAT/src/writedb/windows_zone.rs); its unit
 tests compare the port with these vectors on every platform, and the Windows test
-LOSAT/tests/windows_local_time.rs compares the runner's UCRT with them again.
+LOSAT/tests/windows_local_time.rs compares the UCRT linked into it with them again.
 
 The values come from UCRT itself: Windows PowerShell calls `_wputenv_s`, `_tzset`,
 `_get_timezone`, `_get_daylight`, `_get_dstbias` and `_localtime64_s` of `ucrtbase.dll`, and

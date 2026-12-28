@@ -108,3 +108,112 @@ bx_0dh_bdl_def_line	-archive in/bx_bdl_def_line.asn -html -outfmt 0 -num_descrip
 bl2_0dh_o1b_def_line	-archive in/bl2_o1b_def_line.asn -html -outfmt 0 -num_descriptions 0
 bl2_0d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0
 bl2_0dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0 -html
+# Rows sh1_ids_* (line WQA item D63-sh1, #2271, I-2271m8b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa110/m8b/mk_ids.py from blastp archives of ../db_search/sh1_ids/{a,b}: one database sequence hit by the ids gb|AAA00001.1|, gb|AAA00001| and gb|AAA00001.2| in one hit (one, chain), with gb|BBB00002.1| between them (apart), or two sequences of AAA00001.1 and AAA00001.2 (two). Each Seq-align shows the Bioseq that its own id finds: the description line is that of the Seq-align that starts the hit as the sort leaves it, and a query-anchored row has the label of its own Seq-align's Bioseq.
+sh1_ids_one	-archive in/sh1_ids_one.asn -outfmt 0
+sh1_ids_one_hs2	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2
+sh1_ids_one_hs1	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 1
+sh1_ids_one_hs2h	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2 -html
+sh1_ids_one_hs2_3	-archive in/sh1_ids_one.asn -sorthsps 2 -outfmt 3
+sh1_ids_one_hs2_nd0	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2 -num_descriptions 0
+sh1_ids_apart	-archive in/sh1_ids_apart.asn -outfmt 0
+sh1_ids_apart_sh1	-archive in/sh1_ids_apart.asn -outfmt 0 -sorthits 1
+sh1_ids_apart_sh1hs2	-archive in/sh1_ids_apart.asn -outfmt 0 -sorthits 1 -sorthsps 2
+sh1_ids_chain	-archive in/sh1_ids_chain.asn -outfmt 0
+sh1_ids_chain_hs2	-archive in/sh1_ids_chain.asn -outfmt 0 -sorthsps 2
+sh1_ids_two	-archive in/sh1_ids_two.asn -outfmt 0
+sh1_ids_two_hs2	-archive in/sh1_ids_two.asn -outfmt 0 -sorthsps 2
+# More rows sh1_ids_* (#2271, I-2271ids of ad-WQA-113, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa113/ids/mk_ids2.py: the id without a version first (rev), twice with another subject between (mid), three definition lines of one sequence (three, database c), and AAA00001.1 and AAA00001 finding two sequences of other letters (far, database d).
+sh1_ids_rev_hs2	-archive in/sh1_ids_rev.asn -outfmt 0 -sorthsps 2
+sh1_ids_rev_3	-archive in/sh1_ids_rev.asn -outfmt 3
+sh1_ids_mid	-archive in/sh1_ids_mid.asn -outfmt 0
+sh1_ids_mid_hs2	-archive in/sh1_ids_mid.asn -outfmt 0 -sorthsps 2
+sh1_ids_three	-archive in/sh1_ids_three.asn -outfmt 0
+sh1_ids_three_hs2	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2
+sh1_ids_three_hs2h	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -html
+sh1_ids_three_hs2gi	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -show_gis
+sh1_ids_three_hs2na1	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -num_alignments 1
+sh1_ids_three_3	-archive in/sh1_ids_three.asn -outfmt 3
+sh1_ids_three_1sh1	-archive in/sh1_ids_three.asn -outfmt 1 -sorthits 1
+sh1_ids_far	-archive in/sh1_ids_far.asn -outfmt 0
+sh1_ids_far_hs2	-archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 2
+sh1_ids_far_3	-archive in/sh1_ids_far.asn -outfmt 3
+sh1_ids_far_4h	-archive in/sh1_ids_far.asn -outfmt 4 -html
+sh1_ids_far_5	-archive in/sh1_ids_far.asn -outfmt 5
+sh1_ids_far_15	-archive in/sh1_ids_far.asn -outfmt 15
+# Rows sh1_ids_cut_* (#2271, its dev merge with D64-insreads, I-2271m9b of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); inputs by web-qa-20261119/wqa115/I-2271m9b/mk_cut.py: in/sh1_ids_apart.asn (cut_late, cut_other) or in/sh1_ids_far.asn (cut_far) with a query of 3000 letters whose data holds the first 1100, and three Seq-aligns: AAA00001.1 first, another subject between (BBB00002.1; in cut_far AAA00001.2), AAA00001 last. NCBI reads a row in runs of 1024 letters from its start, so a Seq-align from the query letter 1200 does not read: AAA00001 in cut_late and cut_far, BBB00002.1 in cut_other. The sort puts AAA00001 beside AAA00001.1 as one hit (in cut_far with AAA00001.2, whose id AAA00001 matches too), and -num_alignments counts the hits after that: 1 shows AAA00001 too (its line "alignment skipped" in cut_late and cut_far), 2 shows BBB00002.1 (skipped in cut_other). -sorthsps 1 alone leaves the hits apart: AAA00001 is not shown and none of its letters is read.
+sh1_ids_cut_late_sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 0 -sorthits 1 -num_alignments 1
+sh1_ids_cut_late_hs1na1	-archive in/sh1_ids_cut_late.asn -outfmt 0 -sorthsps 1 -num_alignments 1
+sh1_ids_cut_late_1sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 1 -sorthits 1 -num_alignments 1
+sh1_ids_cut_other_sh1na1	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 1
+sh1_ids_cut_other_sh1na2	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 2
+sh1_ids_cut_far_sh1na1	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthits 1 -num_alignments 1
+# Rows sh1_ids_cut_far and sh1_ids_cut_far_hs2 (#2271, I-2271r6fix3f of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn), rows jg.0 and jg.0hs2 of web-qa-20261119/wqa115/I-2271m9b/mk_cut.py. In sh1_ids_cut_far_sh1na1 the sort makes one hit of AAA00001.1, AAA00001 and AAA00001.2: the display skips AAA00001, and AAA00001.2, whose id does not match AAA00001.1, gets a heading of its own inside the hit, which LOSAT refuses by name (refused/; line WQA item D63-mid writes it). Here no sort (three Seq-aligns, two hits) and -sorthsps 2 (another order) give no such hit.
+sh1_ids_cut_far	-archive in/sh1_ids_cut_far.asn -outfmt 0
+sh1_ids_cut_far_hs2	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthsps 2
+# More rows sh1_ids_* (#2271, review r6, I-2271r6fix3c of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0, local (two runs identical, unshare -cn); databases e, f and archives by web-qa-20261119/wqa115/I-2271r6fix3c/mk_freeze.sh. Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) an id that a loaded Bioseq holds gives that Bioseq; with it each id that is a key of its own is a load of its own. namey, namer, namel, namem (database e: gb||NAMEA line L1, gb|AAA00005.1|NAMEA line L2): the title of a description line is that of the Bioseq that the shown id finds. pair (database f): a line whose first id is another accession.
+sh1_ids_apart_1sh1	-archive in/sh1_ids_apart.asn -outfmt 1 -sorthits 1
+sh1_ids_apart_3sh1	-archive in/sh1_ids_apart.asn -outfmt 3 -sorthits 1
+sh1_ids_apart_4sh3h	-archive in/sh1_ids_apart.asn -outfmt 4 -sorthits 3 -html
+sh1_ids_apart_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_apart.asn -outfmt 0
+sh1_ids_two_3	-archive in/sh1_ids_two.asn -outfmt 3
+sh1_ids_chain_3	-archive in/sh1_ids_chain.asn -outfmt 3
+sh1_ids_one_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_one.asn -outfmt 3
+sh1_ids_far_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 5
+sh1_ids_far_nphs2nd1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 2 -num_descriptions 1 -num_alignments 1
+sh1_ids_far_nphs3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 3
+sh1_ids_namey_1	-archive in/sh1_ids_namey.asn -outfmt 1
+sh1_ids_namey_3	-archive in/sh1_ids_namey.asn -outfmt 3
+sh1_ids_namer	-archive in/sh1_ids_namer.asn -outfmt 0
+sh1_ids_namer_hs1	-archive in/sh1_ids_namer.asn -outfmt 0 -sorthsps 1
+sh1_ids_namer_hs2nd0	-archive in/sh1_ids_namer.asn -outfmt 0 -sorthsps 2 -num_descriptions 0
+sh1_ids_namel_sh1	-archive in/sh1_ids_namel.asn -outfmt 0 -sorthits 1
+sh1_ids_namel_3sh1	-archive in/sh1_ids_namel.asn -outfmt 3 -sorthits 1
+sh1_ids_namel_nphs3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_namel.asn -outfmt 0 -sorthsps 3
+sh1_ids_namem	-archive in/sh1_ids_namem.asn -outfmt 0
+sh1_ids_namem_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_namem.asn -outfmt 0
+sh1_ids_pair_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 0
+sh1_ids_pair_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 5
+sh1_ids_pair_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 15
+# Rows sh1_ids_mix_* (#2271, I-2271r6fix5 of ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); inputs by web-qa-20261119/wqa116/I-2271r6fix4/mk.py: in/sh1_ids_namel.asn (database e) with the ids of its three Seq-aligns of one sequence changed, a letter each: n gb|AAA00005.1|NAMEA, a gb|AAA00005.1|, u gb|AAA00005|. A load of the sequence registers the ids of both its lines, and a later load by gb|AAA00005.1|NAMEA makes the Bioseq of the first line that this id matches (gb||NAMEA, line L1), not of the line that holds it (L2).
+sh1_ids_mix_nau	-archive in/sh1_ids_mix_nau.asn -outfmt 0
+sh1_ids_mix_nua	-archive in/sh1_ids_mix_nua.asn -outfmt 0
+sh1_ids_mix_nun_sh1	-archive in/sh1_ids_mix_nun.asn -outfmt 0 -sorthits 1
+sh1_ids_mix_una	-archive in/sh1_ids_mix_una.asn -outfmt 0
+# Rows sh1_ids_weak*, sh1_ids_order*, sh1_ids_held* (#2271, review r7 H1, H2, M1, ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0, local (two runs identical, unshare -cn); databases g to j of ../db_search/sh1_ids, archives by web-qa-20261119/wqa116/rows/mk.sh. All without the prefetch. weak (database g: AAA00001.1 and AAA00001.2 of other letters; Seq-aligns .1, .2, no version) and weak3 (database h; .1, .3, .2, BBB00002.1, no version): of several loaded Bioseqs that an id matches weakly NCBI takes the one of the highest version, not the one loaded first (scope_info.cpp:865-882, IsBetterVersion). order (database i: gi 12 AAA00001.2 'line two', gi 11 AAA00001.1 'line one'; Seq-aligns gi 11, then AAA00001): under -sorthits 1 NCBI looks the ids up in the sorted order. held (database j: one sequence gi 11 AAA00001.1 'one', gi 12 AAA00001.2 NAMEA 'two'; Seq-aligns AAA00001.2 NAMEA, the name NAMEA alone, BBB00002.1): an id that only a loaded Bioseq answers.
+sh1_ids_weak_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 0
+sh1_ids_weak_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 3
+sh1_ids_weak_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 5
+sh1_ids_weak_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak.asn -outfmt 6
+sh1_ids_weak3_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_weak3.asn -outfmt 0
+sh1_ids_order_npsh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_order.asn -outfmt 0 -sorthits 1
+sh1_ids_held_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 0
+sh1_ids_held_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 3
+sh1_ids_held_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 5
+sh1_ids_held_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 6
+sh1_ids_held_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 15
+sh1_ids_held_np16	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 16
+# Rows nb_aba_x4_2na3, nb_aba_x4_2sh1na2 (#2271, I-2271r6fix9 of ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn) on in/nb_aba_x4.asn, whose Bioseq AB000013 is in the second and the fourth hit: -num_alignments leaves one of the two (no sort) or both (-sorthits 1) out of the alignments (PruneSeqalign), so CAlnMix joins no rows of two hits; with all four hits shown the report is refused (nb_aba_x4_1).
+nb_aba_x4_2na3	-archive in/nb_aba_x4.asn -outfmt 2 -num_alignments 3
+nb_aba_x4_2sh1na2	-archive in/nb_aba_x4.asn -outfmt 2 -sorthits 1 -num_alignments 2
+# Rows sh1_ids_table* to sh1_ids_gone* (#2271, review r8 H1, I-B1 of ad-WQA-123, 2026-12-28): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); databases g and t of ../db_search/sh1_ids, archives by web-qa-20261119/wqa123/I-B1/{mk,arch}.py. All without the prefetch. NCBI's description table looks up the first Seq-align of each of its hits (showdefline.cpp:1004-1007), its alignments every Seq-align of the first -num_alignments hits, and no table runs where the first Seq-align is `type global` (blast_format.cpp:1522-1561); only a Seq-align so read loads a sequence, which an id of a later query can then find. table, table3 (database g; query 1: AAA00001.1, NAMEZ|AAA00001 and AAA00001.2 in one hit, query 2: AAA00001 on the letters of the one or the other sequence): with -num_alignments 0 only AAA00001.1 is loaded. part: a run of query 1 that -sorthsps 3 parts, of which only a part is in the hits shown. global: the hit past -num_alignments is not read, as no table shows it. name, gone (database t: AAA00005.1, and AAA00005.2 with the name NAMEB): the name alone, which only a loaded sequence answers; without one NCBI asks the network (its standard error) and writes Unknown.
+sh1_ids_table_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0 -num_alignments 0
+sh1_ids_table_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 1 -num_alignments 0
+sh1_ids_table_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0
+sh1_ids_table_np0h	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0 -num_alignments 0 -html
+sh1_ids_table_np4sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 4 -num_alignments 0 -sorthits 1
+sh1_ids_table3_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 0 -num_alignments 0
+sh1_ids_table3_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 1 -num_alignments 0
+sh1_ids_table3_npsh	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 0 -num_alignments 0 -sorthits 3
+sh1_ids_part_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 1 -num_alignments 1
+sh1_ids_part_npd2	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 2 -num_alignments 1
+sh1_ids_part_npd2a0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 2 -num_alignments 0
+sh1_ids_part_npall	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3
+sh1_ids_part_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 1 -sorthits 3 -num_descriptions 1 -num_alignments 1
+sh1_ids_global_np1a	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0 -num_alignments 1
+sh1_ids_global_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0
+sh1_ids_global_npsh	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0 -sorthits 3 -num_alignments 1
+sh1_ids_name_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0 -num_alignments 0
+sh1_ids_name_np0sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0 -num_alignments 0 -sorthits 3
+sh1_ids_name_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0
+sh1_ids_gone_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_gone.asn -outfmt 0 -num_alignments 0
+sh1_ids_gone_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_gone.asn -outfmt 0

@@ -448,6 +448,10 @@ pub(super) struct Document {
     /// Owned queries of object 1 for XML2/JSON (`CScope` priority 1: beats later `AddScope`
     /// child scopes at priority 9; `blast_formatter.cpp:482-487`, `scope_impl.cpp:206-216`).
     obj1_queries: Option<Queries>,
+    /// Object 1's queries at `-outfmt 5`, for the type of a printed Seq-id alone (`MetIds`): its
+    /// objects have a `CScope` each, but NCBI's one `CBlastFormat` of the document holds the first
+    /// one, so the handles of its queries live to the document's end (`blast_format.cpp:100`).
+    obj1_met: Option<Queries>,
     /// The Seq-ids of XML2/JSON's cumulative `CScope` of the queries (`QueryScope`).
     scope_ids: ScopeIds,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
@@ -797,6 +801,7 @@ impl Document {
                 head,
                 stale_queries: Vec::new(),
                 obj1_queries: None,
+                obj1_met: None,
                 scope_ids: ScopeIds::default(),
                 held_iters: Vec::new(),
                 buf,
@@ -807,12 +812,16 @@ impl Document {
     }
 
     /// Retains object 1's query Bioseqs for XML2/JSON cumulative `CScope::AddScope` resolution
-    /// on objects 2..N (XML5 resets `scope` per object and needs none).
+    /// on objects 2..N; for XML5, which resets `scope` per object, only as ids that were met
+    /// before (`obj1_met`).
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:100
     pub(super) fn remember_obj1_queries(&mut self, queries: Queries) {
         if self.writer.is_xml2() {
             self.scope_ids.obj1 = std::cell::OnceCell::new();
             self.obj1_queries = Some(queries);
+        } else {
+            self.obj1_met = Some(queries);
         }
     }
 
@@ -1276,9 +1285,10 @@ impl Document {
             }
         }
         // The Seq-aligns' ids are none that the scope's Bioseqs have not brought before them.
+        let obj1_met = self.obj1_met.as_ref().map(Queries::bioseqs);
         let met = MetIds {
             loaders: inputs.loaders,
-            first_queries: &query_scope.obj1,
+            first_queries: obj1_met.as_deref().unwrap_or(&query_scope.obj1),
             queries: &queries,
             scope: &scope,
             subjects: &subjects,

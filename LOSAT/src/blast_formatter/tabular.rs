@@ -468,8 +468,8 @@ pub(super) fn hit_alternatives(
 /// Seq-aligns, whether the prefetch runs and ran whole, and the subjects that it loaded.
 pub(super) struct MetIds<'a, 'b, 'r, 'db> {
     pub(super) loaders: &'a LoaderRun,
-    /// The first object's query Bioseqs, where a later object of its document adds `queries` to
-    /// the scope that has them and the `-subject` Bioseqs.
+    /// The first object's query Bioseqs in a later object of its document (`-outfmt 5`, `13` to
+    /// `16`): NCBI met their ids before those of the `-subject` Bioseqs and of `queries`.
     pub(super) first_queries: &'a [Bioseq<'a>],
     pub(super) queries: &'a [QueryEntry<'r>],
     pub(super) scope: &'a ScopeBioseqs<'b, 'r>,

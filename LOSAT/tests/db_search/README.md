@@ -4468,6 +4468,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `db.qlo.bn.sub.names.f6`). `qnn_twonames_late.fna`: `rep`, `gb|AAQ00004.1| first`, then
   `gb|AAQ00004.1|NMX second` with bases 101-300 of the record, in query batches of one: no report after the first batch
   shows the record as another query, and the second query has its own hit (rows `db.qlo.bn.sub.names.late.{f0,f6}`).
+  `sn_sevdver.fa`: the record of `sn_sevd.fa` as `gi|91011|gb|AAQ00004.1|`, whose display ID is the second of
+  `qnn_twonames.fna`'s queries itself (row `db.qlo.bn.sub.names.ver.f17sq`).
   `qnn_twonames_skip.fna`: `gb|AAQ00004.1|NMZ skipped` (10 bases, which `-query_loc 15-500` skips), then those records (rows
   `db.qlo.bn.sub.names.skip.{f0,f17}`).
 - `sn_name.fa`, `sp_name.fa`: the letters of `sn_sevd.fa` and `sp_sevd.fa` as `>gi|5|gb||NMX subj named`, a record whose

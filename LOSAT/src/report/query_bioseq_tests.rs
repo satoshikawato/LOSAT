@@ -7783,12 +7783,11 @@ fn a_display_id_that_one_query_has_reads_no_other_query() {
     }
 }
 
-// Line RG-XT item qloc-ownid, P4 of the finds: a database sequence that one query has is looked up
-// once among the queries of its scope (each lookup asks for the query after those read), whatever
-// the number of its finds; only one that several match weakly is looked up again, among the queries
-// that NCBI's scope holds at its first lookup.
+// Line RG-XT item qloc-ownid, P4 of the finds: a database sequence is looked up once among the
+// queries of its scope (each lookup asks for the query after those read), whatever the number of its
+// finds, also one that several match where NCBI's scope held them all at its first lookup.
 #[test]
-fn a_find_of_one_query_looks_its_scope_up_once() {
+fn a_find_of_one_scopes_queries_looks_the_scope_up_once() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     let writers = blastn_writers(FoundWriter::Table(None));
     let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
@@ -7804,11 +7803,11 @@ fn a_find_of_one_query_looks_its_scope_up_once() {
     };
     let run = one_batch_run(&record, &writers);
     let mut seen = FoundShown::default();
-    for (ordinal, id, lookups) in [
-        (0, "gb|KCW91004.1|", 1),
-        (1, "gb|KCW91004.1|", 1),
-        (2, "gb|KCW91004|", 1),
-        (3, "gb|KCW91005|", 2),
+    for (ordinal, id) in [
+        (0, "gb|KCW91004.1|"),
+        (1, "gb|KCW91004.1|"),
+        (2, "gb|KCW91004|"),
+        (3, "gb|KCW91005|"),
     ] {
         after.set(0);
         check(
@@ -7827,7 +7826,7 @@ fn a_find_of_one_query_looks_its_scope_up_once() {
         )
         .unwrap();
         assert!(seen.of(1, ordinal).is_some(), "{id}");
-        assert_eq!(after.get(), lookups, "{ordinal} {id}");
+        assert_eq!(after.get(), 1, "{ordinal} {id}");
     }
 }
 
@@ -8428,140 +8427,60 @@ fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
     assert!(reads.iter().all(|&asked| asked == reads[0]), "{reads:?}");
 }
 
-// Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query that repeats an earlier
-// one's accession and version under another handle is a sequence of its own to NCBI; LOSAT searches
-// it in the first's letters and shows it with the first's title. A record whose display id matches
-// one of the two is refused with the pairwise reports, whichever of the two a lookup takes and
-// whether a report makes one, and with a table in the runs where a record was found by its display id
-// as one query of a later batch, which were refused before (NCBI BLAST+ 2.17.0 and LOSAT v0.2.0,
-// probes `a1.py` and `a2.py` of h/lead139/QLU, `k5.py` of h/lead139/RVQLU). A repeat of one handle is
-// no such query.
+// Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query of an earlier one's accession
+// and version under another handle is a sequence of its own to NCBI, and to LOSAT since #2244: a
+// record whose display id matches one of the two, or both, is found by every report, of whichever
+// batch they are, and refused by none before the lookups (rows `db.qlo.*.sub.names.*`).
 #[test]
-fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
-    let table = || FoundWriter::Table(None);
+fn a_display_id_that_queries_of_one_accession_hold_is_found_in_every_batch() {
     let (own, name) = ("gi|91011|gb|KCW91004|", "gi|5|gb||NMX");
     let two = "gi|91011|gb|KCW91004| gi|91012|gb|KCW91005|";
-    for (subjects, batches, tables, pairwise) in [
-        (
-            own,
-            "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX",
-            "=f!",
-            "=f!",
-        ),
-        (
-            own,
-            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|",
-            "=f!",
-            "=f!",
-        ),
-        (
-            own,
-            "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX | lcl|s",
-            "=ff",
-            "=!",
-        ),
-        (
-            own,
-            "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX",
-            "fff",
-            "ff!",
-        ),
-        (own, "gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
-        (own, "ref|KCW91004.1| | gb|KCW91004.1|", "ff", "f!"),
-        (own, "ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
-        (
-            own,
-            "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|",
-            "=ff",
-            "=ff",
-        ),
-        (own, "gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
-        // The first of the pair is in a batch where two versions match: no find of one query.
+    for (subjects, batches, found) in [
+        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "=ff"),
+        (own, "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "=ff"),
+        (own, "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX", "fff"),
+        (own, "gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f"),
+        (own, "ref|KCW91004.1| | gb|KCW91004.1|", "ff"),
+        (own, "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=ff"),
+        // Two versions in the first of the pair's batch: no find of one query.
         (
             own,
             "lcl|r | gb|KCW91004.1| gb|KCW91004.2| | gb|KCW91004.1|NMX",
             "=ff",
-            "=f!",
-        ),
-        // Three queries of one id, two of them in the first's batch.
-        (
-            own,
-            "lcl|r | gb|KCW91004.1| gb|KCW91004.1| | gb|KCW91004.1|",
-            "=ff",
-            "=ff",
         ),
         // By a name, which one of the two alone has: the second, or the first.
-        (
-            name,
-            "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX",
-            "==!",
-            "==!",
-        ),
-        (
-            name,
-            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|",
-            "=f!",
-            "=f!",
-        ),
-        (
-            name,
-            "gb|KCW91004.1|NMX | lcl|r | gb|KCW91004.1|",
-            "fff",
-            "ff!",
-        ),
-        // Another record is found as the one query of a later batch, before or after the pair.
+        (name, "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX", "==f"),
+        (name, "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "=ff"),
+        // Another record is found as the one query of a later batch, after the pair.
         (
             two,
             "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX | gb|KCW91005.1|",
-            "=f!",
-            "=!",
+            "=ff",
         ),
+        // A later query is the record itself, which the read before the search met (review RVQLU
+        // V1, probe `k8.py`).
         (
-            two,
-            "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX gb|KCW91005.1|",
-            "=!",
-            "=!",
+            own,
+            "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX | =gi|91011|gb|KCW91004|",
+            "=fff",
         ),
     ] {
         let run = (subjects, batches);
-        assert_eq!(finds_by_batch(run, table(), false), tables, "{run:?}");
-        let pairs = finds_by_batch(run, FoundWriter::Pairwise, false);
-        assert_eq!(pairs, pairwise, "{run:?}");
-    }
-    // A later query is the record itself, which the read before the search met: no batch's find
-    // stopped such a run (review RVQLU V1, probe `k8.py`).
-    let run = (
-        own,
-        "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX | =gi|91011|gb|KCW91004|",
-    );
-    assert_eq!(finds_by_batch(run, table(), false), "=fff");
-    // Read before the search, the batches are resolved at once.
-    for (subjects, batches, tables, pairwise) in [
-        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),
-        (own, "ref|KCW91004.1| | gb|KCW91004.1|", "f", "!"),
-        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "f", "f"),
-        (name, "gb|KCW91004.1| | gb|KCW91004.1|NMX", "!", "!"),
-        (name, "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "!", "!"),
-        (
-            name,
-            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91005.1|NMX gb|KCW91004.1|",
-            "f",
-            "!",
-        ),
-    ] {
-        let run = (subjects, batches);
-        assert_eq!(finds_by_batch(run, table(), true), tables, "{run:?}");
-        let pairs = finds_by_batch(run, FoundWriter::Pairwise, true);
-        assert_eq!(pairs, pairwise, "{run:?}");
+        for writer in [FoundWriter::Table(None), FoundWriter::Pairwise] {
+            assert_eq!(finds_by_batch(run, writer, false), found, "{run:?}");
+            // Read before the search, the batches are resolved at once.
+            assert_eq!(finds_by_batch(run, writer, true), "f", "{run:?}");
+        }
     }
 }
 
 // Line RG-XT item qloc-ownid, reviews RVQLK Q4 and RVQLQ R3: NCBI warns in the archive of a second
 // masked query that asks for an id bound to the first, not of a repeat of the first with some of its
-// ids alone (NCBI BLAST+ 2.17.0, probe `s3.py` of h/lead138/QLS), whose record a batch after the
-// first gives as it was read.
+// ids alone (NCBI BLAST+ 2.17.0, probe `s3.py` of h/lead138/QLS), which BLASTN's check notes as none
+// that DUST masks (`QueryScopes::repeat`).
 #[test]
 fn a_masked_repeat_of_a_query_binds_no_id_again() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let subject = subject("gi|91011|gb|KCW91004|");
     let writers = blastn_writers(FoundWriter::SubjectArchive);
     for (first, second, refused) in [
@@ -8573,12 +8492,16 @@ fn a_masked_repeat_of_a_query_binds_no_id_again() {
         ("gi|5|gb|KCW91004.1|", "gi|6|gb|KCW91004.1|", true),
         ("gb|KCW91004.1|", "gi|5|gb|KCW91004.1|", true),
     ] {
-        let queries = [first, second].map(|ids| (believed(ids), &b"query"[..], 8));
-        let record = records(&queries);
+        let queries = [first, second].map(|ids| format!(">{ids} query\nACGTACGT\n"));
+        let queries = parsed_queries(queries.concat().as_bytes());
+        let record = |query: usize| queries.get(query).map(QueryRecordRef::of);
         let run = one_batch_run(&record, &writers);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
         let mut seen = FoundShown::default();
         for (batch, refused) in [false, refused].into_iter().enumerate() {
-            seen.note_dusted(batch, [true], (false, false));
+            let added = scopes.add_batch(&queries[batch..=batch], &[false], batch);
+            let own = added.is_err() || QueryScopes::repeat(Some(&scopes), batch).is_none();
+            seen.note_dusted(batch, [own], (false, false));
             let checked = check_dusted_archive(&mut seen, [&subject], &run, "BLASTN");
             assert_eq!(checked.is_err(), refused, "{first} then {second}");
         }

@@ -1806,6 +1806,49 @@ fn the_reads_of_a_sort_count_joined_hits_as_one() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+/// Whether a sort changes a hit that shows a noted Bioseq, that of its second Seq-align
+/// (`JoinedBioseqs::changes_in_sort`): not where it keeps the hit's order and its ids match; where it heads the hit with that Bioseq, where the ids do not match, and
+/// where it does not reach its end.
+#[test]
+fn a_sort_changes_a_hit_that_it_heads_with_a_noted_bioseq_or_splits() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    use crate::seqid::model::ObjectId;
+    let changes = |second: &str, by_identity: bool, int_bits: bool, noted: bool| {
+        let values = [
+            identity_align("abc1", 5, (None, false)),
+            identity_align(second, 9, (None, false)),
+            identity_align("last", 9, (None, int_bits)),
+        ];
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let inputs = SortInputs {
+            aligns: &aligns,
+            s_idxs: &[0, 0, 1],
+            failed: &SortFailures::default(),
+            sort: crate::report::hit_sort::ReportSort {
+                hits: Some(1),
+                hsps: by_identity.then_some(3),
+            },
+            tblastx: false,
+        };
+        let id = ParsedSeqId::Local(ObjectId::Str(second.as_bytes().to_vec()));
+        let mut joined = JoinedBioseqs::default();
+        if noted {
+            joined.note(0, 7, &id, 1);
+        }
+        joined.changes_in_sort(inputs)
+    };
+    assert!(!changes("AbC1", false, false, true));
+    assert!(changes("AbC1", true, false, true));
+    assert!(changes("other", false, false, true));
+    assert!(changes("AbC1", false, true, true));
+    assert!(!changes("other", true, true, false));
+}
+
 /// Whether hits joined to the last line of the table change it (`joined_line_differs`), where the
 /// columns of the line are refused (a query of length 0 has no cover): the same refusal of both
 /// lines is no difference, a joined hit whose scores do not read ends the report elsewhere and is

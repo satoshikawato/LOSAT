@@ -1584,6 +1584,16 @@ fn the_archive_sort_reads_the_evalues_of_records_of_one_start_only() {
             .map(|line| line.split('\t').nth(3).unwrap().to_string())
             .collect()
     };
+    // The order of the records, in which they read the subjects: with `SR` the Seq-aligns'.
+    let order = |subject_as_reference: bool| {
+        let spec = SamSpec {
+            subject_as_reference,
+            ..SamSpec::default()
+        };
+        SamDocument::new(spec, "2.17.0+", None).record_order(&aligns(3))
+    };
+    assert_eq!(order(false), [2, 1, 0]);
+    assert_eq!(order(true), [0, 1, 2]);
     // The first record's start (30) is its own: its e-value is not read.
     let (text, added) = archive_document(
         SamSpec::default(),

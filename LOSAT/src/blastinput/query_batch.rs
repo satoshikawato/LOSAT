@@ -1331,6 +1331,8 @@ pub(crate) struct SubjectFinds {
     /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
     /// run and where the archive writes no find.
     archived: Vec<(u32, usize)>,
+    /// Whether one of `archived` is a find of several queries (`archives_several`).
+    archives_several: bool,
 }
 
 impl SubjectFinds {
@@ -1381,7 +1383,9 @@ impl SubjectFinds {
     /// (`OfSeveral::Refused`). The check asks the queries by the ids that they show: a repeat of an
     /// earlier query shows that query's, so it can find several queries for a record of which the
     /// scope finds one (`gb||NA` of `gb|X.1|NA` and its repeat `gb|X.1|`). The same two conditions
-    /// decide whether it takes the first of them.
+    /// decide whether it takes the first of them. A run read batch by batch asks them of the
+    /// queries read so far; the queries that a later batch brings are the reports' check's
+    /// (`report::query_bioseq::RepeatsShown`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1536,6 +1540,8 @@ impl SubjectFinds {
             resolved.queries.extend(item);
             if let Some(item) = item.filter(|_| archived) {
                 resolved.archived.push((index, item));
+                resolved.archives_several |=
+                    found.is_some_and(|find| matches!(find.found, Found::Several { .. }));
             }
         }
         match refusal {
@@ -1566,6 +1572,17 @@ impl SubjectFinds {
     /// input record, which `resolve`'s `record` reads).
     pub(crate) fn archived(&self) -> &[(u32, usize)] {
         &self.archived
+    }
+
+    /// Whether the `-subject` archive writes one of several queries that find a record in the
+    /// record's place (`archived`).
+    pub(crate) fn archives_several(&self) -> bool {
+        self.archives_several
+    }
+
+    /// The Seq-id that LOSAT's refusals of the first record found name, if any record is found.
+    pub(crate) fn first_named(&self) -> Option<&crate::seqid::ParsedSeqId> {
+        self.named.first().map(|(id, _)| id)
     }
 
     /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name;
@@ -1600,8 +1617,7 @@ impl SubjectFinds {
             Some(named) => Self {
                 finds: vec![0],
                 named: vec![named.clone()],
-                queries: Vec::new(),
-                archived: Vec::new(),
+                ..Self::default()
             },
             None => Self::default(),
         }
@@ -1650,6 +1666,15 @@ fn ids_shown_as_ncbi<'q, 's>(
         query
             .is_none_or(|&(handle, query)| handle != handle_key(id) || handle_gives_back(query, id))
     })
+}
+
+/// Whether the reports show a query, whose record's own Seq-ids are `own`, by the ids `shown` of an
+/// earlier one that it repeats (`Meets::Repeat`) but whose handle it has not
+/// (`ids_shown_as_ncbi`'s first rule): NCBI's scope holds both queries. `false` for a query shown
+/// by its own ids.
+pub(crate) fn shown_under_another_handle(shown: &BelievedIds, own: &BelievedIds) -> bool {
+    !std::ptr::eq(shown, own)
+        && !ids_shown_as_ncbi(shown.ids.iter().chain(&own.ids), std::iter::empty())
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312

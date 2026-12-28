@@ -1092,7 +1092,9 @@ fn write_run(
         // those that `SubjectRecords::resolve` decided, which the command line's archive does not
         // check again (`native::ArchiveBatch`): a batch whose formats still written are the
         // archive alone checks none (line RG-XT item X7-6c, lead decision 5), but under
-        // `-query_loc`, whose reported finds stay refused (item qloc-ownid), as TBLASTN's.
+        // `-query_loc`, whose reported finds stay refused (item qloc-ownid), as TBLASTN's. Of a
+        // query shown by the ids of another handle the archive's batch is refused too
+        // (`native::check_archived_finds`).
         let archive_alone = resolved
             .iter()
             .zip(refusals.iter())
@@ -1111,6 +1113,15 @@ fn write_run(
                         .map(|scopes| scopes.numbered_from(queries_before)),
                     (search_options, &mut *refusals),
                 )?
+            }
+            ShownSubjects::Fasta { .. } if database.is_none() => {
+                super::native::check_archived_finds(
+                    &batch_finds,
+                    subject_finds.map(|(_, records)| records),
+                    queries,
+                    search_options.program().refusal,
+                )?;
+                Default::default()
             }
             _ => Default::default(),
         };

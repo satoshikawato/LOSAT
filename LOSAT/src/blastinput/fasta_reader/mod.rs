@@ -639,9 +639,13 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533-543
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
+    /// of its Seq-loc (`seq_loc`, `queries.GetSeqId(index)`), for a repeated query its own
+    /// (`dbj|A1.1|` after `gi|7|dbj|A1.1|`: `A1`), beside the title of the earlier record that the
+    /// scope finds for it.
     pub fn warning_id(self) -> &'a [u8] {
-        match self.believed {
+        match self.seq_loc {
             Some(ids) => &ids.warning_id,
             None => self.local_id.as_bytes(),
         }
@@ -728,7 +732,8 @@ pub trait InputRecord: Sized {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:366-372
     fn title_bytes(&self) -> Cow<'_, [u8]>;
 
-    /// The id of the record in NCBI's warnings when `-parse_deflines` read it.
+    /// The id of the record in NCBI's warnings when `-parse_deflines` read it
+    /// (`RecordNames::warning_id`).
     fn believed_warning_id(&self) -> Option<&[u8]>;
 }
 
@@ -746,7 +751,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.believed().map(|ids| ids.warning_id.as_slice())
+        self.seq_loc_believed().map(|ids| ids.warning_id.as_slice())
     }
 }
 

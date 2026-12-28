@@ -698,6 +698,91 @@ fn a_subject_record_of_queries_of_two_batches_is_refused_without_the_prefetch() 
     }
 }
 
+// Line RG-XT item X7-2g-R3, the ruling of 2026-12-28 on the queries of a later batch (NCBI BLAST+
+// 2.17.0 probe `late.py`, one query a batch): BLASTN, TBLASTX and BLASTX read their batches one by
+// one, so a run that has written a `-subject` record as the first of the two queries `several` that
+// find it learns only at a later batch that a query has the accession version of an earlier one and
+// another handle (`other`), which LOSAT shows by the earlier one's id. That batch is refused, after
+// NCBI's reports of the batches before it, wherever the two queries stand; the runs that LOSAT wrote
+// before the item, with one query that finds the record or without the other handle, stay written.
+// BLASTP reads its queries before the search and refuses the record at its first batch of two.
+#[test]
+fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused() {
+    let test = "a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for search in (DISPLAY_ID_SEARCHES.iter()).filter(|search| search.program != "tblastn") {
+        let (query, subject) = search.nucleotide;
+        // BLASTX writes such a find in the archive alone (NCBI throws at the alignment else).
+        let (several, record, formats): (_, _, &[&str]) = match search.program {
+            "blastx" => ("sp|P12345.1|", "sp|P12345|", &["11"]),
+            _ => ("gb|AAQ00002.1|", "gb|AAQ00002.1|", &["6", "5", "11"]),
+        };
+        let records = [
+            (format!("{record} subject"), drawn(subject, 11)),
+            ("lcl|z other subject".to_string(), drawn(subject, 12)),
+        ];
+        let records = TempFasta::new(
+            "later_handles_subject.fa",
+            &records
+                .each_ref()
+                .map(|(id, letters)| (&id[..], &letters[..])),
+        );
+        let (hit, none, later) = (
+            (several, drawn(query, 11)),
+            ("gb|AAQ00009.1|", drawn(query, 41)),
+            ("gb|AAQ00009.1|NAMEC", drawn(query, 12)),
+        );
+        // The search of the queries `queries` in outfmt `outfmt`: its refusal and its output.
+        let run = |queries: &[&(&str, Vec<u8>)], outfmt: &str| {
+            let titled: Vec<String> = (queries.iter().zip(1..))
+                .map(|((id, _), number)| format!("{id} query {number}"))
+                .collect();
+            let queries: Vec<(&str, &[u8])> = (titled.iter().zip(queries))
+                .map(|(title, (_, letters))| (title.as_str(), &letters[..]))
+                .collect();
+            let queries = TempFasta::new("later_handles_queries.fa", &queries);
+            let paths = [&queries, &records].map(|file| file.0.display().to_string());
+            let argv = [
+                "losat",
+                search.program,
+                "-query",
+                &paths[0],
+                "-subject",
+                &paths[1],
+                "-evalue",
+                "1e-10",
+                "-parse_deflines",
+            ];
+            let (result, mut sinks, _) = search_refusing(&argv, &[(outfmt, false)]);
+            (result.err(), sinks.swap_remove(0))
+        };
+        for outfmt in formats {
+            let label = format!("{} {outfmt}", search.program);
+            for queries in [
+                [&hit, &hit, &none, &later],
+                [&none, &later, &hit, &hit],
+                [&hit, &none, &later, &hit],
+            ] {
+                let (refusal, _) = run(&queries, outfmt);
+                let refusal = refusal.unwrap_or_else(|| panic!("{label}: written"));
+                assert!(
+                    refusal.contains("a query and a subject record have the Seq-id"),
+                    "{label}: {refusal}"
+                );
+            }
+            assert_eq!(run(&[&hit, &none, &later], outfmt).0, None, "{label}");
+            assert_eq!(run(&[&hit, &hit, &none], outfmt).0, None, "{label}");
+        }
+        // The batches before are written.
+        if matches!(search.program, "blastn" | "tblastx") {
+            let (_, written) = run(&[&hit, &hit, &none, &later], "6");
+            assert_eq!(written, run(&[&hit, &hit, &none], "6").1);
+        }
+    }
+}
+
 // Line RG-XT item X7-2g-R3, review RVR3FY Y1 (NCBI BLAST+ 2.17.0, psiblast's outfmt 15 and 16):
 // the report of a query is held until the next query's result makes it, in the scope of that
 // result's batch alone, also in a library call that writes outfmt 5 too, whose scope is the run's.

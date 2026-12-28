@@ -10217,6 +10217,11 @@ fn check_batch_subject_finds(
         ranges: &Vec::new,
         minus: false,
     };
+    let batch = searched.iter();
+    query_bioseqs.note_queries(
+        finds,
+        batch.map(|query| (query.believed(), query.seq_loc_believed())),
+    );
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -10295,7 +10300,10 @@ fn check_subject_find_pairs(
             )?;
         }
     }
-    Ok(())
+    match run.writers {
+        Some(writers) => query_bioseqs.refuse_other_handles(finds, writers, program),
+        None => Ok(()),
+    }
 }
 
 /// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line

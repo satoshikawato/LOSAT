@@ -316,6 +316,30 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
+    /// What the run's batches so far showed of their queries' ids and of several queries that find
+    /// one sequence ([`RepeatsShown`]).
+    repeats: RepeatsShown,
+}
+
+/// What a run that reads its queries batch by batch (BLASTN's, TBLASTX's and BLASTX's) has shown so
+/// far, for one rule: a `-subject` record that several queries find is written as the first added
+/// of them ([`OfSeveral::FirstAdded`]) only in a run that shows its queries' ids as NCBI's scope
+/// does (`query_batch::SubjectFinds::resolve`), whichever batch brings the query that is shown
+/// otherwise, a repeat of an earlier accession version under another handle
+/// (`query_batch::shown_under_another_handle`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0 probe
+/// `late.py` of 2026-12-28). The batch at which both have come is refused
+/// ([`FoundShown::refuse_other_handles`]), after the reports of the batches before it. Nothing is
+/// noted in a run without a found `-subject` record.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RepeatsShown {
+    /// The reports wrote one of several queries that find a sequence by its Seq-align id.
+    found: bool,
+    /// A description line wrote the title of one that find it by its display id.
+    described: bool,
+    /// The `-subject` archive lists one that find a record (`SubjectFinds::archives_several`).
+    archived: bool,
+    /// A query is shown by the ids of an earlier one of another handle.
+    other_handle: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -786,7 +810,7 @@ impl FoundShown {
         (several, to): (OfSeveral, NoteTo),
     ) -> Result<(), NotNoted> {
         let first = span.start;
-        let (holder, weak) = self.span_holder(
+        let (holder, weak, of_several) = self.span_holder(
             span,
             known.clone(),
             (&record, skipped),
@@ -804,6 +828,7 @@ impl FoundShown {
         };
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
+        self.repeats.found |= of_several;
         self.note_in(to, made, |notes, made| {
             notes.add_pair(query, ordinal, made);
             if own_by_repeat {
@@ -907,11 +932,13 @@ impl FoundShown {
             return Err(NotNoted::NoHolder);
         }
         let first = span.start;
-        let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display)
-        })?;
+        let (holder, weak, of_several) =
+            self.span_holder(span, known, (&record, skipped), several, |holders| {
+                (holders.display_found(keys), display)
+            })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
-        let made = self.holder_bioseq(holder, display, &record, protein)?;
+        let made = self.holder_bioseq((holder, weak), display, &record, protein)?;
+        self.repeats.described |= of_several;
         self.note_in(to, made, |notes, made| {
             notes.described.insert((query, ordinal), made);
         });
@@ -936,9 +963,9 @@ impl FoundShown {
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
     /// keys find, and the id looked up) ([`SpanHolders`], made at the span's first find and read
     /// on as a later batch's caller has more of them; a searched query by its number, a skipped
-    /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
-    /// not hold the whole span, the scope finds no single query, or the query it finds is a
-    /// searched one past the skipped records that the holders hold
+    /// record by [`SKIPPED_HOLDER`] and its number), whether weakly, and whether it is one of
+    /// several: `Err` where `known` does not hold the whole span, the scope finds no single query,
+    /// or the query it finds is a searched one past the skipped records that the holders hold
     /// ([`SpanHolders::found_holder`]). A find of several records gives the first added under
     /// `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`].
     fn span_holder<'r, 'i>(
@@ -956,7 +983,7 @@ impl FoundShown {
             Option<crate::seqid::relation::Found>,
             &'i crate::seqid::model::ParsedSeqId,
         ),
-    ) -> Result<(usize, bool), NotNoted> {
+    ) -> Result<(usize, bool, bool), NotNoted> {
         use crate::seqid::relation::Found;
         let holders = self.span_holders(span, known, (record, skipped))?;
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
@@ -964,7 +991,7 @@ impl FoundShown {
         match find(&holders.index) {
             (Some(Found::Query { item, weak }), _) => holders
                 .found_holder(item)
-                .map(|holder| (holder, weak))
+                .map(|holder| (holder, weak, false))
                 .ok_or(NotNoted::NoHolder),
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
@@ -972,10 +999,61 @@ impl FoundShown {
             // `OfSeveral::Refused`.
             (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
                 .first_added(id, (record, skipped))
-                .map(|item| (item, weak))
+                .map(|item| (item, weak, true))
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
         }
+    }
+
+    /// Notes the searched queries `queries` of a batch with a found `-subject` record (`finds`):
+    /// each the ids that the reports show and its own record's (`FastaRecord::believed`,
+    /// `FastaRecord::seq_loc_believed`), before the batch's check ([`RepeatsShown`]).
+    pub(crate) fn note_queries<'r>(
+        &mut self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        mut queries: impl Iterator<Item = (Option<&'r BelievedIds>, Option<&'r BelievedIds>)>,
+    ) {
+        self.repeats.archived |= finds.archives_several();
+        self.repeats.other_handle = self.repeats.other_handle
+            || queries.any(|(shown, own)| {
+                (shown.zip(own)).is_some_and(|(shown, own)| {
+                    crate::blastinput::query_batch::shown_under_another_handle(shown, own)
+                })
+            });
+    }
+
+    /// LOSAT's refusal of the batch whose check of its found `-subject` records (`finds`) has
+    /// ended, for the reports `writers` of the check's walk: where the run shows a query by the ids
+    /// of another handle and one of them has written one of several queries that find a record
+    /// ([`RepeatsShown`]).
+    pub(crate) fn refuse_other_handles(
+        &self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        writers: &FoundWriters<'_>,
+        program: &str,
+    ) -> anyhow::Result<()> {
+        let shown = self.repeats;
+        let archives = |writer: &FoundWriter<'_>| matches!(writer, FoundWriter::SubjectArchive);
+        let of_several = shown.found
+            || (shown.described && writers.describes_found())
+            || (shown.archived && writers.writers.iter().any(archives));
+        match finds.first_named() {
+            Some(id) if shown.other_handle && of_several => {
+                Err(crate::seqid::id_scope::subject_find_refusal(id, program))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What the run's batches so far showed ([`RepeatsShown`]), which a caller whose batches each
+    /// hold a [`FoundShown`] of their own carries to the next ([`Self::with_repeats_shown`]).
+    pub(crate) fn repeats_shown(&self) -> RepeatsShown {
+        self.repeats
+    }
+
+    /// Takes what the batches before showed (`repeats_shown` of the last).
+    pub(crate) fn with_repeats_shown(&mut self, repeats: RepeatsShown) {
+        self.repeats = repeats;
     }
 
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]

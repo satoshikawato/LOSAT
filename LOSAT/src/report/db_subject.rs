@@ -1935,15 +1935,17 @@ impl ScopePlaces {
 
     /// The ids of the loads that the id of `keys` finds, exactly (`exact`) or as
     /// [`ScopePlaces::holders`] tells (then without that id itself, which the scope asks first),
-    /// each once, with what the scope gives for it, in the order of their first loads.
+    /// each once, with what the scope gives for it, in the order of their first loads, those of one
+    /// load as its line holds them.
     /// `recorded`: of a recorded scope, its first `recorded` loads, whose order LOSAT does not know.
     fn matches(&self, keys: &IdKeys, exact: bool, recorded: Option<u32>) -> Vec<IdMatch> {
         let mut found = self.holders(keys, exact);
         found.retain(|&(at, _)| recorded.is_none_or(|loads| at < loads));
-        let mut held: Vec<(Option<HandleKey>, (u32, ShownBy), HandleRank)> = Vec::new();
+        let mut held: Vec<(Option<HandleKey>, (u32, usize), ShownBy, HandleRank)> = Vec::new();
         for (at, _) in found {
             let (handles, ids) = self.line_of(at);
-            held.extend(HeldId::of_line(handles, ids).filter_map(|id| {
+            let ids = HeldId::of_line(handles, ids).enumerate();
+            held.extend(ids.filter_map(|(place, id)| {
                 let holds = |sought: &[u64]| id.keys.iter().any(|key| sought.contains(key));
                 let itself = id.handle.is_some() && id.handle == keys.handle;
                 let by = match exact {
@@ -1952,15 +1954,15 @@ impl ScopePlaces {
                     false if holds(&keys.scope) => Some(ShownBy::Holder),
                     false => holds(&keys.weak).then_some(ShownBy::Weak),
                 };
-                Some((id.handle, (at, by?), id.rank))
+                Some((id.handle, (at, place), by?, id.rank))
             }));
         }
         held.sort_unstable();
-        let mut ids: Vec<(u32, IdMatch)> = held
+        let mut ids: Vec<((u32, usize), IdMatch)> = held
             .chunk_by(|a, b| a.0.is_some() && a.0 == b.0)
             .map(|loads| {
-                let (handle, (first, _), rank) = loads[0];
-                let loads = loads.iter().map(|&(_, load, _)| load);
+                let (handle, first, _, rank) = loads[0];
+                let loads = loads.iter().map(|&(_, (at, _), by, _)| (at, by));
                 let (resolved, definite) = self.first_of(loads, recorded.is_none());
                 let id = IdMatch {
                     handle,

@@ -3382,14 +3382,15 @@ impl LoaderAnswers {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
-    /// Records the ids of the ask `ask` (`ask_joins`' `id` and `held`) that have an accession, and
-    /// returns an earlier ask of another version of one of them where one of the two asks for the
-    /// accession without a version and reads one by one (`AskEntry::one_by_one`) what the scope
-    /// holds for it: the scope finds such an id in each Bioseq of that accession that it holds
-    /// from the database (until its reset, `AskEntry::shows_version_of`) and takes the highest
-    /// version, not the one that the loader's lookup gives first, which LOSAT shows. NCBI BLAST+
-    /// 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast `-show_domain_hits` with the domain
-    /// sequences `gb|AB600003.1|` and `gb|AB600003.3|`: `-db`'s `gb|AB600003|` shows the second.
+    /// Records the asked id `id` of the ask `ask` and the ids `held` of the Bioseqs that answer it
+    /// (`bioseq_ids`), those that have an accession, and returns an earlier ask of another version
+    /// of one of them where one of the two asks for the accession without a version and reads one
+    /// by one (`AskEntry::one_by_one`) what the scope holds for it: the scope finds such an id in
+    /// each Bioseq of that accession that it holds from the database (until its reset,
+    /// `AskEntry::shows_version_of`) and takes the highest version, not the one that the loader's
+    /// lookup gives first, which LOSAT shows. NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`,
+    /// deltablast `-show_domain_hits` with the domain sequences `gb|AB600003.1|` and
+    /// `gb|AB600003.3|`: `-db`'s `gb|AB600003|` shows the second.
     /// Joined also where the lookup's sequence has the highest version, or NCBI may make the ask
     /// before the other version's load: LOSAT does not know the order of the loads of one batch.
     fn version_joins<'a>(
@@ -3575,6 +3576,26 @@ fn held_ids<'s>(
 ) -> impl Iterator<Item = &'s crate::seqid::ParsedSeqId> {
     let rest = every_line.then(|| set.ids()).into_iter().flatten();
     line.iter().chain(rest)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// The ids of the Bioseqs that NCBI's scope makes of one loaded sequence with the definition lines
+/// `set`: those of the line `line` that the Seq-align id is found in, and, where a description
+/// table shows the sequence by another id `shown` (`ParsedSubject::display_other_id`), those of
+/// that id's line, as the title's lookup by it loads the sequence again as another Bioseq.
+fn bioseq_ids<'s>(
+    set: &'s crate::seqid::DeflineSet,
+    line: &'s [crate::seqid::ParsedSeqId],
+    shown: Option<&crate::seqid::ParsedSeqId>,
+) -> std::iter::Chain<
+    std::slice::Iter<'s, crate::seqid::ParsedSeqId>,
+    std::slice::Iter<'s, crate::seqid::ParsedSeqId>,
+> {
+    let shown = shown.map_or(&[][..], |id| {
+        served_bioseq_ids(set, &crate::report::db_subject::loader_seq_id(id)).1
+    });
+    line.iter().chain(shown)
 }
 
 /// The two databases of the scope of deltablast's `-show_domain_hits` with their lookups, opened
@@ -4253,7 +4274,12 @@ impl ListedTitles<'_> {
                 let line = record.map_or(&[][..], |record| record.bioseq_defline().ids.as_slice());
                 let held = (record.into_iter())
                     .flat_map(|record| held_ids(record.defline_set(), line, every_line));
-                let asked = (answer.rank, (answer.id, line, held), ask);
+                let described = answers.describes.1;
+                let bioseqs = record.into_iter().flat_map(|record| {
+                    let shown = record.display_other_id().filter(|_| described);
+                    bioseq_ids(record.defline_set(), line, shown)
+                });
+                let asked = (answer.rank, (answer.id, bioseqs, held), ask);
                 self.joined_ask(&mut answers, asked, (domain, main))
             },
         )
@@ -4701,11 +4727,12 @@ impl ListedTitles<'_> {
             // 1 of line DBID item dlzpdb, S2).
             if let Some(served) = read.letters() {
                 let other;
-                let (set, line, ids) = match served == ordinal {
+                let (set, line, ids, shown) = match served == ordinal {
                     true => (
                         subject.defline_set(),
                         subject.bioseq_line(),
                         subject.bioseq_defline().ids.as_slice(),
+                        subject.display_other_id(),
                     ),
                     false => {
                         other = domain
@@ -4713,7 +4740,7 @@ impl ListedTitles<'_> {
                             .defline_set(served)
                             .map_err(|error| shared::database_error(error, self.program))?;
                         let (line, ids) = served_bioseq_ids(&other, &subject.loader_id());
-                        (&other, line, ids)
+                        (&other, line, ids, subject.display_other_id_in(&other))
                     }
                 };
                 // The load registers the ids of every line, as `-db`'s does below.
@@ -4721,6 +4748,7 @@ impl ListedTitles<'_> {
                     .holder_reads(UnloadedHit::MainMissing, batch_load)
                     .is_some();
                 let held = held_ids(set, ids, every_line);
+                let bioseqs = bioseq_ids(set, ids, shown.filter(|_| answers.describes.0));
                 let ask = LoaderAsk {
                     section: true,
                     domain: true,
@@ -4733,7 +4761,11 @@ impl ListedTitles<'_> {
                     last_report,
                 };
                 let id = subject.alignment_id();
-                self.joined_ask(&mut answers, (rank, (id, ids, held), ask), (domain, main))?;
+                self.joined_ask(
+                    &mut answers,
+                    (rank, (id, bioseqs, held), ask),
+                    (domain, main),
+                )?;
             }
             // The domain loader's build throws, which ends the scope's walk there: `-db`'s loader
             // is not asked, and the subject's own record writes the catch.
@@ -4802,9 +4834,16 @@ impl ListedTitles<'_> {
                 };
                 let reads = answers.holder_reads(UnloadedHit::MainMissing, batch_load);
                 let held = set.ids().filter(|_| reads.is_some());
-                let line = (record.filter(|_| reads.is_some()))
-                    .map_or(&[][..], |record| record.bioseq_defline().ids.as_slice());
-                self.joined_ask(&mut answers, (rank, (id, line, held), ask), (domain, main))?;
+                let described = answers.describes.0;
+                let bioseqs = (record.filter(|_| reads.is_some()).into_iter()).flat_map(|record| {
+                    let shown = record.display_other_id().filter(|_| described);
+                    bioseq_ids(record.defline_set(), &record.bioseq_defline().ids, shown)
+                });
+                self.joined_ask(
+                    &mut answers,
+                    (rank, (id, bioseqs, held), ask),
+                    (domain, main),
+                )?;
             }
             match served {
                 Some(LoaderShown::Bioseq(bioseq)) => {
@@ -5149,17 +5188,17 @@ impl ListedTitles<'_> {
     /// `section_shown`; `databases`, the domain database and `-db`): LOSAT's refusal where an
     /// earlier ask of one of their handles shows another sequence that NCBI's scope shows for
     /// both, or may show where the order of a domain Bioseq's load and an ask of its other id is
-    /// not known. Then `LoaderAnswers::version_joins` with the ids `line` of the Bioseq alone: the
-    /// scope takes the highest version among the Bioseqs that it holds, and a Bioseq has the ids of
+    /// not known. Then `LoaderAnswers::version_joins` with the ids `bioseqs` (`bioseq_ids`) alone:
+    /// the scope takes the highest version among the Bioseqs that it holds, and each has the ids of
     /// one definition line of the sequence loaded.
     fn joined_ask<'a>(
         &self,
         answers: &mut LoaderAnswers,
-        (rank, (id, line, held), ask): (
+        (rank, (id, bioseqs, held), ask): (
             usize,
             (
                 &'a crate::seqid::ParsedSeqId,
-                &'a [crate::seqid::ParsedSeqId],
+                impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
                 impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
             ),
             LoaderAsk,
@@ -5167,7 +5206,7 @@ impl ListedTitles<'_> {
         databases: (&BlastpDatabase, &BlastpDatabase),
     ) -> Result<()> {
         let Some((id, earlier, other_id)) = answers.ask_joins(id, held, ask) else {
-            return match answers.version_joins(id, line, ask) {
+            return match answers.version_joins(id, bioseqs, ask) {
                 Some(earlier) => Err(self.version_refusal((rank, id), (ask, earlier), databases)),
                 None => Ok(()),
             };

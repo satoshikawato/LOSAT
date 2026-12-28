@@ -3345,7 +3345,9 @@ the lookup of `gi|78` gives `pdbtitlem`'s record, and the load of the other one,
 for that one. `q_dn_own.faa` holds `q_dn.faa`'s query, then `pdbtitlea`'s record as a query.
 `pdbchain/pdbtitlev` (rows `db.fqb.o3l.dl.line.*`, searched with `q_dn.faa`) holds three records: a filler, `gb|AB700001| own`
 (the query's letters and 12 `C`) and `pdb|1AB1|A loaded` with a second definition line, `gb|AB700001.3| second` (letters that
-hit no query). That line is not the Bioseq's own, so its version does not join `gb|AB700001|`, and NCBI writes `own`.
+hit no query). That line is not the Bioseq's own, so its version does not join `gb|AB700001|` in the JSON report and a
+table, and NCBI writes `own`. With the prefetch off `-outfmt 0` lists the sequence by that line's id and loads it by the id,
+as the archive of two rounds does with default settings: NCBI then takes the loaded one, and LOSAT refuses the run.
 `pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
 `make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
 (`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI

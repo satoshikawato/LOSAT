@@ -303,6 +303,36 @@ pub struct TabularSpec {
     pub fields: Vec<TabularField>,
     /// The field delimiter of the rows (and of outfmt 20's header line).
     pub delimiter: Vec<u8>,
+    /// The scores that NCBI computes for the field list's text.
+    pub scores: InsertedScores,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:815-825
+/// The scores of a subject that NCBI computes before a query's rows (`InsertSubjectScores`): it
+/// searches the text of the field list for `qcovs` and `qcovus`, so a token that names no field
+/// (`xqcovs`) or takes one away (`-qcovs`) computes the score too, which no row then shows, and
+/// a score that throws ends the run as if it were shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InsertedScores {
+    /// `GetMasterCoverage` (`eQueryCovPerSubj`).
+    pub qcovs: bool,
+    /// `GetUniqSeqCoverage` (`eQueryCovPerUniqSubj`), which NCBI computes for blastn alone.
+    pub qcovus: bool,
+}
+
+impl InsertedScores {
+    /// The scores of the field list `text` (after the format number, without the delimiter).
+    pub fn of_text(text: &[u8]) -> Self {
+        Self {
+            qcovs: text.windows(5).any(|part| part == b"qcovs"),
+            qcovus: text.windows(6).any(|part| part == b"qcovus"),
+        }
+    }
+
+    /// Whether `InsertSubjectScores` runs.
+    pub fn any(self) -> bool {
+        self.qcovs || self.qcovus
+    }
 }
 
 /// What a program's adapter must give the writer besides the values every row has.
@@ -512,11 +542,13 @@ impl TabularSpec {
                     kind: TabularKind::TaxReport,
                     fields: Vec::new(),
                     delimiter: Vec::new(),
+                    scores: InsertedScores::default(),
                 })
             }
             _ => return None,
         };
         let fields = parse_fields(spec);
+        let scores = InsertedScores::of_text(spec);
         let delimiter = if delimiter.is_empty() {
             default_delimiter
         } else {
@@ -525,11 +557,13 @@ impl TabularSpec {
         .to_vec();
         let default_report = matches!(kind, TabularKind::Tabular | TabularKind::Commented)
             && fields == STD_FIELDS
-            && delimiter == b"\t";
+            && delimiter == b"\t"
+            && !scores.any();
         (!default_report).then_some(TabularSpec {
             kind,
             fields,
             delimiter,
+            scores,
         })
     }
 
@@ -551,6 +585,7 @@ impl TabularSpec {
                 kind,
                 fields: STD_FIELDS.to_vec(),
                 delimiter: b"\t".to_vec(),
+                scores: InsertedScores::default(),
             }
             .intern()
         })

@@ -6,8 +6,8 @@ concatenated query is P0- # P1- # X- # M- # Y- # (the geometry of the `rneg` row
 letters instead of 30). Subject B (`qcovgrp_b.fna`): B[0] at the P0-|P1- sentinel, P1- all mismatches, X-[:30] exact
 (the seed), X-[30:] net zero, M- all mismatches, Y-[:450] exact: the exact walk wraps its Int4 sum at both sentinel
 pairs and the greedy start (the middle of the ungapped hit) falls past X's context, so X gets a gapped class N HSP on
-Y-'s letters (B offsets 244..347). Subject A (`qcovgrp_a.fna`): X- whole at A offsets 220..370 (a normal X HSP,
-score 150 above the class N HSP's ~103, covering its subject range), with P0- and P1- exact to its left so that its
+Y-'s letters (B offsets 244..295). Subject A (`qcovgrp_a.fna`): X- whole at A offsets 220..370 (a normal X HSP,
+score 150 above the class N HSP's 52, covering its subject range), with P0- and P1- exact to its left so that its
 walk does not wrap. Both records are `>sdup copy`: with `-parse_seqids` the two databases hold the same id, so X's
 HSPs on A and on B are one subject group of `qcovs` and `qcovus`.
 

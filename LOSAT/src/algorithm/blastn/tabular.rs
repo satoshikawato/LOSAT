@@ -27,9 +27,9 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, subject_covered_length, QueryCoveragePerHsp, RowStop, StoppedSubject,
-    SubjectCoverage, TabularHsp, TabularKind, TabularNames, TabularNeeds, TabularQuery,
-    TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, InsertedScores, QueryCoveragePerHsp, RowStop,
+    StoppedSubject, SubjectCoverage, TabularHsp, TabularKind, TabularNames, TabularNeeds,
+    TabularQuery, TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
 };
 use crate::utils::lower_bound::lower_bound_by;
 
@@ -182,8 +182,8 @@ pub(crate) type QueryCoverage =
     std::result::Result<Vec<ListCoverage>, crate::ncbi_exception::NcbiException>;
 
 /// What the rows of one list of a query's hit list show for `qcovs` and `qcovus`
-/// (`list_coverages`): the coverages in percent of the list's group, -1 (`N/A`) for a field
-/// that the report does not show, a group that covers no letter, or a list whose rows forget
+/// (`list_coverages`): the coverages in percent of the list's group, -1 (`N/A`) for a score
+/// that NCBI does not compute for the report (`InsertedScores`), a group that covers no letter, or a list whose rows forget
 /// the group's coverages (`SubjectCoverage::Unset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ListCoverage {
@@ -201,12 +201,12 @@ impl ListCoverage {
 
 /// What the rows of each list of the query `q_idx`'s hit list `hit_list` show for `qcovs` and
 /// `qcovus` (`list_coverages` of the groups of `report::tabular::subject_coverage`) in a report
-/// of the needs `needs` whose fields show them (`TabularNeeds::joins_subjects`: its callers make
-/// none for the other reports), made once per query before its first row; the exception where
-/// `InsertSubjectScores` throws, which ends the run before the query's first row (every part of
-/// the query's report ends there).
+/// for whose field list NCBI computes a score (`TabularSpec::scores`, shown or not: its callers
+/// make none for the other reports), made once per query before its first row; the exception
+/// where `InsertSubjectScores` throws, which ends the run before the query's first row (every
+/// part of the query's report ends there). `query_ranges` is a buffer.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:613-629
 /// The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a subject
 /// once), with those of the subjects that follow it in its hit
 /// (`report::tabular::subject_coverage`).
@@ -216,11 +216,11 @@ impl ListCoverage {
 /// query header and before any row is formatted.
 pub(crate) fn query_coverage(
     tab: &BlastnTabular<'_>,
-    needs: TabularNeeds,
     q_idx: usize,
     hit_list: &BlastnHitList,
+    query_ranges: &mut Vec<(u64, u64)>,
 ) -> QueryCoverage {
-    debug_assert!(needs.joins_subjects());
+    debug_assert!(tab.spec.scores.any());
     let lists = &hit_list.hsplist_array[..];
     let groups = crate::report::tabular::subject_coverage(
         lists,
@@ -230,16 +230,17 @@ pub(crate) fn query_coverage(
     list_coverages(
         lists,
         &groups,
-        needs,
+        tab.spec.scores,
         tab.query_offset(q_idx),
         tab.query_length(q_idx),
         tab.ungapped,
+        query_ranges,
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-658
 /// What the rows of each list of `lists` show for `qcovs` and `qcovus` (`ListCoverage`) in a
-/// report of the needs `needs`, of the groups `groups` (`report::tabular::subject_coverage` of
+/// report of the scores `scores`, of the groups `groups` (`report::tabular::subject_coverage` of
 /// `lists`) of a query of `query_length` letters whose record starts at `q_offset` in the
 /// searched letters, in an ungapped search where `ungapped`; or the exception of
 /// `InsertSubjectScores`. One pass over the groups in their order, each group's `qcovs`
@@ -247,30 +248,31 @@ pub(crate) fn query_coverage(
 /// the first that throws ends the pass (`group_coverage`). A group's first list's rows show its
 /// coverages, as do those of its lists that keep them (`SubjectCoverage::Kept`). A query of no
 /// letters has neither coverage and throws nothing (`query_len <= 0` returns before the groups).
-pub(super) fn list_coverages(
+/// `query_ranges` is a buffer.
+fn list_coverages(
     lists: &[BlastnHspList],
     groups: &[SubjectCoverage],
-    needs: TabularNeeds,
+    scores: InsertedScores,
     q_offset: usize,
     query_length: usize,
     ungapped: bool,
+    query_ranges: &mut Vec<(u64, u64)>,
 ) -> QueryCoverage {
     let mut shown = vec![ListCoverage::UNSET; lists.len()];
     if query_length == 0 {
         return Ok(shown);
     }
-    let mut query_ranges = Vec::new();
     let mut group = ListCoverage::UNSET;
     for (list_coverage, coverage) in shown.iter_mut().zip(groups) {
         match coverage {
             SubjectCoverage::Group(range) => {
                 group = group_coverage(
                     &lists[range.clone()],
-                    needs,
+                    scores,
                     q_offset,
                     query_length,
                     ungapped,
-                    &mut query_ranges,
+                    query_ranges,
                 )?;
                 *list_coverage = group;
             }
@@ -284,7 +286,7 @@ pub(super) fn list_coverages(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
 /// `qcovs` and `qcovus` of the HSPs of the lists `group`, in order, of a query of `query_length`
-/// letters (more than 0), -1 for a field that `needs` does not show (`list_coverages`); or
+/// letters (more than 0), -1 for one that is not among `scores`; or
 /// `CDense_seg::GetSeqStop(): Row is empty` where NCBI reads row 0 of a gapped (`!ungapped`)
 /// Dense-seg whose query starts are all negative (class N, `starts_left_of_record`) as one range:
 /// `GetMasterCoverage` reads every HSP's, so any class N HSP of the group throws for `qcovs`;
@@ -294,7 +296,7 @@ pub(super) fn list_coverages(
 /// throw for `qcovus`. `query_ranges` is the buffer of `qcovs`.
 fn group_coverage(
     group: &[BlastnHspList],
-    needs: TabularNeeds,
+    scores: InsertedScores,
     q_offset: usize,
     query_length: usize,
     ungapped: bool,
@@ -302,7 +304,7 @@ fn group_coverage(
 ) -> std::result::Result<ListCoverage, crate::ncbi_exception::NcbiException> {
     let hsps = || group.iter().flat_map(|list| &list.hsps);
     let mut coverage = ListCoverage::UNSET;
-    if needs.qcovs {
+    if scores.qcovs {
         query_ranges.clear();
         for hsp in hsps() {
             if hsp.starts_left_of_record(q_offset, ungapped) {
@@ -320,7 +322,7 @@ fn group_coverage(
         }
         coverage.qcovs = coverage_percent(subject_covered_length(query_ranges), query_length);
     }
-    if needs.qcovus {
+    if scores.qcovus {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:646-657
         // `uniq_coverage`, an `int`, of the `TSeqPos` length, in percent as `qcovs`
         // (`coverage_percent`). The covered length is at most the query's: a query gap's wrapped
@@ -555,6 +557,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             buf: Vec::new(),
             query_row: Vec::new(),
             subject_row: Vec::new(),
+            query_ranges: Vec::new(),
         }
     }
 
@@ -674,14 +677,14 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         let q_offset = tab.query_offset(q_idx);
         // The query's coverages, made after its header and before its first row as
         // `InsertSubjectScores` makes them; where it throws, every part of the query's report
-        // ends the run here, before any row or coverage of the part is made (only the first
-        // part's end is written: the run ends there).
-        // No field shows them (`TabularNeeds::joins_subjects`): no coverage, none made.
+        // ends the run here, before any row of the part is made (only the first part's end is
+        // written: the run ends there). A field list whose text names neither score
+        // (`TabularSpec::scores`) makes none.
         let made;
         let coverage = match coverage {
             Some(coverage) => Some(coverage),
-            None if needs.joins_subjects() => {
-                made = query_coverage(tab, needs, q_idx, hit_list);
+            None if tab.spec.scores.any() => {
+                made = query_coverage(tab, q_idx, hit_list, &mut self.query_ranges);
                 Some(&made)
             }
             None => None,

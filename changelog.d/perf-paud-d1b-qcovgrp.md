@@ -1,5 +1,5 @@
-- `blastn -db`: a tabular report (`-outfmt` 6, 7 or 10) whose field list holds `qcovus` but not `qcovs` now
-  prints the rows of a query that aligns to copies of one record in two of the searched databases, where one
-  copy's alignment starts before the query and lies inside the subject letters of the other copy's alignment;
-  previously, LOSAT stopped there with `Dense-seg stop: Row is empty`. The report and its exit status are now
-  those of NCBI BLAST+ 2.17.0, which counts both copies as one subject for `qcovus`.
+- `blastn -db`: a tabular report (`-outfmt` 6, 7, 10 or 20) whose field list holds `qcovus` but not `qcovs` now
+  prints the rows of a query that aligns to copies of one record in two of the searched databases, where the
+  alignment to the later copy starts before the query and covers subject letters that the earlier copy's alignment
+  covers too; previously, LOSAT stopped there with `Dense-seg stop: Row is empty`. A field list that takes `qcovs`
+  or `qcovus` away (`-qcovs`) now stops where NCBI BLAST+ 2.17.0 does, which computes the score all the same.

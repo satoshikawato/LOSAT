@@ -38,6 +38,7 @@ fn rows_read_the_subject_for_its_ids_taxonomy_titles_strand_and_letters() {
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let fetch = |fields: &str, no_fetch: bool| {
         spec(fields).subject_fetch(if no_fetch {
@@ -124,6 +125,7 @@ fn tables_read_the_found_sequence_for_the_bioseq_its_letters_and_slen() {
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let all = [
         Program::Blastp,
@@ -2439,6 +2441,7 @@ fn rows_read_the_definition_line_for_their_ids_taxonomy_and_titles() {
         kind,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     for fields in [
         "std",
@@ -2670,6 +2673,7 @@ fn needs_is_the_groups_of_the_fields() {
         kind,
         fields,
         delimiter: "\t".into(),
+        scores: Default::default(),
     };
     let mut specs: Vec<TabularSpec> = FIELDS
         .iter()
@@ -2779,4 +2783,33 @@ fn row_counts_equal_the_loop_they_replaced() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:815-825
+// The scores follow the field list's text, not its fields: a token that names no field or takes
+// one away computes the score that no row shows, and such a list is not the default report.
+#[test]
+fn the_inserted_scores_follow_the_text_of_the_field_list() {
+    let of = |text: &str| {
+        TabularSpec::of_fields(
+            crate::blastinput::app::ReportFormat::Tabular,
+            text.as_bytes(),
+            b"",
+        )
+    };
+    for (text, qcovs, qcovus, joins) in [
+        ("qseqid qcovs", true, false, true),
+        ("qseqid qcovus", false, true, true),
+        ("qseqid qcovus -qcovs", true, true, true),
+        ("qseqid -qcovs", true, false, false),
+        ("qseqid xqcovs", true, false, false),
+        ("std -qcovus", false, true, false),
+        ("qseqid qcovhsp", false, false, false),
+    ] {
+        let spec = of(text).expect("a spec of its own");
+        assert_eq!(spec.scores, InsertedScores { qcovs, qcovus }, "{text}");
+        assert_eq!(spec.needs().joins_subjects(), joins, "{text}");
+    }
+    assert_eq!(of("std"), None);
+    assert_eq!(of(""), None);
 }

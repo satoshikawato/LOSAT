@@ -158,6 +158,28 @@ fn damaged_makeblastdb_asn1_inputs_never_panic() {
     );
 }
 
+/// An entry whose location does not parse (NCBI's 1204.6) leaves the run's diagnostic stream failed,
+/// after which the posts are their headers alone. The next input is another run's: its post has
+/// its text.
+#[test]
+fn a_makeblastdb_input_does_not_change_the_reading_of_the_next() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/asn1/makeblastdb/in")
+            .join(name);
+        let mut trace = Trace::default();
+        crate::writedb::exercise_tests::read_makeblastdb_input(
+            0,
+            &std::fs::read(path).unwrap(),
+            &mut trace,
+        );
+        trace.finish()
+    };
+    let alone = read("d3c5_segset_master_unknown.asn");
+    read("d3c5_muted_then_segset_unknown.asn");
+    assert_eq!(read("d3c5_segset_master_unknown.asn"), alone);
+}
+
 #[test]
 fn damaged_definition_lines_never_panic() {
     sweep(

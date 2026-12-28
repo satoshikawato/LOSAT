@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::asn_source::{AsnFormat, AsnStream};
 use super::mask_info::MaskFileReader;
+use crate::ncbi_exception::MainDiag;
 use crate::report::serial::asn_input::{Names, Utf8TagOnce};
 use crate::report::serial::asn_types::read::Built;
 use crate::seqdb::exercise_tests::Trace;
@@ -21,6 +22,9 @@ const MAX_OBJECTS: usize = 256;
 /// Reads `bytes` as the input of makeblastdb of this number: the Bioseqs of its entries with their
 /// titles, or the objects of a mask file.
 pub(crate) fn read_makeblastdb_input(kind: u8, bytes: &[u8], trace: &mut Trace) {
+    // Each input is a run with a diagnostic stream of its own, as in `makeblastdb::run_in`: an
+    // entry may leave the stream failed, which changes how the entries after it are read.
+    let _diag = MainDiag::enter(Some(std::sync::Arc::new(MainDiag::new())));
     match kind % 3 {
         0 => read_entries(AsnFormat::Text, bytes, trace),
         1 => read_entries(AsnFormat::Binary, bytes, trace),

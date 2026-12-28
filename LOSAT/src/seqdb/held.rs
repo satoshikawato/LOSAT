@@ -37,7 +37,9 @@
 //! - Search state ([`SearchState`]): written while a search runs, read by the same search
 //!   later (message-once flags of NCBI's run, the models of its caches, the lines of the
 //!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
-//!   `mt_stop_at_negative`, `formatter_keeps_scope`). Their values right after the opening are
+//!   `mt_stop_at_negative`, `formatter_keeps_scope`). One is a mark of each volume: whether a
+//!   read of its headers failed (`Volume::header_read_failed`), by which the writer of a failed
+//!   search knows that NCBI had built its OID list. Their values right after the opening are
 //!   taken once ([`SeqDb::search_state`]) and given back before each later search
 //!   ([`SeqDb::begin_search`]), so each search starts from the opening's values. A later query
 //!   batch of the run of the searches before (`api::run_batches`) differs on purpose: NCBI's
@@ -74,15 +76,14 @@ use std::sync::atomic::Ordering::Relaxed;
 
 /// The values of a [`SeqDb`]'s search state (module doc) right after its opening.
 pub(crate) struct SearchState {
-    oid_list_set_up: bool,
+    oid_list_set_up: u8,
+    /// The volumes a read of whose headers had failed (`Volume::header_read_failed`).
+    failed_header_volumes: Vec<usize>,
     alias_cerr_taken: bool,
     name_cerr: Vec<Vec<u8>>,
     reports_show_gis: bool,
-    utf8_posted: bool,
+    utf8_run: super::Utf8RunState,
     scope_utf8: bool,
-    scope_utf8_ended: bool,
-    utf8_claimed: u8,
-    utf8_archive_posted: bool,
     scope_utf8_held: bool,
     mt_stop_at_negative: bool,
     replaced_titles: bool,
@@ -97,7 +98,7 @@ impl SeqDb {
         // Every field, so that a field added to `SeqDb` is put in one kind before it builds.
         let SeqDb {
             seqtype: _,
-            volumes: _,
+            volumes,
             volume_ranges: _,
             num_oids: _,
             title: _,
@@ -138,11 +139,10 @@ impl SeqDb {
             lookup_files: _,
             lookup_isams: _,
             mask_algorithms: _,
-            utf8_posted,
+            // Both read by `SeqDb::utf8_run_state`.
+            utf8_post: _,
+            scope_utf8_ended: _,
             scope_utf8,
-            scope_utf8_ended,
-            utf8_claimed,
-            utf8_archive_posted,
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
@@ -158,18 +158,19 @@ impl SeqDb {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none());
         SearchState {
-            oid_list_set_up: oid_list_set_up.load(Relaxed),
+            oid_list_set_up: oid_list_set_up.bits(),
+            failed_header_volumes: (volumes.iter().enumerate())
+                .filter(|(_, volume)| volume.header_read_failed())
+                .map(|(at, _)| at)
+                .collect(),
             alias_cerr_taken: alias_cerr_taken.load(Relaxed),
             name_cerr: name_cerr
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             reports_show_gis: *reports_show_gis,
-            utf8_posted: utf8_posted.load(Relaxed),
+            utf8_run: self.utf8_run_state(),
             scope_utf8: scope_utf8.load(Relaxed),
-            scope_utf8_ended: scope_utf8_ended.load(Relaxed),
-            utf8_claimed: utf8_claimed.load(Relaxed),
-            utf8_archive_posted: utf8_archive_posted.load(Relaxed),
             scope_utf8_held: scope_utf8_held.load(Relaxed),
             mt_stop_at_negative: *mt_stop_at_negative,
             replaced_titles: replaced_titles.load(Relaxed),
@@ -194,14 +195,12 @@ impl SeqDb {
         // Every field, so that a new one is decided here.
         let SearchState {
             oid_list_set_up,
+            failed_header_volumes,
             alias_cerr_taken,
             name_cerr,
             reports_show_gis,
-            utf8_posted,
+            utf8_run,
             scope_utf8,
-            scope_utf8_ended,
-            utf8_claimed,
-            utf8_archive_posted,
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
@@ -221,14 +220,16 @@ impl SeqDb {
         if later_batch {
             return;
         }
-        self.oid_list_set_up.store(*oid_list_set_up, Relaxed);
+        self.oid_list_set_up.restore(*oid_list_set_up);
+        for (at, volume) in self.volumes.iter_mut().enumerate() {
+            volume.set_header_read_failed(failed_header_volumes.contains(&at));
+        }
         self.alias_cerr_taken.store(*alias_cerr_taken, Relaxed);
-        self.utf8_posted.store(*utf8_posted, Relaxed);
+        // The answers whose runs posted the warning are none (`SeqDb::restart_utf8_loads`), as after
+        // the opening; then the opening's own state of it.
+        self.restart_utf8_loads();
+        self.swap_utf8_run(&mut { *utf8_run });
         self.scope_utf8.store(*scope_utf8, Relaxed);
-        self.scope_utf8_ended.store(*scope_utf8_ended, Relaxed);
-        self.utf8_claimed.store(*utf8_claimed, Relaxed);
-        self.utf8_archive_posted
-            .store(*utf8_archive_posted, Relaxed);
         self.scope_utf8_held.store(*scope_utf8_held, Relaxed);
         self.replaced_titles.store(*replaced_titles, Relaxed);
         *self

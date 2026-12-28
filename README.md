@@ -144,7 +144,7 @@ Full per-program refusals and deliberate output differences: [What LOSAT refuses
 
 ## Documentation
 
-- **[User manual](https://satoshikawato.github.io/LOSAT/)** (`docs/manual/src/`): [Introduction](docs/manual/src/introduction.md) • [Quick start](docs/manual/src/quick-start.md) • [Workflows](docs/manual/src/workflows.md) • [Upgrading from v0.1](docs/manual/src/from-losat-v0-1.md) • [Databases](docs/manual/src/databases.md) • [Performance](docs/manual/src/performance.md) • [Environment](docs/manual/src/environment.md)
+- **[User manual](https://satoshikawato.github.io/LOSAT/)** (`docs/manual/src/`): [Introduction](docs/manual/src/introduction.md) • [Quick start](docs/manual/src/quick-start.md) • [Workflows](docs/manual/src/workflows.md) • [Upgrading from v0.1](docs/manual/src/from-losat-v0-1.md) • [Databases](docs/manual/src/databases.md) • [Performance](docs/manual/src/performance.md) • [Why it is faster](docs/manual/src/why-faster.md) • [Environment](docs/manual/src/environment.md)
 - [v0.2.0 release record](docs/release/v0.2.0.md) • [Contributing](CONTRIBUTING.md)
 
 ## Citation & References

@@ -1439,7 +1439,7 @@ fn searches(
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
-                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 or 11 with other formats): the PSSM files are one search's; search those formats in calls of their own"
+                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 and 13 to 16, its outfmt 18, or its outfmt 11 where it does not share another format's search, each with other formats): the PSSM files are one search's; search those formats in calls of their own"
             ).into()));
         }
     }
@@ -1475,8 +1475,10 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. What was written before an error stays in the writers;
-/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
+/// never ends the process. An error ends the call before its later searches, but for those of a
+/// format that stands before the failing one in the call (`run_collect`). What was written before
+/// an error stays in the writers; [`run_collect_written`] returns the same bytes with the error
+/// ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1524,8 +1526,9 @@ pub fn run(
             // The formats of the other searches, of which the programs that decide them so decide
             // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
-            // The archives that share the search of the formats before them, at rounds: the
-            // writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
+            // The archives that share the search of the formats before them, where it makes a
+            // PSSM of its subjects: the writer of each counts its bytes, and each fails alone
+            // (`alone::joined_archives`).
             let joined = alone::joined_archives(start.command_ref(), &formats, group);
             let mut counted: Vec<(usize, alone::CountingWriter<_>)> = joined
                 .iter()
@@ -1651,6 +1654,7 @@ pub fn run(
                     start.command(),
                     archives,
                     &mut sink,
+                    None,
                     Some(&mut later_posts as &mut (dyn Write + Send)),
                     |command, outputs| {
                         // Each archive fails the call at its place, by which the call orders the
@@ -2072,7 +2076,11 @@ pub struct Failed {
     pub error: Error,
     /// One per requested format, in the requested order: the `-outfmt` value and the bytes that
     /// the call wrote to its report before the error, without spans and headings (no HSP record
-    /// comes with a failure). A format whose search did not start has no bytes.
+    /// comes with a failure). A format whose search did not start has no bytes, and psiblast's
+    /// archive (outfmt 11) that shared another format's search and left it between rounds to end in
+    /// a search of its own has the first bytes of its report where the error came before that
+    /// search, also an error that comes after the other reports (an ASCII PSSM file that cannot be
+    /// written).
     /// [`run_batches_written`](super::run_batches_written) gives no report: the batches write
     /// none.
     pub reports: Vec<Report>,

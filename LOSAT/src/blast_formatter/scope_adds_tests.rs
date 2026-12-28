@@ -129,7 +129,8 @@ fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
     let giim = |release: &str| format!(", giim {{ id 7, release \"{release}\" }}");
     let (a, b) = (giim("a"), giim("b"));
     for (query, subject, status) in [
-        ("", [&a[..], &a].concat(), 0),
+        // Two handles, and the scope finds neither again.
+        ("", [&a[..], &a].concat(), 3),
         (&b[..], [&a[..], &a].concat(), 255),
         ("", [&a[..], &b].concat(), 255),
         (&b[..], a.clone(), 0),
@@ -161,6 +162,36 @@ fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
     assert_eq!(asked(&a), (0, false));
     assert_eq!(asked(&[&a[..], &a].concat()), (2, true));
     assert_eq!(asked(&[&a[..], ", giim { id 8 }"].concat()), (0, false));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2941
+/// The setup reads each `-subject` Bioseq by its best id, and the scope never finds the first
+/// Giimport-id of a number again (review 21 of PR #2182, M3 d: 77 reports of NCBI BLAST+ 2.17.0's
+/// blast_formatter end so, exit status 3, and no other of the 152 with a `giim` id).
+#[test]
+fn a_subject_whose_best_id_is_the_first_giim_of_its_number_is_not_found() {
+    let (plain, db) = (", giim { id 7 }", ", giim { id 7, db \"x\" }");
+    for (query, subject, found) in [
+        ("", plain, false),
+        ("", db, false),
+        // The query's is the first: the same one is not found, another one is.
+        (plain, plain, false),
+        (db, plain, true),
+        (", giim { id 8 }", plain, false),
+        // The best id is another one, or the first of the best rank.
+        ("", ", giim { id 7 }, gi 5", true),
+        ("", ", gibbsq 7, giim { id 7 }", true),
+    ] {
+        for outfmt in ["0", "6", "11"] {
+            let (status, out, err) = run(&archive(query, subject), outfmt);
+            let unknown = err.contains("Cannot resolve gim|7: unknown");
+            let ran = (status == 0, unknown);
+            assert_eq!(ran, (found, !found), "{query} {subject} {outfmt}: {err}");
+            if !found {
+                assert_eq!((status, out.is_empty()), (3, true), "{outfmt}: {err}");
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:478-489

@@ -7457,7 +7457,7 @@ fn line_record(
     protein: bool,
 ) -> Result<Arc<ParsedSubject>> {
     let ids: Vec<_> = bioseq.ids().cloned().collect();
-    let titles = scope.shown_titles(bioseq, at, &ids).map_err(|what| {
+    let titles = scope.made_titles(bioseq, at, &ids).map_err(|what| {
         let of = if at.is_some() { "subject" } else { "query" };
         refused(&format!("a {of} Bioseq {what}"))
     })?;

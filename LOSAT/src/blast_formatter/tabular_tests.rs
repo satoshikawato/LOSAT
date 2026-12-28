@@ -2429,8 +2429,8 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
 /// Review 18 H-2 of line RG-F3 item WKF-L3 (cells `r18_z2` and `r18_z5`, NCBI BLAST+ 2.17.0 rc 0,
 /// each twice): the shown title of a `-subject` Bioseq without one is refused where a lookup after
 /// the first that gave the Bioseq bound a less specific Seq-id to another Bioseq
-/// (`SubjectScope::title_binds`), not where that Seq-id was bound before, nor of a Bioseq with a
-/// title, nor where the rows read the title descriptor alone (`ScopeBioseqs::made_titles`).
+/// (`SubjectScope::title_binds`), not where that Seq-id was bound before, by a lookup or by the
+/// title of the Bioseq that it names (cell `c2t_1_71`), nor of a Bioseq with a title.
 #[test]
 fn a_title_that_binds_another_bioseqs_id_is_refused() {
     use crate::report::serial::asn_input::Names;
@@ -2449,10 +2449,11 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
         seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
     };
-    // Whether the title of the first Bioseq (its id `own`, its title `title`) is refused after the
-    // lookups `lookups`, the first `before` of them the prefetch's; the second is `other`.
-    let refused = |(own, title): (&str, &str), other: &str, before: usize, lookups: &[&str]| {
-        let values = [read(own, title), read(other, "two")];
+    // Whether a title binds an id of another Bioseq in the lookups `lookups`, the first `before` of
+    // them the prefetch's, each later one with the title of the Bioseq found; the Bioseqs are
+    // `own` and `other` (ids, title).
+    let binds = |own: (&str, &str), other: (&str, &str), before: usize, lookups: &[&str]| {
+        let values = [read(own.0, own.1), read(other.0, other.1)];
         let subjects: Vec<Bioseq<'_>> = (values.iter())
             .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
             .collect();
@@ -2469,13 +2470,17 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
                 scope.moment = 1;
             }
             assert!(matches!(scope.find(held, &id(lookup)), Ok(Some(_))));
+            if scope.moment > 0 {
+                let now = scope.tick();
+                scope.hit_title(held, &id(lookup), now);
+            }
         }
         let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
         assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
-        let ids: Vec<ParsedSeqId> = subjects[0].ids().cloned().collect();
-        assert!(of.made_titles(subjects[0], Some(0), &ids).is_ok());
-        assert!(of.shown_titles(subjects[1], Some(1), &[]).is_ok());
-        of.shown_titles(subjects[0], Some(0), &ids).err() == Some(UNTITLED_BINDS)
+        of.refused_binds() == Some(UNTITLED_BINDS)
+    };
+    let refused = |own: (&str, &str), other: &str, before: usize, lookups: &[&str]| {
+        binds(own, (other, "two"), before, lookups)
     };
     let versioned = "genbank { accession \"ABCDE7\", version 1 }";
     let (bare, named) = (
@@ -2493,6 +2498,14 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
     // Bound before: by an earlier lookup or by the prefetch.
     assert!(!refused(own, bare, 0, &[second, first]));
     assert!(!refused(own, bare, 2, &[first, second, first, second]));
+    // Bound before by the title of the Bioseq that it names, found by its other id.
+    let other = (format!("{bare}, local str \"zz\""), "");
+    let other = (other.0.as_str(), other.1);
+    assert!(!binds(own, other, 0, &["lcl|zz", first, second]));
+    assert!(binds(own, other, 0, &[first, "lcl|zz", second]));
+    // The title of a PDB id is made of the id.
+    let pdb = format!("{versioned}, pdb {{ mol \"1ABC\", chain 65 }}");
+    assert!(!refused((&pdb, ""), bare, 0, &[first, second]));
     // A title of its own, another version, accession or tree, and a name alone.
     assert!(!refused((versioned, "one"), bare, 0, &[first, second]));
     let packed = |version: &str| format!("genbank {{ accession \"AB000007\"{version} }}");

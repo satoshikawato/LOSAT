@@ -5438,6 +5438,9 @@ fn build_subject_names(
     is_xml2: bool,
     settings: &ApplicationSettings,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
+    if let Some(what) = scope.refused_binds() {
+        return Err(refused(what));
+    }
     let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
@@ -5628,7 +5631,7 @@ fn bioseq_subject_names<'s>(
         SubjectSource::Bioseq(at) => Some(at),
         _ => None,
     };
-    let titles = (scope.shown_titles(bioseq, subject, &ids))
+    let titles = (scope.made_titles(bioseq, subject, &ids))
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)

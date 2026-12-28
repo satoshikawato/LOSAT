@@ -3888,15 +3888,19 @@ impl ListedTitles<'_> {
     /// Marks the subjects whose Seq-align id the scope of every report that lists them (`hit_lists`)
     /// finds as a query, by an id of the query's own, and that a report lists with another sequence
     /// of a matching id that is no copy: the reports join them by the ids alone, as NCBI does
-    /// (`ParsedSubject::joined_by_id`). They write the query in such a subject's place and read no
+    /// (`FoundJoin::Ids`). They write the query in such a subject's place and read no
     /// database record of it, so neither its record nor what another query batch loads for it can
-    /// tell whether the two are one. Not marked, so that the checks refuse the hit as before, where
-    /// the ids that match it do not all match each other (`gb|X.1|`, `gb|X|`, `gb|X.2|`): NCBI's
-    /// hit is then no one group (its sorts split it, and its query-anchored rows are each
-    /// sequence's own). Called once the call's finds are noted (`seen`), before its checks, walks
-    /// and writers, which all join by the subjects' places.
+    /// tell whether the two are one. Where the ids that match it do not all match each other
+    /// (`gb|X.1|`, `gb|X|`, `gb|X.2|`), NCBI's hit is no one group (its sorts split it, and its
+    /// query-anchored rows are each sequence's own): such a subject is joined by the record that
+    /// the lookup of its id gives (`FoundJoin::Holder`), as where another batch of the call loads
+    /// it, so that a hit is written or refused whichever batches the call holds. Called once the
+    /// call's finds are noted (`seen`), before its checks, walks and writers, which all join by
+    /// the subjects' places.
     pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
-        use crate::report::db_subject::{any_joined_in_reports, joined_in_reports, joins_as_copy};
+        use crate::report::db_subject::{
+            any_joined_in_reports, joined_in_reports, joins_as_copy, FoundJoin,
+        };
         let seen = self.seen();
         if !seen.any() {
             return;
@@ -3906,7 +3910,7 @@ impl ListedTitles<'_> {
             let found = seen.scope_finds([query], self.listed.ordinals[rank]);
             *finds.entry(rank).or_insert(true) &= found.every && !found.generated;
         }
-        // By rank, whether every list with a match of it lets it be marked.
+        // By rank, whether every list with a match of it lets the ids alone join it.
         let mut joined = std::collections::BTreeMap::new();
         for hit_list in hit_lists {
             let list = std::slice::from_ref(hit_list);
@@ -3935,9 +3939,13 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        for (rank, _) in joined.into_iter().filter(|&(_, one_group)| one_group) {
+        for (rank, one_group) in joined {
+            let join = match one_group {
+                true => FoundJoin::Ids,
+                false => FoundJoin::Holder,
+            };
             let subject = self.parsed_subject(rank).expect("a joined subject");
-            self.parsed[rank] = Some(Arc::new(subject.clone().joined_by_id()));
+            self.parsed[rank] = Some(Arc::new(subject.clone().joined_when_found(join)));
         }
     }
 
@@ -6768,7 +6776,9 @@ impl ListedTitles<'_> {
     /// the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those of the
     /// blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that read a
     /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
-    /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
+    /// names, 13 to 16, a table of taxonomy fields and the organism report), and `joins` whether
+    /// one joins following hits, so that a subject found as the query takes the record by which
+    /// they join it (`shared::ShownHolders::joined_as`). `hit_lists` are in the
     /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
     /// that throws, a subject that no report loads, one for which NCBI's places give another
     /// sequence); `domain`: by rank (ascending), the records of deltablast's domain sequences that
@@ -6784,7 +6794,7 @@ impl ListedTitles<'_> {
         &self,
         (database, finds_before): (Option<&BlastpDatabase>, bool),
         hit_lists: &[Option<BlastpHitList>],
-        fetched: bool,
+        (fetched, joins): (bool, bool),
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6926,6 +6936,13 @@ impl ListedTitles<'_> {
                     // No load of this call gave the other sequence: a call before did.
                     if let Some((_, Some(shown))) = refused_before {
                         return Err(refuse_shown(shown));
+                    }
+                    if let (true, Some((_, record @ None)), Some(holders)) = (
+                        joins && finds.every && !finds.generated,
+                        &mut first,
+                        &holders,
+                    ) {
+                        *record = holders.joined_as(ordinal, subject)?;
                     }
                     self.keep_shown(
                         &mut shown_records,

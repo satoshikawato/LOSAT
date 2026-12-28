@@ -100,9 +100,9 @@ pub struct ParsedSubject {
     source: SourceTaxname,
     /// Whether this is a database sequence or a `-subject` record (`of_record`).
     kind: SubjectKind,
-    /// Whether the reports join this subject with the hits beside it by the Seq-align ids alone
-    /// ([`ParsedSubject::joined_by_id`]).
-    joined_by_id: bool,
+    /// How the reports join this subject with the hits beside it where they find it as the query
+    /// ([`ParsedSubject::joined_when_found`]).
+    found_join: FoundJoin,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
     /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -151,6 +151,21 @@ enum SubjectKind {
     /// Such a record that the reports show as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     LocalRecord,
+}
+
+/// How the reports join a subject, in whose place every one of them writes the query that its scope
+/// finds (`-parse_deflines`), with the hits beside it whose Seq-align ids match its own
+/// (`joined_in_reports`). NCBI joins such hits by the ids and reads no record of the subject.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FoundJoin {
+    /// By the record that the reports write, as any other subject (`joins_as_copy`).
+    #[default]
+    Record,
+    /// By the ids alone ([`joined_by_id_alone`]).
+    Ids,
+    /// By the record of the holder that the lookup of its Seq-align id gives
+    /// ([`ParsedSubject::joining_holder`]), else its own.
+    Holder,
 }
 
 /// Whose "use this seqid" list a subject has, and which parts of a pairwise report read it.
@@ -5437,7 +5452,7 @@ impl ParsedSubject {
             show_gis: false,
             source: SourceTaxname::Unnamed,
             kind: SubjectKind::Database,
-            joined_by_id: false,
+            found_join: FoundJoin::Record,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5486,7 +5501,7 @@ impl ParsedSubject {
             show_gis: holder.show_gis,
             source: holder.source.clone(),
             kind: SubjectKind::Database,
-            joined_by_id: subject.joined_by_id,
+            found_join: subject.found_join,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
@@ -5530,11 +5545,21 @@ impl ParsedSubject {
     }
 
     /// This record for a subject in whose place every report writes the query that its scope finds
-    /// (`-parse_deflines`): the reports join it with the hits beside it by the Seq-align ids
-    /// alone, as NCBI ([`joined_by_id_alone`]), and not by the record, which no report writes.
-    pub fn joined_by_id(mut self) -> Self {
-        self.joined_by_id = true;
+    /// (`-parse_deflines`): the reports join it with the hits beside it by `join`, and not by its
+    /// own record, which no report writes.
+    pub fn joined_when_found(mut self, join: FoundJoin) -> Self {
+        self.found_join = join;
         self
+    }
+
+    /// The holder that the lookup of the Seq-align id gives ([`ParsedSubject::lookup_gives_holder`])
+    /// and the line by which that load makes its Bioseq, for a subject joined by that record
+    /// ([`FoundJoin::Holder`]): what a load of the subject gives where no place of NCBI's answers
+    /// before the lookup.
+    pub fn joining_holder(&self) -> Option<(DbSequence, usize)> {
+        let holder = (self.resolution.gives).filter(|_| self.found_join == FoundJoin::Holder)?;
+        let keys = self.lookup_holder_keys(holder)?;
+        Some((holder, keys.target))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
@@ -5649,7 +5674,7 @@ impl ParsedSubject {
             } else {
                 SubjectKind::Record
             },
-            joined_by_id: false,
+            found_join: FoundJoin::Record,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5703,7 +5728,7 @@ impl ParsedSubject {
             show_gis: false,
             source: SourceTaxname::Unnamed,
             kind: SubjectKind::Database,
-            joined_by_id: false,
+            found_join: FoundJoin::Record,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -8409,10 +8434,10 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 // at `joined_in_reports`)
 /// Whether the reports show `later`, which follows `earlier` in a hit list, in `earlier`'s hit
 /// because their Seq-align ids match, whatever the records say: one of them is a subject in whose
-/// place every report writes a query ([`ParsedSubject::joined_by_id`]). Two such subjects are two
+/// place every report writes a query ([`FoundJoin::Ids`]). Two such subjects are two
 /// Bioseqs, and unlike copies they do not make their neighbours match each other.
 pub fn joined_by_id_alone(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    (earlier.joined_by_id || later.joined_by_id)
+    (earlier.found_join == FoundJoin::Ids || later.found_join == FoundJoin::Ids)
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id)
 }
 

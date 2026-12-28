@@ -1143,7 +1143,7 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // and outfmt 0 and 6 write it. A database sequence gi|91008|lcl|kcd8 whose display id two queries
 // lcl|kcd8 of its batch hold: NCBI BLAST+ 2.17.0's description line writes the title of the first
 // added (row db.x76.blastn.disp_several.db.f0, exit status 0, the `-db` form of row
-// db.x76.blastn.disp_several.f0.reject), as LOSAT's outfmt 0 alone does (item b5-2 of line
+// db.x76.blastn.disp_several.f0), as LOSAT's outfmt 0 alone does (item b5-2 of line
 // RG-KB), and outfmt 6 and 7 write it too. The other formats of a call write as their command
 // lines alone (LOSAT Web's outfmt 0 beside the argv's 6; until then the call failed in every
 // format).
@@ -1220,15 +1220,20 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 
 // BLASTN: a call whose formats all failed alone at the check of its first query batch's reported
 // pairs with a `-subject` record found as a query (`check_batch_subject_finds`, after the search:
-// outfmt 0 of a record whose display id two queries hold, row
-// `db.x76.blastn.disp_several.f0.reject`) ends there, before the batch's reports, as the format's
-// run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit
-// of the `-subject` finds checks).
+// outfmt 0 of the record pir|AB12| found weakly as the query pir||AB12, which NCBI's exact weak
+// rule does not surely take, so the pair is not noted) ends there, before the batch's reports, as
+// the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item
+// X7-2h PR 1, audit of the `-subject` finds checks; until line RG-XT item qloc-ownid a record
+// whose display id two queries hold, whose first that item writes, row
+// `db.x76.blastn.disp_several.f0`).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastn",
-        "tests/db_search/x76/qnn_disp_several.fna",
+        (
+            "tests/db_search/x76/qnn_ab12.fna",
+            "tests/db_search/x76/sn_ab12.fa",
+        ),
         (b'N', 5_000),
         ("0", &[]),
     );

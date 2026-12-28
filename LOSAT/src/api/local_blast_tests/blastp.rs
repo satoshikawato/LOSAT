@@ -2855,15 +2855,20 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
     // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
-    // `pdbchain/q_pdb1ab1.faa`, which also find the dual record. Under `-query_loc` outfmt 15 and
-    // outfmt 5 alone refuse the find of `first` at the check of the first round's reported
-    // sequences, before the round's prefetch (`resolve_seen_queries`: LOSAT writes a found query
-    // only for the whole query, `can_show`). Without `-query_loc` the run reaches the prefetch,
-    // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
-    // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
-    // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
-    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
-    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    // `pdbchain/q_pdb1ab1.faa`, whose PHI-BLAST pattern `C-P-P-G-G-G-E-P`
+    // (`tests/fixtures/phi/cpp.pat`, as rows `db.phi.b.pdb.*`) finds `first` and the dual record.
+    // Outfmt 15 and outfmt 5 alone refuse the find of `first` at the check of the first round's
+    // reported sequences, before the round's prefetch (`resolve_seen_queries`): with `-phi_pattern`
+    // only the reports that read no letter of the found query write it
+    // (`WrittenFinds::WithoutRows`, decision XT-X7-2b-12). A run that reaches the prefetch (a table
+    // of such fields, outfmt 18) fails at its load of the dual record as NCBI BLAST+'s does (`oid
+    // headers do not contain target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). Until line
+    // RG-XT item qloc-ownid this test read the query under `-query_loc` without a pattern, whose
+    // own-id find LOSAT refused there; NCBI BLAST+'s scope holds a located query's whole record,
+    // which LOSAT now writes for the find as it does. The two-round run of `q_dualxb.faa`, which
+    // this test read before that, writes outfmt 5 and 13 to 16, where the rounds' PSSM searches
+    // write the found query, and its outfmt 0 and 1 refuse only at their reports, after the
+    // prefetch (`FoundBefore::refuse_unsure_shown`).
     let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
     let fasta = TempFasta::new(
         "psiblast_all_failed_no_prefetch.fa",
@@ -2878,8 +2883,8 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
         "-query",
         &query,
         "-parse_deflines",
-        "-query_loc",
-        "1-200",
+        "-phi_pattern",
+        "tests/fixtures/phi/cpp.pat",
         "-num_iterations",
         "2",
     ];
@@ -3178,17 +3183,21 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 }
 
 // BLASTP: a call whose formats all failed alone at the check of its query batches' reported pairs
-// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of a
-// record whose display id two queries hold, row `db.x76.blastp.disp_several.f0.reject`) ends
-// there, before the call's prefetch and reports and without the search strategy requests that a
-// call that ends well writes, as the format's run alone
-// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
-// `-subject` finds checks).
+// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of
+// the record pir|AB12| found weakly as the query pir||AB12, which NCBI's exact weak rule does not
+// surely take, so the pair is not noted) ends there, before the call's prefetch and reports and
+// without the search strategy requests that a call that ends well writes, as the format's run
+// alone (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item X7-2h PR 1, audit
+// of the `-subject` finds checks; until line RG-XT item qloc-ownid a record whose display id two
+// queries hold, whose first that item writes, row `db.x76.blastp.disp_several.f0`).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastp",
-        "tests/db_search/x76/qpp_disp_several.faa",
+        (
+            "tests/db_search/x76/qpp_ab12.faa",
+            "tests/db_search/x76/sp_ab12.fa",
+        ),
         (b'X', 10_000),
         ("0", &[]),
     );

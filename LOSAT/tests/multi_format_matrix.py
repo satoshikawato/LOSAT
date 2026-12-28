@@ -514,7 +514,8 @@ def finding_cells(env: dict[str, str], tools: Tools, programs: set[str], skipped
                 {"BLASTDB": str(ENGINE / TAXDB["tax-empty"]), **extra})
     else:
         skipped["cell: find.ttw.pst (RV-TTW B1): its fixture (tchar/tc_pst_n, tc_qpst*.faa) is not on this head"] += 2
-    # F7h-12a: a version 4 pair whose own-id find of pdb|1AB1|A refuses at the found check under -query_loc.
+    # F7h-12a: a version 4 pair with an own-id find of pdb|1AB1|A under -query_loc (refused at the found check until
+    # line RG-XT item qloc-ownid; since then written as the query's whole record, as NCBI's scope holds it).
     for program, names, suffix, end in (("blastn", "pdbn pdbndualx", "fna", "600"),
                                         ("tblastx", "pdbn pdbndualx", "fna", "600"),
                                         ("tblastn", "pdbn pdbndualx", "faa", "200"),

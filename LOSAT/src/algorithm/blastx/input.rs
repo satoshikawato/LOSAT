@@ -59,8 +59,9 @@ impl Drop for FastaRecord {
 pub struct SkippedRecord {
     pub internal_id: String,
     pub believed: Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
-    /// The letters of the whole record, by which NCBI's reader counts a later record with its id
-    /// (`query_batch::BatchCount`).
+    /// The number of the whole record's letters, by which NCBI's reader counts a later record with
+    /// its id (`query_batch::BatchCount`). The letters are not kept: a report that writes them reads
+    /// the record again (`native::whole_records`).
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,
@@ -245,8 +246,13 @@ impl FastaRecord {
     }
 
     /// The query record as the finds of the reported sequences read it
-    /// (`query_bioseq::QueryRecordRef::of`).
+    /// (`query_bioseq::QueryRecordRef::of`): its Seq-ids, local id, title and the length of the whole
+    /// record (`placement`, also where `-query_loc` cut it, as NCBI's scope holds it: line RG-XT item
+    /// qloc-ownid) and its whole letters, which outfmt 0 to 4 read of a found query
+    /// (`report::pairwise_hits`, line RG item X7-3): none where the reader dropped those that
+    /// `-query_loc` cut, which are read again for a query found (`BatchTake::read_found_letters`).
     pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        let length = self.placement().length;
         crate::report::query_bioseq::QueryRecordRef {
             believed: self.own_bioseq_ids(),
             own: crate::report::query_bioseq::OwnRecord::of(
@@ -255,8 +261,10 @@ impl FastaRecord {
             ),
             local_id: &self.internal_id,
             title: &self.title,
-            length: self.sequence.len(),
-            letters: &self.sequence,
+            length,
+            letters: Some(self.archive_letters())
+                .filter(|letters| letters.len() == length)
+                .unwrap_or_default(),
             source: None,
         }
     }

@@ -2315,6 +2315,10 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
                 "{subject:?}"
             );
         }
+        // The keys by which the subject's lookups find the query, where they do.
+        let mut asked = Vec::new();
+        scope.asked_query_keys(&query, |key| asked.push(key));
+        assert_eq!(asked.is_empty(), want == Collision::None, "{query:?}");
         if want != Collision::None {
             assert!(
                 matches!(subject_side, Collision::Differs { .. }),

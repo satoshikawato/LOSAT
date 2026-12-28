@@ -1,0 +1,279 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastx",
+          data int 3
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 211
+        },
+        {
+          id str "blast_score",
+          value int 211
+        },
+        {
+          id str "e_value",
+          value real { 741181061756346, 10, -42 }
+        },
+        {
+          id str "bit_score",
+          value real { 858853427986055, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 39
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 39
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "qa",
+            pir {
+              accession "KCPIR7"
+            }
+          },
+          loc {
+            int {
+              from 363,
+              to 479,
+              strand plus,
+              id local str "qa"
+            },
+            int {
+              from 1,
+              to 39,
+              strand unknown,
+              id pir {
+                accession "KCPIR7"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 27
+        },
+        {
+          id str "blast_score",
+          value int 27
+        },
+        {
+          id str "e_value",
+          value real { 194820867081512, 10, -14 }
+        },
+        {
+          id str "bit_score",
+          value real { 150086208298125, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 5
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 9
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 620384615384615, 10, -13 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "qa",
+            pir {
+              accession "KCPIR7"
+            }
+          },
+          loc {
+            int {
+              from 372,
+              to 443,
+              strand plus,
+              id local str "qa"
+            },
+            int {
+              from 72,
+              to 95,
+              strand unknown,
+              id pir {
+                accession "KCPIR7"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 30
+        },
+        {
+          id str "blast_score",
+          value int 30
+        },
+        {
+          id str "e_value",
+          value real { 646635097041512, 10, -15 }
+        },
+        {
+          id str "bit_score",
+          value real { 161642195575646, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 7
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 16
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 748589743589744, 10, -13 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "qa",
+            genbank {
+              accession "KCW91010",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 437,
+              to 475,
+              strand minus,
+              id local str "qa"
+            },
+            int {
+              from 15,
+              to 27,
+              strand unknown,
+              id genbank {
+                accession "KCW91010",
+                version 1
+              }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            local str "qa",
+            genbank {
+              accession "KCW91010",
+              version 1
+            }
+          },
+          loc {
+            empty local str "qa",
+            int {
+              from 28,
+              to 28,
+              strand unknown,
+              id genbank {
+                accession "KCW91010",
+                version 1
+              }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            local str "qa",
+            genbank {
+              accession "KCW91010",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 389,
+              to 436,
+              strand minus,
+              id local str "qa"
+            },
+            int {
+              from 29,
+              to 44,
+              strand unknown,
+              id genbank {
+                accession "KCW91010",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,171 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           20 sequences; 3,200 total letters
+
+Results from round 1
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb7 kc12c disp better                                                405     2e-148
+kcd8 short disp                                                       259     8e-92 
+
+
+>kcb7 kc12c disp better
+Length=200
+
+ Score = 405 bits (1042),  Expect = 2e-148, Method: Compositional matrix adjust.
+ Identities = 190/190 (100%), Positives = 190/190 (100%), Gaps = 0/190 (0%)
+
+Query  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+            NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH
+Sbjct  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+
+Query  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+            HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY
+Sbjct  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+
+Query  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+            CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN
+Sbjct  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+
+Query  191  RHYYHAHEQQ  200
+            RHYYHAHEQQ
+Sbjct  191  RHYYHAHEQQ  200
+
+
+>kcd8 kc12c disp subject
+Length=120
+
+ Score = 259 bits (661),  Expect = 8e-92, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  201  EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  260
+            EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT
+Sbjct  1    EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  60
+
+Query  261  TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  320
+            TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV
+Sbjct  61   TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  120
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.134    0.465    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+Results from round 2
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+kcb7 kc12c disp better                                                360     2e-130
+kcd8 short disp                                                       223     1e-77 
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>kcb7 kc12c disp better
+Length=200
+
+ Score = 360 bits (923),  Expect = 2e-130, Method: Composition-based stats.
+ Identities = 180/200 (90%), Positives = 180/200 (90%), Gaps = 20/200 (10%)
+
+Query  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+            NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH
+Sbjct  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+
+Query  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMF-------  123
+            HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYD                 
+Sbjct  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYD----------EWCHKEG  120
+
+Query  124  ---SKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+               SKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK
+Sbjct  121  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+
+Query  181  RHGWLSTWENRHYYHAHEQQ  200
+            RHGWLSTWENRHYYHAHEQQ
+Sbjct  181  RHGWLSTWENRHYYHAHEQQ  200
+
+
+>kcd8 kc12c disp subject
+Length=120
+
+ Score = 223 bits (567),  Expect = 1e-77, Method: Composition-based stats.
+ Identities = 110/130 (85%), Positives = 110/130 (85%), Gaps = 20/130 (15%)
+
+Query  201  EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESN----------QNCKNDV  250
+            EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWA                    QNCKNDV
+Sbjct  1    EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWA----------RVTWWGNESNQNCKNDV  50
+
+Query  251  DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  310
+            DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK
+Sbjct  51   DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  110
+
+Query  311  ENTPFIQRFV  320
+            ENTPFIQRFV
+Sbjct  111  ENTPFIQRFV  120
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.136    0.476    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0416    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+
+Search has CONVERGED!
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

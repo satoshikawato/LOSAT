@@ -4494,6 +4494,52 @@ fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
     }
 }
 
+// Line RG-XT items qloc-ownid (review RVQLK Q7) and pp-names-distinct-bioseq: a query read as a
+// repeat is a Bioseq of its own ids in NCBI's scope (`FastaRecord::seq_loc_believed`), whatever the
+// earlier record's, also once cut, where its record shows the earlier one's; with that one's title
+// and letters it holds that Bioseq whole (`FastaRecord::own_bioseq_ids`), and its title tells the
+// two apart.
+#[test]
+fn a_repeats_view_keeps_its_own_ids_for_the_scope() {
+    use super::RepeatQuery;
+    use crate::report::query_bioseq::QueryRecordRef;
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 5,
+    };
+    for (first, second) in [
+        ("gb|AB000001.1|", "ref|AB000001.1|"),
+        ("gb|AB000001.1|", "gb|AB000001.1|NAMEA"),
+        ("gb|AB000001.1|", "emb|AB000001.1|"),
+        ("gb|AB000001.1|ref|NP_1.1|", "ref|NP_1.1|"),
+        ("lcl|q1", "lcl|q1"),
+    ] {
+        for same_title in [true, false] {
+            let title = if same_title { "a" } else { "b" };
+            let fasta = format!(">{first} a\nMKVLA\n>{second} {title}\nMKVLA\n");
+            let mut records = parsed_records(fasta.as_bytes());
+            let mut view = records.pop().unwrap();
+            let earlier = records.pop().unwrap();
+            let own = view.believed().unwrap().ids.clone();
+            // Set up twice, as a batch's view is again for its report.
+            for _ in 0..2 {
+                repeat.set_up_view(&mut view, &earlier, false);
+            }
+            let shown = &earlier.believed().unwrap().ids;
+            assert_eq!(&view.believed().unwrap().ids, shown, "{second}");
+            for record in [&view, &view.cut(1, 4)] {
+                assert_eq!(record.seq_loc_believed().unwrap().ids, own, "{second}");
+                let held = &record.own_bioseq_ids().unwrap().ids;
+                assert_eq!(held, if same_title { &own } else { shown }, "{second}");
+                let read = QueryRecordRef::of(record);
+                assert_eq!(read.own_ids().unwrap().ids, own, "{second}");
+                assert_eq!((read.length, read.letters), (5, &b"MKVLA"[..]), "{second}");
+            }
+        }
+    }
+}
+
 /// `RepeatQuery::set_up_view` of `>ref|NP_000001.1| q two` over the earlier
 /// `>gb|AB000001.1|ref|NP_000001.1| q one` of its scope: the reports show the earlier record's id
 /// with its title (`Query= AB000001.1 q one`, the XML family's query id `AB000001.1`; NCBI BLAST+
@@ -4866,6 +4912,31 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     assert!(!batches.rounds_join(1..2));
 }
 
+// Line RG-XT item qloc-ownid (review RVQLJ N4): what a lookup takes at a report, by the keys of the
+// queries that the run's scope holds then, those that a range skips too (`QueryScopes::taken_at`).
+#[test]
+fn a_lookup_takes_what_the_run_holds_at_its_report() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::ReportedKeys;
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    // By batch: another id; a skipped version of the accession and a searched other id; the id.
+    let batches: [(&[u8], &[bool], usize); 3] = [
+        (b">lcl|q0\nMKV\n", &[false], 0),
+        (b">gb|KCW91004.1|\nMKV\n>lcl|q1\nMKV\n", &[true, false], 1),
+        (b">gb|KCW91004|\nMKV\n", &[false], 2),
+    ];
+    for (fasta, skipped, first) in batches {
+        (scopes.add_batch(&parsed_records(fasta), skipped, first)).unwrap();
+    }
+    let record = &parsed_records(b">gb|KCW91004|\nMKV\n")[0];
+    let keys = ReportedKeys::of(&record.believed().unwrap().ids[0], None);
+    let taken = |query| scopes.taken_at(query, &keys.own, &keys.weak);
+    assert_eq!(
+        [taken(0), taken(1), taken(2)],
+        [None, Some(true), Some(false)]
+    );
+}
+
 // Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, B2): deltablast's round 1 reports each
 // record of a `-subject` set as a call of its own, whose HSP lists name it as subject 0
 // (`psi_round::subject_results`): each call's finds are its record's alone, at index 0, so a
@@ -4879,6 +4950,8 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         finds: vec![1, 3],
         named: vec![local("s1"), local("s3")],
         queries: vec![0, 2],
+        twins: vec![3],
+        asks_always: true,
         archived: vec![(1, 0), (3, 2)],
         ..SubjectFinds::default()
     };
@@ -4889,6 +4962,13 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     assert!(one.queries().is_empty() && one.archived().is_empty());
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
+    // A record that a query repeats stays one there (`SubjectFinds::check_name`).
+    use crate::report::query_bioseq::Named;
+    assert!(matches!(one.check_name(0), Some(Named::Twin(id)) if *id == local("s3")));
+    assert!(matches!(
+        set.of_one(1).check_name(0),
+        Some(Named::Record(_))
+    ));
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);

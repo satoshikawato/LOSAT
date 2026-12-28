@@ -67,7 +67,7 @@ pub struct FoundQuery {
     /// for a protein query's), made where the organism report first reads it: a found query that
     /// other reports alone show makes none (line RG item X7-3 b-6b P4: a description line's
     /// title, `FoundShown::note_described`).
-    tax_deflines: std::sync::OnceLock<Vec<crate::report::tax_report::TaxDefline>>,
+    tax_deflines: std::sync::OnceLock<Box<[crate::report::tax_report::TaxDefline]>>,
     /// Whether the record is a protein query's (`tax_deflines`).
     protein: bool,
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
@@ -76,8 +76,9 @@ pub struct FoundQuery {
     /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
     /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
     /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
-    /// one per found query cost every later allocation of a found-heavy run).
-    letters: Box<[u8]>,
+    /// one per found query cost every later allocation of a found-heavy run). Unset where the
+    /// caller gave none, until it reads them (`FoundBioseq::give_letters`).
+    letters: std::sync::OnceLock<Box<[u8]>>,
 }
 
 impl FoundBioseq {
@@ -150,13 +151,14 @@ impl FoundBioseq {
             },
             length: record.length,
             taxonomy: record_taxonomy(record),
-            tax_deflines: std::sync::OnceLock::from(vec![
-                crate::report::tax_report::TaxDefline::of_record(
+            tax_deflines: std::sync::OnceLock::from(
+                vec![crate::report::tax_report::TaxDefline::of_record(
                     id,
                     record.generated_bioseq_title(protein, false)?,
                     protein,
-                ),
-            ]),
+                )]
+                .into_boxed_slice(),
+            ),
             protein,
             letters: bioseq_letters(record.letters),
         };
@@ -197,15 +199,30 @@ impl FoundBioseq {
 
     /// The record's line in the organism report (outfmt 18).
     pub fn tax_deflines(&self) -> &[crate::report::tax_report::TaxDefline] {
-        self.source
-            .tax_deflines
-            .get_or_init(|| self.record.tax_deflines(self.source.protein))
+        self.source.tax_deflines.get_or_init(|| {
+            self.record
+                .tax_deflines(self.source.protein)
+                .into_boxed_slice()
+        })
     }
 
     /// The letters of the whole record as the rows read them in the sequence's place (upper
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
     pub fn letters(&self) -> &[u8] {
-        &self.source.letters
+        (self.source.letters.get()).map_or(&[][..], |letters| &letters[..])
+    }
+
+    /// Whether the caller gave none of the record's letters (`letters`), which it can still give
+    /// ([`FoundBioseq::give_letters`]).
+    pub(crate) fn lacks_letters(&self) -> bool {
+        self.source.length > 0 && self.source.letters.get().is_none()
+    }
+
+    /// The whole record's letters `letters` of a Bioseq made without them
+    /// ([`FoundBioseq::lacks_letters`]), which its caller read again for the rows of a report.
+    pub(crate) fn give_letters(&self, letters: &[u8]) {
+        debug_assert_eq!(letters.len(), self.source.length);
+        let _ = self.source.letters.set(upper_case(letters));
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:86-95
@@ -236,8 +253,16 @@ fn record_taxonomy(record: QueryRecordRef<'_>) -> TabularTaxonomy {
 /// The letters of a query record's Bioseq from the record's letters `letters` as the FASTA reader
 /// keeps them (lower case where a mask covers them): NCBI's reader keeps the mask apart and the
 /// Bioseq holds the residues in upper case (`fasta.cpp:945-949`). One allocation of the letters'
-/// length, none for no letters.
-fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
+/// length; for no letters none, and they are unset.
+fn bioseq_letters(letters: &[u8]) -> std::sync::OnceLock<Box<[u8]>> {
+    match letters {
+        [] => std::sync::OnceLock::new(),
+        letters => std::sync::OnceLock::from(upper_case(letters)),
+    }
+}
+
+/// `letters` in upper case.
+fn upper_case(letters: &[u8]) -> Box<[u8]> {
     letters.iter().map(u8::to_ascii_uppercase).collect()
 }
 

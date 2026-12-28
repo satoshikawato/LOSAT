@@ -360,11 +360,16 @@ impl RecordSource {
         (self.uncut.as_deref()).map_or_else(Default::default, |uncut| uncut.own_like)
     }
 
-    /// Notes what a repeated query's own record has of the earlier record (`own_like`).
+    /// Notes what a repeated query's own record has of the earlier record (`own_like`), before
+    /// `set_own_ids`. A record already set up, whose title and letters are the earlier one's then,
+    /// keeps what it has.
     #[cold]
     #[inline(never)]
     pub fn note_own_like(&mut self, like: RecordParts) {
-        std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_like = like;
+        if self.own_ids().is_none() {
+            std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_like =
+                like;
+        }
     }
 
     /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
@@ -584,6 +589,27 @@ impl FastaRecord {
             .as_ref()
             .and_then(|source| source.uncut_letters())
             .unwrap_or(&self.sequence)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+    /// The letters of the Bioseq that NCBI's scope holds for the record, which a lookup of one of
+    /// its ids finds: where a range cut the record (`cut`, `cut_in_place`: a source of the length
+    /// before the cut), the whole record's (`archive_letters`; NCBI's reader adds the whole record
+    /// to its scope and searches the interval of its location), else the letters as held.
+    pub fn scope_letters(&self) -> &[u8] {
+        if self.range_cut() {
+            self.archive_letters()
+        } else {
+            &self.sequence
+        }
+    }
+
+    /// Whether a range cut the record (`cut`, `cut_in_place`): its source keeps the length before
+    /// the cut.
+    pub fn range_cut(&self) -> bool {
+        self.source
+            .as_deref()
+            .is_some_and(|source| source.uncut_length > 0)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of

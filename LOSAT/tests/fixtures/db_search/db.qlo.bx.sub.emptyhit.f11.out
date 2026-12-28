@@ -1,0 +1,939 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "qa"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|qa first kept"
+                  }
+                }
+              },
+              title "first kept"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 480,
+              seq-data ncbi2na '8E94884F7A06F78D563F31A23B34E9E98C9F87315DEC36
+29FE6C102F73B260622BACD490506E6E0663D3BD4C6B53ED23583153C2574855DB186EA284884E
+01DF26E7A5F4272CF90B17A0F07BD5FC18237C28DCA4EDA4FBE906B4F41DCD839C519E04406C0B
+F938549E34D38516B03A6E044E167F608515BA'H
+            }
+          },
+          seq {
+            id {
+              pir {
+                name "KCPIR7"
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">pir||KCPIR7 q weak_pir skipped"
+                  }
+                }
+              },
+              title "q weak_pir skipped"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 360,
+              seq-data ncbi2na 'F41DCD839C519E04406C0BF938549E34D38516B03A6E04
+4E167F608515BADFDEAB7B9E6002F4AB35658581B811E9148D85EE779CEBE7879C71BFA841BC11
+797AFC61AE1C4EF6B4BA5B7012AF15B74674AF15EF56BF148E17A596'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "kco1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kco1 kc12c own_lcl subject"
+                }
+              }
+            },
+            title "kc12c own_lcl subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
+MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+          }
+        },
+        {
+          id {
+            local str "kcb0"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb0 kc12c own_lcl better"
+                }
+              }
+            },
+            title "kc12c own_lcl better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQ
+IWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQ
+DNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVVKILLTKQRTE"
+          }
+        },
+        {
+          id {
+            other {
+              accession "NP_912002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|NP_912002.1| kc12c own_ref subject"
+                }
+              }
+            },
+            title "kc12c own_ref subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "RGQAMKRYEVGVDMFLHKMIWMHKDIEWDRWTAKMMTMHYTGCERWCE
+NTMGKTACYTVNAMKQLEVMNNWLLSDYIQNSDRCVCFMGNDFSMEMTKIKWDWHIIYLPRREYFRLRIYTG"
+          }
+        },
+        {
+          id {
+            local str "kcb1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb1 kc12c own_ref better"
+                }
+              }
+            },
+            title "kc12c own_ref better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "YMKCTWHLCNMHKINPPFKTWVDYTKAPYNQKYRHVMVVWLPMTGVRC
+ISWVIFTETVGRADVHTHESQSERDQMIAQGRPQAEHHWRLEYALWKYDCRLRGITSPCSPLPYYPQDGCMDWEMTQW
+WYTINTDKWFNTGLPCCKSTDWREDMHKWTNKDTHECTSKKMLCGRRQTKGDMRFAWPLCRFFTEDCAGRLMCQ"
+          }
+        },
+        {
+          id {
+            pdb {
+              mol "9KC3",
+              chain 65,
+              chain-id "A"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pdb|9KC3|A kc12c own_pdb subject"
+                }
+              }
+            },
+            title "kc12c own_pdb subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHA
+FTWSTVNMCQYEQMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC"
+          }
+        },
+        {
+          id {
+            local str "kcb2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb2 kc12c own_pdb better"
+                }
+              }
+            },
+            title "kc12c own_pdb better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "ATQVFWWTFFIKGQDGITSPETIEWPISFLTNKGSNYLPWTKIKEMPN
+YLTPHRPEISRRTTFHYIMHKNPQHDFWIWRRQQQTFRIENNNWSLWQPMDAMVWMLNAGCCPWHQPLPWLRSAPWDL
+RKPFTFWPKMPSRREYGYMKKWVADWEPYVYGKIYHMNYTQTWSNIQQWVHWMEWLMIIFGCWVTQMLNQFLSM"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91004| kc12c weak_unver subject"
+                }
+              }
+            },
+            title "kc12c weak_unver subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPAT
+NMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA"
+          }
+        },
+        {
+          id {
+            local str "kcb3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb3 kc12c weak_unver better"
+                }
+              }
+            },
+            title "kc12c weak_unver better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDC
+FPHLNEEPSPASQHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYCTKFKLH
+IMPKSKLYETWKPGYMYQSDNAMDRWEKQQGFGAIDKKCLNDCHLELAKYSEYEYRQKMDQVAVFQLSESYSWH"
+          }
+        },
+        {
+          id {
+            genbank {
+              name "KCNAMEE",
+              accession "KCW91005",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91005.1|KCNAMEE kc12c weak_name subject"
+                }
+              }
+            },
+            title "kc12c weak_name subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYN
+INISQDAEGAVCRAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK"
+          }
+        },
+        {
+          id {
+            local str "kcb4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb4 kc12c weak_name better"
+                }
+              }
+            },
+            title "kc12c weak_name better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLH
+SLKIMILNPPEESHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQHDLCQIV
+NHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNHDSAMYYESRFWNLPWPPEYV"
+          }
+        },
+        {
+          id {
+            genbank {
+              name "KCNAMEF"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb||KCNAMEF kc12c weak_alone subject"
+                }
+              }
+            },
+            title "kc12c weak_alone subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGG
+GKCWGPSNFVCFVWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA"
+          }
+        },
+        {
+          id {
+            local str "kcb5"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb5 kc12c weak_alone better"
+                }
+              }
+            },
+            title "kc12c weak_alone better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "HDCLALKRAPKKYKESNEQVGTIIDNQLCCKENRSGQECHSLMQIVKH
+GDDDSRKCPNGTVSFTLRDHRSASLMWGSDGWPGMAPTQEQFCSSGTCYYYIVDSNYWFPNWWDKTDKGFRHHHPMNE
+VPTVILYCKGFFTEDCHDPAMMWWVRSMFAPCQMFGPIPISGEEMNCFCSMFIDNKVAIIIHQYTARSMNSWPQ"
+          }
+        },
+        {
+          id {
+            pir {
+              name "KCPIR7"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pir||KCPIR7 q weak_pir skipped"
+                }
+              }
+            },
+            title "q weak_pir skipped"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F41DCD839C519E04406C0BF938549E34D38516B03A6E044E
+167F608515BADFDEAB7B9E6002F4AB35658581B811E9148D85EE779CEBE7879C71BFA841BC1179
+7AFC61AE1C4EF6B4BA5B7012AF15B74674AF15EF56BF148E17A596'H
+          }
+        },
+        {
+          id {
+            local str "kcb6"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb6 kc12c weak_pir better"
+                }
+              }
+            },
+            title "kc12c weak_pir better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVL
+QYSCPMSRVEKSKSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQACVMRR
+FHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPNQGADPCIDPQDDTHLKNGFI"
+          }
+        },
+        {
+          id {
+            gi 91008,
+            local str "kcd8"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gi|91008|lcl|kcd8 kc12c disp subject"
+                }
+              }
+            },
+            title "kc12c disp subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKN
+DVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
+          }
+        },
+        {
+          id {
+            local str "kcb7"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb7 kc12c disp better"
+                }
+              }
+            },
+            title "kc12c disp better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFK
+RCINMMKQKQHNEMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKE
+NPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWENRHYYHAHEQQ"
+          }
+        },
+        {
+          id {
+            other {
+              accession "NP_912009",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|NP_912009.1| kc12c ctl_none subject"
+                }
+              }
+            },
+            title "kc12c ctl_none subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNIN
+QKSWMHTNFHNDCSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR"
+          }
+        },
+        {
+          id {
+            local str "kcb8"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb8 kc12c ctl_none better"
+                }
+              }
+            },
+            title "kc12c ctl_none better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "NGPKSKNARPASDHGIIYMTDQHLQDPKPKQVMSTVFWRRGNNAEYAI
+GIQEMSKCMCCCCKHSQIPDYERCGPIPWWNNKDSETHQEQHDCWNLWTNHSSWYIRVMKRASHTVVCSMDCYKFFLC
+CWWAHFLMCGPRFHPEFTGYVNIKRHSNRVDYHAGPYIIMQTPPRPDCMTLQVNEVLYLLKNGNYYTNISKQHD"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91010",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91010.1| kc12c ctl_rev subject"
+                }
+              }
+            },
+            title "kc12c ctl_rev subject"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMK
+DVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+          }
+        },
+        {
+          id {
+            local str "kcb9"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb9 kc12c ctl_rev better"
+                }
+              }
+            },
+            title "kc12c ctl_rev better"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 200,
+            seq-data ncbieaa "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHA
+PCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWI
+VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 12
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 79380
+        }
+      },
+      program-options {
+        {
+          name "RequiredStart",
+          value integer 360
+        },
+        {
+          name "RequiredEnd",
+          value integer 479
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 218
+          },
+          {
+            id str "blast_score",
+            value int 218
+          },
+          {
+            id str "e_value",
+            value real { 851596200355422, 10, -43 }
+          },
+          {
+            id str "bit_score",
+            value real { 88581739830027, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 40
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 40
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "qa",
+              pir {
+                accession "KCPIR7"
+              }
+            },
+            loc {
+              int {
+                from 360,
+                to 479,
+                strand plus,
+                id local str "qa"
+              },
+              int {
+                from 0,
+                to 39,
+                strand unknown,
+                id pir {
+                  accession "KCPIR7"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 26
+          },
+          {
+            id str "blast_score",
+            value int 26
+          },
+          {
+            id str "e_value",
+            value real { 246430940795593, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 146234212538952, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 9
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 605, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "qa",
+              pir {
+                accession "KCPIR7"
+              }
+            },
+            loc {
+              int {
+                from 372,
+                to 443,
+                strand plus,
+                id local str "qa"
+              },
+              int {
+                from 72,
+                to 95,
+                strand unknown,
+                id pir {
+                  accession "KCPIR7"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 30
+          },
+          {
+            id str "blast_score",
+            value int 30
+          },
+          {
+            id str "e_value",
+            value real { 646635097041512, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 161642195575646, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 1
+          },
+          {
+            id str "num_positives",
+            value int 16
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 73, 10, 0 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "qa",
+              genbank {
+                accession "KCW91010",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 437,
+                to 475,
+                strand minus,
+                id local str "qa"
+              },
+              int {
+                from 15,
+                to 27,
+                strand unknown,
+                id genbank {
+                  accession "KCW91010",
+                  version 1
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qa",
+              genbank {
+                accession "KCW91010",
+                version 1
+              }
+            },
+            loc {
+              empty local str "qa",
+              int {
+                from 28,
+                to 28,
+                strand unknown,
+                id genbank {
+                  accession "KCW91010",
+                  version 1
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qa",
+              genbank {
+                accession "KCW91010",
+                version 1
+              }
+            },
+            loc {
+              int {
+                from 389,
+                to 436,
+                strand minus,
+                id local str "qa"
+              },
+              int {
+                from 29,
+                to 44,
+                strand unknown,
+                id genbank {
+                  accession "KCW91010",
+                  version 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 361,
+              to 394,
+              id local str "qa"
+            },
+            {
+              from 412,
+              to 433,
+              id local str "qa"
+            }
+          }
+        },
+        frame plus2
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 79380",
+      "Effective search space used: 79380",
+      "Length adjustment: 13"
+    }
+  }
+}

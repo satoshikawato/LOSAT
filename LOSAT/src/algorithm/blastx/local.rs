@@ -499,7 +499,8 @@ fn scan_xml_titles(
 /// those that `-query_loc` skips among them, in the case of `lowercase`), as the command line's
 /// reader rereads the query file (`batch_views::reread_query_records`): a query whose ids repeat
 /// those of an earlier record that the batches no longer hold reads that record whole, and the
-/// `-subject` archive a found record that `-query_loc` skipped (`SubjectRecords::resolve`);
+/// `-subject` archive a found record that `-query_loc` skipped (`SubjectRecords::resolve`), and the
+/// rows of a database sequence found as a query (`BatchTake::read_found_letters`);
 /// `around`: the letters on each side of a `-query_loc` interval that the reader keeps.
 fn read_records_again(
     query_records: &[fasta_reader::FastaRecord],
@@ -1087,6 +1088,13 @@ fn write_run(
             )?),
             None => None,
         };
+        // The rows of a query that the scope finds for a database sequence show its whole letters,
+        // in outfmt 0 to 4 and in the caller's hit records.
+        if let Some(reported) = &reported {
+            if wants_hits || super::native::shows_found_letters(resolved) {
+                batch_take.read_found_letters(reported, queries, queries_before)?;
+            }
+        }
         if let Some(handle) = archive {
             handle.set_muted(false);
         }
@@ -1096,13 +1104,13 @@ fn write_run(
         // (`native::check_subject_finds`, with the search's options). The archive's finds are
         // those that `SubjectRecords::resolve` decided, which the command line's archive does not
         // check again (`native::ArchiveBatch`): a batch whose formats still written are the
-        // archive alone checks none (line RG-XT item X7-6c, lead decision 5), but under
-        // `-query_loc`, whose reported finds stay refused (item qloc-ownid), as TBLASTN's.
+        // archive alone checks none (line RG-XT item X7-6c, lead decision 5), under `-query_loc`
+        // too (line RG-XT item qloc-ownid), as TBLASTN's.
         let archive_alone = resolved
             .iter()
             .zip(refusals.iter())
             .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
-        let checks_finds = !archive_alone || query_range.is_some();
+        let checks_finds = !archive_alone;
         let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(

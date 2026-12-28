@@ -24,6 +24,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{CountedBatch, Meets, QueryScope, QueryScopeSpan, QueryScopes, RecordRead, SetUpRead};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::query_bioseq::HolderRecord;
 use crate::seqid::mask_handle::AccessionForm;
 use crate::seqid::relation::RecordHandles;
 
@@ -578,28 +579,26 @@ impl QueryScopes {
 
     /// The query that DUST bound the reported Seq-id `id` to in the scope of the searched query
     /// `query` before the report of the searched query `first`, the first to look `id` up
-    /// (`report::query_bioseq::FirstReports`): the run's searched query. `None` where DUST bound
-    /// none, and under `-query_loc`, whose skipped records leave the scope's numbers apart from
-    /// the searched queries' (the find keeps LOSAT's refusal).
+    /// (`report::query_bioseq::FirstReports`). `None` where DUST bound none.
     pub(crate) fn dust_bound(
         &self,
         (query, first): (usize, usize),
         id: &crate::seqid::ParsedSeqId,
-    ) -> Option<usize> {
-        let none = self.dust_bound.is_empty() && self.adding.masked_named.is_empty();
-        if none || self.reading.query_range.is_some() {
+    ) -> Option<HolderRecord> {
+        if self.dust_bound.is_empty() && self.adding.masked_named.is_empty() {
             return None;
         }
         let mut handle = Vec::new();
         if !crate::seqid::relation::query_handle_into(id, &mut handle) {
             return None;
         }
+        // The scope and the input record of its first record.
         let (scope, start) = match self.span {
             QueryScopeSpan::Run => (0, 0),
             QueryScopeSpan::Batch => {
                 let scope = self.starts.partition_point(|&(start, _)| start <= query);
                 let scope = scope.saturating_sub(1);
-                (scope, self.starts.get(scope).map_or(0, |&(start, _)| start))
+                (scope, self.starts.get(scope).map_or(0, |&(_, input)| input))
             }
         };
         let bound = (self.dust_bound.get(&handle).into_iter().flatten())
@@ -607,11 +606,12 @@ impl QueryScopes {
                 bound.scope == scope && (self.span == QueryScopeSpan::Batch || bound.batch <= first)
             })
             .map(|bound| start + bound.record);
-        bound.or_else(|| {
+        let bound = bound.or_else(|| {
             let own = crate::seqid::relation::OwnKeys::of(id);
             let held = self.batch_records_of(first)?.end;
             bound_before(&self.adding, &handle, own.keys()).filter(|&record| record < held)
-        })
+        });
+        bound.map(|record| self.holder_of(record))
     }
 }
 

@@ -1,0 +1,91 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x76/kcp.fa).
+           20 sequences; 3,200 total letters
+
+
+
+Query= kcz2 long rec
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kco1 q own_lcl pos2                                                   234     8e-85
+
+
+
+kcz2  11   SNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKH  70
+kco1  11   LWDPVSGESIA.AVCDNNGDDNKVESTY.FERATQLHQIWSNNTPHAFQMCQSLNRKITG  70
+
+kcz2  71   WYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
+kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC  120
+
+
+Lambda      K        H        a         alpha
+   0.324    0.138    0.509    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 262500
+
+
+Query= kco1 q own_lcl pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb0 kc12c own_lcl better                                             300     1e-109
+
+
+
+kco1  11   LWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITG  70
+kcb0  11   ............................................................  70
+
+kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQDNLP  130
+kcb0  71   ............................................................  130
+
+kco1  131  PTQFWCKRPKTAIYVMFQEL  150
+kcb0  131  ....................  150
+
+
+Lambda      K        H        a         alpha
+   0.316    0.133    0.424    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 262500
+
+
+  Database: User specified sequence set (Input: tests/db_search/x76/kcp.fa).
+    Posted date:  Unknown
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

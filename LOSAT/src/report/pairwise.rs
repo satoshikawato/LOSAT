@@ -6710,6 +6710,16 @@ impl<'a> ReportedFinds<'a> {
         self.seen.of(q_idx, self.ordinal(rank)?)
     }
 
+    /// The query Bioseq that the SAM records of that pair write (`FoundFrom::row_query`).
+    #[inline]
+    pub(crate) fn row_query(
+        self,
+        q_idx: usize,
+        rank: usize,
+    ) -> Option<crate::report::query_bioseq::ShownQuery<'a>> {
+        self.seen.row_query(q_idx, self.ordinal(rank)?)
+    }
+
     /// The query Bioseq of [`ReportedFinds::of`], with whether it is the call's query `q_idx`'s
     /// own (`FoundFrom::of_with_own`): the query-anchored formats give a query's own Bioseq the
     /// query's row.

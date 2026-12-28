@@ -313,49 +313,81 @@ impl<'a> BatchScopes<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
-    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
-    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
-    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
-    /// each with its number in the run's records and the number of the batch's searched queries
-    /// before it, in their order: NCBI's reader adds them to the batch's scope in the input's
-    /// order, and a description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    /// `query_bioseq::SeenRun::skipped`), the first added of several records that hold an id too
-    /// (item b5-2 of line RG-KB), and how many searched queries from `first` the batch holds
-    /// (`SpanSkipped::covers`). The skip is the one that
-    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm`, without a
-    /// range, or where the range skips no record of the run (`query_bioseq::span_skipped`).
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the span whose first
+    /// searched query is the run's `first`, among the input records `read`, as far as the caller's
+    /// batch holds them (`query_bioseq::SeenRun::skipped`, `query_bioseq::scope_skipped`): from the
+    /// first record of the batch whose searched queries hold `first` to the last of the batch
+    /// `through` (`None`: the call's last), the call's batches numbered from the run's searched
+    /// query `call_first` (a span that starts before the call: from the call's first record);
+    /// psiblast's and deltablast's rounds, whose call holds the round's batch: from the first
+    /// record of the run's batch that holds `first` (`BlastpReports::run_batches`) to the last of
+    /// the round's (`batch_input`). The scope ends where the caller's `SkippedOf::end` says
+    /// (`skipped_end`, its one producer). Each with its number in the run's records, in their
+    /// order: NCBI's reader adds them to the batch's scope, and a lookup of a reported sequence's
+    /// id finds them (line RG item X7-3 b-6b, line RG-XT item qloc-ownid); in outfmt 5's scope of
+    /// the run, an earlier batch's too; of several records that hold an id, the first added (item
+    /// b5-2 of line RG-KB). The skip is the one that `seq_range::cut_queries` made
+    /// (`QueryInput::skipped`); none with `-in_pssm`, whose scope's one query is the PSSM's.
     pub(super) fn skipped_records(
         self,
-        first: Option<usize>,
+        (first, read): (usize, Range<usize>),
+        (call_first, through): (usize, Option<&RangedBatch>),
     ) -> crate::report::query_bioseq::SpanSkipped<'a> {
-        if self.args.query_range.is_none() || self.in_pssm().is_some() {
-            return crate::report::query_bioseq::no_skipped(0);
+        if self.in_pssm().is_some() {
+            return Default::default();
         }
-        let holding = first.and_then(|first| Self::batch_holding(self.query_batches, first));
-        let (records, batch, skipped) = self.batch_input(|_| holding);
-        // The searched queries from `first` that the batch holds (psiblast's and deltablast's
-        // rounds: the round's one batch, all of them).
-        let covers = match (self.reports.scope_records, holding, first) {
-            (Some(_), _, _) => usize::MAX,
-            (None, Some(holding), Some(first)) => holding.searched.end - first,
-            _ => 0,
+        let (records, round, skipped) = self.batch_input(|_| None);
+        let end = self.skipped_end(through);
+        // The scope's input records as far as the caller's batch holds them, and its first
+        // searched query.
+        let (scope, searched) = match (self.reports.scope_records, self.reports.run_batches) {
+            (Some(_), Some(batches)) if !batches.starts.is_empty() => {
+                let (input, searched) = batches.start_of(first);
+                let last = batches.searched_span(call_first).end;
+                (input..end, last.saturating_sub(searched))
+            }
+            (Some(_), _) => (round.start..end, 0),
+            (None, _) => {
+                let start = first
+                    .checked_sub(call_first)
+                    .and_then(|first| Self::batch_holding(self.query_batches, first))
+                    .map_or((0, 0), |batch| (batch.input.start, batch.searched.start));
+                let last = self
+                    .caller_last(through)
+                    .map_or(0, |batch| batch.searched.end);
+                (start.0..end, last.saturating_sub(start.1))
+            }
         };
-        // `skipped` holds the flag of every record of the run (`batch_input`).
-        let batch_records = records
-            .get(batch.clone())
-            .zip(skipped.get(batch.clone()))
-            .map(|(records, batch_skipped)| {
-                batch
-                    .zip(batch_skipped)
-                    .zip(records)
-                    .map(|((number, &skip), record)| (number, skip, record))
-            });
-        crate::report::query_bioseq::span_skipped(
-            Some(skipped),
-            batch_records,
-            covers,
-            crate::report::query_bioseq::QueryRecordRef::of,
-        )
+        crate::report::query_bioseq::scope_skipped((scope, searched), read, (0, skipped), |n| {
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
+                records.get(n)?,
+            ))
+        })
+    }
+
+    /// `query_bioseq::SkippedOf::end` of a caller of `skipped_records` whose last batch is
+    /// `through` (`None`: the call's last), and the end of the scope that `skipped_records` reads
+    /// for it: the input record past that batch, of the run's numbering; psiblast's and
+    /// deltablast's rounds: past the round's batch (`batch_input`); 0 with `-in_pssm`, whose
+    /// scope holds no skipped record. One value per caller, made once: the holders of a span read
+    /// the skipped records to it once per caller, not at each lookup of its finds.
+    pub(super) fn skipped_end(self, through: Option<&RangedBatch>) -> usize {
+        if self.in_pssm().is_some() {
+            return 0;
+        }
+        match self.reports.scope_records {
+            Some(_) => self.batch_input(|_| None).1.end,
+            None => self.caller_last(through).map_or(0, |batch| batch.input.end),
+        }
+    }
+
+    /// The last batch of a caller of `skipped_records` (`through`, else the call's last), whose
+    /// last input record and searched query end the caller's scope.
+    fn caller_last<'b>(self, through: Option<&'b RangedBatch>) -> Option<&'b RangedBatch>
+    where
+        'a: 'b,
+    {
+        through.or(self.query_batches.last())
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
@@ -2109,7 +2141,6 @@ pub(super) fn prefetch_reported_subjects(
                                             )
                                         }),
                                         |rank| titles.parsed_subject(rank),
-                                        // In the scope of the query's batch.
                                         hit_loads.in_report(query),
                                         joins_copies,
                                         ends_on_throw,
@@ -4645,7 +4676,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             can_show: false,
             known: 0..0,
             record: &no_record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: None,
             protein: true,
             writers: Some(writers),
             shown: Default::default(),

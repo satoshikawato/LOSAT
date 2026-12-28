@@ -1357,13 +1357,19 @@ impl<'a> PairwiseRows<'a> {
         };
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
+        let mut records_hit = hsp.hit.clone();
+        shift_hit(
+            &mut records_hit,
+            self.query_placements,
+            (self.subject_placements, self.subject_kept),
+        );
         let Placed {
             mut hit,
             query_frame,
             subject_frame,
             subject_length,
             edge,
-        } = self.placed(hsp, found);
+        } = self.placed(hsp, records_hit, found);
         let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {
             SubjectRow::new(
                 &subject_row,
@@ -1406,8 +1412,10 @@ impl<'a> PairwiseRows<'a> {
     /// (`report::pairwise::tblastx_section_hsps`), for the check before the report
     /// (`run_impl`'s `AnchoredFinds::refuse_aborts`): [`PairwiseRows::hit`]'s hit in the records,
     /// frames, subject length and edge (`placed`), without the letters, whose Seq-align's
-    /// `num_ident` is `seqalign_num_ident` (the engine's without it). The section groups the HSPs
-    /// by these frames, so the check merges what the report's section merges.
+    /// `num_ident` is `seqalign_num_ident` (the engine's without it). `hsp` is of the list that
+    /// `shift_to_records` has moved into the records, as the section reads it: it is not moved
+    /// again. The section groups the HSPs by these frames, so the check merges what the report's
+    /// section merges.
     pub(crate) fn section_hit(
         &self,
         hsp: &TblastxHsp,
@@ -1419,7 +1427,7 @@ impl<'a> PairwiseRows<'a> {
             subject_frame,
             subject_length,
             edge,
-        } = self.placed(hsp, self.found.of_hsp(hsp));
+        } = self.placed(hsp, hsp.hit.clone(), self.found.of_hsp(hsp));
         let mut row = PairwiseHit::from(hit);
         row.query_frame = Some(query_frame);
         row.subject_frame = Some(subject_frame);
@@ -1431,17 +1439,17 @@ impl<'a> PairwiseRows<'a> {
     }
 
     /// What the row of `hsp` shows of its pair besides its letters ([`PairwiseRows::hit`],
-    /// [`PairwiseRows::section_hit`]), `found` the query Bioseq that NCBI's scope finds for the
-    /// pair: the hit moved into the records, its frames there, the subject's length and the edge.
+    /// [`PairwiseRows::section_hit`]), `hit` its hit moved into the records and `found` the query
+    /// Bioseq that NCBI's scope finds for the pair: that hit, its frames there, the subject's
+    /// length and the edge.
     #[inline(always)]
-    fn placed(&self, hsp: &TblastxHsp, found: Option<&FoundBioseq>) -> Placed {
+    fn placed(
+        &self,
+        hsp: &TblastxHsp,
+        hit: crate::common::Hit,
+        found: Option<&FoundBioseq>,
+    ) -> Placed {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
-        let mut hit = hsp.hit.clone();
-        shift_hit(
-            &mut hit,
-            self.query_placements,
-            (self.subject_placements, self.subject_kept),
-        );
         let query_length = self
             .query_lengths
             .get(q_idx)
@@ -1865,6 +1873,7 @@ impl TblastxOutputFormat {
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
             Self::Sam(spec) => FoundWriter::Sam {
                 target_letters: spec.sequence && !spec.subject_as_reference,
+                subject_reference: spec.subject_as_reference,
             },
             // Refused before the search (`ReportFormat::writes`).
             Self::Unsupported => FoundWriter::Structured,

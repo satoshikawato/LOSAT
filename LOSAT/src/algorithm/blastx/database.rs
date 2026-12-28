@@ -1956,6 +1956,25 @@ impl ReportedSubjects {
         !self.seen.is_empty()
     }
 
+    /// The query Bioseqs that the rows of the batch's reports read (`seen_of`) and that hold no
+    /// letters yet (`FoundShown::lacking_letters`), each with the record that it is of: a searched
+    /// query by its place in the reader batch, a skipped record by its number there.
+    pub(crate) fn lacking_letters(
+        &self,
+    ) -> Vec<(
+        crate::report::query_bioseq::HolderRecord,
+        &crate::report::shown_bioseq::FoundBioseq,
+    )> {
+        use crate::report::query_bioseq::HolderRecord;
+        let mut lacking = self.seen.lacking_letters();
+        for (record, _) in &mut lacking {
+            if let HolderRecord::Searched(query) = record {
+                *query -= self.seen_first;
+            }
+        }
+        lacking
+    }
+
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
     /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(

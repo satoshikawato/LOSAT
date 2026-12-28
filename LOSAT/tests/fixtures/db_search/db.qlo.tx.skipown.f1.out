@@ -1,0 +1,91 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= kcz2 long rec
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+kco1 short own                                                        293     3e-83  1
+
+
+
+For reading frame +1 of query sequence:
+
+kcz2  31   SNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKH  210
+kco1  31   ------------------------------------------------------------  210
+
+kcz2  211  WYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
+kco1  211  --------------------------------------------------  360
+
+For reading frame +2 of query sequence:
+
+kcz2  32   LTVSLPKTTPVSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNT  211
+kco1  32   ------------------------------------------------------------  211
+
+kcz2  212  GTL*TFSVTTRGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL  358
+kco1  212  -------------------------------------------------  358
+
+For reading frame +3 of query sequence:
+
+kcz2  33   *RYRYRRPHPFLYVRSDPVRLVRYRYG*HQRC*RFLRNAlgilhryllldlrlrylaetl  212
+kco1  33   ---------------------------------------                       149
+
+kcz2  213  VLYERFP*QPVGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL  359
+kco1  213  -------------------------------------------------  359
+
+For reading frame -1 of query sequence:
+
+kcz2  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
+kco1  360  ------------------------------------------------------------  181
+
+kcz2  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVR  31
+kco1  180  --------------------------------------------------  31
+
+For reading frame -2 of query sequence:
+
+kcz2  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
+kco1  359  ------------------------------------------------------------  180
+
+kcz2  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPL  33
+kco1  179  -------------------------------------------------  33
+
+For reading frame -3 of query sequence:
+
+kcz2  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGKrs*stsvsar*rnrrs  179
+kco1  358  --------------------------------------------                  227
+
+kcz2  178  ksr*r*SIPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*  32
+kco1  157         ------------------------------------------  32
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 320580
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

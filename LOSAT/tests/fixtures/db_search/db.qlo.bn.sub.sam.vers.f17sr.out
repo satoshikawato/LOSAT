@@ -1,0 +1,4 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:AAQ00004	LN:400
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -subject tests/db_search/qlo/sn_sevd.fa -query tests/db_search/qlo/qnn_sam_vers.fna -evalue 1e-10 -parse_deflines -outfmt 17 SR -num_threads 1 	PN:blastn
+rep	16	AAQ00004	61	255	90M	*	0	0	*	*	AS:i:90	EV:f:1.63508e-46	NM:i:0	PI:f:100.00	BS:f:167.319

@@ -1209,8 +1209,9 @@ impl<'a> OfQuery<'a> {
     }
 
     /// The query's letters where the subject `own` is the query's own Bioseq: that subject's past
-    /// the query's (`letters`). Apart from `letters`, which every query row of every section calls
-    /// and which has nothing to compare in a section without such a subject.
+    /// the query's (`letters`), also outside the interval that `-query_loc` searches, of which the
+    /// query's record holds the letters alone. Apart from `letters`, which every query row of every
+    /// section calls and which has nothing to compare in a section without such a subject.
     #[cold]
     fn own_query_letters(&self, own: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let first = out.len();
@@ -1348,7 +1349,8 @@ pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out:
 /// `row_letters::QueryLetters::get`) and start at the record position `shift` (the searched
 /// letters of TBLASTN and TBLASTX: the `-query_loc` interval's start, `Placements::offset`;
 /// BLASTN's whole record: 0, `algorithm::blastn::pairwise::QueryRecords`): the letters that the
-/// sections of the reports read (`ReportSequences::query_letters`), as far as the letters go.
+/// sections of the reports read (`ReportSequences::query_letters`), as far as the letters go: none
+/// from a position before `shift` (`OfQuery::own_query_letters`).
 pub(crate) fn query_record_letters(
     letters: crate::report::row_letters::QueryLetters<'_>,
     shift: usize,
@@ -1356,7 +1358,10 @@ pub(crate) fn query_record_letters(
     to: u64,
     out: &mut Vec<u8>,
 ) {
-    for position in from as usize - shift..=to as usize - shift {
+    let Some(from) = (from as usize).checked_sub(shift) else {
+        return;
+    };
+    for position in from..=to as usize - shift {
         let Some(letter) = letters.get(position) else {
             break;
         };

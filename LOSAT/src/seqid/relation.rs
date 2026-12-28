@@ -717,6 +717,22 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:147-151
+/// The keys of a text Seq-id with an accession for NCBI's reverse match
+/// (`GetReverseMatchingHandles`, by which `CScope::GetSynonyms` binds ids to a Bioseq): the first
+/// of an id `held` is one of the two of an id `id` exactly where `FindReverseMatch` of `id` gives
+/// `held`: the accession (in any letter case) in the one handle tree of `id`, with the version of
+/// `id` or none, whatever the names. No name finds one (`x_FindRevMatchByName` is empty), nor
+/// another tree: of the weak match ([`weak_keys`]) turned round, these are a part.
+pub(crate) fn reverse_match_keys(id: &ParsedSeqId) -> Option<[u64; 2]> {
+    let text = id.textseq()?;
+    let mut buf = [0; KEY_PART];
+    let accession = part_hasher(b"reverse", &upper_part(text.accession.as_ref()?, &mut buf));
+    let key = |version: Option<i32>| part_key(&accession, (handle_tree(id), version));
+    Some([key(text.version), key(None)])
+}
+
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
@@ -1652,21 +1668,33 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let mut handles = Self::default();
+        handles.extend(added, ids_of);
+        handles
+    }
+
+    /// Adds the handles of the ids `added` (as [`AddedHandles::new`] takes them), of Bioseqs after
+    /// those added before.
+    pub(crate) fn extend<'i, 'j, I>(
+        &mut self,
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        ids_of: impl Fn(usize) -> I,
+    ) where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
         for (item, id) in added {
             with_handle_key(id, |handle| {
-                handles.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
             });
             let Some(text) = id.textseq() else {
                 continue;
             };
             for key in class_keys(text) {
-                let items = handles.classes.entry(key).or_default();
+                let items = self.classes.entry(key).or_default();
                 if items.last() != Some(&item) {
                     items.push(item);
                 }
             }
         }
-        handles
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
@@ -2273,6 +2301,17 @@ impl ReportedKeys {
         }
         keys
     }
+
+    /// The keys that the find `find` of the sequence ([`QueryFinds::record_found`]) is by: each
+    /// query that it is of holds one of them ([`QueryIndex::finds_as`]).
+    pub(crate) fn of_find(&self, find: RecordFound) -> &[u64] {
+        match (find.own, find.found.weak()) {
+            (true, false) => &self.own,
+            (true, true) => &self.weak,
+            (false, false) => &self.display,
+            (false, true) => &self.display_weak,
+        }
+    }
 }
 
 /// What NCBI's scope finds for a reported sequence's id among the queries of its scope
@@ -2365,6 +2404,29 @@ impl QueryFinds<'_> {
             QueryFinds::Index(index) => {
                 QueryIndex::of_items(index.shown.finds_keys(&[], &keys.display_weak))
             }
+        }
+    }
+
+    /// Whether the scope can find a query by the Seq-id `id`, itself or weakly.
+    pub(crate) fn finds_id(self, id: &ParsedSeqId) -> bool {
+        let keys = ReportedKeys::of(id, None);
+        self.found(&ReportedKeys {
+            generated: None,
+            ..keys
+        })
+        .is_some()
+    }
+
+    /// The number of the first query that has one of the keys `keys` of an id: the first added that
+    /// holds the id itself for its own keys (`defline_set::scope_keys`), that the id matches weakly
+    /// for its weak keys ([`weak_keys`]); `None` where none does, or where the scope keeps the keys
+    /// alone.
+    pub(crate) fn first_holder(self, keys: &[u64]) -> Option<usize> {
+        match self {
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => (keys.iter())
+                .filter_map(|&key| index.first_holder(key))
+                .min(),
         }
     }
 

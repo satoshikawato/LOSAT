@@ -578,6 +578,7 @@ impl QueryScopes {
     }
 
     /// Whether DUST may have bound an id to a query (`dust_bound`).
+    #[inline]
     pub(crate) fn dust_binds(&self) -> bool {
         !self.dust_bound.is_empty() || !self.adding.masked_named.is_empty()
     }

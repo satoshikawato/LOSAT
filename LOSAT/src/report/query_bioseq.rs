@@ -5258,14 +5258,16 @@ pub(crate) fn check(
             )
             .and_then(|own| seen.note_bound(pair, (holder, own), &held, run.protein, to));
         if noted.is_ok() {
-            refuse_display_bound_apart(
-                seen,
-                (subject, named),
-                (query, ordinal, holder),
-                scopes,
-                (run, to),
-                program,
-            )?;
+            if scopes.dust_binds() {
+                refuse_display_bound_apart(
+                    seen,
+                    (subject, named),
+                    (query, ordinal, holder),
+                    scopes,
+                    (run, to),
+                    program,
+                )?;
+            }
             // The query that the report before took for a `-subject` record may be one like it.
             let own = seen.joined.own == Some(holder) && matches!(named, Named::Record(_));
             if own && scopes.record_shown_like(ordinal) {
@@ -5345,11 +5347,11 @@ pub(crate) fn check(
             }
         })
     });
-    if let Some(Ok(holder)) = noted {
+    if let (Some(Ok(holder)), true) = (&noted, scopes.dust_binds()) {
         refuse_display_bound_apart(
             seen,
             (subject, named),
-            (query, ordinal, holder),
+            (query, ordinal, *holder),
             scopes,
             (run, to),
             program,
@@ -5625,7 +5627,10 @@ fn check_display_find(
 /// description line by its display id, SAM by the id that names the sequence) which BLASTN's DUST
 /// bound to another query of the batch (`QueryScopes::dust_bound_in_batch`; `gb|X.1|KCNA`, masked,
 /// and `gi|5|gb|X.1|` for the sequence `gi|5|gb|X.1|`): NCBI writes that other's title, or its
-/// length and letters, and LOSAT the found query's.
+/// length and letters, and LOSAT the found query's. For a scope that binds ids so
+/// (`QueryScopes::dust_binds`), which no ordinary run has.
+#[cold]
+#[inline(never)]
 fn refuse_display_bound_apart(
     seen: &FoundShown,
     (subject, named): (&ParsedSubject, Named<'_>),
@@ -5634,7 +5639,7 @@ fn refuse_display_bound_apart(
     (run, to): (&SeenRun<'_, '_>, NoteTo),
     program: &str,
 ) -> anyhow::Result<()> {
-    let (Named::Database(oid), true) = (named, scopes.dust_binds()) else {
+    let Named::Database(oid) = named else {
         return Ok(());
     };
     let (Some(writers), Some(found)) = (run.writers, seen.notes_at(to).of(query, ordinal)) else {

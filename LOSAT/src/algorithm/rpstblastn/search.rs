@@ -26,9 +26,8 @@ use crate::algorithm::blastx::query_setup::{
 };
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
-use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::rps_search::engine::{
-    batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
+    batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
@@ -819,8 +818,8 @@ fn replay<T>(
 /// NCBI's search of the batch alone holds (`search_window`).
 struct WindowBatch {
     prepared: PreparedQueryBatch,
-    /// The SEG intervals of the queries' frames, by context (`RpsQuery::segs`).
-    segs: Vec<FrameSeg>,
+    /// The SEG intervals of the queries' frames.
+    segs: RpsFrameSegs,
     /// The frames' score blocks (`score_block`, after the first volume's files open) and search
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
@@ -848,7 +847,7 @@ struct WindowBatch {
 impl WindowBatch {
     fn new(prepared: PreparedQueryBatch, queries: usize) -> Self {
         Self {
-            segs: FrameSeg::for_contexts(prepared.contexts.len()),
+            segs: RpsFrameSegs::new(prepared.contexts.len()),
             prepared,
             parameters: None,
             reported: None,
@@ -1030,7 +1029,7 @@ pub(crate) fn frame_queries<'a>(
     prepared: &'a PreparedQueryBatch,
     parameters: &[ContextParameters],
     masked: &'a [Option<Vec<u8>>],
-    segs: &'a [FrameSeg],
+    segs: &'a RpsFrameSegs,
     recount_identities: bool,
 ) -> Vec<RpsQuery<'a>> {
     let frame = |context: usize| -> RpsFrame<'a> {
@@ -1066,7 +1065,7 @@ pub(crate) fn frame_queries<'a>(
                 .map(|i| frame(query * NUM_FRAMES + i))
                 .collect(),
             batch_kbp,
-            segs: &segs[query * NUM_FRAMES..][..NUM_FRAMES],
+            segs: segs.of_query(query),
         })
         .collect()
 }

@@ -719,7 +719,10 @@ impl XDiagSlot {
 // subject whose `finish_subject` did not run) is dropped, not kept.
 impl Drop for XDiagSlot {
     fn drop(&mut self) {
-        if let Some(table) = self.table.take() {
+        if let Some(mut table) = self.table.take() {
+            // The gapped stage's scratch ends with the unit's preliminary search, as NCBI's
+            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback.
+            table.x_gapped = None;
             if !std::thread::panicking() {
                 let _ = X_DIAG.try_with(|kept| *kept.borrow_mut() = Some(table));
             }

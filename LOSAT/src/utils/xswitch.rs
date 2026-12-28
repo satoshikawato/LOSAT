@@ -211,6 +211,9 @@ use std::ops::RangeInclusive;
 /// on the eight letters on each side of its word, fails without the walk, and the walk of the
 /// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_BXGAPKEEP` (BLASTX's interval tree and DP memory of the gapped stage kept by each worker
+/// for the subjects of a query batch or chunk, `blastx/preliminary.rs` `XGapped`) joined the set in
+/// the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -400,6 +403,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXDIAGKEEP",
     "LOSAT_X_BXENDMEM",
     "LOSAT_X_BXFLOW",
+    "LOSAT_X_BXGAPKEEP",
     "LOSAT_X_BXHITBF",
     "LOSAT_X_BXKAONCE",
     "LOSAT_X_BXKAPPAFIT",

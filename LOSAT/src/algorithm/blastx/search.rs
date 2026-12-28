@@ -1366,6 +1366,7 @@ fn subject_hits_with<S: super::seed::BxScoring>(
         subject_length,
         &initial,
         xdrop,
+        &mut diagonals.x_gapped,
         x_containment,
         containment,
     )? {
@@ -1380,7 +1381,8 @@ fn subject_hits_with<S: super::seed::BxScoring>(
 /// sentinel after them, `subject_length` its length (NCBI's `subject->length`, the chunk's
 /// `Int4`), and the gapped or ungapped HSPs, before (`raw`) and after the purge of the HSPs with
 /// common endpoints and the sort by score (`purged`); `None` where NCBI's insertion of an HSP into
-/// the interval tree never ends (`preliminary::gapped_observed`).
+/// the interval tree never ends (`preliminary::gapped_observed`). `kept` is the worker's scratch of
+/// the gapped stage (`preliminary::XGapped`).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn hits_of_initial<S: super::seed::BxScoring>(
@@ -1392,6 +1394,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
     subject_length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
@@ -1413,6 +1416,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         } else {
@@ -1425,6 +1429,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         };
@@ -1459,6 +1464,7 @@ fn one_word_hits(
     length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
@@ -1472,6 +1478,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )
@@ -1485,6 +1492,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )

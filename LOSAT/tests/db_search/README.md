@@ -4579,6 +4579,12 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   `-num_iterations 2` too, where NCBI shows `gb|KCW91004.1|` in both rounds, `db.x72g.{ps,dl}.own_later.it2.f5.reject`).
   `qnn_wver_12.fna` with `BATCH_SIZE=1`
   shows `gb|KCW91004.1|` in both reports of outfmt 5 in tblastx and blastn too (rows `db.x72g.{tx,bn}.wver_12.b1.*`).
+- `qnn_other_later.fna`, `qnn_other_first.fna` (line RG-XT item X7-2g-R3, 2026-12-28; `-subject ../x76/kcn.fa`): `lcl|kco1` twice (the
+  first 300 and 240 letters of the record `lcl|kco1`) and two queries of one accession version under two handles, `gb|AAQ00009.1|`
+  (random letters) and `gb|AAQ00009.1|NAMEC` (letters of `lcl|kcb9`, or random ones), after or before them, in two query batches:
+  LOSAT refuses the second batch (rows `db.x72g.{bn,tx}.other_later.sub.b2.f6.reject`, `db.x72g.bn.other_first.sub.b3.f6.reject`).
+- `qnn_warn_own.fna`, `qpp_warn_own.faa`, `qpp_warn_same.faa` (the same day): `gi|91077|gb|KCW91077.1|`, then `gb|KCW91077.1|`, longer or of
+  the same length, letters of `lcl|kcb0`: the second query's messages name it `KCW91077` (rows `db.x72g.*.warn_own.sub.*`).
 
 ## `x72sq/hash_*`: two handles whose handle bytes share one hash (line RG-XT item X7-2k)
 

@@ -3344,3 +3344,38 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "5-100",
     );
 }
+
+// Line RG-XT item X7-2g-R3 (2026-12-28): a query that repeats the accession of an earlier record
+// under fewer Seq-ids: its warning names it by its own Seq-id (`queries.GetSeqId`,
+// blast_setup_cxx.cpp:533-543), `KCW91077`, and by the title of the earlier record, whose Bioseq
+// the scope finds (it named the earlier record's `91077`). NCBI BLAST+ 2.17.0, rows
+// `db.x72g.*.warn_own.*`.
+#[test]
+fn a_repeated_querys_warning_names_its_own_seq_id() {
+    let letters = drawn_protein(77, 100);
+    let queries = TempFasta::new(
+        "warning_ids_queries.fa",
+        &[
+            ("gi|91077|gb|KCW91077.1| q first", &letters[..60]),
+            ("gb|KCW91077.1| q second", &letters[..]),
+        ],
+    );
+    let subject = TempFasta::new("warning_ids_subject.fa", &[("lcl|s", &letters[..])]);
+    let paths = [&queries, &subject].map(|file| file.0.display().to_string());
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &paths[0],
+        "-subject",
+        &paths[1],
+        "-parse_deflines",
+    ];
+    let (result, _, _, posts) = search_refusing_posts(&argv, &[("6", false)]);
+    assert_eq!(result, Ok(()));
+    let posts = String::from_utf8_lossy(&posts);
+    assert!(
+        posts.contains("Warning: [blastp] KCW91077 q first: "),
+        "{posts}"
+    );
+}

@@ -4038,8 +4038,9 @@ impl BatchPrefetch {
     /// `stopped_subject`, `common::tabular::TabularSubjects::stopped_subject`
     /// (with BLASTN's and TBLASTX's), `blast_xml::HitNames::of` and the organism report
     /// (`report::tax_report`). Its owner is line RG-KB's item x73-finds, the pull request after
-    /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes the
-    /// finds to `CallReads::found` (BLASTX's and RPSTBLASTN's too) and to
+    /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes
+    /// BLASTX's and RPSTBLASTN's finds to `CallReads::found` (TBLASTN's walk has them,
+    /// `tblastn::database::found_keys`; BLASTX's are made after its walk) and TBLASTN's to
     /// [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
     /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
     /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
@@ -5787,7 +5788,7 @@ fn display_id_scope_of<'s>(
 /// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
 /// the written ones (`parsed`), with no holders placed after them.
 pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5812,8 +5813,8 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
-/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
-/// of query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
+/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's
+/// query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
 /// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
 /// `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
@@ -5834,7 +5835,7 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// generated id (`ParsedSubject::display_id_is_local`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_display_ids_of_queries<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     (parsed, held): (
@@ -6974,9 +6975,9 @@ impl<'d> ShownHolders<'d> {
 
     /// The Bioseq that the record writers write for the subject `key` of `loads` (`ordinal`, with
     /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`),
-    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's checks, one
-    /// record per scope of its call's walk, line DBID hlb; `HitLoads::merged`: the call's record,
-    /// the one scope of the other programs' calls, TBLASTN's until that line's step 2e):
+    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's and TBLASTN's
+    /// checks, one record per scope of their call's walk, line DBID hlb; `HitLoads::merged`: the
+    /// call's record, the one scope of the other programs' calls):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
     /// where an earlier query batch or call reported it), loaded by its line, with its length
     /// (the program's rule, `HolderLength`). `tables`: what the tables read of
@@ -7019,7 +7020,7 @@ impl<'d> ShownHolders<'d> {
     /// `description_line_refusal`). Those about another sequence's record (the positive list, the
     /// UTF8String, the taxonomy texts, a generated id) are not asked where the holder is the
     /// subject's own record, whose blob the batch's prefetch reads without a lookup
-    /// ([`PrefetchSubject::own_load`]; TBLASTN and BLASTX give the prefetch the record itself).
+    /// ([`PrefetchSubject::own_load`]; BLASTX gives the prefetch the record itself).
     pub(crate) fn shown(
         &self,
         loads: crate::report::db_subject::ScopeLoads<'_>,
@@ -7042,11 +7043,11 @@ impl<'d> ShownHolders<'d> {
         // (`HitLoad::Placed`). What another sequence's record would change (its Seq-ids under a
         // positive list, the values where a generated id finds a query, the texts of its load) is
         // not asked of it: NCBI loads its own blob without the lookup, and so does LOSAT's
-        // prefetch (`PrefetchSubject::own_load`; TBLASTN and BLASTX give the prefetch the record
-        // itself), so no text of the sequence that the lookup gives is written there; the subject
-        // for whose id it was loaded is checked with this record as its holder. In a batch without
-        // the prefetch, BLASTP, psiblast, BLASTN and TBLASTX still read by the lookup and can write
-        // a text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
+        // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
+        // no text of the sequence that the lookup gives is written there; the subject for whose id
+        // it was loaded is checked with this record as its holder. In a batch without the prefetch,
+        // BLASTP, psiblast, BLASTN, TBLASTN and TBLASTX still read by the lookup and can write a
+        // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
         let record = self.holder_record(holder)?;
@@ -7422,12 +7423,9 @@ pub(crate) fn tabular_subject_ids(
         .enumerate()
         .map(|(rank, (record, &ordinal))| {
             let id = match parsed.get(rank).and_then(Option::as_deref) {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                // An empty handle (`ParsedSubject::empty_handle`): `SetSubjectId` throws.
-                Some(subject) if subject.empty_handle() => Ok(None),
-                Some(subject) => subject.tabular_saccver(protein).map_err(|problem| {
-                    parsed_refusal(oids.oid(ordinal), &format!("has {problem}"), program)
-                }),
+                Some(subject) => {
+                    return parsed_tabular_id(subject, oids.oid(ordinal), protein, reads, program);
+                }
                 None => tabular_subject_id(
                     &record.title,
                     sources
@@ -7448,6 +7446,30 @@ pub(crate) fn tabular_subject_ids(
             }
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// The subject id of the default tabular fields of the record `subject` with parsed Seq-ids that
+/// the reports write for the database sequence `oid` (its own or a holder's,
+/// `ParsedSubject::tabular_saccver`), as `tabular_subject_ids` gives it: `None` where the lookup
+/// fails, LOSAT's refusal of an id it cannot write as NCBI where a tabular report `reads` the
+/// subject, else empty.
+pub(crate) fn parsed_tabular_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    protein: bool,
+    reads: bool,
+    program: &str,
+) -> Result<crate::algorithm::common::tabular::SubjectId> {
+    // An empty handle (`ParsedSubject::empty_handle`): `SetSubjectId` throws.
+    if subject.empty_handle() {
+        return Ok(None);
+    }
+    match subject.tabular_saccver(protein) {
+        Ok(id) => Ok(id),
+        Err(_) if !reads => Ok(Some(std::sync::Arc::from(&b""[..]))),
+        Err(problem) => Err(parsed_refusal(oid, &format!("has {problem}"), program)),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
@@ -7479,29 +7501,42 @@ pub(crate) fn library_subject(
     }
     .map_err(|error| database_error(error, program))?;
     let id = match parsed {
-        // No `saccver`: the lookup throws; the library names it as one without parsed ids.
-        Some(subject) => subject
-            .tabular_saccver(protein)
-            .ok()
-            .flatten()
-            .map(|id| id.to_vec()),
+        Some(subject) => library_parsed_id(subject, title, protein),
         None => tabular_subject_id(title, source, db.oid(ordinal), protein, program)
             .ok()
             .filter(|id| !matches!(id, TabularSubjectId::Unknown(_)))
-            .map(|id| id.accession().into_owned()),
-    }
-    .unwrap_or_else(|| {
-        title
-            .split(|&byte| byte == b' ')
-            .next()
-            .unwrap_or_default()
-            .to_vec()
-    });
+            .map_or_else(|| title_word(title), |id| id.accession().into_owned()),
+    };
     Ok(crate::api::local_blast::ReportedSubject {
         oid: db.oid(ordinal).get(),
         id: crate::api::Id::new(&id),
         length,
     })
+}
+
+/// The id that the library's records give a sequence with the parsed Seq-ids `subject` whose
+/// record's title is `title` (`library_subject`): its `saccver`, else (no `saccver`: the lookup
+/// throws) the first word of the title, as for one without parsed ids.
+pub(crate) fn library_parsed_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    title: &[u8],
+    protein: bool,
+) -> Vec<u8> {
+    subject
+        .tabular_saccver(protein)
+        .ok()
+        .flatten()
+        .map_or_else(|| title_word(title), |id| id.to_vec())
+}
+
+/// The first word of a stored title, the library's id of a sequence whose tabular id LOSAT
+/// refuses (`library_subject`).
+fn title_word(title: &[u8]) -> Vec<u8> {
+    title
+        .split(|&byte| byte == b' ')
+        .next()
+        .unwrap_or_default()
+        .to_vec()
 }
 
 /// `library_subject` of each reported sequence of a nucleotide database, by rank: `records` hold

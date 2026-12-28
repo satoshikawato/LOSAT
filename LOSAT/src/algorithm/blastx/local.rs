@@ -350,7 +350,7 @@ struct RunReports<'a> {
     /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
     /// `query_batch::QueryScopes::after_calls`).
     after_calls: bool,
-    /// Whether the scopes keep each batch's start (`QueryScopes::with_batch_starts`): a database
+    /// Whether the scopes tell the batches apart (`QueryScopes::with_batch_starts`): a database
     /// search whose formats have both spans (`query_batch::outfmts_have_both_spans`, outfmt 5
     /// beside another format); never a `-subject` search.
     batch_starts: bool,
@@ -407,9 +407,9 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`,
-/// `batch_keys`: the scopes keep each batch's start and keys (`RunReports::batch_starts`,
-/// `RunReports::batch_keys`).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the scopes
+/// tell the batches apart (`RunReports::batch_starts`). `batch_keys`: they keep each batch's keys
+/// (`RunReports::batch_keys`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -871,6 +871,11 @@ fn write_run(
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
     for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
+        // A format that failed alone before (the `-db` list's sums, a `-subject` record's ids) has
+        // no prolog, as its run alone ended there.
+        if refusals[index].refused() {
+            continue;
+        }
         let mut quiet = io::sink();
         // A later format's `-html` prolog posts its references' reads as a run of it alone
         // (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2, review c C3).
@@ -989,7 +994,7 @@ fn write_run(
             .then(Vec::new);
     let mut first_hsp = 0;
     // A call that hands over the description table's values joins as outfmt 0 does
-    // (`common::database::joins_hits`).
+    // (`common::database::JoinedHits`).
     let asks = ReportedAsks::of_all(resolved, other_outfmts)
         .with_subject_scores(run_scores.is_some(), search_options.report_sort());
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
@@ -998,7 +1003,8 @@ fn write_run(
         .iter()
         .map(super::report::FoundFormat::of)
         .collect();
-    // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
+    // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`; under
+    // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
     let mut render = |diagnostics: &mut dyn Write,
@@ -1053,11 +1059,11 @@ fn write_run(
         // a run of the archive alone does not make (`diag_log::Posts::first_format`), saved only
         // where the archive is the first format, as in the other programs.
         if let Some(handle) = archive {
-            let first = resolved
-                .iter()
-                .zip(refusals.iter())
-                .find(|(_, refusal)| !refusal.refused());
-            handle.set_muted(first.is_some_and(|(options, _)| options.outfmt != 11));
+            let first = crate::api::local_blast::FormatRefusal::first_live(
+                refusals.iter().map(|refusal| &**refusal),
+            )
+            .and_then(|at| resolved.get(at));
+            handle.set_muted(first.is_some_and(|options| options.outfmt != 11));
         }
         // A database: the batch's reported sequences, and its hit lists named by their ranks.
         let scope = || batch_scopes.of_batch(queries);
@@ -1151,14 +1157,28 @@ fn write_run(
         // later search of the call the batch counts as warned: the call's first format, an
         // earlier search's, wrote them (`later_search`).
         let mut warned = later_search;
+        // A first format that diverged in the call's shared search writes none of the batch's
+        // warnings (its run alone writes them, `FormatRefusal::Diverged`): the later formats keep
+        // theirs for their receivers from that batch on, as the other programs read
+        // `ReportOutputs::keeps_later_query_warnings` at each batch.
+        let keeps_later = keeps_later
+            || (later.is_some()
+                && crate::api::local_blast::FormatRefusal::first_live(
+                    refusals.iter().map(|refusal| &**refusal),
+                )
+                .is_some_and(|at| refusals[at].diverged()));
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
             .zip(refusals.iter_mut())
             .enumerate()
         {
-            // A format that failed alone writes nothing more.
+            // A format that failed alone writes nothing more. One that diverged in the call's
+            // shared search counts as warned: its run alone writes its warnings
+            // (`FormatRefusal::Diverged`), and the formats after it keep theirs for their
+            // receivers, as after a structured first format.
             if refusal.refused() {
+                warned |= refusal.diverged();
                 continue;
             }
             // The warnings that a format other than the archive writes are not the archive's
@@ -1430,7 +1450,11 @@ fn write_run(
     let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
     let mut held = refusals.borrow_mut();
     let refusals = &mut **held;
-    let first = refusals.iter().position(|refusal| !refusal.refused());
+    // A format that diverged in the call's shared search keeps its place: its run alone writes
+    // its epilog's warnings (`FormatRefusal::first_live`).
+    let first = crate::api::local_blast::FormatRefusal::first_live(
+        refusals.iter().map(|refusal| &**refusal),
+    );
     for (index, ((writer, options), refusal)) in writers
         .iter_mut()
         .zip(resolved)

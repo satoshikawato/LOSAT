@@ -213,6 +213,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 q_len,
                 false,
                 None,
+                false,
                 Some(u64::MAX),
             );
             assert_eq!(lookup.lut_word_length(), lut);
@@ -362,6 +363,7 @@ fn the_tile_scan_hands_over_every_place_of_a_tile() {
         query.len(),
         false,
         None,
+        false,
         Some(u64::MAX),
     );
     let head = lookup

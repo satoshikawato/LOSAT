@@ -67,6 +67,9 @@ struct PartScores {
 /// rounds converged.
 pub(super) struct Parts {
     parts: Vec<Part>,
+    /// The part that the events now fill: the last, or one that began again
+    /// (`FormatObserver::round_begin`).
+    current: usize,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
     /// Whether the search hands over the values of the description table of each subject
@@ -102,6 +105,7 @@ impl Parts {
     pub(super) fn new(rows: bool) -> Self {
         Self {
             parts: vec![Part::new(0, 1)],
+            current: 0,
             rounds: false,
             rows,
             scores: Vec::new(),
@@ -112,7 +116,12 @@ impl Parts {
 
     /// The part that the call now running fills.
     pub(super) fn current(&self) -> usize {
-        self.parts.len() - 1
+        self.current
+    }
+
+    /// The part that the events now fill.
+    fn current_mut(&mut self) -> &mut Part {
+        &mut self.parts[self.current]
     }
 
     /// `FormatObserver::round_begin`: the next call is round `round` of the searched query
@@ -120,15 +129,24 @@ impl Parts {
     pub(super) fn round_begin(&mut self, query: usize, round: u32) {
         if self.rounds {
             self.parts.push(Part::new(query, round));
+            self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
             self.parts[0] = Part::new(query, round);
         }
     }
 
+    /// `FormatObserver::round_again`: the events fill the part of the search's `nth` round (from
+    /// 0) again, which began before (the run alone of a format of a call, `api::alone`).
+    pub(super) fn round_again(&mut self, nth: usize) {
+        if nth < self.parts.len() {
+            self.current = nth;
+        }
+    }
+
     /// `FormatObserver::query_stats`.
     pub(super) fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        let part = self.parts.last_mut().expect("a search has a part");
+        let part = self.current_mut();
         if part.query_stats.len() <= q_idx {
             part.query_stats.resize(q_idx + 1, None);
         }
@@ -137,18 +155,12 @@ impl Parts {
 
     /// `FormatObserver::database_subjects`.
     pub(super) fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .database_subjects = Some(subjects);
+        self.current_mut().database_subjects = Some(subjects);
     }
 
     /// `FormatObserver::found_subjects`.
     pub(super) fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .found_subjects = Some(subjects);
+        self.current_mut().found_subjects = Some(subjects);
     }
 
     /// `FormatObserver::rounds_converged`.
@@ -163,10 +175,7 @@ impl Parts {
 
     /// `FormatObserver::phi_occurrences`.
     pub(super) fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .occurrences = Some(occurrences);
+        self.current_mut().occurrences = Some(occurrences);
     }
 
     /// `FormatObserver::wants_subject_scores`.

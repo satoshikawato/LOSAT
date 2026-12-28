@@ -129,7 +129,7 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 
 - `ArgumentError`: option or value rejected by NCBI's argument reader or LOSAT's option refusals.
 - `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (mixed versioned/unversioned accessions or names with/without accessions) raise `SearchError` during that format's search.
-- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it.
+- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
 
 Every exception also carries what the call wrote before it failed, as bytes, apart from the message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open):
 
@@ -314,4 +314,4 @@ parsed = list(SearchIO.parse(io.StringIO(res.reports[0].text), "blast-tab", comm
 
 ## Scope and guarantees
 
-`pylosat` never changes sequences, options, or statistics, never splits one search into several searches whose results are joined, and never rewrites, filters, or regenerates CLI report bytes. Sequences, headers, file names, and results are never sent over the network; the extension calls no NCBI program and starts no process. Searches stop only between query batches; Arrow, pickle, and Python types are `pylosat` formats, not NCBI output ([Python binding boundary](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md)).
+`pylosat` never changes sequences, options, or statistics, never splits a search's queries, subjects, or database into several searches whose results are joined (a call of several formats may search a format again on the same inputs; its report and error, and the call's messages where that format supplies them, are then those of that search), and never rewrites, filters, or regenerates CLI report bytes. Sequences, headers, file names, and results are never sent over the network; the extension calls no NCBI program and starts no process. Searches stop only between query batches; Arrow, pickle, and Python types are `pylosat` formats, not NCBI output ([Python binding boundary](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md)).

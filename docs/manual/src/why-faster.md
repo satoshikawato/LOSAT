@@ -148,7 +148,7 @@ Both programs finish under hard limits such as 0.5 GiB on `ref_prok_rep_genomes`
 
 ### `tblastn` on long chromosomes: translated in pieces
 
-Translating chromosomes in pieces matters in `tblastn` for sequences above about 3 million bases. In its first stage, BLAST+ holds all six translated frames of a whole chromosome per thread at two bytes per base. LOSAT keeps one packed copy of each chromosome at a quarter byte per base, shares it across threads, and translates each piece on demand. Each piece gives the same residues as the whole frame would, so the alignments are the same.
+Translating chromosomes in pieces matters in `tblastn` for sequences above about 3 million bases. In its first stage, BLAST+ holds all six translated frames of a whole chromosome per thread at two bytes per base. LOSAT holds one packed copy of each chromosome that it is searching, at a quarter byte per base, shares it across threads, and translates each piece on demand. Each piece gives the same residues as the whole frame would, so the alignments are the same.
 
 <img src="images/why-tblastn-pieces.svg" alt="Memory of four threads, each on its own chromosome: six whole translated frames in every BLAST+ thread, against one packed copy of the chromosome and one short translated piece in every LOSAT thread" width="100%">
 

@@ -1664,7 +1664,8 @@ describe('what a run read otherwise than its record tables (ResultsPanel)', () =
     await results.open('r1');
     // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
     await settle();
-    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
+    const candidates = { state: new Store<CandidatesState>({ candidates: [], selected: new Set(), lost: new Map() }) };
+    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), candidates, marks: NO_MARKS, runs: [view] };
     // Its setup listens to the document.
     vi.stubGlobal('document', new EventTarget());
     const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);

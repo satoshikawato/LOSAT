@@ -242,6 +242,21 @@ pub(super) fn print_object(
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
     let prefetches = prefetches(&mut scope, prefetch_limit, sets);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:986-1035
+    // The report drops a Bioseq without a Blast-def-line (taxid 0) and shows nothing of it, so
+    // which of the matching `-subject` Bioseqs NCBI's scope loaded before decides nothing. For a
+    // protein its title can still end the report (below). Asked only where several Bioseqs
+    // can be an id's answer (without the prefetch, or with query locations), as it reads the
+    // descriptors of every `-subject` Bioseq.
+    let holds_lines = |at| scope.deflines_field(&SubjectSource::Bioseq(at)).is_some();
+    let asks_all = !protein && (scope.own_finds.at_reads || scope.own_finds.locations);
+    let drops_all = asks_all && !(0..scope.subjects.len()).any(holds_lines);
+    let when = if drops_all {
+        When::Dropped
+    } else {
+        When::InTurn
+    };
+    subjects.set_when(when);
     let prefetch = prefetches
         .then(|| {
             let (subjects, shown) = (&mut subjects, Shown::Subject);
@@ -249,6 +264,7 @@ pub(super) fn print_object(
         })
         .transpose()?
         .unwrap_or_default();
+    subjects.set_when(When::InTurn);
     let prefetched = prefetch.loaded;
     // The texts of the loads of the database subjects at the prefetch.
     let load_texts = load_texts_of(inputs, &subjects.sources, LoadsAt::Prefetch)?;
@@ -287,19 +303,6 @@ pub(super) fn print_object(
     };
     let mut lookups = QueryLookups::new();
     let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:986-1035
-    // The report drops a Bioseq without a Blast-def-line (taxid 0) and shows nothing of it, so
-    // which of the matching `-subject` Bioseqs NCBI's scope loaded before decides nothing. For a
-    // protein its title can still end the report (below). Asked only where the reads can decide
-    // (`OwnHandleFinds::at_reads`), as it reads the descriptors of every `-subject` Bioseq.
-    let holds_lines = |at| scope.deflines_field(&SubjectSource::Bioseq(at)).is_some();
-    let asks_all = !protein && scope.own_finds.at_reads;
-    let drops_all = asks_all && !(0..scope.subjects.len()).any(holds_lines);
-    let when = if drops_all {
-        When::Dropped
-    } else {
-        When::InTurn
-    };
     'queries: for (q, set) in sets.iter().enumerate() {
         let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);

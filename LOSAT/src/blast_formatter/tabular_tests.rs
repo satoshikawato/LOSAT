@@ -3892,6 +3892,15 @@ fn a_dropped_subject_and_an_unread_one_tell_several_bioseqs_from_none() {
             let none = seq_id("gb|AB000099.1|");
             let dropped = subjects.index_when(inputs, scope, &none, When::Dropped);
             assert!(dropped.is_err());
+            // The prefetch's lookups too: nothing of the subject is shown, so it does not throw.
+            let queries = [QueryEntry::new(bioseqs[2], false).at_location(&none)];
+            let ids = scope_index(bioseqs, |_, _, _| {});
+            let located = ScopeBioseqs::new(&queries, bioseqs, ids, inputs.loaders, false);
+            let mut subjects = Subjects::default();
+            assert!(subjects.prefetch(inputs, &located, &[&several]).is_err());
+            subjects.set_when(When::Dropped);
+            let found = subjects.prefetch(inputs, &located, &[&several]).unwrap();
+            assert_eq!(found, (false, false));
             for (text, names_none, passes) in [
                 ("gb||LOCUSY", false, false),
                 ("gb|AB000099.1|", true, false),

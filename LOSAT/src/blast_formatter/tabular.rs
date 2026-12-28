@@ -3426,6 +3426,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             handles,
         );
         scope.tied = self.tied;
+        scope.shared = self.several && matches!(plan.rows, RowIds::QuerySubject);
         self.several = self.several && self.alike_possible(plan);
         scope.several = self.several;
         if let Some(kept) = kept {
@@ -8900,6 +8901,8 @@ fn located_in<'r>(
             None => TiedSubjects::FirstAdded,
         };
         scope.several = inputs.loaders.several_objects();
+        scope.shared = scope.several
+            && plan.is_some_and(|(plan, _)| matches!(plan.rows, RowIds::QuerySubject));
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
         // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
         if let Some(kept) = plan.and_then(|(plan, _)| plan.kept) {
@@ -9240,10 +9243,15 @@ impl KeptAnswers {
         (self.answers.entry(key)).or_insert(KeptAnswer::Query(pick));
     }
 
-    /// Keeps `answer`, a lookup of the `-subject` Bioseqs, for the handle `key`, if unresolved;
-    /// nothing where the lookup found none or two copies.
+    /// Whether the scope keeps `answer`, a lookup of the `-subject` Bioseqs, for its handle: not
+    /// one that found none or two copies.
+    fn keeps(answer: &ScopeAnswer) -> bool {
+        !matches!(answer, Ok(None) | Err(SubjectMiss::Conflict { .. }))
+    }
+
+    /// Keeps `answer` for the handle `key`, if unresolved ([`Self::keeps`]).
     pub(super) fn keep(&mut self, key: &ScopeHandle, answer: &ScopeAnswer) {
-        if !matches!(answer, Ok(None) | Err(SubjectMiss::Conflict { .. })) {
+        if Self::keeps(answer) {
             (self.answers.entry(key.clone()))
                 .or_insert_with(|| KeptAnswer::Subjects(answer.clone()));
         }
@@ -9257,6 +9265,18 @@ impl KeptAnswers {
         for (key, (answer, turn)) in scope.resolved() {
             if *turn as usize <= set && !self.answers.contains_key(key) {
                 self.keep(&ScopeHandle(key.to_vec()), answer);
+            }
+        }
+        self.keep_titled(scope, set);
+    }
+
+    /// Keeps what the titles made before the end of the object's result set `set` bound
+    /// ([`SubjectScope::bind_titled`]), of handles unresolved.
+    pub(super) fn keep_titled(&mut self, scope: &SubjectScope, set: usize) {
+        for (handle, state) in (0..).zip(&scope.states) {
+            if let Some((at, _)) = state.titled.filter(|&(_, turn)| turn as usize <= set) {
+                let key = ScopeHandle(scope.ids.handle_key(handle).to_vec());
+                self.keep(&key, &Ok(Some(Finds::One(at))));
             }
         }
     }
@@ -9305,6 +9325,8 @@ pub(super) struct SubjectScope {
     risk: Option<TitleRisk>,
     /// Whether the archive file has more than one object ([`RunRisk`]).
     several: bool,
+    /// Whether later objects can read the scope's answers ([`KeptAnswers`]): XML2/JSON's one scope.
+    shared: bool,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
@@ -9321,10 +9343,14 @@ pub(super) struct SubjectScope {
 /// [`SubjectScope::seed`]), the query Bioseqs that the query data source gave
 /// (`queries`, [`SubjectScope::queries_found`]): the binding of that handle for the rest of the
 /// object, as `resolved` is of a `-subject` Bioseq's. A handle's state, once set, does not change.
+/// A handle that no lookup bound can have the Bioseq of a title (`titled`).
 #[derive(Default)]
 struct HandleState {
     resolved: Option<(ScopeAnswer, u32)>,
     queries: Option<Finds>,
+    /// The `-subject` Bioseq (position) that the title made of it bound the handle to, with that
+    /// title's turn ([`SubjectScope::bind_titled`]).
+    titled: Option<(usize, u32)>,
 }
 
 impl HandleState {
@@ -9806,6 +9832,7 @@ impl SubjectScope {
             titled: Vec::new(),
             risk: None,
             several: false,
+            shared: false,
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
@@ -9946,6 +9973,33 @@ impl SubjectScope {
         if !self.titled[place] {
             self.titled[place] =
                 lines || !untitled(bioseq) || held.deflines_field(source).is_none();
+            if self.shared && self.titled[place] && place < held.subjects.len() {
+                self.bind_titled((bioseq, place));
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3138-3205
+    /// Notes the `-subject` Bioseq `bioseq` at `place`, whose title the report makes now, for each
+    /// of its handles that nothing bound before, where it is [`untitled`]: `GetSynonyms` binds them
+    /// all in XML2/JSON's one scope, so that a later object, before which NCBI adds the
+    /// `-subject` Bioseqs again, still finds the Bioseq by an id that no lookup asked. Line
+    /// RG-F3 item WKF-L3, cells `c2t_31_26` and `e137_1` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    fn bind_titled(&mut self, (bioseq, place): (Bioseq<'_>, usize)) {
+        if !untitled(bioseq) {
+            return;
+        }
+        let turn = self.turn;
+        for id in bioseq.ids() {
+            let Some(handle) = self.ids.entry(id).handle else {
+                continue;
+            };
+            let state = self.state_mut(handle);
+            let answered = state.queries.is_some()
+                || (state.resolved.as_ref()).is_some_and(|(answer, _)| KeptAnswers::keeps(answer));
+            if !answered {
+                state.titled.get_or_insert((place, turn));
+            }
         }
     }
 
@@ -9998,8 +10052,15 @@ impl SubjectScope {
         plan: &PrefetchAligns<'_, '_>,
         locations: &[&ParsedSeqId],
     ) -> Vec<ScopeAnswer> {
-        for state in &mut self.states {
-            state.resolved.take_if(|(_, turn)| *turn > 0);
+        let mut bound: FxHashMap<u32, u32> = FxHashMap::default();
+        for (handle, state) in (0u32..).zip(&mut self.states) {
+            let taken = state.resolved.take_if(|(_, turn)| *turn > 0);
+            if let Some((_, turn)) = taken.filter(|(answer, _)| KeptAnswers::keeps(answer)) {
+                bound.insert(handle, turn);
+            }
+            if let Some((at, turn)) = state.titled.filter(|_| self.readded) {
+                (state.resolved).get_or_insert_with(|| (Ok(Some(Finds::One(at))), turn));
+            }
         }
         drop(std::mem::take(&mut self.before));
         self.found.fill(false);
@@ -10014,10 +10075,30 @@ impl SubjectScope {
                 self.lookup(held, &entry, id, self.blockers())
             });
         }
-        for (id, answer) in locations.iter().zip(&answers) {
+        for (at, (id, answer)) in locations.iter().zip(&answers).enumerate() {
             let handle = self.ids.entry(id).handle;
             let bound = self.state(handle).is_some_and(HandleState::is_bound);
+            self.turn = u32::try_from(at).map_or(u32::MAX, |at| at.saturating_add(1));
             self.keep(held.subjects, handle.filter(|_| !bound), answer);
+        }
+        // The handles that the lookups bound stay bound for the later objects, to that Bioseq.
+        let hits = self.risk.as_ref().filter(|_| self.shared && !self.readded);
+        let rebound: Vec<_> = (hits.iter().flat_map(|risk| risk.hits.iter().flatten()))
+            .filter_map(|id| {
+                let entry = self.id_entry(id);
+                let handle = entry.handle?;
+                let turn = bound.remove(&handle)?;
+                let free = !self.state(entry.handle).is_some_and(HandleState::is_bound);
+                free.then(|| {
+                    (
+                        handle,
+                        (self.lookup(held, &entry, id, self.blockers()), turn),
+                    )
+                })
+            })
+            .collect();
+        for (handle, answer) in rebound {
+            self.state_mut(handle).resolved = Some(answer);
         }
         let mut headers = std::mem::take(&mut self.headers);
         let mut index = plan.headers;
@@ -10238,6 +10319,12 @@ impl SubjectScope {
     ) -> std::result::Result<ScopeAnswer, Finds> {
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
+        }
+        let titled = (self.state(entry.handle)).and_then(|state| state.titled);
+        if let Some((at, _)) = titled.filter(|_| self.readded) {
+            let answer = Ok(Some(Finds::One(at)));
+            self.keep(held.subjects, entry.handle, &answer);
+            return Ok(answer);
         }
         if let Some(queries) = self.queries_found(held, entry, id) {
             return Err(queries);

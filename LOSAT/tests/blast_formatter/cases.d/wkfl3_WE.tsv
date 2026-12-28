@@ -1,0 +1,4 @@
+# Rows wkfl3_WE1 and wkfl3_WE2 (item WKF-L3, line RG-F3, ad-RG-F3-137, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, each run eight times (twice in each of four glibc malloc settings) with identical bytes (cells c2t_31_26 and e137_b of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s137/rows/rowsE.py), blastp, -subject Bioseqs, two objects, without a prefetch.
+# In XML2 and JSON the title that NCBI makes of a -subject Bioseq without one binds each of its Seq-ids for the later objects: object 1 shows the Bioseq by ref|AB000007.1| before its last result set, and object 2 finds it by lcl|zz, which no lookup asked before.
+wkfl3_WE1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WE1.asn -outfmt 15
+wkfl3_WE2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WE2.asn -outfmt 16

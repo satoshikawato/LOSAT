@@ -6,6 +6,7 @@
 //! `import_cases.tsv`).
 
 use super::*;
+use crate::columns::captured;
 use crate::emit::STREAM_DIAGNOSTICS;
 use crate::files::{self, KIND_SEARCH_STRATEGY};
 use std::collections::BTreeMap;
@@ -280,7 +281,12 @@ fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
         ];
         crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
         let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
-        assert_eq!(run.unwrap_err(), error, "{threads}");
+        assert_eq!(
+            run.unwrap_err(),
+            error,
+            "{threads} threads (an engine with `parallel` here: LOSAT and this crate were built in \
+             one target directory, where both write deps/liblosat.rlib)"
+        );
         assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
         let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
         let file = vec![(b"run.log".to_vec(), log.as_bytes().to_vec())];
@@ -583,7 +589,7 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
             }
         }
         assert!(crate::run::inputs_together(&argv), "{name}");
-        let (query, subject, response) = crate::store::register_inputs(&argv, b"", b"")
+        let (query, subject, response) = captured::register_inputs(&argv, b"", b"")
             .unwrap_or_else(|message| panic!("{name}: {message}"));
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();

@@ -121,6 +121,7 @@ impl RpsTraceback<'_> {
             context_0_valid,
         } = statistics;
         let program = redo.program;
+        let x_drop_final = self.x_drop_final_of(q_idx);
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         // The heap of redone matches that the Smith-Waterman redo's first alignment asks
@@ -150,15 +151,11 @@ impl RpsTraceback<'_> {
             let profile = self.letters.profile(list.oid, self.offsets, program)?;
             let length = profile.length();
             let consensus = profile.letters();
-            profile.freq_rows(redo.files, &mut scratch.freq_bytes, &mut scratch.ratios)?;
+            let freq_rows = profile.freq_rows(redo.files, &mut scratch.freq_bytes)?;
             profile.composition()?;
-            let Some(info) = PosMatrixInfo::new(
-                consensus,
-                &scratch.ratios,
-                redo.sbp,
-                SCALING_FACTOR,
-                kbp_psi,
-            ) else {
+            let Some(info) =
+                PosMatrixInfo::new(consensus, freq_rows, redo.sbp, SCALING_FACTOR, kbp_psi)
+            else {
                 anyhow::bail!(
                     "a profile whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {program}"
                 );
@@ -189,13 +186,13 @@ impl RpsTraceback<'_> {
                 consensus,
                 consensus,
                 KarlinParams {
-                    lambda: self.gapped.lambda / SCALING_FACTOR,
+                    lambda: self.start_lambda / SCALING_FACTOR,
                     k,
                     ..self.gapped
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (redo.x_drop_final_bits, self.x_drop_final),
+                (redo.x_drop_final_bits, x_drop_final),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )

@@ -17,12 +17,13 @@ use std::sync::Arc;
 use super::alone::{self, SpanCalls};
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_subject_id_families, is_protein, Inputs, Role};
+use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
-    FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
+    FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence, PostsFirst, ReportOutputs,
+    ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -95,7 +96,11 @@ pub struct HspRecord {
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because its interval starts past its end
-    /// keeps its place).
+    /// keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query whose result
+    /// holds the HSP, as NCBI's reports name it: the first record of the query's batch, where
+    /// records without residues before the query join its batch (NCBI's `Query=` of a record
+    /// without residues, `Length=0`, heads the results of the next query's search); `query_id`
+    /// and `query_length` are that record's, and `rank` counts its HSPs.
     pub q_idx: usize,
     /// 0-based index of the subject record in the inputs; for a database
     /// (`Inputs::database`), the sequence's OID (the `n` of `gnl|BL_ORD_ID|n`).
@@ -116,11 +121,12 @@ pub struct HspRecord {
     /// reports, also those that are not UTF-8 ([`Id`]). Cloning is cheap; it does not copy the
     /// bytes.
     pub query_id: Id,
-    /// The subject's id (`saccver`), by the same rules; for a database, the `saccver` of the
-    /// sequence. Where NCBI writes no `saccver` for the subject (its lookup fails: a title whose
-    /// encoding it cannot tell, or `-parse_deflines` ids that LOSAT refuses), the id by the
-    /// query's rules; for a database sequence, the first word of its title. Cloning is cheap; it
-    /// does not copy the bytes.
+    /// The subject's id (`saccver`), by the same rules, but a protein subject whose definition line
+    /// is empty (no title and, with `-parse_deflines`, no id) is `unnamed`, the first word of the
+    /// title that NCBI makes for it; for a database, the `saccver` of the sequence. Where NCBI
+    /// writes no `saccver` for the subject (its lookup fails: a title whose encoding it cannot tell,
+    /// or `-parse_deflines` ids that LOSAT refuses), the id by the query's rules; for a database
+    /// sequence, the first word of its title. Cloning is cheap; it does not copy the bytes.
     pub subject_id: Id,
     /// The raw alignment score (`score`).
     pub raw_score: i32,
@@ -216,7 +222,9 @@ impl HspRecord {
 /// follow from them and the raw scores, so they say what an E-value of this search means. Where
 /// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
 /// are the statistics of the latter formats' search, whose HSP records they come with, and
-/// outfmt 5 may show others.
+/// outfmt 5 may show others. In psiblast's PHI-BLAST round, the HSPs of a query that is searched
+/// with records without residues before it are under the first of these (`HspRecord::q_idx`),
+/// which has no statistics: those of their search are the searched query's, which has no HSPs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {
@@ -483,6 +491,13 @@ impl FormatObserver for RangeRecorder {
             .resize(self.parts.current() + 1, vec![Vec::new(); reports]);
     }
 
+    fn round_again(&mut self, nth: usize) {
+        self.parts.round_again(nth);
+        // The round's report of a format's run alone starts its subjects' headings again.
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }
@@ -491,7 +506,7 @@ impl FormatObserver for RangeRecorder {
         self.parts.pssm_query(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts.phi_occurrences(occurrences);
     }
 }
@@ -757,28 +772,20 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 }
 
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
-/// fall into the searches `groups` (`search_groups`), by which the call fails with one of the
-/// errors with which its searches fail: each search's error is the one that its formats alone give,
-/// at that search's own first check that refuses one of them (the error that the first of the
-/// formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
-/// docs/decisions/OWNER_DECISIONS.d/2098.md), and of those the call gives the error of the first
-/// format in the call's order (`SpanCalls::key`). That is the error of one search of the formats in
-/// the call's order where they meet their refusals at the same check; where they meet them at
-/// different checks of their searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`,
-/// where outfmt 0 alone fails at the check of the `-db` list's sums before the search and outfmt 6
-/// alone at a batch's lookup, gives outfmt 6's error). The steps are the search of each group, step
-/// `2 * g`, and the end of the archives that join it (`alone::joined_archives`), step
-/// `2 * after + 1` after the search of the group `after` where it is handled
-/// (`alone::archive_end_group`). A step of a search writes its formats as before, also where an
-/// earlier one failed (the call's failed reports are the caller's to drop); the call runs it only
-/// where a format of it or of a later step may come before that failure (`SpanCalls::after_step`).
-/// `None` where one step holds every format that fails the call: that search's own order decides.
-/// A search's order is its group's: under `-num_descriptions` or `-num_alignments` the formats
-/// above 4 come before 0 to 4, which share a group only where every format gets one hit list size
-/// (`-num_descriptions` alone where the larger of it and 250 is the tables' size, 500 by default;
-/// `-num_alignments` alone of 500 or more; both, with `-num_alignments` at least
-/// `-num_descriptions`), so a search of both then gives the error of the first of them, in that
-/// order, that fails (a known difference of the rule of 2026-12-14).
+/// fall into the searches `groups` (`search_groups`), by which the call fails with the alone error
+/// of its first format, in the call's order, that fails alone (the rule of 2026-12-14,
+/// docs/decisions/OWNER_DECISIONS.d/2098.md; its limit at a format's own error:
+/// `ReportOutputs::end_alone`): each search's error is that of the first of its
+/// formats, in the call's order, that fails alone (`ReportOutputs::search_formats_alone`), and of
+/// those the call gives the one of the lowest place (`SpanCalls::key`). The steps are the search of
+/// each group, step `2 * g`, whose order is its group's (under `-num_descriptions` or
+/// `-num_alignments` the formats above 4 come before 0 to 4, which share a group where every
+/// format gets one hit list size), and the end of the archives that join it
+/// (`alone::joined_archives`), step `2 * after + 1` after the search of the group `after` where it
+/// is handled (`alone::archive_end_group`). A step of a search writes its formats as before, also
+/// where an earlier one failed (the call's failed reports are the caller's to drop); the call runs
+/// it only where a format of it or of a later step may come before that failure
+/// (`SpanCalls::after_step`). `None` where the steps take the formats in the call's order.
 fn call_steps(
     command: &Commands,
     formats: &[&str],
@@ -788,13 +795,14 @@ fn call_steps(
     let mut steps = vec![None; formats.len()];
     for (ordinal, group) in groups.iter().enumerate() {
         let joined = alone::joined_archives(command, formats, group);
-        for &position in group {
-            steps[position] = Some(match joined.contains(&position) {
+        for (slot, &position) in group.iter().enumerate() {
+            let step = match joined.contains(&position) {
                 true => {
                     2 * alone::archive_end_group(command, numbers, groups, ordinal, position) + 1
                 }
                 false => 2 * ordinal,
-            });
+            };
+            steps[position] = Some((step, slot));
         }
     }
     SpanCalls::of_steps(steps)
@@ -1012,9 +1020,11 @@ fn psiblast_args(
 /// The refusals of a call's records before its searches, which the formats `numbers` (the
 /// `-outfmt` numbers of the call) decide: the one check of every search of read records (`run`,
 /// `run_to_file`, `run_collect` through `searches`, and `run_batches`, whose batches write the
-/// tabular format). Records read without their ids for a search with `-parse_deflines` are refused
-/// (the reports would show the local ids of a search without the option), and so is what the
-/// command line's reader of those formats refuses as it reads it, which the reader of
+/// tabular format). Records that carry the options of their reading (`InputRecords`) are refused
+/// first where those differ from the search's (`ReadOptions::refusal`, `Error::Argv`): the
+/// query's, then the subject's. Records read without their ids for a search with `-parse_deflines`
+/// are refused (the reports would show the local ids of a search without the option), and so is
+/// what the command line's reader of those formats refuses as it reads it, which the reader of
 /// `read_inputs` leaves to the search, not knowing the formats: two subject records of one weak id
 /// family of a search that writes a format other than the archive (`check_subject_id_families`,
 /// `Error::Search`).
@@ -1023,7 +1033,7 @@ fn psiblast_args(
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
 /// input (exit status 1), with another text. The refusal comes with whether the command line's run
 /// meets it (`refusal_end`): `true` for these refusals of the subject records, which its reader
-/// meets before the database arguments; `false` for the call's own refusal (`Error::Argv`), which
+/// meets before the database arguments; `false` for the call's own refusals (`Error::Argv`), which
 /// no run of the command line meets.
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
@@ -1036,8 +1046,19 @@ pub(super) fn check_inputs(
 ) -> Result<CallQueries, (Error, bool)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
-    // One parse of the command line (`Search::parse_deflines` parses it at each call).
-    let parse_deflines = search.parse_deflines();
+    // One parse of the command line (`Search::any_subject` parses it at each call).
+    let options = ReadOptions::of(search.program(), &search.any_subject());
+    // Records that carry the options of their reading (`InputRecords`) and were read with others:
+    // the query's, then the subject's.
+    for (read, role) in [
+        (inputs.query_read, Role::Query),
+        (inputs.subject_read, Role::Subject),
+    ] {
+        if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
+            return Err((Error::Argv(refusal), false));
+        }
+    }
+    let parse_deflines = options.parse_deflines();
     if parse_deflines
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
@@ -1397,7 +1418,7 @@ fn searches(
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
-                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 or 11 with other formats): the PSSM files are one search's; search those formats in calls of their own"
+                "{option} is not accepted by the library API with formats that take two searches (two hit list sizes, or psiblast's outfmt 5 and 13 to 16, its outfmt 18, or its outfmt 11 where it does not share another format's search, each with other formats): the PSSM files are one search's; search those formats in calls of their own"
             ).into()));
         }
     }
@@ -1433,8 +1454,10 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. What was written before an error stays in the writers;
-/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
+/// never ends the process. An error ends the call before its later searches, but for those of a
+/// format that stands before the failing one in the call (`run_collect`). What was written before
+/// an error stays in the writers; [`run_collect_written`] returns the same bytes with the error
+/// ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1482,8 +1505,9 @@ pub fn run(
             // The formats of the other searches, of which the programs that decide them so decide
             // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
-            // The archives that share the search of the formats before them, at rounds: the
-            // writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
+            // The archives that share the search of the formats before them, where it makes a
+            // PSSM of its subjects: the writer of each counts its bytes, and each fails alone
+            // (`alone::joined_archives`).
             let joined = alone::joined_archives(start.command_ref(), &formats, group);
             let mut counted: Vec<(usize, alone::CountingWriter<_>)> = joined
                 .iter()
@@ -1534,7 +1558,19 @@ pub fn run(
                     hits: None,
                     observer: None,
                 };
-                let result = run_local(command, inputs, &mut outputs, &mut start);
+                // Each format that the search cannot serve takes its run alone, of a copy of the
+                // call's command made for it (`alone::alone_command`; `search_formats_alone`):
+                // that of the first format of the first search writes the call's PSSM files.
+                let mut command = Some(command);
+                let result = outputs.search_formats_alone(&mut |place, outputs| {
+                    let command = match place {
+                        None => command.take().expect("the call's search runs once"),
+                        Some(place) => {
+                            alone::alone_command(start.command(), place == 0 && ordinal == 0)
+                        }
+                    };
+                    run_local(command, inputs, outputs, &mut start).map(drop)
+                });
                 let refused: Vec<Option<(u64, anyhow::Error)>> = group
                     .iter()
                     .zip(outputs.formats.iter_mut())
@@ -1597,6 +1633,7 @@ pub fn run(
                     start.command(),
                     archives,
                     &mut sink,
+                    None,
                     Some(&mut later_posts as &mut (dyn Write + Send)),
                     |command, outputs| {
                         // Each archive fails the call at its place, by which the call orders the
@@ -1759,6 +1796,9 @@ fn collect_one(
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
+    // The first search of the call (no later search's `-html` posts), whose first format's run
+    // alone writes the call's PSSM files (`alone::alone_command`).
+    let first_search = html_posts.is_none();
     let result = {
         let mut on_hits = |hits| collected.push(hits);
         let mut outputs = ReportOutputs {
@@ -1785,7 +1825,17 @@ fn collect_one(
             hits: Some(&mut on_hits),
             observer: Some(&mut recorder),
         };
-        let result = run_local(command, inputs, &mut outputs, start);
+        // Each format that the search cannot serve takes its run alone, of a copy of the call's
+        // command made for it (`alone::alone_command`; `search_formats_alone`): that of the first
+        // format of the first search writes the call's PSSM files.
+        let mut command = Some(command);
+        let result = outputs.search_formats_alone(&mut |place, outputs| {
+            let command = match place {
+                None => command.take().expect("the call's search runs once"),
+                Some(place) => alone::alone_command(start.command(), place == 0 && first_search),
+            };
+            run_local(command, inputs, outputs, &mut *start).map(drop)
+        });
         let refused: Vec<Option<(u64, anyhow::Error)>> = positions
             .iter()
             .zip(outputs.formats.iter_mut())
@@ -1844,6 +1894,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
+/// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
+/// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -1851,7 +1904,7 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    query_base: usize,
+    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
@@ -1864,7 +1917,11 @@ pub(super) fn records(
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
-            let q_idx = query_ordinal(ordinals, query_base + hit.q_idx as usize);
+            let occurrence = occurrences.and_then(|occurrences| occurrences.get(index));
+            // A PHI-BLAST HSP is the record of the query whose result reports it; the lookups of
+            // the search's own tables (`found_subjects`) keep the hit list's query.
+            let reported = occurrence.map_or(hit.q_idx, |occurrence| occurrence.query);
+            let q_idx = query_ordinal(ordinals, query_base + reported as usize);
             let s_idx = hit.s_idx as usize;
             let length = |records: &[FastaRecord], index: usize| {
                 records.get(index).map_or(0, |record| record.seq().len())
@@ -1881,12 +1938,7 @@ pub(super) fn records(
                 None => (
                     s_idx,
                     shared_id(&mut subject_ids, s_idx, || {
-                        let subject = &inputs.subject[s_idx];
-                        subject
-                            .subject_tabular_id(subject_protein)
-                            .ok()
-                            .flatten()
-                            .unwrap_or_else(|| subject.shown_id().to_vec())
+                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
                     }),
                     length(inputs.subject, s_idx),
                 ),
@@ -1906,9 +1958,9 @@ pub(super) fn records(
                 s_idx: subject_index,
                 rank: this_rank,
                 round: 1,
-                occurrence: None,
+                occurrence: occurrence.map(|occurrence| occurrence.number),
                 query_id: shared_id(&mut query_ids, q_idx, || {
-                    inputs.query[q_idx].shown_id().to_vec()
+                    report_id(&inputs.query[q_idx], Role::Query, false)
                 }),
                 subject_id,
                 raw_score: hit.raw_score,
@@ -1928,8 +1980,11 @@ pub(super) fn records(
                     .subject_frame
                     .filter(|_| translated_subject)
                     .map(i32::from),
-                query_length: query_range
-                    .map_or_else(|| length(inputs.query, q_idx), |range| range.length()),
+                query_length: match (occurrence, query_range) {
+                    (Some(occurrence), _) => occurrence.query_length,
+                    (None, Some(range)) => range.length(),
+                    (None, None) => length(inputs.query, q_idx),
+                },
                 subject_length,
                 length: counts.length,
                 num_ident: hit.num_ident,
@@ -1967,13 +2022,18 @@ pub(super) fn records(
 /// formatter registries), which only their search writes. Each `-html` report posts what the
 /// command line's run of its format alone posts.
 ///
-/// Any failure fails the call with the command line's message of one format alone: where formats
-/// fail, of the errors with which the call's searches fail (each at that search's own first check
-/// that refuses one of its formats), that of the first format in the call's order (`call_steps`,
-/// which names where this differs from one search of the formats and where a search's own order
-/// decides). A `-outfmt` value that the command line rejects, and a call without formats, fail
-/// before any search (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call
-/// wrote before it.
+/// Any failure fails the call with the command line's message of one format alone: that of the
+/// first format, in the call's order, that fails alone (`call_steps`). One limit: some errors of
+/// a format's own document (such as outfmt 5's at the first query's title, where its XML cannot
+/// hold it) end the search at once. A format that the search takes before the one that failed so,
+/// and that it was writing without an error, is not searched again, so an error that it would
+/// alone meet only later (in a later query batch, for example) does not come before that format's
+/// (`PD-LOSAT-DATABASE-SEARCH #2285`). In rare cases a format of a call of several is written, and
+/// fails no call, where its command line stops, or with other bytes than its command line's
+/// (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays"): run that format alone on the command line to be
+/// sure. A `-outfmt` value that the command line rejects, and a call without formats, fail before
+/// any search (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call wrote
+/// before it.
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1995,7 +2055,11 @@ pub struct Failed {
     pub error: Error,
     /// One per requested format, in the requested order: the `-outfmt` value and the bytes that
     /// the call wrote to its report before the error, without spans and headings (no HSP record
-    /// comes with a failure). A format whose search did not start has no bytes.
+    /// comes with a failure). A format whose search did not start has no bytes, and psiblast's
+    /// archive (outfmt 11) that shared another format's search and left it between rounds to end in
+    /// a search of its own has the first bytes of its report where the error came before that
+    /// search, also an error that comes after the other reports (an ASCII PSSM file that cannot be
+    /// written).
     /// [`run_batches_written`](super::run_batches_written) gives no report: the batches write
     /// none.
     pub reports: Vec<Report>,
@@ -2292,3 +2356,8 @@ fn collect(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
+
+// The room for a call's files before its threads start (`with_run_pool`), on Linux.
+#[cfg(all(test, target_os = "linux", feature = "parallel"))]
+#[path = "run_files_tests.rs"]
+mod files_tests;

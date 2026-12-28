@@ -1,5 +1,7 @@
-<img class="logo-for-light" src="images/losat-logo.svg" alt="LOSAT" width="420">
-<img class="logo-for-dark" src="images/losat-logo-white.svg" alt="LOSAT" width="420">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/losat-logo-white.svg">
+  <img src="images/losat-logo.svg" alt="LOSAT" width="420">
+</picture>
 
 # Introduction
 
@@ -30,7 +32,7 @@ Unsupported options stop with an error instead of being ignored ([What LOSAT ref
 
 - **Omitted NCBI tools:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, `get_species_taxids.sh`.
 - **NCBI-server options:** `-remote`, `-entrez_query`, `blast_formatter -rid`, `windowmasker -mk_counts -infmt seqids`.
-- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library).
+- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library; LOSAT Web gained it after v0.2.0).
 
 ## Manual sections
 

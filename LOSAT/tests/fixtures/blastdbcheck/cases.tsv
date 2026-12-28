@@ -214,3 +214,5 @@ d_p4_badchar	d_p4_badchar	-	-	-db p4 -full -verbosity 4
 d_p4_badchar_lf	d_p4_badchar	-	-	-db p4 -full -verbosity 4 -logfile lf_bc.txt
 d_p4_utf8	d_p4_utf8	-	-	-db p4 -full -verbosity 4
 a_msk1	a_msk1	-	-	-db a -ends 1 -verbosity 3
+conf_malformed	conf_malformed	-	-	-conffile ./malformed.ini
+conf_malformed_log	conf_malformed	-	-	-conffile ./malformed.ini -logfile lf.txt

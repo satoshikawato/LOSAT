@@ -1,0 +1,30 @@
+//! The reading of a PSSM file that the damaged-input tests
+//! (`report/serial/asn_types/damaged_asn_tests.rs`) and the fuzz targets (`LOSAT/fuzz`, through
+//! `crate::fuzz_entry`) share. Compiled for tests and under `cfg(losat_fuzz)`, never in a build of
+//! the product. No NCBI counterpart: test plumbing.
+
+use std::path::Path;
+
+use super::in_pssm::{read_in_pssm_bytes, PssmReader};
+use crate::blastinput::pssm_text::read_profile;
+use crate::seqdb::exercise_tests::Trace;
+
+/// Reads `bytes` as psiblast reads `-in_pssm`, from the guess of the format to the search's query,
+/// rows and values, then as makeprofiledb reads a profile, in text and with `-binary`.
+pub(crate) fn read_pssm_file(bytes: &[u8], trace: &mut Trace) {
+    let mut posts = Vec::new();
+    let read = read_in_pssm_bytes(bytes, Path::new("pssm"), PssmReader::PSIBLAST, &mut posts);
+    trace.note(&posts);
+    match read {
+        Ok(_) => trace.opened += 1,
+        Err(error) => trace.note(&format!("{error:#}")),
+    }
+    for binary in [false, true] {
+        let read = read_profile(bytes, binary);
+        trace.opened += usize::from(read.result.is_ok());
+        trace.note(&read.result);
+        for post in &read.posts {
+            trace.note(&post.line(None));
+        }
+    }
+}

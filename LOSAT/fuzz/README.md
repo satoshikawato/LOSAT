@@ -12,12 +12,18 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 | `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
+| `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML of the types that the programs read, as values |
+| `asn_pssm` | `-in_pssm` of psiblast and tblastn, the profiles of makeprofiledb |
+| `asn_archive` | BLAST archives: blast_formatter in formats 0, 5, 6, 11, 15 and 17, and the reader of rpsbproc |
+| `asn_strategy` | `-import_search_strategy` of blastn, blastp, blastx, tblastn and tblastx |
+| `asn_seq_entry` | `-input_type asn1_txt` and `asn1_bin` of makeblastdb, and its `-mask_data` |
+| `defline_ber` | the records of a database's header file |
 
 A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
 checks are on), a hang, an allocation past the limit and a report of the address sanitizer are findings.
 The targets and the damaged-input tests of `cargo test` call the same functions
-(`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input. An input changes the
-files of a fixture and cannot remove one, so a file that is read only where another is missing is not
+(the `exercise_tests.rs` of each reader's module); `src/fuzz_entry.rs` describes the form of an input. An
+input of a target that reads databases changes the files of a fixture and cannot remove one, so a file that is read only where another is missing is not
 read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No fixture has a GI mask
 (`.gni`, `.gno`, `.gnd`), so the `.?og` files, which only its reader opens, are not read.
 
@@ -43,7 +49,9 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
 2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the
    release binary and NCBI BLAST+ 2.17.0 on them. It prints the path to open: a database, except for
-   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files; for `seqdb_lists` it writes `<dir>/list`.
+   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files; for `seqdb_lists`, the `asn_` targets
+   and `defline_ber` it writes `<dir>/file` and prints how a program reads it.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
-   (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
+   (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`,
+   `src/report/serial/asn_types/damaged_asn_tests.rs`), which run in
    every pull request that changes code under LOSAT/.

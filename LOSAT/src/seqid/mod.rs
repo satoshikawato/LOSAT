@@ -41,6 +41,8 @@ pub mod parse;
 pub mod rank;
 pub(crate) mod relation;
 
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 mod tests;
 

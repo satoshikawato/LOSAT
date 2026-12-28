@@ -325,7 +325,7 @@ impl Trace {
         }
     }
 
-    fn note<T: Debug + ?Sized>(&mut self, value: &T) {
+    pub(crate) fn note<T: Debug + ?Sized>(&mut self, value: &T) {
         format!("{value:?}").hash(&mut self.digest);
     }
 

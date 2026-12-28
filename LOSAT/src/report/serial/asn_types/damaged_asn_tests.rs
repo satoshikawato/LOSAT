@@ -1,0 +1,166 @@
+//! Damaged copies of the ASN.1 and XML files that the programs read: PSSMs, BLAST archives, search
+//! strategies, Seq-entries, mask files and binary definition lines. Each file is cut at many
+//! lengths and damaged in rounds drawn from a fixed seed (`cases_of`, `seqdb/damaged_files_tests.rs`),
+//! then read by the functions that the fuzz targets call (the `exercise_tests.rs` of each reader's
+//! module). Any result but a panic or a hang is accepted. A panic is caught and named with its file
+//! and case, and a test fails listing them all. Each file must open intact, and must have damaged
+//! copies that open and damaged copies that read differently, so that the damage reaches the reader.
+//!
+//! No NCBI counterpart: tests of LOSAT's own code.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+
+use super::exercise_tests::{read_values, ROOTS};
+use super::table::named;
+use crate::seqdb::damaged_files_tests::{cases_of, Rng};
+use crate::seqdb::exercise_tests::Trace;
+
+/// The most cuts of a file, and its seeded rounds of damage.
+const CUTS: usize = 48;
+const ROUNDS: usize = 200;
+
+/// Reads damaged copies of each file of `files` (a path under `LOSAT/tests` and the number that
+/// `read` takes with it).
+fn sweep(files: &[(&str, u8)], read: impl Fn(u8, &[u8], &mut Trace)) {
+    let mut problems = Vec::new();
+    for &(file, number) in files {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(file);
+        let intact = std::fs::read(&path).unwrap_or_else(|error| panic!("{file}: {error}"));
+        let outcome = |bytes: &[u8]| {
+            let mut trace = Trace::default();
+            catch_unwind(AssertUnwindSafe(|| read(number, bytes, &mut trace)))
+                .map(|()| trace.finish())
+        };
+        let (opened, digest) = outcome(&intact).expect("the intact file reads");
+        assert!(opened > 0, "{file} ({number}): the intact file must open");
+        let (mut still_opened, mut changed) = (0, 0);
+        let mut rng = Rng::seeded(&format!("{file}/{number}"));
+        for case in cases_of(&intact, &mut rng, CUTS, ROUNDS) {
+            match outcome(&case.bytes) {
+                Ok((opened, other)) => {
+                    still_opened += usize::from(opened > 0);
+                    changed += usize::from(other != digest);
+                }
+                Err(_) => problems.push(format!("{file} ({number}): {} panicked", case.describe())),
+            }
+        }
+        if still_opened == 0 || changed == 0 {
+            problems.push(format!(
+                "{file} ({number}): the damage did not reach the reader (opened {still_opened}, \
+                 changed {changed})"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The number of a root type (`ROOTS`).
+fn root(ty: u16) -> u8 {
+    ROOTS.iter().position(|&root| root == ty).unwrap() as u8
+}
+
+#[test]
+fn damaged_documents_never_panic() {
+    let archive = root(named::BLAST4_ARCHIVE);
+    sweep(
+        &[
+            ("blast_formatter/in/bn.asn", archive),
+            ("fixtures/asn1/bioseq.asn", root(named::BIOSEQ)),
+        ],
+        |root, bytes, trace| read_values(0, root, bytes, trace),
+    );
+    sweep(
+        &[
+            ("fixtures/archive_read/blastn_multi.bin", archive),
+            ("fixtures/asn1/bioseq.asnb", root(named::BIOSEQ)),
+            (
+                "fixtures/pssm/ps9_ber_base.asnb",
+                root(named::PSSMWITHPARAMETERS),
+            ),
+            ("seqdb/db/prot_v4.phr", root(named::BLAST_DEF_LINE_SET)),
+        ],
+        |root, bytes, trace| read_values(1, root, bytes, trace),
+    );
+    sweep(
+        &[(
+            "fixtures/pssm/ps9_xml_dl_ctrl.xml",
+            root(named::PSSMWITHPARAMETERS),
+        )],
+        |root, bytes, trace| read_values(2, root, bytes, trace),
+    );
+}
+
+#[test]
+fn damaged_pssm_files_never_panic() {
+    sweep(
+        &[
+            ("fixtures/pssm/d3c_v_pop_null_one.asn", 0),
+            ("fixtures/pssm/ps9_ber_base.asnb", 0),
+            ("fixtures/pssm/ps9_xml_dl_ctrl.xml", 0),
+            ("fixtures/makeprofiledb/in/c1.smp", 0),
+        ],
+        |_, bytes, trace| {
+            crate::algorithm::pssm_search::exercise_tests::read_pssm_file(bytes, trace)
+        },
+    );
+}
+
+/// One archive in each format of `blast_formatter::exercise_tests::FORMATS`.
+#[test]
+fn damaged_archives_never_panic() {
+    sweep(
+        &[
+            ("fixtures/archive_read/blastn_multi.bin", 0),
+            ("fixtures/archive_read/blastn_multi.bin", 1),
+            ("fixtures/archive_read/blastn_multi.bin", 2),
+            ("fixtures/archive_read/blastn_multi.asn", 3),
+            ("fixtures/archive_read/blastn_multi.asn", 4),
+            ("fixtures/archive_read/blastn_multi.asn", 5),
+        ],
+        crate::blast_formatter::exercise_tests::format_archive_as,
+    );
+    sweep(
+        &[("fixtures/rpsbproc/arch/one.asn", 0)],
+        |_, bytes, trace| crate::rpsbproc::exercise_tests::read_archives(bytes, trace),
+    );
+}
+
+/// One strategy for each program of `api::exercise_tests::PROGRAMS`.
+#[test]
+fn damaged_strategies_never_panic() {
+    sweep(
+        &[
+            ("fixtures/strategy/import/ss/blastn.sub.ss", 0),
+            ("fixtures/strategy/import/ss/blastp.sub.ss", 1),
+            ("fixtures/strategy/import/ss/blastx.sub.ss", 2),
+            ("fixtures/strategy/import/ss/tblastn.sub.ss", 3),
+            ("fixtures/strategy/import/ss/tblastx.sub.ss", 4),
+        ],
+        crate::api::exercise_tests::read_strategy_file,
+    );
+}
+
+#[test]
+fn damaged_makeblastdb_asn1_inputs_never_panic() {
+    sweep(
+        &[
+            ("fixtures/asn1/nucprot.asn", 0),
+            ("fixtures/asn1/titles.asn", 0),
+            ("fixtures/asn1/nucprot.asnb", 1),
+            ("fixtures/asn1/titles.asnb", 1),
+            ("seqdb/mask_parse/b_bad_chars_two_objects.asnb", 2),
+        ],
+        crate::writedb::exercise_tests::read_makeblastdb_input,
+    );
+}
+
+#[test]
+fn damaged_definition_lines_never_panic() {
+    sweep(
+        &[("seqdb/db/prot_v4.phr", 0), ("seqdb/db/nucl_v4.nhr", 0)],
+        |_, bytes, trace| crate::seqid::exercise_tests::read_deflines(bytes, trace),
+    );
+}

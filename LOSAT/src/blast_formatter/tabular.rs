@@ -203,6 +203,12 @@ const MIXED_ALTERNATIVES: &str =
      show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
      prints the type of the first one it meets)";
 
+/// LOSAT's refusal where a query location may find another Bioseq than LOSAT's
+/// (`Subjects::location_finds_other`).
+pub(super) const LOCATION_FINDS_OTHER: &str =
+    "a query location of a Seq-id without a version that matches an id of several -subject \
+     Bioseqs, of which NCBI BLAST+ takes the best of those that its report has loaded";
+
 /// Records `alt` in `families` under `family`, tracking the first alternative seen and whether
 /// more than one alternative was seen for that family.
 fn record_family_alternative(
@@ -387,7 +393,26 @@ fn check_mixed_alternatives(
     }
     match met.alternatives(&shown_families) {
         (_, true) => Err(refused(MIXED_ALTERNATIVES)),
-        (printed, false) => Ok(printed),
+        (printed, false) => {
+            // Whether the `-subject` Bioseqs hold a shown family under two types.
+            let mixed_subjects = || {
+                let mut held = FxHashMap::default();
+                let ids = scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
+                for id in ids {
+                    if let Some(family) = packed_genbank_family(id) {
+                        record_family_alternative(&mut held, family, id.alternative());
+                    }
+                }
+                let mut mixed = held.iter().filter(|(_, &(_, mixed))| mixed);
+                mixed.any(|(family, _)| shown_families.contains_key(family))
+            };
+            if subjects.location_finds_other(scope, met.prefetched)
+                && (!printed.is_empty() || mixed_subjects())
+            {
+                return Err(refused(LOCATION_FINDS_OTHER));
+            }
+            Ok(printed)
+        }
     }
 }
 
@@ -4718,6 +4743,54 @@ impl<'db> Subjects<'db> {
     /// one that such an id matches (`ScopeBioseqs::finds_copies`).
     pub(super) fn finds_copies(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
         self.found_copies || self.keys.iter().any(|(id, _)| scope.finds_copies(id))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Whether NCBI's scope may give for a query location without a version, or for a hit that
+    /// LOSAT gives the location's Bioseq, another `-subject` Bioseq: it takes the best match of
+    /// the Bioseqs loaded before. So for a hit whose id that Bioseq does not hold and another one
+    /// matches too (without the prefetch, one that a hit before it loaded), and, where the prefetch
+    /// (`prefetched`) loads the hits' Bioseqs before the location's, for a location whose own
+    /// Bioseq no hit loads and that a loaded one matches.
+    /// Asked only for reports that LOSAT writes by the order of the loads alone.
+    pub(super) fn location_finds_other(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        prefetched: bool,
+    ) -> bool {
+        scope.queries.iter().enumerate().any(|(at, query)| {
+            let location = query.location.as_ref().filter(|id| {
+                let text = id.textseq();
+                text.is_some_and(|text| text.version.is_none())
+            });
+            let (Some(location), Some(bioseq)) = (location, query.bioseq()) else {
+                return false;
+            };
+            let is_own = |subject: &Bioseq<'_>| subject.place() == bioseq.place();
+            let Some(own) = scope.subjects.iter().position(is_own) else {
+                return false;
+            };
+            let (mut own_loaded, mut others_loaded) = (false, FxHashSet::default());
+            for (hit, index) in &self.keys {
+                match self.sources[*index] {
+                    SubjectSource::Query(query) if query == at => {}
+                    SubjectSource::Bioseq(other) => {
+                        others_loaded.insert(other);
+                        continue;
+                    }
+                    _ => continue,
+                }
+                let mut others = scope.matched_holders(hit).into_iter();
+                if !bioseq.ids().any(|held| one_handle(held, hit))
+                    && others.any(|at| at != own && (prefetched || others_loaded.contains(&at)))
+                {
+                    return true;
+                }
+                own_loaded = true;
+            }
+            let mut others = scope.other_holders(location, own).into_iter();
+            prefetched && !own_loaded && others.any(|at| others_loaded.contains(&at))
+        })
     }
 
     /// Notes a hit whose Seq-aligns name two `-subject` Bioseqs under a sort that heads it with the

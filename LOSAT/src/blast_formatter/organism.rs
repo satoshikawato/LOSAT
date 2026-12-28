@@ -643,8 +643,10 @@ pub(super) fn print_object(
         let source = &subjects.sources[s];
         !zero_named && (source.is_bioseq_without_deflines(&scope) || is_one_of_several(source))
     };
+    // Also where only the order of the loads tells the `Query=` block's Bioseq.
+    let other_query = subjects.location_finds_other(&scope, prefetched);
     for query in &pairs {
-        check_skips(query, &parsed, never_taken)?;
+        check_skips(query, &parsed, |s| !other_query && never_taken(s))?;
     }
     let stop = report.stop();
     if let Some(TaxReportStop { query, at }) = stop {

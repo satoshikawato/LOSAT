@@ -739,8 +739,8 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         0,
         hits(),
         (every, BY_FIRST),
-        crate::seqdb::OidMap::unrestricted(),
-        "BLASTP",
+        None,
+        (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
     )
     .unwrap();
     // The same order as a sort of a pairwise report gives it (the total score of copies, that of
@@ -774,8 +774,8 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         1,
         pair.clone(),
         (every, BY_PREVIOUS),
-        crate::seqdb::OidMap::unrestricted(),
-        "BLASTP",
+        None,
+        (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
     )
     .unwrap_err()
     .to_string();
@@ -914,9 +914,11 @@ fn scored_refusal(
         .unwrap()
         .sorts();
     let asked = std::cell::Cell::new(false);
+    let loaded = |ordinal: u32| loads.loaded(ordinal as usize);
+    let finds: FindsInHits<'_> = Some(&loaded);
     let result = check_joined_hits(
         1,
-        (loads, 1, BY_PREVIOUS),
+        (loads, 1, BY_PREVIOUS, finds),
         || subjects.iter().copied().map(Some),
         (sorts, false),
         || {
@@ -971,8 +973,8 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
             0,
             subjects.map(Some),
             (usize::MAX, joined),
-            crate::seqdb::OidMap::unrestricted(),
-            "BLASTP",
+            None,
+            (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
         )
         .map_err(|error| error.to_string())
     };
@@ -1072,6 +1074,123 @@ fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit()
             "{sort:?}: {error}"
         );
     }
+}
+
+// The rule of a hit that shows a sequence found as a query (`gb|JHT00001|` here): NCBI's
+// `HspListToHitList` joins each subject to the one before it, so `.1`, the found one and `.2` are
+// one hit in the search's order, but its description table and headings compare neighbours again
+// after `-sorthsps`, where `.2` can follow `.1`, whose id it does not match. LOSAT writes the found
+// sequence beside copies of one record alone, and refuses the rest, whatever joins them.
+#[test]
+fn a_found_sequence_is_joined_to_copies_of_one_record_alone() {
+    let first = genbank_subject("JHT00001", Some(1));
+    let second = genbank_subject("JHT00001", Some(2));
+    let found = genbank_subject("JHT00001", None).found_as_query();
+    let other = genbank_subject("BBB22222", Some(1));
+    let sorts = [
+        (None, None),
+        (None, Some(2)),
+        (Some(1), None),
+        (Some(3), Some(2)),
+    ];
+    for hits in [
+        &[(0u32, &first), (1, &found)][..],
+        &[(0, &found), (1, &first)],
+        &[(0, &first), (1, &found), (2, &first)],
+        &[(0, &found), (1, &found)],
+    ] {
+        for sort in sorts {
+            for outfmt in [0, 1] {
+                (formats_refusal(hits, &[outfmt], sort, 500).0)
+                    .unwrap_or_else(|error| panic!("{hits:?} {sort:?} {outfmt}: {error}"));
+            }
+        }
+    }
+    let refusal = |hits: &[_], outfmt, sort| {
+        let (result, _) = formats_refusal(hits, &[outfmt], sort, 500);
+        result.unwrap_err().to_string()
+    };
+    // The first two of the hit are named, as where neither is found as a query.
+    let chain = [(0, &first), (1, &found), (2, &second)];
+    let unmarked = genbank_subject("JHT00001", None);
+    let alone = refusal(&[(0, &first), (1, &unmarked)], 0, (None, None));
+    for sort in sorts {
+        for outfmt in [0, 1] {
+            assert_eq!(refusal(&chain, outfmt, sort), alone, "{sort:?} {outfmt}");
+        }
+    }
+    // The search's order parts the three; the sort puts them next to each other.
+    let parted = [
+        (0, &first),
+        (3, &other),
+        (2, &second),
+        (4, &other),
+        (1, &found),
+    ];
+    let order = [0, 1, 2, 3, 4];
+    let error = ordered_refusal(&parted, &order, 0, 3)
+        .0
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(
+            "database sequences 0 and 1 follow each other in the hits of query 2 as -sorthits"
+        ),
+        "{error}"
+    );
+    // Without `.2` the sort's hit is one of a find and one record.
+    let two = [(0, &first), (3, &other), (1, &found)];
+    ordered_refusal(&two, &order, 0, 3).0.unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
+// NCBI loads each alignment's subject by its own Seq-align id, so a sequence whose lookup throws
+// beside one found as a query has the line of a skipped alignment (outfmt 0), or ends the run
+// (outfmt 1): the writers ask the hit's first subject alone, so LOSAT refuses the hit. So also a
+// sequence for which NCBI's scope gets no Bioseq, and where the sort joins the two. The coverage
+// of a table's hit reads no Bioseq.
+#[test]
+fn a_found_sequence_is_not_joined_to_one_whose_load_throws() {
+    use crate::ncbi_exception::NcbiException;
+    let first = genbank_subject("JHT00001", Some(1));
+    let found = genbank_subject("JHT00001", None).found_as_query();
+    let other = genbank_subject("BBB22222", Some(1));
+    let throws = |key| {
+        let message = "DB contains no accession info.";
+        let site = crate::seqdb::lookup_throw_site(message.as_bytes()).unwrap();
+        let exception = NcbiException::new(site, message);
+        crate::report::db_subject::HitLoads::of_throws([(key, exception)])
+    };
+    let hits = [(0u32, &found), (1, &first)];
+    for sort in [(None, None), (None, Some(2)), (Some(1), None)] {
+        for outfmt in [0, 1] {
+            let (result, _) = loads_refusal(&hits, &[outfmt], sort, 500, &throws(1));
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("database sequences 0 and 1 follow each other"),
+                "{sort:?} {outfmt}: {error}"
+            );
+        }
+    }
+    // Another sequence's throw does not concern the hit.
+    let three = [(0u32, &found), (1, &first), (2, &other)];
+    (loads_refusal(&three, &[0], (None, None), 500, &throws(2)).0).unwrap();
+    let parted = [(0u32, &found), (2, &other), (1, &first)];
+    let (result, _) = loads_refusal(&parted, &[0], (Some(1), None), 500, &throws(1));
+    assert!(result.is_err());
+    let throwing = |ordinal: u32| ordinal != 1;
+    let covered = |joined| {
+        refuse_joined_hits(
+            0,
+            hits.map(Some),
+            (usize::MAX, joined),
+            Some(&throwing),
+            (crate::seqdb::OidMap::unrestricted(), "BLASTX"),
+        )
+        .is_ok()
+    };
+    assert!(covered(BY_FIRST));
+    assert!(!covered(BY_PREVIOUS));
 }
 
 // Outfmt 1 to 4 do not read `-sorthsps`, so a call of outfmt 0 and one of them has two sorts, and

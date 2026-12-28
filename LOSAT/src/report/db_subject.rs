@@ -8224,24 +8224,56 @@ pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
 /// Where either is found as a query ([`ParsedSubject::found_as_query`]) the two are no copies: each
 /// alignment shows its own Bioseq, the query's or the sequence's, as the writers read them
-/// (`pairwise::section_hsps`), so the ids alone decide.
+/// (`pairwise::section_hsps`), so the ids alone decide, in the hits that LOSAT does not refuse
+/// ([`writes_hit_with_find`]).
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
+        && (found(earlier) || found(later) || copies_of_one_record(earlier, later))
+}
+
+/// Whether two database sequences have the same definition lines but for their taxids (the rule of
+/// [`joins_as_copy`] for two that no query stands for).
+pub fn copies_of_one_record(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
+    earlier.set.deflines.len() == later.set.deflines.len()
+        && earlier
+            .set
+            .deflines
+            .iter()
+            .zip(&later.set.deflines)
+            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
+/// Whether LOSAT writes the hit that NCBI's reports make of the subjects `hit` (each with its
+/// ordinal id, in the order of the hit), which are not all copies of one record, as NCBI does: one
+/// of them is found as a query ([`ParsedSubject::found_as_query`]) and the others are copies of one
+/// record, each of which a report loads as itself (`loaded` of its ordinal id: no throw, and a
+/// Bioseq handle that is not empty) or finds as a query too. The writers show such a hit as two
+/// Bioseqs. Of any other, NCBI may part the hit again (a sort can put two subjects next to each
+/// other whose ids match only that of a third), and its alignments show a Bioseq, or the line of a
+/// load that throws, for each subject, which the writers ask of the hit's first only.
+pub fn writes_hit_with_find(hit: &[(u32, &ParsedSubject)], loaded: impl Fn(u32) -> bool) -> bool {
     let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
-    let one_record = || {
-        earlier.set.deflines.len() == later.set.deflines.len()
-            && earlier
-                .set
-                .deflines
-                .iter()
-                .zip(&later.set.deflines)
-                .all(|(a, b)| without_taxid(a) == without_taxid(b))
-    };
-    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && (found(earlier) || found(later) || one_record())
+    (0..hit.len())
+        .filter(|&find| found(hit[find].1))
+        .any(|find| {
+            let mut others = (hit.iter().enumerate())
+                .filter(|&(at, _)| at != find)
+                .map(|(_, &subject)| subject);
+            let Some((_, record)) = others.clone().next() else {
+                return true;
+            };
+            others.all(|(ordinal, subject)| {
+                copies_of_one_record(record, subject)
+                    && (found(subject) || (loaded(ordinal) && !subject.empty_handle()))
+            })
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
@@ -8280,9 +8312,14 @@ pub enum ReadJoin {
 // at `joined_in_reports`)
 /// The [`ReadJoin`] of `later`, which follows `earlier`, by the subjects' own records: NCBI joins
 /// the two where their Seq-align ids match (`joined_in_reports`), whatever sequences its scope
-/// finds for them; two subjects of blast_formatter's hits where the hits are one.
+/// finds for them; two subjects of blast_formatter's hits where the hits are one. A sequence found
+/// as a query and another record are `Matching`, also once the first is marked so
+/// ([`ParsedSubject::found_as_query`]): each is a Bioseq of its own.
 pub fn read_join(earlier: &ParsedSubject, later: &ParsedSubject) -> ReadJoin {
-    if joins_in_hit(earlier, later) {
+    let find = [earlier, later]
+        .iter()
+        .any(|subject| subject.origin == Origin::FoundAsQuery);
+    if joins_in_hit(earlier, later) && (!find || copies_of_one_record(earlier, later)) {
         ReadJoin::Shared
     } else if !(earlier.hit.is_some() && later.hit.is_some())
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id)

@@ -3306,6 +3306,18 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
         .map(|subject| Some(std::sync::Arc::new(subject)))
         .chain([None])
         .collect();
+    // One found as a query is joined by the ids alone, but each of the two is read by itself, also
+    // once it is marked (`fetch_by_query` reads the marked subjects, the loads the others).
+    let pair: Vec<&ParsedSubject> = s
+        .iter()
+        .filter(|subject| subject.alignment_fasta().starts_with(b"gb|DDD00004"))
+        .collect();
+    let found = pair[0].found_as_query();
+    assert!(joins_as_copy(&found, pair[1]) && joins_as_copy(pair[1], &found));
+    assert_eq!(read_join(pair[0], pair[1]), ReadJoin::Matching);
+    assert_eq!(read_join(&found, pair[1]), ReadJoin::Matching);
+    assert_eq!(read_join(pair[1], &found), ReadJoin::Matching);
+    assert_eq!(read_join(&found, pair[0]), ReadJoin::Shared);
     assert!(rank_joins_as_copy(&parsed, 3, 0));
     assert!(!rank_joins_as_copy(&parsed, 0, 8));
     assert!(!rank_joins_as_copy(&parsed, 8, 0));

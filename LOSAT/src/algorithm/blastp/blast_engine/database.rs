@@ -6388,7 +6388,7 @@ impl ListedTitles<'_> {
         }
         shared::check_joined_hits(
             query,
-            (shown.1, query, joined),
+            (shown.1, query, joined, None),
             || self.written_subjects(shown, hit_list),
             (sorts, false),
             || Ok(hsps()),

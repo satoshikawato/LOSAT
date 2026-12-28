@@ -3250,7 +3250,7 @@ pub(super) fn reported_subjects(
             };
             shared::check_joined_hits(
                 first_query + query,
-                (&loads, query, shown.joined),
+                (&loads, query, shown.joined, None),
                 subjects,
                 (pairwise.map_or([None; 2], |reading| reading.sorts()), false),
                 || {

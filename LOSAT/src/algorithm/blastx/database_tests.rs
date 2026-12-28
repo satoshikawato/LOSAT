@@ -721,15 +721,17 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
 // Two sequences whose Seq-align ids match and that are no copies of one record are refused as one
 // hit, but not where the scope finds a query for one of them: the reports write that query in its
 // place, joined by the ids alone (rows `db.sortjoin.blastx.found.sp2.0` and `.pf1.found.1`:
-// `psort_h2` holds `gb|JHT00001.1|` and `gb|JHT00001|`, the query is `gb|JHT00001.3|`).
+// `psort_h2` holds `gb|JHT00001.1|` and `gb|JHT00001|`, the query is `gb|JHT00001.3|`). `psort_hs`
+// also holds `gb|JHT00001.2|`: with the found one between, the three are one hit of the search's
+// order whose first and last ids do not match, which is refused (no prefetch: `one_by_one`).
 #[test]
 fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
-    let database = open("../../db_search/ids/psort_h2");
-    let longest = database.x_check_stores().unwrap();
-    let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
     let scope = crate::seqid::relation::QueryIndex::default;
-    let joined = |finds: &BatchFinds| {
-        let mut batches = one_query(&[(1, 90), (0, 80)]);
+    let joined = |(db, lists): (&str, &[(usize, i32)]), finds: &BatchFinds| {
+        let database = open(db);
+        let longest = database.x_check_stores().unwrap();
+        let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
+        let mut batches = one_query(lists);
         let titles = ReportedSubjects::read_titles(
             &database,
             &batches,
@@ -774,5 +776,24 @@ fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
     };
     let mut finds = BatchFinds::of_batch(0, 1);
     finds.seen.note_generated((0, 1), None, false);
-    assert_eq!(joined(&finds), Ok(true));
+    let (two, three) = (
+        "../../db_search/ids/psort_h2",
+        "../../db_search/ids/psort_hs",
+    );
+    assert_eq!(joined((two, &[(1, 90), (0, 80)]), &finds), Ok(true));
+    assert_eq!(joined((two, &[(0, 90), (1, 80)]), &finds), Ok(true));
+    let refused = |hits, finds: &BatchFinds, pair: &str| {
+        let error = joined(hits, finds).unwrap_err();
+        assert!(
+            error.contains(&format!("database sequences {pair} follow each other"))
+                && error.contains("but are not copies of one record"),
+            "{error}"
+        );
+    };
+    let none = BatchFinds::of_batch(0, 1);
+    refused((two, &[(1, 90), (0, 80)]), &none, "1 and 0");
+    refused((three, &[(0, 90), (1, 80), (2, 70)]), &finds, "0 and 1");
+    // In the order found, `.1`, `.2` the last matches neither neighbour: two hits of outfmt 0, but
+    // the coverage of a table, by the hit's first, has the three in one.
+    refused((three, &[(1, 90), (0, 80), (2, 70)]), &finds, "1 and 0");
 }

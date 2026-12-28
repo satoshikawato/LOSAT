@@ -1373,12 +1373,16 @@ impl ReportedSubjects {
             // The number of the query's report in `loads`, which counts the queries of all the
             // batches (`report_lists`).
             let mut report = 0..;
+            // Whether `mark_found` marked a sequence, which a hit may then show beside others.
+            let finds = scope_finds.values().any(|finds| finds.every);
             for batch in batches.iter() {
                 for (qidx, report) in (0..batch.queries.len()).zip(&mut report) {
                     let lists = batch.cut_lists(qidx, cut);
+                    let loaded = |oid: u32| loads.loaded_at(report, oid as usize);
+                    let finds = finds.then_some(&loaded as &dyn Fn(u32) -> bool);
                     shared::check_joined_hits(
                         batch.query_ordinal + qidx,
-                        (&loads, report, joined),
+                        (&loads, report, joined, finds),
                         || {
                             lists
                                 .iter()

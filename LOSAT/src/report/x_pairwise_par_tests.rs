@@ -716,6 +716,7 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
                     Ok(())
                 }
             },
+            None,
         );
         (asked, refused)
     };

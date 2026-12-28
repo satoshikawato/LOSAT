@@ -1766,7 +1766,7 @@ pub(crate) fn reported_subjects(
             };
             shared::check_joined_hits(
                 q_idx as usize,
-                (&loads, q_idx as usize, shown.joined),
+                (&loads, q_idx as usize, shown.joined, None),
                 || ranks.iter().map(|&rank| subject(rank)),
                 (pairwise.map_or([None; 2], |reading| reading.sorts()), true),
                 || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),

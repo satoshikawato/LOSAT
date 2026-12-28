@@ -617,6 +617,9 @@ impl<'h> QueryGroup<'h> {
     /// error of `apart`. Of those, only the pairs whose first hit is one of the first
     /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
     /// line's into that line while their ids match, and a hit of several copies is one line.
+    /// `whole`, where a hit may show a sequence found as a query: the check of the own subjects
+    /// (each once, in the order of their first HSPs) of each of those hits that the sort made of
+    /// more than one, asked after `apart`.
     /// Nothing is read (or allocated) where the sort sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
@@ -624,6 +627,7 @@ impl<'h> QueryGroup<'h> {
         joins: impl Fn(u32, u32) -> bool,
         (joining, tblastx): (super::pairwise::JoiningSort, bool),
         mut apart: impl FnMut(u32, u32) -> Result<(), E>,
+        whole: Option<&dyn Fn(&[u32]) -> Result<(), E>>,
     ) -> Result<(), E> {
         let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
@@ -634,7 +638,7 @@ impl<'h> QueryGroup<'h> {
         let mut refused = Ok(());
         // The number of the hit that `before` ends, from 1.
         let mut hit = 1;
-        sort_group(
+        let sorted = sort_group(
             &order,
             &grouped,
             |_, _, (_, hit)| scores(hit),
@@ -652,7 +656,23 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         );
-        refused
+        refused?;
+        let (Some(whole), Some(sorted)) = (whole, sorted) else {
+            return Ok(());
+        };
+        for groups in sorted.hits().take(shown).filter(|groups| groups.len() > 1) {
+            let mut owns: Vec<u32> = Vec::new();
+            for &group in groups {
+                let hsps = &grouped[&order[group]];
+                for &(own, _) in sorted.hsps[group].iter().map(|&k| &hsps[k]) {
+                    if !owns.contains(&own) {
+                        owns.push(own);
+                    }
+                }
+            }
+            whole(&owns)?;
+        }
+        Ok(())
     }
 }
 

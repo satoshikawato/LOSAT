@@ -184,7 +184,9 @@ fn damaged_makeblastdb_asn1_inputs_never_panic() {
         &[
             ("fixtures/asn1/nucprot.asn", 0),
             ("fixtures/asn1/titles.asn", 0),
-            // Binary definition lines, and a delta sequence of literals.
+            // The line of a `CFastaReader` object, binary definition lines, and a delta sequence of
+            // literals.
+            ("fixtures/asn1/makeblastdb/in/fr_hist.asn", 0),
             ("fixtures/asn1/makeblastdb/in/valid_binhdr.asn", 0),
             ("fixtures/asn1/makeblastdb/in/delta_ok.asn", 0),
             ("fixtures/asn1/nucprot.asnb", 1),

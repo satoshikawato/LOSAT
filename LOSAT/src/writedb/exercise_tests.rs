@@ -80,6 +80,9 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
                             Err(error) => {
                                 trace.note(&error);
                                 (found[kind], ended[kind]) = (true, true);
+                                if ended == [true; 2] {
+                                    break None;
+                                }
                             }
                         }
                     }
@@ -92,7 +95,7 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
                 return;
             }
         };
-        if error.is_some() {
+        if error.is_some() || ended == [true; 2] {
             break error;
         }
     };
@@ -103,7 +106,8 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
 /// What `BuildDatabase::add_asn_bioseqs` reads of a Bioseq of the database's type, behind the same
 /// conditions: its binary definition lines, or else the line of its `CFastaReader` user object, and
 /// its delta sequence, whose letters without data are taken from `letters`. Whether it has a
-/// sequence to add, or the error that ends the run.
+/// sequence to add, or the error that ends the run. Left out: the refusal of titles that NCBI picks by
+/// memory order (`title_pick_refusal`).
 fn read_sequence(
     bioseq: &mut AsnBioseq,
     built: &mut Built,

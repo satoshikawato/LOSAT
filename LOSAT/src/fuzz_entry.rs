@@ -497,8 +497,8 @@ fn pssm() -> OneFile {
 fn archive() -> OneFile {
     use crate::blast_formatter::exercise_tests::{format_archive_as, FORMATS};
     const RPSBPROC_HEAD: u8 = FORMATS.len() as u8;
-    /// The formats in turn, the turn shifted by one after each round: `one_file_seeds` takes every
-    /// n-th file, which must not take one format alone where n is their number.
+    /// The formats in turn, the turn shifted by one after each round: `one_file_seeds` may
+    /// take every n-th file, which must not give one format alone where n is their number.
     fn format_of(number: usize) -> u8 {
         ((number + number / FORMATS.len()) % FORMATS.len()) as u8
     }

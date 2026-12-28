@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 21, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 23, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 21 |
+| 0.2.0 | 0.2.0 | 23 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
@@ -97,13 +97,12 @@ holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 1
 `parseSubjectScores`), per round of `psiblast` and per pattern occurrence of its PHI-BLAST round
 (`occurrence`): the Max Score, Total Score, Query Cover, E value
 and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
-them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
-`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
-brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
-§8).
+them. A host shows `text` and calculates none of them from the HSPs (`docs/web/abi_v2.md` §8).
 
 `EngineInput.records`
-holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
+holds the ID and length of every record of the input as columns (`RecordKeys`: the IDs' UTF-8 bytes, each followed by LF,
+where each ID ends, and the lengths; `recordKeyAt` and `recordId` read one record, `recordKeys` makes the columns of a list).
+`ReactorScanner` produces them (its `RecordColumns` add the offsets and the letter counts), and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
 of that record, and whether it starts with a defline (`defline`). Pass the query's bytes from that

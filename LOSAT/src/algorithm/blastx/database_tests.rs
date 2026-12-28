@@ -191,6 +191,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -247,7 +248,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -256,11 +257,15 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            ReportCut::uncut(),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
             (
-                &crate::seqid::relation::QueryIndex::default,
+                shared::PrefetchQueries::new(
+                    0,
+                    Some(0),
+                    &crate::seqid::relation::QueryIndex::default,
+                ),
                 Default::default(),
             ),
         )
@@ -338,7 +343,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -347,11 +352,15 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            ReportCut::uncut(),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
             (
-                &crate::seqid::relation::QueryIndex::default,
+                shared::PrefetchQueries::new(
+                    0,
+                    Some(0),
+                    &crate::seqid::relation::QueryIndex::default,
+                ),
                 Default::default(),
             ),
         )
@@ -375,7 +384,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 false,
                 crate::algorithm::common::database::RowLookups::None,
                 None,
-                (usize::MAX, false, false),
+                (usize::MAX, false, false, false),
             )
             .unwrap();
         [

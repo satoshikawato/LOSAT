@@ -13,7 +13,7 @@ import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { makeDatabaseWaiting } from '../../src/ui/run-phase';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -54,6 +54,7 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, ch
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker,
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(maxInputBytes === undefined ? {} : { maxInputBytes }),

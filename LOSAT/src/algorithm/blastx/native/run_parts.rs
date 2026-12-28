@@ -454,7 +454,9 @@ impl ArchiveBatch<'_> {
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
                         ReportedAsks::of_archive(options),
-                        (&mut *diagnostics, Some(handle)),
+                        (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
+                            read.write(diagnostics, Some(handle))
+                        }),
                     )? {
                         None => ReportedSubjects::default(),
                         Some(titles) => ReportedSubjects::for_batch(
@@ -468,7 +470,7 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            false,
+                            crate::algorithm::common::database::JoinedHits::default(),
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
@@ -477,12 +479,16 @@ impl ArchiveBatch<'_> {
                                 batch: Some(queries_before),
                                 prefetch_fails: false,
                             },
-                            usize::MAX,
+                            crate::algorithm::blastx::database::ReportCut::uncut(),
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
                             (
-                                &crate::seqid::relation::QueryIndex::default,
+                                crate::algorithm::common::database::PrefetchQueries::new(
+                                    0,
+                                    Some(queries_before),
+                                    &crate::seqid::relation::QueryIndex::default,
+                                ),
                                 Default::default(),
                             ),
                         )

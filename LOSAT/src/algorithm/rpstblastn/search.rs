@@ -124,7 +124,10 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         options: &ResolvedOptions,
         database: Option<&BlastxDatabase>,
         read: &mut QueryBatchReader<'_>,
-        diagnostics: &mut dyn Write,
+        (diagnostics, archive): (
+            &mut dyn Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut BatchRender<'_>,
         take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
@@ -199,6 +202,13 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                             Some(pool),
                         )?;
                         processed.set(processed.get() + queries.len());
+                        Ok(())
+                    },
+                    &mut || {
+                        // What the batch's RPS search wrote before its error.
+                        database
+                            .rps_failed_read_posts()
+                            .write(&mut **diagnostics.borrow_mut(), archive)?;
                         Ok(())
                     },
                 )
@@ -565,6 +575,7 @@ impl TranslatedRpsSearch {
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
+                eff_lengths: (db_length, db_count),
                 evalue: options.evalue,
                 prelim_evalue,
                 cbs,
@@ -601,6 +612,9 @@ impl TranslatedRpsSearch {
             };
             drop(run);
             drop(masks);
+            let moved_lengths = traced.moved_lengths();
+            // The run's queries of the batches before.
+            let mut before = 0;
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
             // volume's refusal before the cutoffs, which the first batch that searches it meets
             // (`searching` holds only batches with a valid frame), the first refusal of its
@@ -616,6 +630,13 @@ impl TranslatedRpsSearch {
                     }
                 };
                 let k_marks: Vec<Option<u32>> = lists.iter().map(|traced| traced.k_mark).collect();
+                // The query with the effective lengths of the batch's traceback set-up at the moved
+                // Lambda (`RpsVolumeResults::moved_lengths`).
+                let queries = before..before + lists.len();
+                before = queries.end;
+                let moved = (moved_lengths.iter())
+                    .find(|moved| queries.contains(&moved.query))
+                    .map(|moved| (moved.query - queries.start, moved));
                 let mut lists: Vec<Option<BlastpHitList>> = lists
                     .into_iter()
                     .map(|traced| {
@@ -631,6 +652,18 @@ impl TranslatedRpsSearch {
                 let state = &mut states[batch];
                 if position == 0 {
                     std::mem::swap(&mut state.hit_lists, &mut lists);
+                    // The reports print those of the first unit; `parameters` stay as the later
+                    // units' searches read them.
+                    if let Some((query, moved)) = moved {
+                        let mut reported = state
+                            .parameters
+                            .clone()
+                            .expect("a searching batch has its score blocks");
+                        let context = &mut reported[query * NUM_FRAMES + moved.context];
+                        context.search_space = moved.lengths.eff_searchsp;
+                        context.length_adjustment = moved.lengths.length_adjustment;
+                        state.reported = Some(reported);
+                    }
                     // The K of the footers: volume 0's marks and `.aux` Ks, as rpsblast's
                     // (`thread_results[0]`).
                     if cbs > 0 {
@@ -742,8 +775,9 @@ struct RpsWindow {
 /// The events of a window in the reader's order (D1 of PS12s): each warning written (`warn`),
 /// each batch's search strategy request taken (`take`), then its results reported (`report`)
 /// with its records, from `searched` (one entry per batch, `search_window`); a batch that failed
-/// ends the replay with its error, after its request and the events before it, as it ended
-/// NCBI's loop of one batch at a time.
+/// ends the replay with its error, after its request, the events before it and what NCBI's
+/// search of it wrote before the error (`failed`), as it ended NCBI's loop of one batch at a
+/// time.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:193-208
 fn replay<T>(
@@ -752,6 +786,7 @@ fn replay<T>(
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     take: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     report: &mut dyn FnMut(&[FastaRecord], T) -> Result<()>,
+    failed: &mut dyn FnMut() -> Result<()>,
 ) -> Result<()> {
     let mut searched = searched.into_iter();
     for event in events {
@@ -760,10 +795,17 @@ fn replay<T>(
             RpsEvent::Batch(queries) => {
                 // The batch's request, before its search's result or error is looked at.
                 take(queries)?;
-                let results = searched
+                let results = match searched
                     .next()
                     .flatten()
-                    .expect("each batch up to the first that failed is searched")?;
+                    .expect("each batch up to the first that failed is searched")
+                {
+                    Ok(results) => results,
+                    Err(error) => {
+                        failed()?;
+                        return Err(error);
+                    }
+                };
                 report(queries, results)?;
             }
         }
@@ -779,7 +821,8 @@ struct WindowBatch {
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
     /// The first unit's (the merged result's statistics), kept where a later unit's effective
-    /// lengths replace them in `parameters`.
+    /// lengths replace them in `parameters`, or with those that its traceback's set-up moved
+    /// (`RpsVolumeResults::moved_lengths`).
     reported: Option<Vec<ContextParameters>>,
     /// Whether a volume searched the batch.
     searched: bool,

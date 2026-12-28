@@ -24,6 +24,9 @@ range"):
 - `tc_v5_p` / `tc_v5_n`: V5, version 5 (`-blastdb_version 5`, `-parse_seqids`, an `lcl|` id; its one
   title has such a byte), a volume beside the version 5 databases of `tests/db_search/multidb` (the
   query `tc_qv5`, its letters);
+- `tc_pst_p` / `tc_pst_n`: PST (`-parse_seqids`, `-taxid 9606`; OID 0 `lcl|pst1` without a title and
+  `lcl|pst1b` whose title has such a byte, OID 1 `lcl|Query_2` clean, OID 2 `lcl|pst3` without a title
+  and clean; the queries `tc_qpst`, `tc_qpstn`, `tc_qpsth` after a hitless first query);
 - `tc_u8_p` / `tc_u8_n`: U8 (OID 0 a clean title stored as a UTF8String, tag 0x0C, for which NCBI
   warns once; OID 1 such a byte; OID 2 a UTF8String with such a byte);
 - `tc_tax_p` / `tc_tax_n`: the subjects of `tc` with `-taxid 9606` (the loads' taxonomy lookups);
@@ -149,11 +152,17 @@ PS_IDS = [b"lcl|ps1", b"lcl|ps2"]
 # V5: one title with such a byte in a version 5 database with a parsed id (beside multidb's version 5 volumes).
 V5 = [(b"w1 fam#one", [b"\xe9"], lcg(70, 601))]
 V5_IDS = [b"lcl|v5w1"]
+# PST: parsed Seq-ids with taxid 9606 (OID 0 an empty first defline and a second with such a byte, OID 1
+# a clean lcl|Query_2 copy, OID 2 a clean empty defline).
+PST_Q, PST_NULL = lcg(80, 701), lcg(80, 702)
+PST_NOHIT = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQQIAAALE"
+PST = [(b"fam#one", [b"\xe9"], PROT), (b"clean two", [], PST_Q), (b"", [], PST_NULL)]
+PST_IDS = [b"lcl|pst1\x01lcl|pst1b", b"lcl|Query_2", b"lcl|pst3"]
 # V5Z: a clean title whose parsed `lcl|` id holds such a byte (written '#' by makeblastdb, then rewritten to 0xE9 as the
 # titles are), version 5.
 V5Z = [(b"z1 clean", [], lcg(70, 602))]
 V5Z_IDS = [b"lcl|v5z#"]
-IDS = {"tc_ps": PS_IDS, "tc_v5": V5_IDS, "tc_v5z": V5Z_IDS}
+IDS = {"tc_ps": PS_IDS, "tc_v5": V5_IDS, "tc_pst": PST_IDS, "tc_v5z": V5Z_IDS}
 U8 = [(b"u0 utf8 clean", [], E), (b"u1 fam#one", [b"\xe9"], PROT),
       (b"u2 utf8 fam#bee", [b"\xe9"], mut(PROT, 10))]
 QUERIES = [(b"q1 query one", PROT), (b"q2 query two", mut(PROT, 2))]
@@ -183,7 +192,8 @@ H2 = [(b"k2 clean other volume", [], H2_CLEAN)]
 H3 = [(b"x0 slot taxid", [], lcg(64, 404)), (b"x1 slot taxid other", [], lcg(66, 405))]
 DATABASES = {"tc": SUBJECTS, "tc_b": DBB, "tc_big": BIG, "tc_big2": BIG2, "tc_x": DBX, "tc_dmg": DMG,
              "tc_ps": PS, "tc_u8": U8, "tc_tax": SUBJECTS, "tc_fam": FAM, "tc_du": DU, "tc_h1": H1, "tc_h2": H2,
-             "tc_h3": H3, "tc_v5": V5, "tc_fam5": FAM, "tc_u85": U8, "tc_du5": DU, "tc_v5z": V5Z}
+             "tc_h3": H3, "tc_v5": V5, "tc_pst": PST, "tc_fam5": FAM, "tc_u85": U8, "tc_du5": DU,
+             "tc_v5z": V5Z}
 # The stems written as version 5 databases.
 VERSION_5 = ("tc_v5", "tc_fam5", "tc_u85", "tc_du5", "tc_v5z")
 TAXID_99990 = b"\x02\x03\x01\x86\x96"
@@ -214,6 +224,9 @@ MORE_QUERIES = {
     "tc_qaba": [FAM_QUERIES[c] for c in "ABA"],
     "tc_qdu": [(b"qdu utf8 then fam", EU + PROT)],
     "tc_qv5": [(b"qv5 w1", V5[0][2])],
+    "tc_qpst": [(b"qn nohit", PST_NOHIT), (b"qp pst1", PROT)],
+    "tc_qpstn": [(b"qn nohit", PST_NOHIT), (b"qpn pst1 and pst3", PROT + PST_NULL)],
+    "tc_qpsth": [(b"qn nohit", PST_NOHIT), (b"qh held and pst1", PST_Q + PROT)],
     "tc_qv5aba": [(b"qv5 w1", V5[0][2])] + [FAM_QUERIES[c] for c in "ABA"],
     "tc_qv5u2": [(b"qv5 w1", V5[0][2]), U8_QUERIES[1]],
     "tc_qv5du": [(b"qv5 w1", V5[0][2]), (b"qdu utf8 then fam", EU + PROT)],
@@ -294,14 +307,14 @@ def main():
         for mol, dbtype, encode in (("p", "prot", lambda p: p), ("n", "nucl", nuc)):
             name = f"{stem}_{mol}"
             source = os.path.join(HERE, name + ".in")
-            titles = [b"%s %s" % (i, t) for i, (t, _, _) in zip(IDS[stem], subjects)] if stem in IDS else \
+            titles = [b"%s %s" % (i, t) if t else i for i, (t, _, _) in zip(IDS[stem], subjects)] if stem in IDS else \
                 [t for t, _, _ in subjects]
             open(source, "wb").write(fasta([(t, encode(s)) for t, (_, _, s) in zip(titles, subjects)]))
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", source, "-dbtype", dbtype,
                             "-blastdb_version", "5" if stem in VERSION_5 else "4", "-title", name, "-out",
                             os.path.join(HERE, name)]
                            + (["-parse_seqids"] if stem in IDS else [])
-                           + (["-taxid", "9606"] if stem == "tc_tax" else [])
+                           + (["-taxid", "9606"] if stem in ("tc_tax", "tc_pst") else [])
                            + (["-taxid", "99990"] if stem in ("tc_h1", "tc_h2", "tc_h3") else []),
                            check=True, stdout=subprocess.DEVNULL)
             os.remove(source)

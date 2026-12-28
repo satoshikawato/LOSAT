@@ -19,6 +19,7 @@
 // text and its subject set the only subject source.
 import {
   failureText,
+  recordId,
   REGION_FLAG,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
@@ -31,7 +32,7 @@ import {
   type RegistryFile,
   type SequenceKind,
 } from 'losat/domain';
-import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type ProgramDescription, type StartInfo } from 'losat/ports';
 import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
@@ -83,10 +84,15 @@ import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import {
   endsInput,
+  duplicateMarks,
   excludedIndicesFor,
-  includedRecords,
+  includedCount,
+  includedIndex,
+  includesLetters,
+  hasLetters,
   MAKE_IN_TOOLS,
   recordExclusionKey,
+  tableRecord,
   type DatasetRecord,
   type DatasetRevision,
 } from '../domain/dataset';
@@ -97,7 +103,7 @@ import { changedFields, describedSections, formControlOf, formParameters, setFie
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type InputVerdict, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -438,7 +444,7 @@ export class SearchDraft {
   /** The descriptions that have arrived, so that a program's form is complete when it is chosen again. */
   private readonly described = new Map<ProgramId, ProgramDescription>();
   /** The engine's verdicts, by program, role and revision: a selection checked once is not checked again. */
-  private readonly verdicts = new Map<string, Promise<InputCheck>>();
+  private readonly verdicts = new Map<string, Promise<InputVerdict>>();
   /** Revisions of a selection, by base revision and excluded records (revisionFor). */
   private readonly revisions = new Map<string, Promise<string>>();
   /** Each read of `subjectDatabaseInput` holds its sources under its own name. */
@@ -1415,10 +1421,10 @@ export class SearchDraft {
       if (source.base === undefined) return source;
       const excluded = new Set(source.excluded);
       const excludedKeys = new Set(source.excludedKeys);
+      const table = source.base.records;
       for (const index of indices) {
-        const record = source.base.records[index];
-        if (record === undefined) continue;
-        const recordKey = recordExclusionKey(record);
+        if (!Number.isInteger(index) || index < 0 || index >= table.count) continue;
+        const recordKey = recordExclusionKey(tableRecord(table, index));
         if (included) {
           excluded.delete(index);
           excludedKeys.delete(recordKey);
@@ -1469,10 +1475,17 @@ export class SearchDraft {
   }
 
   private onlyRecord(role: InputRole): { readonly source: DraftSource; readonly record: DatasetRecord } | undefined {
-    const included = this.role(role).sources.flatMap((source) =>
-      source.status === 'ready' && source.base !== undefined ? includedOf(source).map((record) => ({ source, record })) : [],
-    );
-    return included.length === 1 ? included[0] : undefined;
+    let only: DraftSource | undefined;
+    let count = 0;
+    for (const source of this.role(role).sources) {
+      if (source.status !== 'ready' || source.base === undefined) continue;
+      const included = includedCountOf(source);
+      count += included;
+      if (count > 1) return undefined;
+      if (included === 1) only = source;
+    }
+    const record = only === undefined ? undefined : includedRecordOf(only, 0);
+    return only === undefined || record === undefined ? undefined : { source: only, record };
   }
 
   /** The source, record table and record of the role's only record. */
@@ -2102,7 +2115,7 @@ export class SearchDraft {
         return { message, short: message };
       }
     }
-    if (draft.sources.every((source) => includedOf(source).length === 0 && (source.base?.records.length ?? 0) > 0)) {
+    if (draft.sources.every((source) => includedCountOf(source) === 0 && (source.base?.records.count ?? 0) > 0)) {
       const message = `Every ${title} record is excluded.`;
       return { message, short: message };
     }
@@ -2151,7 +2164,7 @@ export class SearchDraft {
     if (draft.mode === 'separate' && usable.length > 1) {
       // A source whose records are all excluded has nothing to search alone.
       return usable
-        .filter((source) => includedOf(source).length > 0 || (source.base?.records.length ?? 0) === 0)
+        .filter((source) => includedCountOf(source) > 0 || (source.base?.records.count ?? 0) === 0)
         .map((source) => [source]);
     }
     return usable.length === 0 ? [] : [usable];
@@ -2505,7 +2518,7 @@ export class SearchDraft {
     if (source?.status !== 'ready' || source.base === undefined) return;
     // An input whose reading ends with the reader's error is checked whatever it includes: its run
     // input keeps the error (line WQA's D10, 2026-11-19).
-    if (includedOf(source).length === 0 && source.base.readerError === undefined) {
+    if (includedCountOf(source) === 0 && source.base.readerError === undefined) {
       this.updateSource(role, key, (s) => ({ ...s, check: { state: 'ok', records: 0 } }));
       return;
     }
@@ -2967,9 +2980,16 @@ function withoutReadPercent(source: DraftSource): DraftSource {
   return next;
 }
 
-/** The included records of a ready source. */
-export function includedOf(source: DraftSource): readonly DatasetRecord[] {
-  return source.base === undefined ? [] : includedRecords({ ...source.base, excluded: source.excluded });
+/** The number of included records of a ready source. */
+export function includedCountOf(source: DraftSource): number {
+  return source.base === undefined ? 0 : includedCount(source.base.records, source.excluded);
+}
+
+/** The `n`-th (from 0) included record of a ready source, if it has one. */
+export function includedRecordOf(source: DraftSource, n: number): DatasetRecord | undefined {
+  if (source.base === undefined) return undefined;
+  const index = includedIndex(source.base.records, source.excluded, n);
+  return index === undefined ? undefined : tableRecord(source.base.records, index);
 }
 
 /**
@@ -2979,7 +2999,7 @@ export function includedOf(source: DraftSource): readonly DatasetRecord[] {
  */
 function combinedSources(sources: readonly DraftSource[]): readonly DraftSource[] {
   return readSources(sources.filter((source) => source.status === 'ready')).filter(
-    (source) => includedOf(source).length > 0 || endsInput(source.base),
+    (source) => includedCountOf(source) > 0 || endsInput(source.base),
   );
 }
 
@@ -3005,7 +3025,7 @@ function readSources(sources: readonly DraftSource[]): readonly DraftSource[] {
 
 /** Whether what a run reads of a source starts without a defline (review M2, 2026-11-20). */
 function startsWithoutDefline(source: DraftSource): boolean {
-  const first = includedOf(source)[0];
+  const first = includedRecordOf(source, 0);
   return first !== undefined ? first.sequence_offset === 0 : source.base?.readerError?.defline === false;
 }
 
@@ -3020,7 +3040,7 @@ export function cannotFollow(sources: readonly DraftSource[], source: DraftSourc
 
 /** What a source that cannot follow another input starts with (`cannotFollow`), after its name. */
 export function cannotFollowText(source: DraftSource): string {
-  return includedOf(source).length > 0
+  return includedCountOf(source) > 0
     ? 'starts with a sequence without a defline (">"), which cannot follow another input.'
     : 'starts with a line that is not a defline (">"), which cannot follow another input. Correct that line or remove this input.';
 }
@@ -3054,10 +3074,9 @@ export function queryEndBefore(sources: readonly DraftSource[], source: DraftSou
 export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefined {
   if (source.status !== 'ready' || source.base === undefined) return undefined;
   const { records } = source.base;
-  if (records.length === 0) return 'none';
-  const included = includedOf(source);
-  if (included.length === 0 || included.some((record) => record.length > 0)) return undefined;
-  return records.some((record) => record.length > 0) ? 'excluded' : 'none';
+  if (records.count === 0) return 'none';
+  if (includedCountOf(source) === 0 || includesLetters(records, source.excluded)) return undefined;
+  return hasLetters(records) ? 'excluded' : 'none';
 }
 
 /**
@@ -3083,7 +3102,7 @@ export function subjectForDatabase(state: DraftState): SubjectForDatabase | unde
       (sources.length === 1 && source.lead === undefined && source.check?.state === 'error' && source.check.tooLarge === true)) &&
     noSequenceOf(source) === undefined &&
     !(mode === 'combined' && cannotFollow(sources, source));
-  if (!sources.every(accepted) || !sources.some((source) => includedOf(source).some((record) => record.length > 0))) return undefined;
+  if (!sources.every(accepted) || !sources.some((source) => source.base !== undefined && includesLetters(source.base.records, source.excluded))) return undefined;
   return {
     kind: programById(state.program).subject,
     sources: sources.map((source) => ({
@@ -3133,7 +3152,7 @@ function fromOf(sources: readonly DraftSource[]): readonly InputPart[] | undefin
   return readSources(sources).map((source) => ({
     // The user's file by its own name (a compressed file by the name that the user gave), pasted text as such.
     name: source.origin === 'paste' ? 'pasted text' : source.file.name,
-    records: includedOf(source).length,
+    records: includedCountOf(source),
     leftOut: leftOutIdsOf(source),
     leftOutCount: source.excluded.length,
   }));
@@ -3144,18 +3163,14 @@ function fromOf(sources: readonly DraftSource[]): readonly InputPart[] | undefin
  * file (`record 3`), a record whose ID another record has too by its place (`r1 (#2)`, the number of the card's list).
  */
 function leftOutIdsOf(source: DraftSource): readonly string[] {
-  const table = source.base?.records ?? [];
+  const table = source.base?.records;
+  if (table === undefined) return [];
   const named = source.excluded.slice(0, MOST_LEFT_OUT_IDS);
-  // How many records have the ID of each, in one pass over the table.
-  const counts = new Map<string, number>(named.map((index) => [table[index]?.id ?? '', 0]));
-  for (const record of table) {
-    const count = counts.get(record.id);
-    if (count !== undefined) counts.set(record.id, count + 1);
-  }
+  const shared = named.length === 0 ? undefined : duplicateMarks(table);
   return named.map((index) => {
-    const id = table[index]?.id ?? '';
+    const id = index < table.count ? recordId(table, index) : '';
     if (id === '') return `record ${index + 1}`;
-    return (counts.get(id) ?? 0) > 1 ? `${id} (#${index + 1})` : id;
+    return shared![index] === 1 ? `${id} (#${index + 1})` : id;
   });
 }
 
@@ -3164,13 +3179,13 @@ function describeSource(source: DraftSource): string {
 }
 
 /** The engine's verdict, with the record its message names mapped to the record table. */
-function toSourceCheck(check: InputCheck, source: DraftSource): SourceCheck {
+function toSourceCheck(check: InputVerdict, source: DraftSource): SourceCheck {
   if (check.ok) {
     const { readerError } = check;
-    return { state: 'ok', records: check.records.length, ...(readerError === undefined ? {} : { readerError }) };
+    return { state: 'ok', records: check.records, ...(readerError === undefined ? {} : { readerError }) };
   }
   const match = RECORD_IN_MESSAGE.exec(check.message);
-  const record = match === null ? undefined : includedOf(source)[Number(match[1]) - 1];
+  const record = match === null ? undefined : includedRecordOf(source, Number(match[1]) - 1);
   return { state: 'refused', message: check.message, ...(record === undefined ? {} : { record: record.index }) };
 }
 

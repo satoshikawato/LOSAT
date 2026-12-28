@@ -1,5 +1,5 @@
 // The search screen (S12, W3; plan §7): research work and boundaries through the real
-// application. The tests run with the FakeEngine build and with the engine build
+// application. The tests can run with the FakeEngine build and with the engine build
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';

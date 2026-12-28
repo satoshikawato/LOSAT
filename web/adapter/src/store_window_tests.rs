@@ -161,18 +161,29 @@ fn an_input_of_the_host_registers_as_its_bytes() {
                 for window in WINDOWS {
                     on_host(&[&text], window, None);
                     captured::take();
-                    let of_host =
-                        super::register(program, role, loaders, ids, &HostInput::new(0, text.len()));
+                    let of_host = super::register(
+                        program,
+                        role,
+                        loaders,
+                        ids,
+                        &HostInput::new(0, text.len()),
+                    );
                     let columns = captured::take();
                     let asked = reads();
                     assert_eq!(asked == 0, text.is_empty(), "{what} {window}");
                     match (&of_bytes, of_host) {
                         (Ok((_, bytes_answer)), Ok((handle, answer))) => {
                             let answer = columns.register_json(&answer);
-                            assert_eq!(unnumbered(&answer), unnumbered(bytes_answer), "{what} {window}");
+                            assert_eq!(
+                                unnumbered(&answer),
+                                unnumbered(bytes_answer),
+                                "{what} {window}"
+                            );
                             assert_eq!(kept(handle), held, "{what} {window}");
                         }
-                        (Err(error), Err(host_error)) => assert_eq!(&host_error, error, "{what} {window}"),
+                        (Err(error), Err(host_error)) => {
+                            assert_eq!(&host_error, error, "{what} {window}")
+                        }
                         (bytes, host) => panic!("{what} {window}: {bytes:?} and {host:?}"),
                     }
                 }
@@ -213,7 +224,11 @@ fn inputs_of_the_host_read_together_are_their_bytes() {
             match (&of_bytes, of_host) {
                 (Ok((_, _, bytes_answer)), Ok((query, subject, answer))) => {
                     let answer = columns.inputs_json(&answer);
-                    assert_eq!(unnumbered(&answer), unnumbered(bytes_answer), "{what} {window}");
+                    assert_eq!(
+                        unnumbered(&answer),
+                        unnumbered(bytes_answer),
+                        "{what} {window}"
+                    );
                     assert_eq!(Some((kept(query), kept(subject))), held, "{what} {window}");
                 }
                 (Err(error), Err(host_error)) => assert_eq!(&host_error, error, "{what} {window}"),
@@ -242,14 +257,24 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         for answers in 0..asked {
             on_host(&[text], 5, Some(answers));
             captured::take();
-            assert_eq!(register(), Err(HOST_READ_FAILED.to_string()), "{role} {answers}");
+            assert_eq!(
+                register(),
+                Err(HOST_READ_FAILED.to_string()),
+                "{role} {answers}"
+            );
             assert!(captured::take().fields().is_empty(), "nothing is sent");
             assert_eq!(reads(), answers + 1);
         }
         on_host(&[text], 5, None);
         assert_eq!(register(), whole, "the next call");
     }
-    for (query, subject) in [(good, good), (bad, good), (good, bad), (id, good), (good, id)] {
+    for (query, subject) in [
+        (good, good),
+        (bad, good),
+        (good, bad),
+        (id, good),
+        (good, id),
+    ] {
         let register = || {
             let (query, subject) = (lens(query), HostInput::new(1, subject.len()));
             super::register_inputs(&words, &query, &subject).map(|_| ())

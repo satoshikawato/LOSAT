@@ -756,7 +756,9 @@ fn is_title(line: &[u8]) -> bool {
         [b'>', title @ ..] => {
             title.first() != Some(&b' ')
                 && title.last() != Some(&b' ')
-                && !title.iter().fold(false, |found, &byte| found | (byte < b' '))
+                && !title
+                    .iter()
+                    .fold(false, |found, &byte| found | (byte < b' '))
         }
         _ => false,
     }

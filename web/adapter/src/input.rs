@@ -265,7 +265,9 @@ pub mod double {
 
     pub(super) fn read_host(number: u32, offset: usize, into: &mut [u8]) -> bool {
         HOST.with_borrow_mut(|host| {
-            let answered = host.answers.is_none_or(|answers| host.reads.len() < answers);
+            let answered = host
+                .answers
+                .is_none_or(|answers| host.reads.len() < answers);
             host.reads.push((number, offset, into.len()));
             if answered {
                 let bytes = &host.inputs[number as usize];

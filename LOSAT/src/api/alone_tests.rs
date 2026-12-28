@@ -1796,7 +1796,11 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
         assert_eq!(lists, 2, "{before:?}: each hit list once");
         assert_eq!(stats.0, [0, 1], "{before:?}: each query's statistics once");
         assert_eq!(stats.1, [0, 1], "{before:?}: each query's positions once");
-        assert_eq!(stats.2, [true, false], "{before:?}: each database event as given");
+        assert_eq!(
+            stats.2,
+            [true, false],
+            "{before:?}: each database event as given"
+        );
     }
 }
 

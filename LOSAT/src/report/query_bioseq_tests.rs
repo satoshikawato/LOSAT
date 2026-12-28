@@ -7765,7 +7765,7 @@ fn a_display_id_that_one_query_has_reads_no_other_query() {
         assert!(seen.described_query(1, 0).is_some(), "{queries:?}");
         assert_eq!(made, [wanted], "{queries:?}");
         assert_eq!(!seen.holders.is_empty(), holders, "{queries:?}");
-        let read = seen.dusted.as_ref().unwrap().read;
+        let read = seen.dusted.0[0].1.read;
         assert_eq!(read > 0, holders, "{queries:?}");
     }
 }
@@ -11591,7 +11591,8 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
     // Without a range, the later of two forms of one id is written as the first where DUST bound its
     // id to it, in outfmt 5 in a batch before too, but not after a lookup that found neither.
     let own = "gb|KCW91010.1|";
-    let xml = |batches| found_by_batch((own, batches), FoundWriter::Xml, (false, true, false));
+    let xml =
+        |batches: &str| found_by_batch((own, batches), FoundWriter::Xml, (false, true, false));
     // The later one is written as itself where only its ids are other ones, not where NCBI bound the
     // id to the first (`cell.py` of h/lead151/QLZ).
     let titled = "gb|KCW91010.1|KCNA ^gb|KCW91010.1|";

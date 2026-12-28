@@ -2632,7 +2632,7 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
             .with_query_range(range);
         call.add_batch(&parsed_records(fasta), &[false], 0)?;
         let shown = call.ids_under_range().unwrap();
-        anyhow::Ok(shown.refuses_find(FindOf::Reports))
+        anyhow::Ok(shown.refuses_find(crate::blastinput::shown_ids::FindOf::Reports))
     };
     assert!(!call(b">gb|KCW91010.1| x\nAC\n").unwrap());
     assert!(!call(b">gb|KCW91011.1| x\nAC\n").unwrap());

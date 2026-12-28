@@ -1772,12 +1772,8 @@ impl FoundShown {
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
         use crate::seqid::relation::Found;
-        let first = self.first_reports.described(keys, query, lookup);
-        if first.possible > query {
-            return Ok(());
-        }
         // A title found among several of the queries that the caller holds, which LOSAT refused
-        // before in every run.
+        // before in every run, also where no line writes it (`-num_descriptions 0`).
         let several =
             !twin && lookup == DisplayLookup::Lines && matches!(found, Found::Several { .. });
         if several && scopes.refuses_shown_find() {
@@ -1787,6 +1783,10 @@ impl FoundShown {
                 Ok(None | Some(Found::Query { .. })) => {}
                 _ => return Err(NotNoted::NoHolder),
             }
+        }
+        let first = self.first_reports.described(keys, query, lookup);
+        if first.possible > query {
+            return Ok(());
         }
         // The two reports, one report where the caller knows the first.
         let lookups = [first.possible, first.sure.min(query)];

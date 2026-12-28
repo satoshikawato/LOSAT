@@ -53,9 +53,16 @@ struct Noted {
     misread: bool,
     /// Whether the `-subject` records are noted.
     records: bool,
+    /// Whether a query of the scope has an id of an earlier one.
+    met: bool,
+    /// The queries' ids that `queries` does not hold yet: read where a report wrote a find, or at the
+    /// end of a scope in which a query met another, so that a run without either only lists them.
+    unread: Vec<QueryId>,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
-    /// scope with it: the hash of the id and of the query's best one, as they are written.
+    /// scope with it: [`QueryId::written`].
     queries: FxHashMap<u64, u64>,
+    /// What was last asked of `types`.
+    last: Option<(PackedGenbankFamily, u8)>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
     /// accessions of one prefix, digit count and version, which keep one.
@@ -64,13 +71,43 @@ struct Noted {
     first: FxHashMap<u64, ParsedSeqId>,
 }
 
+/// An id of a query that the scope holds.
+#[derive(Clone, Copy, Debug)]
+struct QueryId {
+    /// The scope's key of the id.
+    key: u64,
+    /// The hash of the id and of the query's best one, as they are written.
+    written: u64,
+    searched: bool,
+    repeats: bool,
+}
+
 impl Noted {
+    /// Reads the ids of `unread`: whether one of a searched query has the key of an earlier query's
+    /// that is written another way, or is one of a repeat that the earlier query does not have.
+    fn read_ids(&mut self) {
+        use std::collections::hash_map::Entry;
+        for id in self.unread.drain(..) {
+            let misread = match self.queries.entry(id.key) {
+                Entry::Vacant(place) => {
+                    place.insert(id.written);
+                    id.repeats
+                }
+                Entry::Occupied(first) => *first.get() != id.written,
+            };
+            self.misread |= id.searched && misread;
+        }
+    }
+
     /// Notes the id `id` as NCBI read it.
     fn note_spelling(&mut self, id: &ParsedSeqId) {
         use std::collections::hash_map::Entry;
         if let Some(family) = packed_genbank_family(id) {
-            let read = id.alternative();
-            self.misread |= *self.types.entry(family).or_insert(read) != read;
+            let read = (family, id.alternative());
+            if self.last != Some(read) {
+                self.misread |= *self.types.entry(family).or_insert(read.1) != read.1;
+                self.last = Some(read);
+            }
             return;
         }
         let named = id.textseq().is_some_and(|text| text.name.is_some());
@@ -93,13 +130,47 @@ impl Noted {
     }
 }
 
-/// How a query record is read of which [`ShownIds::note_query`] notes the ids.
+/// How a query record is read of which [`QueryNotes::note`] notes the ids.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadAs {
     /// Whether a report shows it: not a record that the range skips.
     pub(crate) searched: bool,
-    /// Whether it repeats an earlier query of its scope.
+    /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
+    pub(crate) met: bool,
     pub(crate) repeats: bool,
+}
+
+/// The notes of the queries of a batch ([`ShownIds::of_queries`]).
+pub(crate) struct QueryNotes<'s>(MutexGuard<'s, Noted>);
+
+impl QueryNotes<'_> {
+    /// Notes the ids of a query record that NCBI's reader adds to its scope. An id of a repeat that
+    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way. `keys`:
+    /// the scope's keys of its ids, in their order.
+    pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
+        let noted = &mut *self.0;
+        noted.met |= read.met;
+        let one = query.ids.len() == 1;
+        // Not every id has a key.
+        let each = keys.len() == query.ids.len();
+        for (at, id) in query.ids.iter().enumerate() {
+            noted.note_spelling(id);
+            let key = match each {
+                true => Some(keys[at]),
+                false => OwnKeys::of(id).keys().first().copied(),
+            };
+            let other = (!one && *id != query.best).then_some(id);
+            noted.unread.extend(key.map(|key| QueryId {
+                key,
+                written: FxBuildHasher.hash_one((&query.best, other)),
+                searched: read.searched,
+                repeats: read.repeats,
+            }));
+        }
+        if noted.found {
+            noted.read_ids();
+        }
+    }
 }
 
 impl ShownIds {
@@ -107,38 +178,19 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Notes the ids of a query record that NCBI's reader adds to its scope. An id of a repeat that
-    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way. `keys`:
-    /// the scope's keys of its last id.
-    pub(crate) fn note_query(&self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
-        use std::collections::hash_map::Entry;
-        let mut noted = self.noted();
-        let one = query.ids.len() == 1;
-        for id in &query.ids {
-            noted.note_spelling(id);
-            let key = match one {
-                true => keys.first().copied(),
-                false => OwnKeys::of(id).keys().first().copied(),
-            };
-            let Some(key) = key else {
-                continue;
-            };
-            let other = (!one && *id != query.best).then_some(id);
-            let written = FxBuildHasher.hash_one((&query.best, other));
-            let misread = match noted.queries.entry(key) {
-                Entry::Vacant(place) => {
-                    place.insert(written);
-                    read.repeats
-                }
-                Entry::Occupied(first) => *first.get() != written,
-            };
-            noted.misread |= read.searched && misread;
-        }
+    /// The notes of a batch's queries ([`QueryNotes::note`]).
+    pub(crate) fn of_queries(&self) -> QueryNotes<'_> {
+        QueryNotes(self.noted())
     }
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).
     pub(crate) fn end_scope(&self) {
-        self.noted().queries.clear();
+        let mut noted = self.noted();
+        if std::mem::take(&mut noted.met) {
+            noted.read_ids();
+        }
+        noted.unread.clear();
+        noted.queries.clear();
     }
 
     /// Whether the caller gives the ids of the run's `-subject` records now ([`Self::note_record`]):
@@ -171,6 +223,7 @@ impl ShownIds {
     pub(crate) fn refuses_find(&self) -> bool {
         let mut noted = self.noted();
         noted.found = true;
+        noted.read_ids();
         noted.refused()
     }
 

@@ -695,9 +695,8 @@ impl QueryScope {
     }
 
     /// How the ids `ids` of a record meet those of the scope (`Meets`), by the kinds of
-    /// `believed::duplicate_id`, reusing `keys` as the scratch buffer for `scope_keys` (leaving
-    /// the last id's keys in `keys` so a single-id caller can pass `&keys` to
-    /// `add_single_with_keys`).
+    /// `believed::duplicate_id`, reusing `keys` as the buffer for `scope_keys` (leaving the ids' keys
+    /// in it, so that a single-id caller can pass `&keys` to `add_single_with_keys`).
     fn meets_with_keys(
         &self,
         ids: &[crate::seqid::ParsedSeqId],
@@ -707,10 +706,11 @@ impl QueryScope {
         let (mut known, mut new, mut other) = (false, false, false);
         // The earlier record of the scope that the ids find, while they find one only.
         let mut first: Option<Option<usize>> = None;
+        keys.clear();
         for id in ids {
-            keys.clear();
+            let before = keys.len();
             crate::seqid::defline_set::scope_keys(id, keys);
-            for &key in keys.iter() {
+            for &key in &keys[before..] {
                 let Some(found) = self.index.first_holder(key) else {
                     new = true;
                     continue;
@@ -3447,17 +3447,19 @@ impl QueryScopes {
         let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
         scope.letters.reserve(letters);
         let mut keys = Vec::new();
+        let mut notes = self.shown.as_deref().map(ShownIds::of_queries);
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
-            if let (Some(shown), Some(believed)) = (&self.shown, believed) {
+            if let (Some(notes), Some(believed)) = (&mut notes, believed) {
                 let read = ReadAs {
                     searched: is_searched,
+                    met: read_meets != Meets::New,
                     repeats: matches!(read_meets, Meets::Repeat { .. }),
                 };
-                shown.note_query(believed, read, &keys);
+                notes.note(believed, read, &keys);
             }
             self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
             if let Some(batch_reads) = reads
@@ -3532,6 +3534,7 @@ impl QueryScopes {
                 searched += 1;
             }
         }
+        drop(notes);
         scope.records += records_read;
         self.input_records += records_read;
         if first_batch && !self.after_calls {

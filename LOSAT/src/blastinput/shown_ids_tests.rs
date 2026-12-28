@@ -8,11 +8,12 @@ fn query(text: &str) -> BelievedIds {
     )
 }
 
-/// Notes the query of the ids `ids`, with the scope's keys of its last one.
+/// Notes the query of the ids `ids`, with the scope's keys of its ids.
 fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
-    let keys = query.ids.last().map(OwnKeys::of).unwrap_or_default();
-    shown.note_query(&query, read, keys.keys());
+    let own: Vec<OwnKeys> = query.ids.iter().map(OwnKeys::of).collect();
+    let keys: Vec<u64> = own.iter().flat_map(OwnKeys::keys).copied().collect();
+    shown.of_queries().note(&query, read, &keys);
 }
 
 /// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after
@@ -27,6 +28,7 @@ fn refused(sequences: &str, queries: &str) -> bool {
         let id = text.trim_start_matches(['-', '=']);
         let read = ReadAs {
             searched: !text.starts_with('-'),
+            met: text.starts_with('='),
             repeats: text.starts_with('='),
         };
         note(&shown, id, read);
@@ -85,6 +87,7 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
 fn an_id_after_the_find_is_refused_where_it_comes() {
     let read = ReadAs {
         searched: true,
+        met: false,
         repeats: false,
     };
     let shown = ShownIds::default();
@@ -102,4 +105,23 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     assert!(!shown.refuses_find());
     assert!(!shown.refuses_sequence(query("lcl|a").ids.iter(), false));
     assert!(shown.refuses_sequence(query("lcl|b").ids.iter(), true));
+}
+
+// What one batch's scope met is kept for a find of a later batch.
+#[test]
+fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
+    for (second, wanted) in [("gb|KCW91010.1|", true), ("gb|KCW91010.1|KCNA", false)] {
+        let shown = ShownIds::default();
+        for (id, repeats) in [("gb|KCW91010.1|KCNA", false), (second, true)] {
+            let read = ReadAs {
+                searched: true,
+                met: repeats,
+                repeats,
+            };
+            note(&shown, id, read);
+        }
+        shown.end_scope();
+        assert!(!shown.refuses_batch(), "{second}");
+        assert_eq!(shown.refuses_find(), wanted, "{second}");
+    }
 }

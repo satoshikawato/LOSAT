@@ -838,15 +838,13 @@ impl QueryScopes {
                     Taken::Query(record)
                 }
                 Some(Answer::Of(taken @ (Taken::Record(_) | Taken::Sequence(_))))
-                    if own_record && self.is_record(log, taken, &records[peer.place], asks) =>
+                    if own_record && Self::is_record(log, taken, &records[peer.place]) =>
                 {
-                    log.note_copy(own);
+                    log.note_copy(own, taken);
                     taken
                 }
                 // Its synonyms were asked for there.
-                Some(Answer::Of(Taken::Record(_) | Taken::Sequence(_)))
-                    if !own_record && log.is_copy(own) =>
-                {
+                Some(Answer::Of(taken)) if !own_record && log.copy_of(own) == Some(taken) => {
                     return Dusted::No;
                 }
                 Some(

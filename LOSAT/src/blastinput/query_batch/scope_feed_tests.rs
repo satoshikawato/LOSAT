@@ -10,7 +10,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::SequenceRange;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::lookup_order::{CallShape, Lookups};
-use crate::seqid::id_scope::{IdScope, RecordMark};
+use crate::seqid::id_scope::IdScope;
 use std::sync::Arc;
 
 /// A query or a `-subject` record or database sequence of a run: its ids, whether it has a title,
@@ -47,9 +47,35 @@ fn masks(letters: &[u8]) -> bool {
     letters.windows(4).any(|four| four == b"AAAA")
 }
 
-/// The records `cases`.
-fn records(cases: &[Case]) -> Vec<FastaRecord> {
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+/// The records `subjects` and the queries `queries` as the readers of a search read them, in that
+/// order, with the scope of their ids. `beside_queries`: `subjects` are `-subject` records.
+fn inputs(
+    queries: &[Case],
+    subjects: &[Case],
+    beside_queries: bool,
+) -> (Vec<FastaRecord>, Vec<FastaRecord>, Arc<IdScope>) {
+    use crate::blastinput::fasta_reader::ReaderConfig;
+    let scope = Arc::new(IdScope::new());
+    let of_subjects = match beside_queries {
+        true => ReaderConfig::subject("BLASTN", false, false),
+        false => ReaderConfig::query("BLASTN", false, false),
+    };
+    let subjects = records(subjects, of_subjects, beside_queries.then_some(&scope));
+    let queries = records(
+        queries,
+        ReaderConfig::query("BLASTN", false, false),
+        Some(&scope),
+    );
+    (queries, subjects, scope)
+}
+
+/// The records `cases` as a reader of `config` reads them, whose ids `scope` takes.
+fn records(
+    cases: &[Case],
+    config: crate::blastinput::fasta_reader::ReaderConfig,
+    scope: Option<&Arc<IdScope>>,
+) -> Vec<FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource};
     let mut fasta = String::new();
     for case in cases {
         let title = if case.titled { " title" } else { "" };
@@ -57,8 +83,9 @@ fn records(cases: &[Case]) -> Vec<FastaRecord> {
         let letters = &letters.repeat(case.length / 4 + 1)[..case.length];
         fasta.push_str(&format!(">{}{title}\n{letters}\n", case.ids));
     }
-    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let config = config.with_parse_deflines(true);
     let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+    source.set_id_scope(scope.cloned());
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
@@ -83,19 +110,10 @@ struct Read {
 }
 
 fn read(run: &Run<'_>) -> Read {
-    let queries = records(run.queries);
-    let subjects = records(run.subjects);
-    let id_scope = IdScope::new();
-    let of_role = |record: &FastaRecord, role: &str| {
-        let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
-        id_scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
-    };
-    queries.iter().for_each(|record| of_role(record, "query"));
+    let (queries, subjects, id_scope) = inputs(run.queries, run.subjects, run.subject);
     let mut headers = Headers::new();
     for (index, record) in (0..).zip(&subjects) {
-        if run.subject {
-            of_role(record, "subject");
-        } else {
+        if !run.subject {
             let subject = ParsedSubject::of_record(record.believed().unwrap(), &record.title);
             headers.insert(index, ReportedHeader::Parsed(Arc::new(subject)));
         }
@@ -564,31 +582,13 @@ fn a_repeat_by_another_id_is_played_too() {
 }
 
 // A record that is a query is left out of the log where no other record has an id or an accession of
-// it: another form or version of the accession, a GI alone, a repeat, or other letters keep it in.
+// it: another version of the accession, a GI alone, a repeat, or other letters keep it in.
 #[test]
 fn a_record_that_a_query_is_needs_no_log_where_no_other_has_its_ids() {
     let own = |queries: &[Case], subjects: &[Case]| {
-        let (queries, subjects) = (records(queries), records(subjects));
-        let id_scope = IdScope::new();
-        for (records, role) in [(&queries, "query"), (&subjects, "subject")] {
-            for record in records {
-                let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
-                id_scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
-            }
-        }
-        let asks = DustAsks {
-            masks: None,
-            masks_wait: true,
-            requested: false,
-            archive: false,
-            earlier: &|_, _| Vec::new(),
-            subjects: &subjects,
-            id_scope: Some(&id_scope),
-            orders: &[],
-            loaded: &none_loaded,
-        };
-        let ids = || queries.iter().filter_map(FastaRecord::believed_shared);
-        let own = super::own_links(&asks, &ids);
+        let (queries, subjects, _) = inputs(queries, subjects, true);
+        let ids = queries.iter().filter_map(FastaRecord::believed_shared);
+        let own = super::own_links(&subjects, ids);
         let is_own = |record: &FastaRecord| super::of_own(&own, &record.believed().unwrap().ids);
         subjects.iter().map(is_own).collect::<Vec<bool>>()
     };
@@ -601,49 +601,47 @@ fn a_record_that_a_query_is_needs_no_log_where_no_other_has_its_ids() {
     for other in ["emb|KCW99999.1|KCNB", "gb|KCW99999.2|", "gb|KCW99999|"] {
         let three = [whole(a), whole(b), whole(other)];
         assert_eq!(own(&three, &both), [false, true], "{other}");
-        assert_eq!(own(&both, &three), [false, true, false], "{other}");
     }
+    let three = [whole(a), whole(b), whole("gb|KCW99999.2|")];
+    assert_eq!(own(&both, &three), [false, true, false]);
     let with_gi = [whole(a), whole(b), whole("gi|7")];
     assert_eq!(own(&with_gi, &both), [true, false]);
     let repeated = [whole(a), whole(b), whole(a)];
     assert_eq!(own(&repeated, &both), [false, true]);
 }
 
-// Review RVS3 B and C: a search of a file against itself. The report of the batch before looks both
-// records up: DUST's synonyms of the first record then bind the second no more, and each query is
-// itself. A repeat of a query that is a record's copy is read as that query.
+// Review RVS3 B: a report looks up a record that a later query is (the same defline and letters):
+// the scope has the query as that record from then on, and so each repeat of it. A query of the
+// record's ids with other letters is refused, whichever query of the accession came before it.
 #[test]
-fn the_queries_of_a_self_search_stay_themselves_after_a_report_looked_their_records_up() {
-    let masked = Case {
-        masked: true,
-        ..titled("gb|KCW99999.1|", 60, &[])
-    };
-    let named = titled("gb|KCW99999.1|KCNA", 55, &[]);
+fn a_query_that_a_report_found_as_its_record_is_read_as_itself_and_so_is_its_repeat() {
+    let first = titled("lcl|a", 70, &[0]);
+    let copy = titled("gb|KCW99999.1|", 60, &[]);
+    let named = |length: usize| titled("gb|KCW99999.1|KCNA", length, &[]);
+    let differs = |length: usize| titled("gb|KCW88888.1|", length, &[]);
     let run = |queries: &[Case], subjects: &[Case]| {
-        read(&Run {
-            outfmts: &[6],
-            subject: true,
-            dust: true,
-            batch_size: 1,
-            range: None,
-            queries,
-            subjects,
+        [true, false].map(|dust| {
+            let found = read(&Run {
+                outfmts: &[6],
+                subject: true,
+                dust,
+                batch_size: 1,
+                range: None,
+                queries,
+                subjects,
+            });
+            let place = found.refused.map(|(batch, _)| batch.start);
+            (found.queries, place)
         })
     };
-    let copies = [masked.clone(), named.clone()];
-    let line = "Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[gb|KCW99999.1|]: id \
-        gb|KCW99999.1|KCNA is resolved to another Bioseq[gb|KCW99999.1|KCNA]\n";
-    for (hits, read, warnings) in [(&[0, 1][..], [0, 1, 2], line), (&[], [0, 1, 1], "")] {
-        let first = titled("lcl|a", 70, hits);
-        let found = run(&[first, masked.clone(), named.clone()], &copies);
-        assert_eq!((found.queries, found.refused), (read.to_vec(), None));
-        assert_eq!(found.warnings, warnings);
+    let queries = [first.clone(), copy.clone(), copy.clone(), differs(64)];
+    let read = (vec![0, 1, 1, 3], None);
+    let found = run(&queries, &[copy.clone(), differs(68)]);
+    assert_eq!(found, [read.clone(), read]);
+    // The accession's first query is another record: the later one is the `-subject` record or not.
+    for (length, refused) in [(60, None), (64, Some(2))] {
+        let queries = [first.clone(), copy.clone(), named(length)];
+        let read = (vec![0, 1, 2], refused);
+        assert_eq!(run(&queries, &[named(60)]), [read.clone(), read]);
     }
-    let first = titled("lcl|a", 70, &[0]);
-    let other = |length: usize| titled("gb|KCW88888.1|", length, &[]);
-    let found = run(
-        &[first, masked.clone(), masked.clone(), other(64)],
-        &[masked, other(68)],
-    );
-    assert_eq!((found.queries, found.refused), (vec![0, 1, 1, 3], None));
 }

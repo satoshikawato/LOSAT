@@ -11,8 +11,6 @@
 //! - a `-subject` record that the scope finds as a query with other contents (`IdScope::differs`);
 //! - one without a title of an accession that a query has without a version
 //!   (`IdScope::binds_query`);
-//! - one of an accession or a name that two queries have (`IdScope::queries_share`): a report that
-//!   looks the record up leaves DUST's later query another one to bind, or finds the first of them;
 //! - with the BLAST archive, whose list looks every record up: two records of an accession with
 //!   and without a version, of which the one read later is the other
 //!   (`report::db_subject::archive_listed`);
@@ -22,8 +20,11 @@
 //! A `-subject` record that is a query (the same defline and letters) is followed only where another
 //! record of the run has an accession or an id of it (`own_links`).
 //!
-//! In any other run no report looks up or titles a record of a query's accession but the queries
-//! themselves, whose titles `QueryScopes::catch_up` plays. An ordinary run has no log.
+//! In any other run a report looks up or titles no record of a query's accession but the queries
+//! themselves, whose titles `QueryScopes::catch_up` plays, and `-subject` records that are queries
+//! (no two of these have one accession and version: their reader refuses them,
+//! `fasta_reader::believed::duplicate_id`): whether the scope has the query or its record shows
+//! nowhere. An ordinary run has no log.
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 3136-3205
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 
@@ -38,7 +39,6 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::lookup_order::{Hit, QueryResult, Reports, SequenceIds};
 use crate::report::query_bioseq::{Described, HolderRecord};
-use crate::seqid::id_scope::{Collision, IdScope};
 use crate::seqid::mask_handle::compact_handle_key_into;
 use crate::seqid::scope_log::{
     form_of, link_key, link_parts, links_of, AccessionKey, Answer, LoadedIds, ScopeLog, Taken,
@@ -192,37 +192,36 @@ fn of_own(own: &FxHashSet<u64>, ids: &[ParsedSeqId]) -> bool {
         && (ids.iter().filter_map(|id| link_hash(id, &mut form))).any(|link| own.contains(&link))
 }
 
-/// The links ([`link_hash`]) of the `-subject` records that a query is (the same defline and
-/// letters, `Collision::Shared`), where no other record of the run has one of them: whichever of
-/// the two the scope finds, a report shows the same, so that the log needs neither. In a search of
-/// a file against itself that is all but the records that differ.
-fn own_links<I: Iterator<Item = Arc<BelievedIds>>>(
-    asks: &DustAsks<'_>,
-    queries: &impl Fn() -> I,
+/// The links ([`link_hash`]) of the `-subject` records `subjects` that one of the queries is (the
+/// same defline and letters, `BelievedIds::shared`), where no other record of the run has one of
+/// them: whichever of the two the scope finds, a report shows the same, so that the log needs
+/// neither. In a search of a file against itself that is all but the records that differ.
+fn own_links(
+    subjects: &[FastaRecord],
+    queries: impl Iterator<Item = Arc<BelievedIds>>,
 ) -> FxHashSet<u64> {
     let mut own = FxHashSet::default();
-    let Some(scope) = asks.id_scope.filter(|_| !asks.subjects.is_empty()) else {
+    if subjects.is_empty() {
         return own;
-    };
+    }
     let mut form = Vec::new();
-    // How many ids of a query and of a `-subject` record have the link: more than one is two.
+    // How many ids of the queries and of the `-subject` records have the link, up to two: a query
+    // that is no such record counts as two.
     let mut held: FxHashMap<u64, [u8; 2]> = FxHashMap::default();
-    let mut hold = |ids: &[ParsedSeqId], role: usize| {
-        for link in ids.iter().filter_map(|id| link_hash(id, &mut form)) {
+    let mut hold = |ids: &BelievedIds, role: usize, times: u8| {
+        for link in ids.ids.iter().filter_map(|id| link_hash(id, &mut form)) {
             let count = &mut held.entry(link).or_default()[role];
-            *count = (*count + 1).min(2);
+            *count = (*count + times).min(2);
         }
     };
-    queries().for_each(|ids| hold(&ids.ids, 0));
-    let records = || asks.subjects.iter().filter_map(FastaRecord::believed);
-    records().for_each(|ids| hold(&ids.ids, 1));
+    queries.for_each(|ids| hold(&ids, 0, if ids.shared.is_some() { 1 } else { 2 }));
+    let records = || subjects.iter().filter_map(FastaRecord::believed);
+    records().for_each(|ids| hold(ids, 1, 1));
     let mut links = Vec::new();
     for ids in records() {
         links.clear();
         links.extend(ids.ids.iter().filter_map(|id| link_hash(id, &mut form)));
-        if links.iter().all(|link| held.get(link) == Some(&[1, 1]))
-            && matches!(scope.collision(&ids.ids, "subject"), Collision::Shared(_))
-        {
+        if links.iter().all(|link| held.get(link) == Some(&[1, 1])) {
             own.extend(links.iter().copied());
         }
     }
@@ -253,10 +252,10 @@ impl QueryScopes {
             })
         };
         let both = crate::seqid::id_scope::MATCH_FORMS_ACCESSION;
-        let of_records = (asks.id_scope).is_some_and(|scope| {
-            scope.differs() || scope.queries_share() || scope.binds_query(records())
-        }) || (asks.orders.iter()).any(|order| order.asks_every_record())
-            && self.subject_forms(asks) & both == both;
+        let of_records = (asks.id_scope)
+            .is_some_and(|scope| scope.differs() || scope.binds_query(records()))
+            || (asks.orders.iter()).any(|order| order.asks_every_record())
+                && self.subject_forms(asks) & both == both;
         let asks_synonyms = || {
             (asks.orders.iter()).any(|order| order.titles_queries().is_some())
                 || records().any(|(_, titled)| !titled)
@@ -291,7 +290,7 @@ impl QueryScopes {
                 .collect::<Vec<(AccessionKey, Vec<u8>)>>()
         };
         let own = match names.is_empty() {
-            true => own_links(asks, &queries),
+            true => own_links(asks.subjects, queries()),
             false => FxHashSet::default(),
         };
         let mut wanted: FxHashSet<AccessionKey> = FxHashSet::default();
@@ -401,48 +400,20 @@ impl QueryScopes {
     }
 
     /// Whether the record `record` of the batch being read, no repeat of a query, is what the log
-    /// gives for its Seq-loc id, `taken`: a `-subject` record of the same ids, title and letters, or
-    /// the database sequence of that id, which a report shows only where it is a later query's own
-    /// record (`report::query_bioseq::check`).
-    pub(super) fn is_record(
-        &self,
-        log: &ScopeLog,
-        taken: Taken,
-        record: &FastaRecord,
-        asks: &DustAsks<'_>,
-    ) -> bool {
+    /// gives for its Seq-loc id, `taken`: a `-subject` record of the same defline and letters
+    /// (`BelievedIds::shared`, of the whole records: a search keeps a record's letters packed, or
+    /// cut to a range), or the database sequence of that id, which a report shows only where it is a
+    /// later query's own record (`report::query_bioseq::check`).
+    pub(super) fn is_record(log: &ScopeLog, taken: Taken, record: &FastaRecord) -> bool {
         let (Some(ids), Some(of)) = (record.believed(), log.ids_of(taken)) else {
             return false;
         };
         match taken {
             Taken::Query(_) => false,
             Taken::Sequence(_) => form_of(&of.best) == form_of(&ids.best),
-            Taken::Record(index) => {
-                let subject = &asks.subjects[index as usize];
-                // The readers' marks of the two tell it where the search has packed the record's
-                // letters away.
-                let shared = |scope: &IdScope| {
-                    matches!(scope.collision(&ids.ids, "query"), Collision::Shared(_))
-                };
-                ids.ids == of.ids
-                    && record.title == subject.title
-                    && match subject.seq().is_empty() {
-                        true => asks.id_scope.is_some_and(shared),
-                        false => self.same_letters(record.seq(), subject.seq()),
-                    }
-            }
+            // The reader refuses a second `-subject` record of one of the ids.
+            Taken::Record(_) => ids.shared.is_some() && ids.ids == of.ids,
         }
-    }
-
-    /// Whether the letters `query` and `subject` are the same, as `RecordMark` takes them: in either
-    /// case, `U` as `T` in nucleotide queries.
-    fn same_letters(&self, query: &[u8], subject: &[u8]) -> bool {
-        let nucleotide = matches!(self.program, "BLASTN" | "TBLASTX");
-        let letter = |letter: &u8| match letter.to_ascii_uppercase() {
-            b'U' if nucleotide => b'T',
-            letter => letter,
-        };
-        query.len() == subject.len() && query.iter().map(letter).eq(subject.iter().map(letter))
     }
 
     /// Whether the formats of the call read the query of a later batch with the ids `ids` otherwise,

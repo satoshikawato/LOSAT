@@ -291,7 +291,8 @@ pub(super) fn print_object(
     // The report drops a Bioseq without a Blast-def-line (taxid 0) and shows nothing of it, so
     // which of the matching `-subject` Bioseqs NCBI's scope loaded before decides nothing. For a
     // protein its title can still end the report (below).
-    let drops_all = !protein && scope.subjects.iter().all(|b| b.binary_deflines().is_none());
+    let holds_lines = |at| scope.deflines_field(&SubjectSource::Bioseq(at)).is_some();
+    let drops_all = !protein && !(0..scope.subjects.len()).any(holds_lines);
     let when = if drops_all { When::Never } else { When::InTurn };
     'queries: for (q, set) in sets.iter().enumerate() {
         let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;

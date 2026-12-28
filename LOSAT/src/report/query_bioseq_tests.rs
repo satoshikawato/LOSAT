@@ -8587,12 +8587,12 @@ fn an_archive_that_lacks_a_synonym_warning_is_refused_beside_a_find() {
         for find in [true, false] {
             let refused = refused && find;
             for database in [true, false] {
-                let mut scopes = noting_scopes("BLASTN");
+                let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 3 };
+                let mut scopes = noting_scopes("BLASTN").with_query_range(Some(range));
                 scopes.add_batch(&read, &[false; 3], 0).unwrap();
-                assert!(
-                    !(find && scopes.refuses_shown_find()),
-                    "{queries:?} {other}"
-                );
+                let shown = scopes.ids_under_range().unwrap();
+                let refuses_find = find && shown.refuses_find(FindOf::Reports);
+                assert!(!refuses_find, "{queries:?} {other}");
                 let mut seen = FoundShown::default();
                 seen.note_dusted(0, [true, true, false], &scopes);
                 let checked = match database {
@@ -11167,10 +11167,10 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 
 /// What BLASTN's check gives for the database sequence `sequence`, which the first query of each
 /// batch of `batches` reports (separated by `|` between spaces, the ids of its queries by spaces;
-/// after a `*` where DUST masks the query; a batch after a `~` reports nothing, `.`), in the scope
-/// of the run (`xml`) or of one batch, for a table: by batch, the number of the query whose Bioseq
-/// it writes, `=` the sequence itself, `!` LOSAT's refusal, which ends the run. `ranged`: under a
-/// `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
+/// after a `*` where DUST masks the query, after a `^` of the title of the query before; a batch
+/// after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
+/// batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!` LOSAT's refusal,
+/// which ends the run. `ranged`: under a `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
 /// (BLASTN's set-up reads a repeat within the earlier record), or with `alike` as every other. After
 /// a `=`, `sequence` is a `-subject` record, whose scope is the run's.
 fn found_by_batch(
@@ -11195,7 +11195,9 @@ fn found_by_reporter(
     let fasta: String = (batches.iter().flatten().enumerate())
         .map(|(n, id)| {
             let letters = "ACGT".repeat(if alike { 1 } else { 9 - n });
-            format!(">{} q{n}\n{letters}\n", id.trim_start_matches(['~', '*']))
+            let title = n - usize::from(id.contains('^'));
+            let id = id.trim_start_matches(['~', '*', '^']);
+            format!(">{id} q{title}\n{letters}\n")
         })
         .collect();
     let mut read = parsed_queries(fasta.as_bytes());
@@ -11366,6 +11368,11 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
     assert_eq!(last(batches, length(), true), "0");
     let named = || fields("6 qseqid saccver");
     assert_eq!(last(batches, named(), true), "!");
+    // So a query of the first's title too, which a table names by the first's id.
+    let batches = "gb|KCW91010.1|KCNB ^gb|KCW91010.1|KCNA";
+    assert_eq!(last(batches, named(), true), "!");
+    assert_eq!(last(batches, length(), true), "0");
+    let batches = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
     assert_eq!(last(batches, FoundWriter::TaxReport, true), "!");
     let batches = "gi|7|gb|KCW91010.1|KCNB gi|7|gb|KCW91010.1|KCNA";
     assert_eq!(last(batches, table(), false), "0");
@@ -11521,6 +11528,32 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
     // id to it, in outfmt 5 in a batch before too, but not after a lookup that found neither.
     let own = "gb|KCW91010.1|";
     let xml = |batches| found_by_batch((own, batches), FoundWriter::Xml, (false, true, false));
+    // The later one is written as itself where only its ids are other ones, not where NCBI bound the
+    // id to the first (`cell.py` of h/lead151/QLZ).
+    let titled = "gb|KCW91010.1|KCNA ^gb|KCW91010.1|";
+    for (batches, xml, wanted) in [
+        (titled.to_string(), false, "1"),
+        (format!("*{titled}"), false, "0"),
+        (format!("~*{titled} | lcl|r"), true, ".0"),
+        (format!("~{titled} | lcl|r"), true, ".1"),
+        (
+            "gb|KCW91010.1|KCNA | ^gb|KCW91010.1|".to_string(),
+            true,
+            "00",
+        ),
+        (
+            "lcl|r | gb|KCW91010.1|KCNA ^gb|KCW91010.1|".to_string(),
+            true,
+            "=!",
+        ),
+    ] {
+        let writer = || match xml {
+            true => FoundWriter::Xml,
+            false => FoundWriter::Table(None),
+        };
+        let found = found_by_batch((own, &batches), writer(), (false, xml, true));
+        assert_eq!(found, wanted, "{batches}");
+    }
     let pair = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
     assert_eq!(xml(&format!("~*gb|KCW91010.1|NMX | {pair}")), ".0");
     assert_eq!(xml(&format!("~gb|KCW91010.1|NMX | {pair}")), ".!");

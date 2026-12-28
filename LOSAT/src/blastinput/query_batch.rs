@@ -2,7 +2,7 @@
 
 use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds};
 use crate::blastinput::fasta_reader::{FastaRecord, ReadError};
-use crate::blastinput::shown_ids::{ReadAs, ShownIds};
+use crate::blastinput::shown_ids::{FindOf, ReadAs, ShownIds};
 use crate::report::blast_xml::matrix::XmlMatrixFailure;
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
@@ -1612,7 +1612,9 @@ impl SubjectFinds {
             }
         }
         // Where the run notes no ids, LOSAT does not tell.
-        if let Some(find) = late.filter(|_| reads.shown.is_none_or(ShownIds::refuses_find)) {
+        if let Some(find) =
+            late.filter(|_| (reads.shown).is_none_or(|shown| shown.refuses_find(FindOf::Reports)))
+        {
             keep_earliest(&mut refusal, find);
         }
         match refusal {
@@ -3578,7 +3580,7 @@ impl QueryScopes {
         self.held
             .end_batch(lead, first_searched, first_id, searched);
         let Some(message) = message else {
-            return self.shown_batch();
+            return Ok(());
         };
         // A refused batch none of whose records met the scope (`duplicate_id` also meets an id
         // twice in one record): each read as a new one.
@@ -3607,7 +3609,7 @@ impl QueryScopes {
             repeats.take_if(|repeats| set_up && follows_repeats(self.program, repeats))
         {
             self.repeats.extend(repeats);
-            return self.shown_batch();
+            return Ok(());
         }
         let xml_takes = setup_failure.is_none()
             && self
@@ -3629,17 +3631,17 @@ impl QueryScopes {
         (self.shown.as_deref()).filter(|_| self.reading.query_range.is_some())
     }
 
-    /// Notes that a report writes a find that LOSAT refused before in every run; whether the run is
-    /// refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT does not tell).
-    pub(crate) fn refuses_shown_find(&self) -> bool {
-        self.shown.as_deref().is_none_or(ShownIds::refuses_find)
+    /// Notes that the description lines write a find that LOSAT refused before in every run; whether
+    /// they are refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT does not tell).
+    pub(crate) fn refuses_shown_line(&self) -> bool {
+        (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(FindOf::Lines))
     }
 
-    /// Notes that a report shows an id another way than NCBI's; the refusal of a run with a find
-    /// (`shown_batch`).
+    /// Notes that BLASTN's archive shows an id another way than NCBI's; its refusal in a run with a
+    /// find (`shown_batch`).
     pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
         self.shown.iter().for_each(|shown| shown.note_otherwise());
-        self.shown_batch()
+        self.shown_batch(false)
     }
 
     /// Whether the run, where it notes its ids, has read one of the family `family`.
@@ -3656,10 +3658,12 @@ impl QueryScopes {
     }
 
     /// LOSAT's refusal of the batch added last where it gives a run with a find an id that NCBI shows
-    /// another way (`ShownIds`).
-    fn shown_batch(&self) -> anyhow::Result<()> {
+    /// another way (`ShownIds`): of reports of which one writes description lines, or none (`lines`).
+    /// A caller that writes several formats asks it of each
+    /// (`report::query_bioseq::refuse_shown_batch`).
+    pub(crate) fn shown_batch(&self, lines: bool) -> anyhow::Result<()> {
         match &self.shown {
-            Some(shown) if shown.refuses_batch() => Err(anyhow::anyhow!(
+            Some(shown) if shown.refuses_batch(lines) => Err(anyhow::anyhow!(
                 "a query batch under -parse_deflines {}; this is not supported by LOSAT's {}",
                 crate::blastinput::shown_ids::REFUSED,
                 self.name
@@ -5058,11 +5062,12 @@ fn read_batches(
         // as NCBI's does where the set-up passes.
         let mut refused = false;
         if let Some(scopes) = query_scopes.as_mut() {
-            if let Err(refusal) = scopes.add_batch(
+            let added = scopes.add_batch(
                 &input_records[input_start..input_end],
                 &input.skipped[input_start..input_end],
                 start,
-            ) {
+            );
+            if let Err(refusal) = added.and_then(|()| scopes.shown_batch(true)) {
                 refused = true;
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
                     xml_refusals.push((starts.len(), refusal));

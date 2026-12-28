@@ -49,7 +49,7 @@ pub(crate) enum Apart {
     /// Yes, with the letters of the earlier record.
     SameLetters,
     /// Yes, with the letters and the title of the earlier record: the record holds all of the query's
-    /// own Bioseq.
+    /// own Bioseq but its ids.
     SameRecord,
 }
 

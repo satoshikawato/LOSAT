@@ -30,10 +30,14 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 /// of finds are refused beside them, where the second of the two comes, the find or the id:
 /// - of a sequence found by its Seq-align id in a `-query_loc` search: at the find's check
 ///   (`report::query_bioseq::check`), at a later batch's reading
-///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
+///   (`query_batch::QueryScopes::shown_batch`) or at a later reported sequence;
 /// - of a `-subject` record whose display id finds one query of a later batch than the run's first
 ///   (`query_batch::SubjectFinds::resolve`), several queries, or a record that the range skips
 ///   (`report::query_bioseq::FoundShown::describe_record`), or at a later batch's reading.
+///
+/// Each format of a library call is refused as its command line alone: the finds that the
+/// description lines alone write ([`FindOf::Lines`]) refuse no other format
+/// (`report::query_bioseq::refuse_shown_batch`).
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
@@ -49,10 +53,20 @@ pub(crate) const REFUSED: &str =
     "comes in a run that reports a sequence found as a query and that has ids which NCBI BLAST+ \
      shows in the type, name or record that it read first";
 
+/// The reports that write a find which LOSAT refused before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FindOf {
+    /// Those of every format.
+    Reports,
+    /// The description lines (outfmt 0 to 4) alone.
+    Lines,
+}
+
 #[derive(Debug, Default)]
 struct Noted {
-    /// Whether a report wrote a find.
+    /// Whether a report wrote a find, and whether the description lines alone wrote one.
     found: bool,
+    found_lines: bool,
     /// Whether an id shows another way in NCBI's reports.
     misread: bool,
     /// Whether the `-subject` records are noted.
@@ -141,8 +155,10 @@ impl Noted {
         }
     }
 
-    fn refused(&self) -> bool {
-        self.found && self.misread
+    /// Whether a run whose reports are of the formats that `lines` tells (whether one of them writes
+    /// description lines) is refused.
+    fn refused(&self, lines: bool) -> bool {
+        self.misread && (self.found || lines && self.found_lines)
     }
 }
 
@@ -192,7 +208,7 @@ impl QueryNotes<'_> {
             }
         }
         query.ids.iter().for_each(|id| noted.note_spelling(id));
-        if noted.found {
+        if noted.found || noted.found_lines {
             noted.read_ids();
         }
     }
@@ -243,15 +259,18 @@ impl ShownIds {
         let mut noted = self.noted();
         noted.misread |= takes_query;
         ids.for_each(|id| noted.note_spelling(id));
-        noted.refused()
+        noted.refused(true)
     }
 
-    /// Notes that a report writes a find; whether the run is refused there.
-    pub(crate) fn refuses_find(&self) -> bool {
+    /// Notes that the reports `of` write a find; whether they are refused there.
+    pub(crate) fn refuses_find(&self, of: FindOf) -> bool {
         let mut noted = self.noted();
-        noted.found = true;
+        match of {
+            FindOf::Reports => noted.found = true,
+            FindOf::Lines => noted.found_lines = true,
+        }
         noted.read_ids();
-        noted.refused()
+        noted.refused(true)
     }
 
     /// Whether the run has read an id of the family `family`.
@@ -265,9 +284,10 @@ impl ShownIds {
         self.noted().misread = true;
     }
 
-    /// Whether the run is refused at a batch whose queries are noted.
-    pub(crate) fn refuses_batch(&self) -> bool {
-        self.noted().refused()
+    /// Whether the reports are refused at a batch whose queries are noted: `lines`, whether one of
+    /// them writes description lines.
+    pub(crate) fn refuses_batch(&self, lines: bool) -> bool {
+        self.noted().refused(lines)
     }
 }
 

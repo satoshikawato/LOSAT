@@ -4868,6 +4868,27 @@ fn add_batch_to_scopes(
     (refusal, viewed)
 }
 
+/// LOSAT's refusal, by format of the call, of the batch that joined the run's scopes last in a run
+/// that wrote a find before (`query_bioseq::refuse_shown_batch`).
+fn refuse_shown_batch(
+    outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
+    reports: &BatchReports<'_>,
+) -> Result<()> {
+    let query_scopes = reports.query_scopes.borrow();
+    let Some(scopes) = query_scopes.as_ref() else {
+        return Ok(());
+    };
+    if scopes.shown_batch(true).is_ok() {
+        return Ok(());
+    }
+    let formats: Vec<report::TblastxOutputFormat> = outputs
+        .iter()
+        .map(|format| report::output_format(format.outfmt))
+        .collect();
+    let writers = || found_writers(&formats, true);
+    crate::report::query_bioseq::refuse_shown_batch(scopes, writers, &mut *outputs)
+}
+
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
@@ -5497,6 +5518,13 @@ fn run_batch_loop(
                 return Err(refusal);
             }
         };
+        if scope_refusal.is_none() {
+            if let Err(refusal) = refuse_shown_batch(&mut outputs.formats, reports) {
+                reports.write_before_failed_batch(outputs, done, &warnings)?;
+                batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                return Err(refusal);
+            }
+        }
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
         // reads past its earlier record (`BatchReports::note_repeats`).
         let repeat_views = reports.note_repeats(start..end);

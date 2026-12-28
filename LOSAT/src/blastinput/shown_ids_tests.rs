@@ -34,9 +34,9 @@ fn refused(sequences: &str, queries: &str) -> bool {
         note(&shown, id, read);
     }
     // Without a find no batch is refused.
-    assert!(!shown.refuses_batch());
-    let refused = shown.refuses_find();
-    assert_eq!(shown.refuses_batch(), refused);
+    assert!(!shown.refuses_batch(true));
+    let refused = shown.refuses_find(FindOf::Reports);
+    assert_eq!(shown.refuses_batch(true), refused);
     refused
 }
 
@@ -92,17 +92,17 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     };
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|KCNA", read);
-    assert!(!shown.refuses_find());
+    assert!(!shown.refuses_find(FindOf::Reports));
     // One batch's scope ends with it: the accession's other handle is no repeat there.
     shown.end_scope();
     note(&shown, "gb|KCW91010.1|", read);
-    assert!(!shown.refuses_batch());
+    assert!(!shown.refuses_batch(true));
     assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter(), false));
-    assert!(shown.refuses_batch());
+    assert!(shown.refuses_batch(true));
 
     // A sequence that NCBI shows for a query that it dropped.
     let shown = ShownIds::default();
-    assert!(!shown.refuses_find());
+    assert!(!shown.refuses_find(FindOf::Reports));
     assert!(!shown.refuses_sequence(query("lcl|a").ids.iter(), false));
     assert!(shown.refuses_sequence(query("lcl|b").ids.iter(), true));
 }
@@ -121,7 +121,25 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
             note(&shown, id, read);
         }
         shown.end_scope();
-        assert!(!shown.refuses_batch(), "{second}");
-        assert_eq!(shown.refuses_find(), wanted, "{second}");
+        assert!(!shown.refuses_batch(true), "{second}");
+        assert_eq!(shown.refuses_find(FindOf::Reports), wanted, "{second}");
+    }
+}
+
+// A find of the description lines alone refuses no other format at a later batch.
+#[test]
+fn a_find_of_the_description_lines_refuses_their_formats_alone() {
+    let read = ReadAs {
+        searched: true,
+        met: false,
+        repeats: false,
+    };
+    for (of, other) in [(FindOf::Lines, false), (FindOf::Reports, true)] {
+        let shown = ShownIds::default();
+        assert!(!shown.refuses_find(of));
+        note(&shown, "gb|KCW91010.1|", read);
+        note(&shown, "emb|KCW91011.1|", read);
+        assert!(shown.refuses_batch(true));
+        assert_eq!(shown.refuses_batch(false), other, "{of:?}");
     }
 }

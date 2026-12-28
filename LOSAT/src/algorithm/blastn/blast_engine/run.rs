@@ -11336,6 +11336,20 @@ fn run_in_pool(
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
+        // LOSAT's refusal of the batch in a run that wrote a find before (`refuse_shown_batch`).
+        if let Some(scopes) = query_scopes.as_ref().filter(|_| scope_refusal.is_none()) {
+            let subject_records = matches!(source, SubjectSource::Prepared(_));
+            let refused = crate::report::query_bioseq::refuse_shown_batch(
+                scopes,
+                || found_writers(&output_formats, subject_records),
+                &mut outputs.formats[..],
+            );
+            if let Err(refusal) = refused {
+                write_reports_before!();
+                batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
+                return Err(refusal);
+            }
+        }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
             write_reports_before!();
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;

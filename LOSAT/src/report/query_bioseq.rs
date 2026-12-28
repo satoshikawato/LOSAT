@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds};
 use crate::blastinput::query_batch::BatchOfFind;
+use crate::blastinput::shown_ids::FindOf;
 use crate::report::db_subject::{ParsedSubject, SamLookup};
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -352,6 +353,8 @@ struct HiddenParts {
     letters: bool,
     /// The names, as `names`, of the reporting query.
     reporter: bool,
+    /// The ids of the reporting query, which a table writes as those of the query that it repeats.
+    reporter_ids: bool,
     /// The length of the reporting query's Bioseq.
     reporter_length: bool,
 }
@@ -361,6 +364,7 @@ impl HiddenParts {
         names: true,
         letters: true,
         reporter: true,
+        reporter_ids: true,
         reporter_length: true,
     };
 }
@@ -1367,16 +1371,22 @@ impl FoundShown {
         }
         // A record that the range skips, beside queries of its accession and version that were there at
         // the first lookup, in a batch before the query's: those took the id then.
-        let skipped_later = matches!(found, Some(Found::Several { weak: false }))
+        let several_own = matches!(found, Some(Found::Several { weak: false }));
+        let skipped_later = several_own
             && first_lookup(span.clone()).end <= query
             && made
                 .as_ref()
                 .is_ok_and(|&(holder, _)| holder >= SKIPPED_HOLDER);
         let refused = made.is_err() && (apart || taken.is_err());
-        let bound_before = first_added && (skipped_later || refused);
+        let mut bound_before = first_added && (skipped_later || refused);
         let mut by_dust = false;
-        if bound_before {
+        // So the later of several queries of the id that LOSAT writes: one whose record is the earlier
+        // one's but for its ids, and in BLASTN's outfmt 5 one of a later batch, whose record is its own.
+        if bound_before || first_added && (apart || several_own) {
             let looked_up = first_lookup(span.clone());
+            let read_later =
+                |(holder, _): (usize, bool)| holder < SKIPPED_HOLDER && holder >= looked_up.end;
+            let refused = refused || taken.is_ok_and(read_later);
             by_dust = taken.is_ok_and(|(holder, _)| holder < looked_up.end) || taken.is_err();
             let bound = if by_dust {
                 // Not where a report before the query's batch looked the id up and found none.
@@ -1391,6 +1401,7 @@ impl FoundShown {
             };
             let another = |bound: (usize, bool)| taken != Ok(bound);
             if refused || bound.is_ok_and(another) {
+                bound_before = true;
                 made = bound.and_then(|bound| {
                     let made = self.holder_bioseq(bound, reported, &of, protein)?;
                     Ok((bound.0, made))
@@ -1482,7 +1493,8 @@ impl FoundShown {
         let own = (held.0)(query).and_then(|query| query.believed);
         let hidden = self.hidden;
         let other = |own: &&BelievedIds| match own.apart {
-            Apart::No | Apart::SameRecord => false,
+            Apart::No => false,
+            Apart::SameRecord => !hidden.reporter_ids,
             Apart::SameLetters => !hidden.reporter,
             Apart::Within => !(hidden.reporter && hidden.reporter_length),
             Apart::Yes => true,
@@ -1806,7 +1818,7 @@ impl FoundShown {
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
     /// ([`check_replaced_queries`]), or a query of several that hold the id, or one that the range
-    /// skips, in a run whose reports show an id another way than NCBI's (`QueryScopes::refuses_shown_find`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
+    /// skips, in a run whose reports show an id another way than NCBI's (`QueryScopes::refuses_shown_line`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
     /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
     /// contents are the record's. Nothing where no report looked the id up
     /// ([`Described::No`]).
@@ -1828,7 +1840,7 @@ impl FoundShown {
         // (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
         let several = line && matches!(found, Found::Several { .. });
-        if several && scopes.refuses_shown_find() {
+        if several && scopes.refuses_shown_line() {
             let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
             let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
             match self.span_find(span, run.known.clone(), held, find) {
@@ -1839,7 +1851,7 @@ impl FoundShown {
         if line && scopes.skips_records() {
             let pick = self.read_pick((display, keys, found), query, (scopes, query), run);
             let searched = |pick: ReadPick| pick.holder.is_ok_and(|holder| holder < SKIPPED_HOLDER);
-            if !pick.is_ok_and(|pick| pick.is_none_or(searched)) && scopes.refuses_shown_find() {
+            if !pick.is_ok_and(|pick| pick.is_none_or(searched)) && scopes.refuses_shown_line() {
                 return Err(NotNoted::NoHolder);
             }
         }
@@ -3249,6 +3261,7 @@ impl FoundWriters<'_> {
                     letters: !(fields.length || fields.frames || fields.letters || fields.throws),
                     reporter: spec.kind != TabularKind::Commented
                         && !spec.has_any(&[QuerySeqId, QueryGi]),
+                    reporter_ids: !spec.has_any(&[QuerySeqId, QueryGi]),
                     reporter_length: !spec.has_any(&[
                         QueryLength,
                         QueryCovSubject,
@@ -3257,13 +3270,17 @@ impl FoundWriters<'_> {
                     ]),
                 }
             }
-            _ => HiddenParts::default(),
+            _ => HiddenParts {
+                reporter_ids: true,
+                ..HiddenParts::default()
+            },
         };
         let mut hidden = HiddenParts::ALL;
         for writer in self.writers.iter().map(of) {
             hidden.names &= writer.names;
             hidden.letters &= writer.letters;
             hidden.reporter &= writer.reporter;
+            hidden.reporter_ids &= writer.reporter_ids;
             hidden.reporter_length &= writer.reporter_length;
         }
         hidden
@@ -4307,6 +4324,28 @@ pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
         .and(Err(error)),
         _ => Err(error),
     }
+}
+
+/// LOSAT's refusal of the batch that the scopes `scopes` added last, where it brings ids which NCBI
+/// shows another way into a run that wrote a find (`QueryScopes::shown_batch`): of each format of the
+/// call (`writers`, 1:1 with `refusals`) that its command line alone refuses there. A call of no
+/// format is refused itself.
+pub(crate) fn refuse_shown_batch<'w, R: FormatRefusals + ?Sized>(
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    writers: impl FnOnce() -> FoundWriters<'w>,
+    refusals: &mut R,
+) -> anyhow::Result<()> {
+    let refused = scopes.shown_batch(true);
+    if refused.is_ok() || refusals.len() == 0 {
+        return refused;
+    }
+    for (format, writer) in writers().writers.iter().enumerate() {
+        let lines = writer.display_lookup() == Some(DisplayLookup::Lines);
+        if !refusals.refused(format) {
+            refusals.check(format, scopes.shown_batch(lines))?;
+        }
+    }
+    refusals.end_if_all_failed()
 }
 
 /// The verdict `judged` of a walk of a batch's `-subject` finds ([`per_format`],
@@ -5385,7 +5424,7 @@ pub(crate) fn check(
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
             && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
-        match takes && !ranged.refuses_find() {
+        match takes && !ranged.refuses_find(FindOf::Reports) {
             true => {
                 if ranged_kept {
                     seen.ranged.insert(ranged_key(), taken);

@@ -11672,11 +11672,13 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
     // Their ids do not match: two -subject records of two versions are two hits.
     assert!(!joins_in_hit(&v2, &v3));
     assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
-    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
+    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(2)));
+    // A hit whose number follows another's is one that a sort joins to it.
+    assert!(joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
     // Untagged, the ids decide.
     let unversioned = record_subject(">gb|LOCUSV| none", true);
     assert!(joins_in_hit(&v2, &unversioned));
-    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
+    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(2)));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497

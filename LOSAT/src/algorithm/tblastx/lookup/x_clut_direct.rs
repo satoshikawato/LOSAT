@@ -5811,6 +5811,9 @@ fn x_bx_idle_bytes() -> usize {
 struct XBxGroup {
     /// Its next chunk; at a unit's start (0 at first) it cuts a unit instead.
     next: u32,
+    /// The address of `next`'s first entry, exposed (none at a unit's start), so that opening a
+    /// chunk does not read the block table for it.
+    at: usize,
     /// The units it cuts next, reserved for it.
     run: std::ops::Range<usize>,
 }
@@ -5846,8 +5849,8 @@ struct XBucketChunks {
 // No NCBI counterpart: the arena and the chunks of `XBucketChunks`.
 /// The buckets' chunks of BLASTX's bucket fill, those of a group of buckets (`X_BX_GROUPS`) cut
 /// from units of its own (`XBxLayout`). Chunk `slot << X_BX_SLOT_SHIFT | k` is the `k`th of the
-/// slot at `slots[slot].place`. A chunk is zeroed when it is opened (`open`), not before, so that
-/// only the pages the chunks use are touched.
+/// slot at `slots[slot].place`. A unit is zeroed when it is cut (`cut`), not before, so that only the
+/// pages the chunks use are touched.
 struct XBxChunkStore {
     arena: XBxArena,
     /// The block table.
@@ -5905,7 +5908,11 @@ impl XBucketChunks {
         let arena = arena.unwrap_or_default();
         let homes = layout.homes();
         let groups = (0..layout.groups)
-            .map(|_| XBxGroup { next: 0, run: 0..0 })
+            .map(|_| XBxGroup {
+                next: 0,
+                at: 0,
+                run: 0..0,
+            })
             .collect();
         Self {
             next: vec![0; buckets],
@@ -5987,12 +5994,14 @@ impl XBucketChunks {
 
     /// The entries of bucket `b`.
     fn count(&self, b: usize) -> u32 {
-        const SIZE: usize = std::mem::size_of::<u32>();
+        const SIZE: u32 = std::mem::size_of::<u32>() as u32;
         match self.store.chunks[b] {
             0 => 0,
+            // The address's low bits alone, in 32-bit steps: the fill asks this of each bucket and
+            // part. A full chunk's next entry is at the next chunk's start.
             n => {
-                let last = (self.next[b] - SIZE) & (X_BX_CHUNK_BYTES - 1);
-                (n - 1) * X_BX_CHUNK + (last / SIZE) as u32 + 1
+                let last = (self.next[b] as u32 / SIZE).wrapping_sub(1) % X_BX_CHUNK;
+                (n - 1) * X_BX_CHUNK + last + 1
             }
         }
     }
@@ -6054,11 +6063,17 @@ impl XBxChunkStore {
         let mut chunk = self.groups[g].next;
         if chunk & (self.layout.unit_chunks() - 1) == 0 {
             match self.cut(g) {
-                Ok(first) => chunk = first,
+                Ok(first) => {
+                    chunk = first;
+                    self.groups[g].at = self.at(first);
+                }
                 Err(XRefused) => return self.void_entry(),
             }
         }
-        self.groups[g].next = chunk + 1;
+        let group = &mut self.groups[g];
+        let at = group.at;
+        group.next = chunk + 1;
+        group.at = at + X_BX_CHUNK_BYTES;
         match self.last[b] {
             u32::MAX => self.first[b] = chunk,
             last => {
@@ -6068,16 +6083,6 @@ impl XBxChunkStore {
         }
         self.last[b] = chunk;
         self.chunks[b] += 1;
-        let at = self.at(chunk);
-        // Speed only: zeroing the chunk takes its cache lines for writing in one go. Without this the
-        // appends wait for each line on its own, longest where another thread wrote a kept arena's
-        // lines last (`blastx-fast`, 8 and 16 threads: 3 to 4 % more cycles).
-        // SAFETY: the chunk lies in a unit of a slab the arena owns, at an address exposed when the
-        // slab was made; it is no bucket's yet, so it holds no entry, and `&mut self` excludes other
-        // access.
-        unsafe {
-            std::ptr::with_exposed_provenance_mut::<u32>(at).write_bytes(0, X_BX_CHUNK as usize);
-        }
         at
     }
 
@@ -6110,6 +6115,15 @@ impl XBxChunkStore {
         self.arena.units[unit] = X_BX_CUT + g as u8;
         let chunk = (self.slots.len() << X_BX_SLOT_SHIFT) as u32;
         let place = self.arena.place(unit, self.layout);
+        // Speed only: zeroing takes the unit's cache lines for writing in one go; without it the
+        // appends wait for each line on its own.
+        // SAFETY: the unit lies in a slab the arena owns, at an address exposed when the slab was
+        // made; this build has opened no chunk in it, so it holds no entry that is read, and
+        // `&mut self` excludes other access.
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(self.arena.at(place))
+                .write_bytes(0, self.layout.unit);
+        }
         self.slots.extend((0..slots as u32).map(|slot| XBxSlot {
             place: place + slot,
             link: [u32::MAX; X_BX_SLOT_CHUNKS],

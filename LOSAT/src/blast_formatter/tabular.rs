@@ -3505,7 +3505,7 @@ fn may_match(scope: &ScopeBioseqs<'_, '_>, held: &ParsedSeqId, id: &ParsedSeqId)
 
 /// LOSAT's refusal of an id for which NCBI's scope finds a loaded Bioseq that is not LOSAT's
 /// (`Subjects::refuse_loaded_match`, `Subjects::end_query`).
-fn loaded_match_refusal(formats: FormatsName) -> anyhow::Error {
+pub(super) fn loaded_match_refusal(formats: FormatsName) -> anyhow::Error {
     refused_in(
         formats,
         "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
@@ -4567,23 +4567,48 @@ impl<'db> Subjects<'db> {
         })
     }
 
-    /// Whether the subject id `id` matches the `-subject` Bioseq that the id `loaded` found, which
-    /// is not its own.
-    pub(super) fn matches_bioseq_of(
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3368
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Which of the `-subject` Bioseqs `loaded` NCBI's scope may find for the id `id`, of the
+    /// subject `index`, in the place of that one, in a hit that a sort joins (`joined_reads`): none
+    /// where a query before loaded the subject, or the scope keeps an answer for the id. `None`
+    /// where the report shows more than `letters` of it, or the Bioseqs have not one `Seq-inst`.
+    pub(super) fn joined_read(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
-        loaded: &ParsedSeqId,
-        id: &ParsedSeqId,
-    ) -> bool {
-        let bioseq = |id: &ParsedSeqId| match self.sources[self.keys[*self.key_at.get(id)?].1] {
-            SubjectSource::Bioseq(at) => Some(at),
+        loaded: &[usize],
+        (id, index): (&ParsedSeqId, usize),
+        letters: bool,
+    ) -> Option<Vec<usize>> {
+        let loaded_before = index < self.query_start && self.is_loaded(index);
+        if loaded.is_empty() || loaded_before || self.kept_other(id).is_some() {
+            return Some(Vec::new());
+        }
+        let own = match &self.sources[index] {
+            SubjectSource::Bioseq(at) => Some(*at),
             _ => None,
         };
-        let Some(at) = bioseq(loaded).filter(|&at| bioseq(id) != Some(at)) else {
-            return false;
-        };
-        let mut held = scope.subjects[at].ids();
-        held.any(|held| may_match(scope, held, id))
+        let mut others = loaded.to_vec();
+        others.retain(|&other| {
+            let mut held = scope.subjects[other].ids();
+            own != Some(other) && held.any(|held| may_match(scope, held, id))
+        });
+        let inst = |at: usize| scope.subjects[at].value().field(member::bioseq::INST).value;
+        let same = |own: usize| others.iter().all(|&other| inst(other) == inst(own));
+        (others.is_empty() || letters && own.is_some_and(same)).then_some(others)
+    }
+
+    /// Notes that NCBI's scope keeps the `-subject` Bioseqs `others`, or one of them, for `id`
+    /// (`joined_read`).
+    pub(super) fn keep_others(&mut self, id: &ParsedSeqId, others: Vec<usize>) {
+        if let Some(key) = FoundKey::of(id) {
+            self.shown_by.insert(key, others);
+        }
+    }
+
+    /// Whether NCBI's scope keeps another Bioseq than LOSAT's for an id (`kept_other`).
+    pub(super) fn keeps_others(&self) -> bool {
+        !self.shown_by.is_empty()
     }
 
     /// Whether the own keys of `id`, for which LOSAT takes the `-subject` Bioseq `at`, find another
@@ -4649,7 +4674,7 @@ impl<'db> Subjects<'db> {
 
     /// The other `-subject` Bioseq that NCBI's scope keeps for the id `id`, or each that it may be
     /// (`shown_by`).
-    fn kept_other(&self, id: &ParsedSeqId) -> Option<&[usize]> {
+    pub(super) fn kept_other(&self, id: &ParsedSeqId) -> Option<&[usize]> {
         if self.shown_by.is_empty() {
             return None;
         }

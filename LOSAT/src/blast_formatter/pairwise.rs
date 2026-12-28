@@ -575,7 +575,8 @@ impl PlannedQuery<'_> {
     /// subject's own found a run (`runs_differ`), each subject is that of its hit
     /// ([`ParsedSubject::in_hit`]): the hits are the runs of matching Seq-align ids, which the
     /// subjects' own ids do not give (NCBI BLAST+ 2.17.0 shows two hits where `-sorthits 2` puts
-    /// `gb|AB000013.2|` next to `lcl|s0`, whose Bioseq's own id is `gb|AB000013|`).
+    /// `gb|AB000013.2|` next to `lcl|s0`, whose Bioseq's own id is `gb|AB000013|`), and those that
+    /// a sort joins by the same ids (`hit_numbers`).
     fn subjects_parsed<'s>(
         &'s self,
         shown: &'s [SourceShown],
@@ -595,6 +596,11 @@ impl PlannedQuery<'_> {
         shown: &'s [SourceShown],
         by_runs: bool,
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        let numbers = if by_runs {
+            self.hit_numbers()
+        } else {
+            Vec::new()
+        };
         self.runs.iter().enumerate().map(move |(at, &source)| {
             let parsed =
                 self.under_lists(at, run_parsed(&shown[source as usize], self.run_ids[at])?);
@@ -609,10 +615,32 @@ impl PlannedQuery<'_> {
                     .find(|&&(_, of)| of == joined)
                     .map_or(at, |&(align, _)| self.align_s_idx[align] as usize),
             };
-            Some(Arc::new(
-                parsed.in_hit(u32::try_from(hit).unwrap_or(u32::MAX)),
-            ))
+            let number = numbers.get(hit).copied().unwrap_or(u32::MAX);
+            Some(Arc::new(parsed.in_hit(number)))
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1967-1975
+    /// The number of each hit (`ParsedSubject::in_hit`): that of a hit which the sort joins to the
+    /// one before it (`sort_joins`) follows that one's, no other two follow each other. So of the
+    /// joined hits `gb|X.1|`, `gb|X|`, `gb|X.2|` the last is not joined to the first, as NCBI
+    /// compares each Seq-align's id with the one before it only.
+    fn hit_numbers(&self) -> Vec<u32> {
+        let spaced = |hit: usize| u32::try_from(hit).unwrap_or(u32::MAX).saturating_mul(2);
+        let mut numbers: Vec<u32> = (0..self.hits).map(spaced).collect();
+        // The pairs are in the sort's order: those of one joined hit follow each other.
+        let mut joined_to = None;
+        let mut free = spaced(self.hits);
+        for &(hit, next) in &self.sort_joins {
+            if joined_to != Some(hit) {
+                numbers[hit] = free.saturating_add(2);
+            }
+            numbers[next] = numbers[hit].saturating_add(1);
+            free = numbers[next];
+            joined_to = Some(next);
+        }
+        numbers
     }
 
     /// Whether the query's report in `view` reads none of its letters: its display throws at its
@@ -3954,9 +3982,9 @@ fn write_query_range(
 /// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the
 /// Bioseqs joined to them), then `refuse_hits` (`read_hits`, `table_runs`): under a sort its hits are in the
 /// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds: the
-/// hits joined are given with the plan (`PlannedQuery::sort_joins`), but refused here where the
-/// order of the reads decides and one loads a Bioseq that the id of the next matches
-/// (`joins_loaded_match`).
+/// hits joined are given with the plan (`PlannedQuery::sort_joins`), but refused here where,
+/// without the prefetch, one loads a Bioseq that the id of the next matches and the report shows
+/// it (`joined_reads`).
 /// Without the prefetch (`OwnHandleFinds::at_reads`) a subject in two hits is refused
 /// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
 /// shown is not looked up, and another id may find another Bioseq for the one that is. So is one
@@ -3997,8 +4025,16 @@ fn hits_as_shown<'db>(
         .map(|groups| {
             subjects.unheld_at_reads((object, scope), sorted_reads(groups, inputs, shown))
         });
-    let subjects = &*subjects;
+    let read = &*subjects;
+    if at_reads && inputs.sort.sorts() && read.keeps_others() {
+        let hits = described.max(formatting.counts.num_alignments);
+        if groups().is_some_and(|groups| shows_kept_other(read, groups, inputs, run_ids, hits)) {
+            let refusal = super::tabular::loaded_match_refusal(object.formats());
+            return (false, Vec::new(), Err(refusal));
+        }
+    }
     let mut sort_joins = Vec::new();
+    let mut kept = Vec::new();
     let sorted = || {
         let groups = groups()?;
         let mut join = ids_shared
@@ -4006,7 +4042,7 @@ fn hits_as_shown<'db>(
                 !anchored
                     || match &unheld {
                         Some(unheld) => !unheld.contains(id),
-                        None => !subjects.finds_no_bioseq(id),
+                        None => !read.finds_no_bioseq(id),
                     }
             });
         let order: Vec<usize> = groups
@@ -4015,7 +4051,14 @@ fn hits_as_shown<'db>(
             .collect();
         if join {
             let joins = sorted_joins(groups, inputs);
-            join = order_decides && joins_loaded_match(subjects, scope, (&order, &joins), run_ids);
+            join = false;
+            if at_reads {
+                let reads = (formatting.counts.num_alignments, !anchored);
+                match joined_reads(read, scope, (&order, &joins), (runs, run_ids), reads) {
+                    Some(answers) => kept = answers,
+                    None => join = true,
+                }
+            }
             let pairs = order.windows(2).zip(joins);
             sort_joins = pairs
                 .filter(|(_, joins)| *joins)
@@ -4025,46 +4068,76 @@ fn hits_as_shown<'db>(
         Some((order, join))
     };
     let (held_in_hits, refusal) =
-        hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), sorted);
+        hits_of_one_subject(hits, &read.sources, views, (ids_shared, shown), sorted);
     let refusal = refusal.and_then(|()| {
-        if order_decides
-            && held_in_hits
-            && subjects.in_two_hits((runs, run_ids), joined.hit_sources())
+        if order_decides && held_in_hits && read.in_two_hits((runs, run_ids), joined.hit_sources())
         {
             refuse_bioseq_in_hits(anchored, inputs.sort)?;
         }
         let reads = (table_runs, inputs.sort.sorts());
-        refuse_hits(
-            subjects,
-            (runs, run_ids),
-            read_hits,
-            reads,
-            formatting,
-            object,
-        )
+        refuse_hits(read, (runs, run_ids), read_hits, reads, formatting, object)
     });
+    for (id, others) in kept {
+        subjects.keep_others(id, others);
+    }
     (held_in_hits, sort_joins, refusal)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3368
-/// Whether, of the hits `order` that a sort joins (`joins`, of each and the next: `sorted_joins`),
-/// one has an id (`run_ids`) that matches the `-subject` Bioseq of one before it in the joined hit:
-/// where the reads load the Bioseqs, NCBI's scope finds that loaded one for it, not the id's own.
-fn joins_loaded_match(
+/// Whether one of the first `hits` hits of a query, as the sort joins them (`groups`, the
+/// `sorted_order` of `inputs`), is headed by an id (`run_ids`) for which NCBI's scope keeps
+/// another Bioseq than LOSAT's, found in a joined hit of an earlier query (`joined_reads`): its
+/// line is that Bioseq's.
+fn shows_kept_other(
+    subjects: &Subjects<'_>,
+    groups: &[Vec<usize>],
+    inputs: SortInputs<'_, '_>,
+    run_ids: &[&ParsedSeqId],
+    hits: usize,
+) -> bool {
+    let joins = sorted_joins(groups, inputs);
+    let first = |&at: &usize| at == 0 || !joins[at - 1];
+    let mut shown = (0..groups.len()).filter(first).take(hits);
+    shown.any(|at| {
+        let hit = inputs.s_idxs[groups[at][0]] as usize;
+        subjects.kept_other(run_ids[hit]).is_some()
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1975
+/// Without the prefetch, the ids of a query's hits (`order`, as the sort puts them; `runs`,
+/// `run_ids`: their sources and Seq-align ids) for which NCBI's scope finds a Bioseq that a hit
+/// before loaded in the same joined hit (`joins`, of each and the next: `sorted_joins`), not
+/// LOSAT's, each with that Bioseq (`Subjects::joined_read`): the hits joined to another are read
+/// by the alignments alone, of the first `num_alignments` joined hits. `None` where the report
+/// shows the difference: at `-outfmt 0` (`letters`) in the letters, as the first of the joined
+/// hits gives them their line.
+fn joined_reads<'i>(
     subjects: &Subjects<'_>,
     scope: &ScopeBioseqs<'_, '_>,
     (order, joins): (&[usize], &[bool]),
-    run_ids: &[&ParsedSeqId],
-) -> bool {
-    let mut start = 0;
-    (1..order.len()).any(|at| {
-        if !joins[at - 1] {
-            start = at;
+    (runs, run_ids): (&[u32], &[&'i ParsedSeqId]),
+    (num_alignments, letters): (usize, bool),
+) -> Option<Vec<(&'i ParsedSeqId, Vec<usize>)>> {
+    let (mut kept, mut loaded) = (Vec::new(), Vec::new());
+    let mut hits = 0;
+    for (at, &hit) in order.iter().enumerate() {
+        if at == 0 || !joins[at - 1] {
+            if hits == num_alignments {
+                break;
+            }
+            hits += 1;
+            loaded.clear();
         }
-        let id = run_ids[order[at]];
-        let mut before = order[start..at].iter().map(|&hit| run_ids[hit]);
-        before.any(|loaded| subjects.matches_bioseq_of(scope, loaded, id))
-    })
+        let (id, index) = (run_ids[hit], runs[hit] as usize);
+        let others = subjects.joined_read(scope, &loaded, (id, index), letters)?;
+        if !others.is_empty() {
+            kept.push((id, others));
+        } else if let SubjectSource::Bioseq(own) = &subjects.sources[index] {
+            loaded.push(*own);
+        }
+    }
+    Some(kept)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004

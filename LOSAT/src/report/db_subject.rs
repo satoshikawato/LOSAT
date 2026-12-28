@@ -5495,7 +5495,8 @@ impl ParsedSubject {
     /// query's hits): NCBI joins each Seq-align to the hit of the one before where their own
     /// Seq-ids match, which the ids of the Bioseqs do not decide where a Bioseq is found by several
     /// ids (such as `gb|X|` and `gb|X.3|`, the Bioseq of `gb|X.3|` after `gb|X.2|`'s: one hit).
-    /// [`joins_in_hit`] of two such subjects is whether their hits are one.
+    /// [`joins_in_hit`] of two such subjects is whether their hits are one, or `later`'s number
+    /// follows `earlier`'s: a hit that a sort of the hits joins to the one before it.
     pub fn in_hit(&self, hit: u32) -> Self {
         Self {
             hit: Some(std::num::NonZeroU32::MIN.saturating_add(hit)),
@@ -8244,14 +8245,15 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
-/// ([`ParsedSubject::in_hit`]): whether the hits are one.
+/// ([`ParsedSubject::in_hit`]): whether the hits are one, or the sort joins the later to the
+/// earlier by their Seq-align ids.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
+    let records = earlier.record && later.record;
+    if let (Some(hit), Some(next)) = (earlier.hit, later.hit) {
+        let joined = hit.checked_add(1) == Some(next);
+        return hit == next || joined && (records || joins_as_copy(earlier, later));
     }
-    (earlier.record
-        && later.record
-        && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
+    (records && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }
 

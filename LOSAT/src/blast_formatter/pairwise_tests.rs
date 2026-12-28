@@ -1024,6 +1024,50 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     assert!(refuse_writer_groups(&[one_bioseq], &shown, false).is_ok());
 }
 
+// Review 21 of PR #2182, M1 (archive kb119, `-sorthits 1`): a hit found by another id than its
+// Bioseq's own leaves the hits that a sort joins one hit.
+#[test]
+fn a_sort_joins_hits_beside_one_found_by_another_id() {
+    let shown: Vec<SourceShown> = crate::report::db_subject::records_joined_in_hit()
+        .into_iter()
+        .map(|parsed| SourceShown {
+            title: Arc::from(&b""[..]),
+            parsed,
+            source: SourceTaxname::default(),
+            length: 0,
+            oid: None,
+        })
+        .collect();
+    let ids: Vec<ParsedSeqId> = shown
+        .iter()
+        .map(|shown| shown.parsed.as_ref().unwrap().alignment_id().clone())
+        .collect();
+    // Hits: the sources 0 and 1 by their own ids, and between them the source 1 by `RUN_ID`.
+    let mut plan = plan_of(vec![0, 1, 2], vec![0, 1, 1], 3, Vec::new());
+    plan.hits_by_runs = false;
+    plan.run_ids[0] = &ids[0];
+    plan.run_ids[2] = &ids[1];
+    assert!(plan.other_ids_found(&shown));
+    let joined = |plan: &PlannedQuery<'_>, hit: usize, next: usize| {
+        let parsed: Vec<_> = plan.subjects_parsed(&shown).collect();
+        rank_joins_in_hit(&parsed, hit, next)
+    };
+    assert!(!joined(&plan, 0, 2));
+    plan.sort_joins = vec![(0, 2)];
+    assert!(joined(&plan, 0, 2) && !joined(&plan, 2, 0));
+    assert!(!joined(&plan, 0, 1) && !joined(&plan, 1, 2));
+    assert!(refuse_writer_groups(std::slice::from_ref(&plan), &shown, false).is_ok());
+    // Each hit is joined to the one before it only, and no hit follows another joined one.
+    let mut plan = plan_of(vec![0, 1, 2, 3, 4, 5], vec![0; 6], 6, Vec::new());
+    plan.sort_joins = vec![(4, 2), (2, 0), (5, 1)];
+    let numbers = plan.hit_numbers();
+    let follows: Vec<(usize, usize)> = (0..6)
+        .flat_map(|hit| (0..6).map(move |next| (hit, next)))
+        .filter(|&(hit, next)| numbers[next] == numbers[hit] + 1)
+        .collect();
+    assert_eq!(follows, [(2, 0), (4, 2), (5, 1)]);
+}
+
 #[test]
 fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     use crate::report::hit_sort::ReportSort;

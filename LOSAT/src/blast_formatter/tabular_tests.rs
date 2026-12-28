@@ -4073,6 +4073,25 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!joined(&[named, own, "gb|AB000018.1|"]));
             assert!(!joined(&[named, own, equal.0]));
 
+            // The later id of a hit that a sort joins, after the loads `loaded` of the hit's ids
+            // before it and those of the queries before.
+            let read = |before: &[&str], loaded: usize, id: &str, letters: bool| {
+                let mut subjects = Subjects::default();
+                for id in before {
+                    let index = subjects.index_when(inputs, scope, &seq_id(id), sorted);
+                    index.unwrap();
+                }
+                subjects.begin_query();
+                let id = seq_id(id);
+                let index = subjects.index_when(inputs, scope, &id, sorted).unwrap();
+                subjects.joined_read(scope, &[loaded], (&id, index), letters)
+            };
+            assert_eq!(read(&[], 1, own, true), None);
+            assert_eq!(read(&[], 3, twin, true), Some(vec![3]));
+            assert_eq!(read(&[], 3, twin, false), None);
+            assert_eq!(read(&[], 1, twin, false), Some(Vec::new()));
+            assert_eq!(read(&[own], 1, own, false), Some(Vec::new()));
+
             let mut subjects = Subjects::default();
             for (text, when) in [two[0], two[1], (bare, letters)] {
                 let id = seq_id(text);

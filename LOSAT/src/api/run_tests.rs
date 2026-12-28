@@ -1729,7 +1729,7 @@ fn one_search_refusing(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut refused = Vec::new();
-    let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, &mut diagnostics)?;
     let mut log = start.take_log();
     let (_, threads, _, queries) = searches(
         search,

@@ -1011,6 +1011,24 @@ impl DbUse {
             .is_none_or(|outfmt| self.lookups.of_format(outfmt, limit))
     }
 
+    /// This use of a library call's search that writes the reports `formats` (`-outfmt` values,
+    /// which the call's words do not hold: `report::log_inputs::Supplied::formats`): without the
+    /// subjects' names where none of the formats looks them up (`TaxNameReads::of_formats`, the
+    /// engines' rule of the same formats). They are no `-outfmt` of the use
+    /// ([`DbUse::note_option`]): the call's search runs at 13 and 14 without a file `-out` too.
+    pub(crate) fn of_call_formats(self, formats: &[&str]) -> Self {
+        if self
+            .lookups
+            .of_formats(formats.iter().map(|format| format.as_bytes()))
+        {
+            return self;
+        }
+        Self {
+            taxonomy: TaxonomyRead::None,
+            ..self
+        }
+    }
+
     /// Whether the run is a search that ends at NCBI's XInclude error before it runs (`-outfmt` 13
     /// or 14 without a file `-out`, `blastinput::app::ends_at_xinclude`): its report reaches no
     /// subject.

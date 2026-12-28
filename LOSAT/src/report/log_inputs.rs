@@ -139,6 +139,9 @@ pub(crate) struct Supplied<'a> {
     /// `ImportRun::reads`), whose bytes the call holds in place of the file of
     /// `-import_search_strategy`.
     pub(crate) strategy: Option<&'a StrategyReads>,
+    /// The `-outfmt` values of the call's reports, which its words do not hold; empty for the
+    /// command line, and for a call that writes no report.
+    pub(crate) formats: &'a [&'a str],
 }
 
 impl RunInputs {
@@ -542,7 +545,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         // The run's use reads the options that the run reads (line WQA D35: a run that ends before
         // its reader looks for no taxonomy file).
         let (run_use, lookups) = db_use(program, words);
-        inputs.db_use = run_use;
+        inputs.db_use = run_use.of_call_formats(supplied.formats);
         match program {
             "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
             "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
@@ -564,7 +567,15 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
             inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
-        inputs.db_use = lookups.noted(inputs.db_use, inputs.taxonomy_database(None));
+        let database = inputs.taxonomy_database(None);
+        inputs.db_use = lookups.noted(inputs.db_use, database);
+        for format in supplied.formats {
+            let report = ReportLookups {
+                program,
+                outfmt: Some(OsStr::new(format)),
+            };
+            inputs.db_use = report.noted(inputs.db_use, database);
+        }
     }
     inputs.reading = Some(reading);
     inputs

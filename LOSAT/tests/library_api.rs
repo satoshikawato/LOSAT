@@ -2031,8 +2031,8 @@ fn run_batches_of_two_types_child() {
     for (second, written) in [("gb", 2), ("emb", 1)] {
         let query =
             format!(">gb|KCW91010.1| one\n{letters}\n>{second}|KCW91010.1| two\n{letters}\n");
-        let records = read_fasta(&search, query.as_bytes()).unwrap();
-        let inputs = Inputs::database(&records, &db);
+        let records = read_input_records(&search, query.as_bytes(), b"").unwrap();
+        let inputs = records.database(&db);
         let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
         assert_eq!(batches.len(), 2, "{second}");
         let found = |batch: &&Result<_, _>| batch.is_ok();

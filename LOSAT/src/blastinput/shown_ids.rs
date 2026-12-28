@@ -54,43 +54,33 @@ struct Noted {
     /// Whether the `-subject` records are noted.
     records: bool,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
-    /// scope with it: the hash of the id's handle and of the query's best id as it is written.
+    /// scope with it: the hash of the id and of the query's best one, as they are written.
     queries: FxHashMap<u64, u64>,
-    /// The first id read of each handle that does not give back what it is asked by.
-    first: FxHashMap<Spelled, ParsedSeqId>,
-}
-
-/// What NCBI's handles keep one spelling for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Spelled {
-    /// The packed GenBank, EMBL and DDBJ accessions of one prefix, digit count and version, which
-    /// keep one type.
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
-    Family(PackedGenbankFamily),
-    /// Another handle, by its key.
-    Handle(u64),
-}
-
-impl Spelled {
-    /// `None` for an id that its handle gives back as it is written.
-    fn of(id: &ParsedSeqId) -> Option<Self> {
-        if let Some(family) = packed_genbank_family(id) {
-            return Some(Spelled::Family(family));
-        }
-        let named = id.textseq().is_some_and(|text| text.name.is_some());
-        let keeps = named || matches!(id, ParsedSeqId::Patent(_));
-        keeps.then(|| exact_handle_key(id).map(Spelled::Handle))?
-    }
+    /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
+    /// accessions of one prefix, digit count and version, which keep one.
+    types: FxHashMap<PackedGenbankFamily, u8>,
+    /// By its key, the first id read of another handle that does not give back what it is asked by.
+    first: FxHashMap<u64, ParsedSeqId>,
 }
 
 impl Noted {
     /// Notes the id `id` as NCBI read it.
     fn note_spelling(&mut self, id: &ParsedSeqId) {
         use std::collections::hash_map::Entry;
-        let Some(spelled) = Spelled::of(id) else {
+        if let Some(family) = packed_genbank_family(id) {
+            let read = id.alternative();
+            self.misread |= *self.types.entry(family).or_insert(read) != read;
+            return;
+        }
+        let named = id.textseq().is_some_and(|text| text.name.is_some());
+        if !named && !matches!(id, ParsedSeqId::Patent(_)) {
+            return;
+        }
+        let Some(handle) = exact_handle_key(id) else {
             return;
         };
-        match self.first.entry(spelled) {
+        match self.first.entry(handle) {
             Entry::Vacant(place) => {
                 place.insert(id.clone());
             }
@@ -118,22 +108,29 @@ impl ShownIds {
     }
 
     /// Notes the ids of a query record that NCBI's reader adds to its scope. An id of a repeat that
-    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way.
-    pub(crate) fn note_query(&self, query: &BelievedIds, read: ReadAs) {
+    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way. `keys`:
+    /// the scope's keys of its last id.
+    pub(crate) fn note_query(&self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         use std::collections::hash_map::Entry;
         let mut noted = self.noted();
+        let one = query.ids.len() == 1;
         for id in &query.ids {
             noted.note_spelling(id);
-            let Some(&key) = OwnKeys::of(id).keys().first() else {
+            let key = match one {
+                true => keys.first().copied(),
+                false => OwnKeys::of(id).keys().first().copied(),
+            };
+            let Some(key) = key else {
                 continue;
             };
-            let query = FxBuildHasher.hash_one((exact_handle_key(id), &query.best));
+            let other = (!one && *id != query.best).then_some(id);
+            let written = FxBuildHasher.hash_one((&query.best, other));
             let misread = match noted.queries.entry(key) {
                 Entry::Vacant(place) => {
-                    place.insert(query);
+                    place.insert(written);
                     read.repeats
                 }
-                Entry::Occupied(first) => *first.get() != query,
+                Entry::Occupied(first) => *first.get() != written,
             };
             noted.misread |= read.searched && misread;
         }

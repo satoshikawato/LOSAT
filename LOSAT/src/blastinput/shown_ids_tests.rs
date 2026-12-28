@@ -8,6 +8,13 @@ fn query(text: &str) -> BelievedIds {
     )
 }
 
+/// Notes the query of the ids `ids`, with the scope's keys of its last one.
+fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
+    let query = query(ids);
+    let keys = query.ids.last().map(OwnKeys::of).unwrap_or_default();
+    shown.note_query(&query, read, keys.keys());
+}
+
 /// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after
 /// a `-` skipped by the range; `=`: a repeat of an earlier query) and, before them, the sequences or
 /// records `sequences`.
@@ -22,7 +29,7 @@ fn refused(sequences: &str, queries: &str) -> bool {
             searched: !text.starts_with('-'),
             repeats: text.starts_with('='),
         };
-        shown.note_query(&query(id), read);
+        note(&shown, id, read);
     }
     // Without a find no batch is refused.
     assert!(!shown.refuses_batch());
@@ -81,11 +88,11 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
         repeats: false,
     };
     let shown = ShownIds::default();
-    shown.note_query(&query("gb|KCW91010.1|KCNA"), read);
+    note(&shown, "gb|KCW91010.1|KCNA", read);
     assert!(!shown.refuses_find());
     // One batch's scope ends with it: the accession's other handle is no repeat there.
     shown.end_scope();
-    shown.note_query(&query("gb|KCW91010.1|"), read);
+    note(&shown, "gb|KCW91010.1|", read);
     assert!(!shown.refuses_batch());
     assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter(), false));
     assert!(shown.refuses_batch());

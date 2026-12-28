@@ -3459,7 +3459,7 @@ impl QueryScopes {
                     searched: is_searched,
                     repeats: matches!(read_meets, Meets::Repeat { .. }),
                 };
-                shown.note_query(believed, read);
+                shown.note_query(believed, read, &keys);
             }
             self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
             if let Some(batch_reads) = reads

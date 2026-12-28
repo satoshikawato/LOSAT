@@ -331,6 +331,11 @@ pub struct FoundShown {
     dusted: Option<Box<DustedQueries>>,
     /// What the reports of the walk do not show of a found query.
     hidden: HiddenParts,
+    /// Under a `-query_loc` range, the sequences whose ids the run noted (`shown_ids::ShownIds`), by
+    /// the scope's key of the Seq-align id and the ordinal: the first searched query of the batch
+    /// that asked last whether NCBI surely takes the query found, and that query
+    /// ([`Self::surely_takes`]), which another report of the batch does not ask again.
+    ranged: rustc_hash::FxHashMap<(u64, u32), Option<(usize, usize)>>,
 }
 
 /// What no report of a walk shows of a query and of the query that its scope finds for a reported
@@ -1843,6 +1848,19 @@ impl FoundShown {
             let new = || Box::new(DustedQueries::new(unsure));
             let dusted = self.dusted.get_or_insert_with(new);
             dusted.queries.push(first + at);
+        }
+    }
+
+    /// What is noted of the sequence of the key `key` (`ranged`); `None` at its first report, where it
+    /// is noted.
+    fn ranged_before(&mut self, key: (u64, u32)) -> Option<Option<(usize, usize)>> {
+        use std::collections::hash_map::Entry;
+        match self.ranged.entry(key) {
+            Entry::Vacant(place) => {
+                place.insert(None);
+                None
+            }
+            Entry::Occupied(taken) => Some(*taken.get()),
         }
     }
 
@@ -5124,7 +5142,16 @@ pub(crate) fn check(
         let ids = subject.deflines().iter().flat_map(|line| &line.ids);
         own.is_some_and(|own| takes_dropped_query(ids, &own.best))
     };
-    if let (Named::Database(oid), Some(ranged)) = (named, scopes.ids_under_range()) {
+    let ranged_scope = scopes.ids_under_range();
+    let ranged_key = || {
+        let key = subject.reported_keys().own.first();
+        (key.copied().unwrap_or_default(), ordinal)
+    };
+    // `None`: a sequence that the run has not noted, or a report that NCBI makes after a drop, where
+    // the reporting query decides too.
+    let asked = ranged_scope.filter(|_| !scopes.reports_after_drop());
+    let noted_before = asked.and_then(|_| seen.ranged_before(ranged_key()));
+    if let (Named::Database(oid), Some(ranged), None) = (named, ranged_scope, noted_before) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
         let takes_query = takes_query((run.record)(query));
         if ranged.refuses_sequence(&mut ids, takes_query) {
@@ -5197,9 +5224,7 @@ pub(crate) fn check(
     // (`own_record_of_another_batch`).
     let later_own_id = batch == BatchOfFind::Later && !found.weak();
     let later_span = later_own_id.then(|| span.clone());
-    let ranged = scopes
-        .ids_under_range()
-        .map(|ranged| (ranged, span.clone()));
+    let ranged = ranged_scope.map(|ranged| (ranged, span.clone()));
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
     let throws_in_read = run.loads_found
@@ -5239,12 +5264,21 @@ pub(crate) fn check(
         let Some((ranged, span)) = ranged else {
             return Ok(());
         };
+        let taken = (scopes.batch_span_of(query).start, holder);
+        if noted_before == Some(Some(taken)) {
+            return Ok(());
+        }
         let start = span.start;
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
             && !takes_query(holder_record(holder, start, &record, run.skipped));
         match takes && !ranged.refuses_find() {
-            true => Ok(()),
+            true => {
+                if asked.is_some() {
+                    seen.ranged.insert(ranged_key(), Some(taken));
+                }
+                Ok(())
+            }
             false => Err(NotNoted::NoHolder),
         }
     });

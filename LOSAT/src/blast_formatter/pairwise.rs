@@ -393,7 +393,7 @@ struct PlannedQuery<'a> {
     /// Under a sort, the hits (runs) that NCBI joins as they follow each other in the sort's order,
     /// where the report shows it (`sorted_join_shows`): refused unless the writers join the two
     /// (`refuse_writer_groups`).
-    sort_joins: Vec<(u32, u32)>,
+    sort_joins: Vec<(usize, usize)>,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -3978,7 +3978,7 @@ fn hits_as_shown<'db>(
         (i64, &ReadHits, bool),
         &super::formatting::Formatting,
     ),
-) -> (bool, Vec<(u32, u32)>, Result<()>) {
+) -> (bool, Vec<(usize, usize)>, Result<()>) {
     let shown = (described, formatting.counts.num_alignments);
     let anchored = view != PairwiseView::Pairwise;
     let views = (view, inputs.sort);
@@ -4019,7 +4019,7 @@ fn hits_as_shown<'db>(
             let pairs = order.windows(2).zip(joins);
             sort_joins = pairs
                 .filter(|(_, joins)| *joins)
-                .map(|(pair, _)| (pair[0] as u32, pair[1] as u32))
+                .map(|(pair, _)| (pair[0], pair[1]))
                 .collect();
         }
         Some((order, join))
@@ -4294,8 +4294,7 @@ fn refuse_writer_groups(
 ) -> Result<()> {
     for pq in planned {
         let mut parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
-        let joined =
-            |&(hit, next): &(u32, u32)| rank_joins_in_hit(&parsed, hit as usize, next as usize);
+        let joined = |&(hit, next): &(usize, usize)| rank_joins_in_hit(&parsed, hit, next);
         if !pq.sort_joins.iter().all(joined) {
             return Err(sorted_join_refusal());
         }

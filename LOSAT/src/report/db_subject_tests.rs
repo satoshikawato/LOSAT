@@ -7672,7 +7672,7 @@ fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it(
     assert_eq!(HitLoads::default().anchored_bioseq_in(0, 0, 1), 0);
 }
 
-// Rows `db.pdbchain.dl.domcopy.*`: the subjects that deltablast's domain database serves
+// Rows `db.fqb.o3.dl.copy.*`: the subjects that deltablast's domain database serves
 // (`CallReads::domain`) share a row where they are one Bioseq. The prefetch loads a blob for each
 // Seq-align id handle: the copies 0 and 1 of `gb|AB600003.1|` join, `gb|AB600003|` (2) is another.
 // One by one the scope finds the id of 2 in the sequence loaded for 0: one Bioseq by its sequence

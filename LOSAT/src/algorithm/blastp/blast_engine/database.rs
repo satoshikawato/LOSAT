@@ -3059,13 +3059,16 @@ impl AskEntry {
     }
 
     /// Whether the ask `self` of an accession without a version, answered by one sequence, may
-    /// show another, `load`, whose id has the accession and a version
-    /// (`LoaderAnswers::version_joins`). Not for two asks of one kind of call that its own
+    /// show another of the same database, `load`, whose id has the accession and a version
+    /// (`LoaderAnswers::version_joins`; the scope asks each loader's sequences apart, the domain
+    /// database's first, so a version that `-db` gave changes nothing of the domain database's
+    /// answer: rows `db.fqb.o3.dl.copy.dc.*`). Not for two asks of one kind of call that its own
     /// database answers: the walk's (`report::db_subject::ScopeWalk`).
     fn shows_version_of(self, load: AskEntry) -> bool {
         let (x, y) = (self.ask, load.ask);
-        (x.domain, x.ordinal) != (y.domain, y.ordinal)
-            && !(x.section == y.section && x.own() && y.own())
+        x.domain == y.domain
+            && x.ordinal != y.ordinal
+            && !(x.section == y.section && x.own())
             && self
                 .one_by_one()
                 .any(|ask| load.scopes().any(|load| ask.shows_load_of(load)))
@@ -3156,9 +3159,9 @@ impl LoaderAnswers {
     /// Records the ids of the ask `ask` (`ask_joins`' `id` and `held`) that have an accession, and
     /// returns an earlier ask of another version of one of them where one of the two asks for the
     /// accession without a version and reads one by one (`AskEntry::one_by_one`) what the scope
-    /// holds for it: the scope finds such an id in each sequence that it has loaded of that
-    /// accession and takes the highest version, not the one that the loader's lookup gives first,
-    /// which LOSAT shows. NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast
+    /// holds for it: the scope finds such an id in each sequence of that accession that it has
+    /// loaded from the database and takes the highest version, not the one that the loader's
+    /// lookup gives first, which LOSAT shows. NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0`, deltablast
     /// `-show_domain_hits` with the domain sequences `gb|AB600003.1|` and `gb|AB600003.3|`: `-db`'s
     /// `gb|AB600003|` shows the second.
     fn version_joins<'a>(

@@ -3354,7 +3354,7 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
 /// `gb|AB600003|`, which the domain database's lookup answers by `gb|AB600003.1|`, in either order
 /// of the asks. Not where the batch's prefetch asks for it (a blob for each id), but where NCBI
 /// makes that report in the epilog's scope; nor the sequence that answers it, another accession,
-/// or two ids with versions.
+/// two ids with versions, or a version that `-db` gave (rows `db.fqb.o3.dl.copy.dc.*`).
 #[test]
 fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
     let (bare, first, third) = (
@@ -3384,7 +3384,11 @@ fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
         };
         let case = format!("{prefetched} {last:?}");
         let mut one = answers();
+        let main_db = loader_ask(false, false, 1, prefetched);
         assert_eq!(one.version_joins(&other, [&other], section), None);
+        let mut db_first = answers();
+        assert_eq!(db_first.version_joins(&third, [], main_db), None);
+        assert_eq!(db_first.version_joins(&bare, [&first], main), None);
         assert_eq!(one.version_joins(&third, [&third], section), None);
         assert_eq!(one.version_joins(&first, [&first], main), None, "{case}");
         assert_eq!(

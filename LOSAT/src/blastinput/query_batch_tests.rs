@@ -3098,8 +3098,8 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
         ..find.clone()
     };
     again.keep_finds(vec![second.clone()]);
-    assert_eq!(again.adding.kept.get(&find.handle), Some(&0));
-    assert_eq!(again.adding.kept.len(), 1);
+    let kept: Vec<_> = again.kept_finds().collect();
+    assert_eq!(kept, [(&find.handle[..], 0)]);
     assert!(again.reads_by(&[find.clone(), second.clone(), find.clone()]));
     assert!(!again.reads_by(&[second, find.clone()]) && !again.reads_by(&[]));
     // Another walk of such a run's reports tells the find again.

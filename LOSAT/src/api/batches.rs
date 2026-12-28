@@ -468,26 +468,37 @@ fn dust_of(command: &Commands) -> Option<crate::algorithm::blastn::coordination:
     crate::algorithm::blastn::coordination::DustReading::of(&args)
 }
 
-/// Notes in the run's scope `scopes` the queries of its batch `batch` (`skipped` by record; its
-/// first record is the input record `start`, its first searched query `first_searched`) that DUST
-/// masks and that may bind a later batch's query, as BLASTN's loop notes them after the batch's
-/// search (`QueryScopes::note_dusted`).
-fn note_dusted(
-    scopes: &mut crate::blastinput::query_batch::QueryScopes,
-    dust: crate::algorithm::blastn::coordination::DustReading,
-    (batch, skipped): (&[FastaRecord], &[bool]),
-    (start, first_searched): (usize, usize),
-) {
-    use crate::blastinput::query_batch::QueryScopes;
-    let mut query = first_searched;
-    for (at, record) in batch.iter().enumerate().filter(|&(at, _)| !skipped[at]) {
-        if QueryScopes::repeat(Some(&*scopes), query).is_none() {
-            scopes.note_dusted(start + at, record, |searched| {
-                dust.masks(&record.seq()[searched])
-            });
-        }
-        query += 1;
-    }
+/// `f` of what the run's scope asks of the DUST `dust` of its queries, those of `inputs`
+/// (`QueryScopes::bind_dusted`); `None` without DUST. A call of the library's batches writes no
+/// request (`-export_search_strategy`) and no archive, and each batch's call resolves the
+/// `-subject` records that it finds as a query.
+fn with_dust<R>(
+    dust: Option<crate::algorithm::blastn::coordination::DustReading>,
+    inputs: Inputs<'_>,
+    f: impl FnOnce(Option<&crate::blastinput::query_batch::DustAsks<'_>>) -> R,
+) -> R {
+    use crate::blastinput::query_batch::{DustAsks, EarlierQuery};
+    let Some(dust) = dust else {
+        return f(None);
+    };
+    f(Some(&DustAsks {
+        masks: &|letters| dust.masks(letters),
+        requested: false,
+        archive: false,
+        earlier: &|records, masked| {
+            let query = |&at: &usize| {
+                let record = inputs.query.get(at)?;
+                Some(EarlierQuery {
+                    ids: record.believed_shared()?,
+                    masked: masked(record.seq()),
+                })
+            };
+            records.iter().map(query).collect()
+        },
+        subjects: inputs.subject,
+        database: inputs.database,
+        subject_found: false,
+    }))
 }
 
 /// Builds batch-local query views and local `RepeatQuery` entries when a batch in `run_batches`
@@ -610,15 +621,17 @@ impl Batches<'_> {
         let start = self.next_query;
         let query = self.inputs.query;
         // The count asks the run's scope of the batches before (`run_scopes`).
-        let (end, reached) = BatchCount::next_batch(
-            self.count.as_mut(),
-            &|record| query.get(record)?.believed_shared(),
-            &self.lengths,
-            &self.skipped,
-            start,
-            self.sizes.current(),
-            self.run_scopes.as_ref(),
-        );
+        let (end, reached) = with_dust(self.dust, self.inputs, |asks| {
+            crate::blastinput::query_batch::QueryScopes::next_dusted_batch(
+                self.run_scopes.as_mut(),
+                self.count.as_mut(),
+                &|record| query.get(record)?.believed_shared(),
+                (&self.lengths, &self.skipped),
+                start,
+                self.sizes.current(),
+                asks,
+            )
+        });
         if end > start {
             let counted = self.count.as_mut().map(BatchCount::take_counted);
             return (start..end, reached, counted);
@@ -679,26 +692,18 @@ impl Batches<'_> {
             None
         } else {
             let mut counted = counted;
-            if let (Some(scopes), Some(counted), Some(dust)) =
-                (self.run_scopes.as_mut(), counted.as_mut(), self.dust)
-            {
+            if let (Some(scopes), Some(counted)) = (self.run_scopes.as_mut(), counted.as_mut()) {
                 // A PSSM or an alignment query has no records, and no scope of the run.
                 let batch = &self.inputs.query[range.clone()];
                 let skipped = &self.skipped[range.clone()];
-                // A call of the library's batches writes no request (`-export_search_strategy`)
-                // and no archive.
-                let asks = crate::blastinput::query_batch::DustAsks {
-                    masks: &|letters| dust.masks(letters),
-                    requested: false,
-                    archive: false,
-                    earlier: &|records| {
-                        let ids = |&at: &usize| self.inputs.query.get(at)?.believed_shared();
-                        records.iter().map(ids).collect()
-                    },
-                };
-                dust_warnings = scopes.bind_dusted(counted, batch, skipped, first_searched, &asks);
+                dust_warnings = with_dust(self.dust, self.inputs, |asks| {
+                    asks.map(|asks| {
+                        scopes.bind_dusted(counted, batch, skipped, first_searched, asks)
+                    })
+                    .unwrap_or_default()
+                });
             }
-            let refusal = match self.run_scopes.as_mut().map(|scopes| {
+            match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_records(
                     self.inputs.query[range.clone()]
                         .iter()
@@ -715,21 +720,7 @@ impl Batches<'_> {
                     None => return Err(Error::search(&error)),
                 },
                 _ => None,
-            };
-            if let (Some(scopes), None, Some(dust)) =
-                (self.run_scopes.as_mut(), refusal.as_ref(), self.dust)
-            {
-                note_dusted(
-                    scopes,
-                    dust,
-                    (
-                        &self.inputs.query[range.clone()],
-                        &self.skipped[range.clone()],
-                    ),
-                    (range.start, first_searched),
-                );
             }
-            refusal
         };
         let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
             self.run_scopes.as_ref().map_or_else(

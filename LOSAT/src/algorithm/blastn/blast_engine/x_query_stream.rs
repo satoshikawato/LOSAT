@@ -1166,23 +1166,36 @@ impl<'a> Queries<'a> {
         }
     }
 
-    /// The Seq-ids that `-parse_deflines` read of the input records `wanted` (ascending and
-    /// distinct) of the batches before (`query_batch::DustAsks::earlier`): of those that the loop
-    /// took out of a store, as its earlier records have them (`Store::earlier_records`: the file is
-    /// read again once for all of them); `None` for a record without them or not at hand.
-    pub(super) fn earlier_ids(
+    /// The input records `wanted` (ascending and distinct) of the batches before, each with the
+    /// Seq-ids that `-parse_deflines` read and whether `masked` of its letters
+    /// (`query_batch::DustAsks::earlier`): of those that the loop took out of a store, as its
+    /// earlier records have them (`Store::earlier_records`: the file is read again once for all of
+    /// them); `None` for a record without ids or not at hand.
+    pub(super) fn earlier_queries(
         &self,
         wanted: &[usize],
-    ) -> Vec<Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>> {
+        masked: &dyn Fn(&[u8]) -> bool,
+    ) -> Vec<Option<crate::blastinput::query_batch::EarlierQuery>> {
+        let query = |record: &FastaRecord| {
+            Some(crate::blastinput::query_batch::EarlierQuery {
+                ids: record.believed_shared()?,
+                masked: masked(record.seq()),
+            })
+        };
         let read = match self {
+            Queries::Records { input, .. } => {
+                return (wanted.iter())
+                    .map(|&record| query(input.get(record)?))
+                    .collect();
+            }
             Queries::Taken(store) => store.earlier_records(wanted).and_then(|read| read.ok()),
-            _ => None,
+            Queries::Streamed(_) => None,
         };
         match read {
             Some(records) => (records.iter())
-                .map(|record| record.as_ref()?.believed_shared())
+                .map(|record| query(record.as_ref()?))
                 .collect(),
-            None => wanted.iter().map(|&input| self.believed(input)).collect(),
+            None => wanted.iter().map(|_| None).collect(),
         }
     }
 

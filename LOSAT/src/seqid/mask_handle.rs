@@ -602,6 +602,53 @@ impl<'f> AccessionForm<'f> {
     }
 }
 
+/// The info that the packed handles without a version of every accession with one prefix (without
+/// case) and number of digits share in a tree (`mask_info_key`; the packed tree's `TKey`): where one
+/// exists, `FindReverseMatch` of an id of another such accession makes that one's handle too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PackedInfo {
+    tree: u8,
+    prefix: [u8; 7],
+    prefix_len: u8,
+    digits: u8,
+}
+
+impl AccessionForm<'_> {
+    /// Whether the handle packs and has no version.
+    pub(crate) fn is_versionless(&self) -> bool {
+        self.packs() && self.version.is_none()
+    }
+
+    /// The compact form of the accession alone, where that packs.
+    pub(crate) fn versionless(&self) -> Option<Vec<u8>> {
+        textseq_packed_split(self.accession)?;
+        let mut form = vec![self.tree];
+        textseq_fields_key(
+            self.tree,
+            Some(self.accession),
+            None,
+            None,
+            None,
+            &mut CompactKey(&mut form),
+        );
+        Some(form)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328
+    /// The info of [`Self::versionless`].
+    pub(crate) fn versionless_info(&self) -> Option<PackedInfo> {
+        let (prefix_len, digits) = textseq_packed_split(self.accession)?;
+        let mut prefix = [0; 7];
+        prefix[..prefix_len].copy_from_slice(&self.accession[..prefix_len]);
+        Some(PackedInfo {
+            tree: self.tree,
+            prefix,
+            prefix_len: prefix_len as u8,
+            digits: digits as u8,
+        })
+    }
+}
+
 /// The next byte of a compact form ([`AccessionForm::of`]).
 fn take_byte(rest: &mut &[u8]) -> Option<u8> {
     let (&byte, after) = rest.split_first()?;

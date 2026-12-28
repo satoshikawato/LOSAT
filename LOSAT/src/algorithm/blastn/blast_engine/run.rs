@@ -9333,9 +9333,10 @@ fn next_loop_batch<'a>(
     query_input: &'a QueryInput,
     lengths: &'a [usize],
     query_offsets: &'a [usize],
-    (batch_count, scopes): (
+    (batch_count, scopes, dust): (
         &mut Option<BatchCount>,
-        Option<&crate::blastinput::query_batch::QueryScopes>,
+        Option<&mut crate::blastinput::query_batch::QueryScopes>,
+        Option<&crate::blastinput::query_batch::DustAsks<'_>>,
     ),
     reading: &mut QueryReading,
     reading_ended: &mut bool,
@@ -9368,14 +9369,14 @@ fn next_loop_batch<'a>(
             last: live.last,
         });
     }
-    let (input_end, reached_size) = BatchCount::next_batch(
+    let (input_end, reached_size) = crate::blastinput::query_batch::QueryScopes::next_dusted_batch(
+        scopes,
         batch_count.as_mut(),
         &|record| queries.believed(record),
-        &query_input.input_lengths,
-        &query_input.skipped,
+        (&query_input.input_lengths, &query_input.skipped),
         input_start,
         batch_size,
-        scopes,
+        dust,
     );
     let std::ops::Range { start, end } = query_input.searched_in(input_start..input_end);
     let reading_ends_here = input_end == query_input.input_lengths.len()
@@ -9519,9 +9520,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 /// NCBI's scope finds them too, for the batch's request written before that failure; the refusal
 /// is returned with no repeats (the batch is not searched). `count`: the run's count of the
 /// records into the batches (`BatchCount`), what it read of the batch's records the add takes
-/// (`BatchCount::take_counted`: they are read once), with or without scopes. `dust`: the DUST of
-/// the search (`QueryScopes::bind_dusted`), whose warnings of NCBI's scope go to `warnings`, with
-/// whether the run writes the BLAST archive.
+/// (`BatchCount::take_counted`: they are read once), with or without scopes. `dust`: what the
+/// scopes ask of the search's DUST (`QueryScopes::bind_dusted`), whose warnings of NCBI's scope go
+/// to `warnings`.
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -9529,13 +9530,12 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
-    (request, count, (dust, warnings, archive)): (
+    (request, count, (dust, warnings)): (
         bool,
         Option<&mut BatchCount>,
         (
-            Option<super::super::coordination::DustReading>,
+            Option<&crate::blastinput::query_batch::DustAsks<'_>>,
             &mut Vec<u8>,
-            bool,
         ),
     ),
 ) -> (
@@ -9548,14 +9548,8 @@ fn add_batch_to_scopes<'a>(
         return (None, Vec::new());
     };
     // The queries that DUST binds to another of their scope are repeats of that one too.
-    if let (Some(counted), Some(dust)) = (counted.as_mut(), dust) {
-        let asks = crate::blastinput::query_batch::DustAsks {
-            masks: &|letters| dust.masks(letters),
-            requested: request,
-            archive,
-            earlier: &|records| queries.earlier_ids(records),
-        };
-        *warnings = scopes.bind_dusted(counted, batch.input(), skipped, searched.start, &asks);
+    if let (Some(counted), Some(asks)) = (counted.as_mut(), dust) {
+        *warnings = scopes.bind_dusted(counted, batch.input(), skipped, searched.start, asks);
     }
     if let Err(refusal) = scopes.add_counted_batch(batch.input(), skipped, searched.start, counted)
     {
@@ -9601,40 +9595,6 @@ fn add_batch_to_scopes<'a>(
     ) {
         Ok(()) => (None, repeats),
         Err(refusal) => (Some(refusal), Vec::new()),
-    }
-}
-
-/// Notes in the run's scopes the queries of the batch just searched that DUST masks and that may
-/// bind a later batch's query (`QueryScopes::note_dusted`): the batch's searched records
-/// `queries`, each with its input record in the run (`ordinals`), but those read as an earlier
-/// record (`repeats`). `query_masks`: the search's masks of the queries, which are DUST's where no
-/// other mask joins them; else, and in a batch without them, DUST reads such a query again.
-fn note_dusted_queries(
-    args: &BlastnArgs,
-    scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
-    dust: Option<super::super::coordination::DustReading>,
-    (queries, ordinals, repeats): (
-        &[FastaRecord],
-        &[usize],
-        &[Option<crate::blastinput::query_batch::RepeatQuery>],
-    ),
-    query_masks: &[Vec<MaskedInterval>],
-) {
-    let (Some(scopes), Some(dust)) = (scopes, dust) else {
-        return;
-    };
-    let of_dust = query_masks.len() == queries.len()
-        && !args.lcase_masking
-        && args.window_masker.is_none()
-        && args.repeat_filter.is_none();
-    for (index, query) in queries.iter().enumerate() {
-        if repeats.get(index).is_some_and(Option::is_some) {
-            continue;
-        }
-        scopes.note_dusted(ordinals[index], query, |_| match of_dust {
-            true => !query_masks[index].is_empty(),
-            false => dust.masks(query.seq()),
-        });
     }
 }
 
@@ -10521,23 +10481,6 @@ impl SubjectFindRun {
         Ok(())
     }
 
-    /// Gives the scope the Seq-ids of the `-subject` records, which NCBI's scope holds before the
-    /// first query, where a read met one that it finds as a query (`resolve`).
-    fn hand_record_handles(
-        &self,
-        source: SubjectSource<'_>,
-        query_scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
-        args: &BlastnArgs,
-    ) {
-        let differs = (args.id_scope.as_deref()).is_some_and(|scope| scope.differs());
-        if let (SubjectSource::Prepared(prepared), Some(scopes), true) =
-            (source, query_scopes, differs)
-        {
-            let records = prepared.records.iter().filter_map(FastaRecord::believed);
-            scopes.note_record_handles(records.flat_map(|ids| &ids.ids));
-        }
-    }
-
     /// The queries whose Bioseqs the `-subject` archive of a report call writes in the places of
     /// the records found (line RG-XT item X7-6c): the finds of the batch resolved last
     /// (`SubjectFinds::archived`; their queries are of the run's first batch, which every batch's
@@ -11071,7 +11014,12 @@ fn run_in_pool(
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count =
         BatchCount::of(query_scopes.as_ref()).map(|count| count.with_sizes(&sizes));
-    let dust = super::super::coordination::DustReading::of(&args);
+    // What the queries' scopes ask of DUST (`QueryScopes::bind_dusted`); `None` without it.
+    let dust_reading = super::super::coordination::DustReading::of(&args);
+    let masks = |letters: &[u8]| dust_reading.is_some_and(|dust| dust.masks(letters));
+    let earlier_queries = |records: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
+        queries.earlier_queries(records, masked)
+    };
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::QueryFetches`).
@@ -11101,6 +11049,18 @@ fn run_in_pool(
         // `CFastaReader` writes its messages about a batch's queries (their lines and
         // titles) when it reads them, after the report of the batch before: before the
         // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
+        let dust = dust_reading.map(|_| crate::blastinput::query_batch::DustAsks {
+            masks: &masks,
+            requested: args.strategy.is_some(),
+            archive: outputs.writes_archive(),
+            earlier: &earlier_queries,
+            subjects: match source {
+                SubjectSource::Prepared(prepared) => prepared.records,
+                SubjectSource::Database(_) => &[],
+            },
+            database: matches!(source, SubjectSource::Database(_)),
+            subject_found: (args.id_scope.as_deref()).is_some_and(|scope| scope.differs()),
+        });
         // EXPERIMENT (LOSAT_X_QSTREAM): the batch's records, read now from the query file when
         // the switch acts (`Mode::Live` in one pass, or `Mode::Parts` from the first reading's
         // parts).
@@ -11122,7 +11082,7 @@ fn run_in_pool(
             query_input,
             &lengths,
             &query_offsets,
-            (&mut batch_count, query_scopes.as_ref()),
+            (&mut batch_count, query_scopes.as_mut(), dust.as_ref()),
             &mut reading,
             &mut reading_ended,
             input_start,
@@ -11231,7 +11191,6 @@ fn run_in_pool(
         // checks before its set-up, which gives NCBI's error of the subjects first, before the
         // search. The batch's repeats (line RG-KB item 7d): `add_batch_to_scopes`.
         let mut scope_warnings = Vec::new();
-        subject_finds.hand_record_handles(source, query_scopes.as_mut(), &args);
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -11242,7 +11201,7 @@ fn run_in_pool(
             (
                 args.strategy.is_some(),
                 batch_count.as_mut(),
-                (dust, &mut scope_warnings, outputs.writes_archive()),
+                (dust.as_ref(), &mut scope_warnings),
             ),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
@@ -12105,13 +12064,6 @@ fn run_in_pool(
                 bw[index].first_format_lines(&messages);
             }
         }
-        note_dusted_queries(
-            &args,
-            query_scopes.as_mut(),
-            dust,
-            (batch_records.searched(), &batch_ordinals, &repeats),
-            &batch.query_masks,
-        );
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);
         batching.batch_size = sizes.current();

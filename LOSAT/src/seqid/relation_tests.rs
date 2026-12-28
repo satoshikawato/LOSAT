@@ -495,53 +495,39 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     }
 }
 
-// The handles that a record which holds an own key first is asked beside (`held_beside`): its own,
-// every id's, then those of the table of other handles of the accession; a record that is first
-// with none has the table's alone, as has every record once the store's reader has ended.
+// Every handle that the store keeps, with its first record (`QueryHandles::each`): those of the
+// records first with an own key, then the table's; the table's alone once the reader has ended.
 #[test]
-fn query_handles_list_the_handles_beside_a_first_record() {
+fn query_handles_list_every_handle_with_its_first_record() {
     for key_of in FORM_KEYS {
         let mut index = QueryIndex::default();
         let mut handles = QueryHandles::keyed(key_of);
-        for (item, text) in [
-            (0, "gb|KCW99999.1|KCNA"),
-            (1, "gb|KCW99999.1|KCNB"),
-            (2, "gb|KCW99998.1|KCNC"),
-            (2, "gb|KCW99997.1|"),
-            (3, "gb|KCW99998.1|"),
-        ] {
+        assert_eq!(handles.each().count(), 0);
+        let of_first: Vec<(usize, String)> = (0..70)
+            .map(|item| (item, format!("gb|KCW{}.1|KCNA", 91000 + item)))
+            .collect();
+        let others = [
+            (70, "gb|KCW91001.1|KCNB".to_owned()),
+            (71, "gb|KCW91001.1|".to_owned()),
+        ];
+        // An exact repeat adds none.
+        let repeat = (72, "gb|KCW91001.1|KCNB".to_owned());
+        for (item, text) in of_first.iter().chain(&others).chain([&repeat]) {
             let added = id(text);
-            let earlier = index.add_keys(item, OwnKeys::of(&added).keys(), &added);
-            handles.add(HandlesBefore::NONE, item, form(&added).as_deref(), earlier);
+            let earlier = index.add_keys(*item, OwnKeys::of(&added).keys(), &added);
+            handles.add(HandlesBefore::NONE, *item, form(&added).as_deref(), earlier);
         }
-        let held = |handles: &QueryHandles, first: usize| -> Vec<(usize, Vec<u8>)> {
-            let accession = |version: &str| {
-                let form = form(&id(&format!("gb|{version}|"))).expect("a handle");
-                let form = crate::seqid::mask_handle::AccessionForm::of(&form);
-                form.expect("an accession").accession_key()
-            };
-            // Of the two accessions that other handles hold; another accession's are not given.
-            let both = [accession("KCW99999.1"), accession("KCW99998.1")];
-            let own = handles.held_beside(first, &accession("KCW99997.1"));
-            let beside = both
-                .iter()
-                .flat_map(|accession| handles.held_beside(usize::MAX, accession));
-            (own.filter(|&(record, _)| record == first).chain(beside))
-                .map(|(record, form)| (record, form.to_vec()))
-                .collect()
+        let held = |handles: &QueryHandles| -> Vec<(usize, Vec<u8>)> {
+            let each = handles.each();
+            each.map(|(record, form)| (record, form.to_vec())).collect()
         };
-        let of = |record: usize, text: &str| (record, form(&id(text)).expect("a handle"));
-        let others = [of(1, "gb|KCW99999.1|KCNB"), of(3, "gb|KCW99998.1|")];
-        let of_first = |first: &[(usize, Vec<u8>)]| [first, &others[..]].concat();
-        assert_eq!(held(&handles, 0), of_first(&[of(0, "gb|KCW99999.1|KCNA")]));
-        assert_eq!(held(&handles, 1), others);
-        assert_eq!(
-            held(&handles, 2),
-            of_first(&[of(2, "gb|KCW99998.1|KCNC"), of(2, "gb|KCW99997.1|")])
-        );
-        assert_eq!(held(&handles, 9), others, "no record of the store");
+        let forms = |of: &[(usize, String)]| -> Vec<(usize, Vec<u8>)> {
+            let form = |text: &str| form(&id(text)).expect("a handle");
+            of.iter().map(|(item, text)| (*item, form(text))).collect()
+        };
+        assert_eq!(held(&handles), [forms(&of_first), forms(&others)].concat());
         handles.end_reading();
-        assert_eq!(held(&handles, 0), others);
+        assert_eq!(held(&handles), forms(&others));
     }
 }
 

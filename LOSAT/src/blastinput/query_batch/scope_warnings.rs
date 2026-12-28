@@ -21,36 +21,15 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use super::EarlierIds;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqid::mask_handle::{self, textseq_pack_prefix, AccessionForm};
+use crate::seqid::scope_log::{FailedBind, ScopeLog, Synonyms, Taken};
 use crate::seqid::ParsedSeqId;
 
-/// Which synonyms of a Bioseq's id a handle is of; the id by its place among the record's ids with
-/// a handle form (`Peer::forms`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Synonyms {
-    /// The handles that the id reverse-matches.
-    Matching(usize),
-    /// The id without its name and release.
-    Nameless(usize),
-}
-
-/// A synonym of the record `record` that the scope has resolved to the record `held` (their
-/// numbers in the scope).
-pub(super) struct FailedBind {
-    pub(super) record: usize,
-    pub(super) of: Synonyms,
-    pub(super) handle: Vec<u8>,
-    pub(super) held: usize,
-}
-
-impl FailedBind {
-    /// Whether the synonyms are of one id of one Bioseq.
-    fn same_id(&self, other: &Self) -> bool {
-        (self.record, self.of) == (other.record, other.of)
-    }
+/// Whether the synonyms are of one id of one Bioseq.
+fn same_id(one: &FailedBind, other: &FailedBind) -> bool {
+    (one.record, one.of) == (other.record, other.of)
 }
 
 /// The Seq-ids that made the infos of a run's handles (`mask_handle::mask_info_key`), by info: the
@@ -118,8 +97,11 @@ pub(super) struct Texts<'r> {
     /// The batch's records, of which the first is `before` in the scope.
     pub(super) batch: &'r [FastaRecord],
     pub(super) before: usize,
-    /// The ids of the records of the batches before that share an accession with the batch's.
-    pub(super) earlier: &'r EarlierIds,
+    /// The log of the scope, which holds the ids of the records that share an accession with the
+    /// batch's: the `-subject` records and those of the batches before.
+    pub(super) log: &'r ScopeLog,
+    /// The records of `log` before the batch's (`Texts::of_log`), made where a line asks them.
+    pub(super) records: std::cell::OnceCell<Vec<(Taken, &'r BelievedIds)>>,
     /// The ids of the records asked of the batches before (`DustAsks::earlier`).
     pub(super) read_earlier: &'r dyn Fn(&[usize]) -> Vec<Option<Arc<BelievedIds>>>,
     /// The ids that DUST's synonyms took without their name, in order: each its record's number
@@ -140,7 +122,7 @@ fn is_handle_of(id: &ParsedSeqId, handle: &[u8]) -> bool {
     crate::seqid::relation::query_handle_into(id, &mut form) && form == handle
 }
 
-impl Texts<'_> {
+impl<'r> Texts<'r> {
     /// NCBI's lines, in LOSAT's words, of the failed binds `failed` in the program `program`, which
     /// are put in their order; `None` where the ids of a record are not at hand.
     pub(super) fn warnings(&self, failed: &mut [FailedBind], program: &str) -> Option<Vec<u8>> {
@@ -148,11 +130,9 @@ impl Texts<'_> {
         if failed.is_empty() {
             return Some(lines);
         }
-        let mut before: Vec<_> = self.earlier.iter().collect();
-        before.sort_unstable_by_key(|&(&record, _)| record);
-        let infos = self.infos(before.into_iter().map(|(_, ids)| &**ids));
+        let infos = self.infos(self.of_log().map(|(_, ids)| ids));
         let method = crate::wording::internal_names_text("CScope::GetSynonyms: ");
-        for same in failed.chunk_by_mut(FailedBind::same_id) {
+        for same in failed.chunk_by_mut(same_id) {
             same.sort_by_key(|bind| !packs(&bind.handle));
             for bind in same.iter() {
                 lines.extend_from_slice(b"Warning: (1202.17) [");
@@ -160,7 +140,7 @@ impl Texts<'_> {
                 lines.extend_from_slice(b"] ");
                 lines.extend_from_slice(method.as_bytes());
                 lines.extend_from_slice(b"Bioseq[");
-                push_ids(&infos, &self.ids_of(bind.record)?.ids, &mut lines);
+                push_ids(&infos, &self.ids_of_query(bind.record)?.ids, &mut lines);
                 lines.extend_from_slice(b"]: id ");
                 crate::seqid::label::fasta(&self.shown_id(&infos, bind)?, &mut lines);
                 lines.extend_from_slice(b" is resolved to another Bioseq[");
@@ -183,21 +163,35 @@ impl Texts<'_> {
             [] => Vec::new(),
             before => (self.read_earlier)(before),
         };
-        let infos = self.infos(before.iter().flatten().map(|ids| &**ids));
+        let subjects = (self.of_log()).filter(|(taken, _)| matches!(taken, Taken::Record(_)));
+        let before = before.iter().flatten().map(|ids| &**ids);
+        let infos = self.infos(subjects.map(|(_, ids)| ids).chain(before));
         let sure = |id: &ParsedSeqId| {
             infos.one_text(id) && (self.first_ids || mask_handle::handle_fasta_is_own(id))
         };
-        failed.chunk_by(FailedBind::same_id).all(|same| {
+        failed.chunk_by(same_id).all(|same| {
             same.iter().filter(|bind| !packs(&bind.handle)).count() < 2
                 && same.iter().all(|bind| {
-                    [bind.record, bind.held].into_iter().all(|record| {
-                        (self.ids_of(record)).is_some_and(|ids| ids.ids.iter().all(sure))
-                    }) && self.shown_id(&infos, bind).is_some_and(|id| sure(&id))
+                    [Taken::Query(bind.record), bind.held]
+                        .into_iter()
+                        .all(|record| {
+                            (self.ids_of(record)).is_some_and(|ids| ids.ids.iter().all(sure))
+                        })
+                        && self.shown_id(&infos, bind).is_some_and(|id| sure(&id))
                 })
         })
     }
 
-    /// The infos of the ids of the records `before` of the batches before, of the batch's, then of
+    /// The records of the log before the batch's (`ScopeLog::records`).
+    fn of_log(&self) -> impl Iterator<Item = (Taken, &'r BelievedIds)> + '_ {
+        let records = self.records.get_or_init(|| self.log.records());
+        records.iter().copied().filter(|&(taken, _)| match taken {
+            Taken::Record(_) => true,
+            Taken::Query(number) => number < self.before,
+        })
+    }
+
+    /// The infos of the ids of the records `before` before the batch's, of the batch's, then of
     /// those that DUST's synonyms took without their name.
     fn infos<'i>(&self, before: impl Iterator<Item = &'i BelievedIds>) -> Infos {
         let mut infos = Infos::default();
@@ -208,7 +202,8 @@ impl Texts<'_> {
             ids.ids.iter().for_each(|id| infos.note(id));
         }
         for &(record, at) in self.nameless {
-            if let Some(id) = self.id_at(record, at).and_then(without_name) {
+            let id = self.id_at(record, at);
+            if let Some(id) = id.and_then(|id| without_name(id, false)) {
                 infos.note(&id);
             }
         }
@@ -216,17 +211,23 @@ impl Texts<'_> {
     }
 
     /// The ids of the record `record` of the scope.
-    fn ids_of(&self, record: usize) -> Option<&BelievedIds> {
-        match record.checked_sub(self.before) {
-            Some(place) => self.batch.get(place)?.believed(),
-            None => self.earlier.get(&record).map(|ids| &**ids),
+    fn ids_of(&self, record: Taken) -> Option<&BelievedIds> {
+        match record {
+            Taken::Query(number) if number >= self.before => {
+                self.batch.get(number - self.before)?.believed()
+            }
+            _ => self.log.ids_of(record),
         }
+    }
+
+    fn ids_of_query(&self, record: usize) -> Option<&BelievedIds> {
+        self.ids_of(Taken::Query(record))
     }
 
     /// The id at the place `at` of the ids of the record `record` that have a handle form.
     fn id_at(&self, record: usize, at: usize) -> Option<&ParsedSeqId> {
         let mut form = Vec::new();
-        let ids = self.ids_of(record)?.ids.iter();
+        let ids = self.ids_of_query(record)?.ids.iter();
         ids.filter(|id| crate::seqid::relation::query_handle_into(id, &mut form))
             .nth(at)
     }
@@ -234,21 +235,18 @@ impl Texts<'_> {
     /// The Seq-id that NCBI writes of the handle of `bind`: the asking id itself or without its
     /// name, as it spells it, else the id of the handle that the tree gave for it.
     fn shown_id(&self, infos: &Infos, bind: &FailedBind) -> Option<ParsedSeqId> {
+        let (Synonyms::Nameless(at) | Synonyms::Matching(at)) = bind.of;
+        let asks = self.id_at(bind.record, at)?;
         match bind.of {
-            Synonyms::Nameless(at) => {
-                let nameless = without_name(self.id_at(bind.record, at)?)?;
-                return Some(infos.shown(&nameless));
+            Synonyms::Nameless(_) => return Some(infos.shown(&without_name(asks, false)?)),
+            Synonyms::Matching(_) if is_handle_of(asks, &bind.handle) => {
+                return Some(infos.shown(asks));
             }
-            Synonyms::Matching(at) => {
-                let own = self.id_at(bind.record, at)?;
-                if is_handle_of(own, &bind.handle) {
-                    return Some(infos.shown(own));
-                }
-            }
+            Synonyms::Matching(_) => {}
         }
         let holds = |id: &&ParsedSeqId| is_handle_of(id, &bind.handle);
         let held = self.ids_of(bind.held)?;
-        let of_run = (self.earlier.values().map(|ids| &**ids))
+        let of_run = (self.of_log().map(|(_, ids)| ids))
             .chain(self.batch.iter().filter_map(FastaRecord::believed));
         if let Some(id) = (std::iter::once(held).chain(of_run))
             .flat_map(|ids| &ids.ids)
@@ -256,8 +254,10 @@ impl Texts<'_> {
         {
             return Some(infos.kept(id));
         }
-        (held.ids.iter().chain(&self.ids_of(bind.record)?.ids))
-            .filter_map(without_name)
+        // An id that no record holds: one of these without its name, or the accession alone.
+        (held.ids.iter().chain(&self.ids_of_query(bind.record)?.ids))
+            .flat_map(|id| [without_name(id, false), without_name(id, true)])
+            .flatten()
             .find(|id| holds(&id))
             .map(|id| infos.kept(&id))
     }
@@ -273,11 +273,12 @@ fn push_ids(infos: &Infos, ids: &[ParsedSeqId], out: &mut Vec<u8>) {
     }
 }
 
-/// The Textseq-id `id` without its name and release.
-fn without_name(id: &ParsedSeqId) -> Option<ParsedSeqId> {
+/// The Textseq-id `id` without its name and release, and without its version where `bare`.
+fn without_name(id: &ParsedSeqId, bare: bool) -> Option<ParsedSeqId> {
     let mut nameless = id.clone();
     let text = nameless.textseq_mut()?;
     text.name = None;
     text.release = None;
+    text.version = text.version.filter(|_| !bare);
     Some(nameless)
 }

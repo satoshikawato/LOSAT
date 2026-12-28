@@ -1,4 +1,4 @@
-use super::super::{BatchCount, DustAsks, QueryScopeSpan, QueryScopes, RepeatQuery};
+use super::super::{BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, RepeatQuery};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
 
@@ -31,51 +31,63 @@ fn read(scopes: &mut QueryScopes, batches: &[Vec<FastaRecord>]) -> (Vec<usize>, 
 fn read_batches(
     scopes: &mut QueryScopes,
     batches: &[Vec<FastaRecord>],
+    asks: (bool, bool),
+) -> (Vec<usize>, Option<String>, String) {
+    read_beside(scopes, &[], batches, asks)
+}
+
+/// `read_batches` of a run whose `-subject` records are `subjects`.
+fn read_beside(
+    scopes: &mut QueryScopes,
+    subjects: &[FastaRecord],
+    batches: &[Vec<FastaRecord>],
     (requested, archive): (bool, bool),
 ) -> (Vec<usize>, Option<String>, String) {
     let mut warnings = Vec::new();
-    let ids = |wanted: &[usize]| {
-        let ids_of = |&record: &usize| batches.iter().flatten().nth(record)?.believed_shared();
-        wanted.iter().map(ids_of).collect::<Vec<_>>()
+    let earlier = |wanted: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
+        let query = |&record: &usize| {
+            let record = batches.iter().flatten().nth(record)?;
+            Some(EarlierQuery {
+                ids: record.believed_shared()?,
+                masked: masked(record.seq()),
+            })
+        };
+        wanted.iter().map(query).collect::<Vec<_>>()
+    };
+    let asks = DustAsks {
+        masks: &masks,
+        requested,
+        archive,
+        earlier: &earlier,
+        subjects,
+        database: false,
+        subject_found: !subjects.is_empty(),
     };
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
-    let (mut first, mut input) = (0, 0);
+    let mut first = 0;
     for batch in batches {
-        for record in batch {
-            letters.push(count.count(
-                record.believed(),
-                record.seq().len(),
-                skips(record),
-                scopes.run_scope(),
-            ));
-        }
+        letters.extend(scopes.count_dusted(&mut count, &asks, |count, scopes| {
+            let mut letters = Vec::new();
+            for record in batch {
+                letters.push(count.count(
+                    record.believed(),
+                    record.seq().len(),
+                    skips(record),
+                    scopes.run_scope(),
+                ));
+            }
+            letters
+        }));
         let mut counted = count.take_counted();
         count.end_batch();
         let skipped: Vec<bool> = batch.iter().map(skips).collect();
-        let asks = DustAsks {
-            masks: &masks,
-            requested,
-            archive,
-            earlier: &ids,
-        };
         warnings.extend(scopes.bind_dusted(&mut counted, batch, &skipped, first, &asks));
         if let Err(refusal) = scopes.add_counted_batch(batch, &skipped, first, Some(counted)) {
             let warnings = String::from_utf8(warnings).unwrap();
             return (letters, Some(refusal.to_string()), warnings);
         }
-        for (record, _) in batch.iter().zip(&skipped).filter(|&(_, &skips)| !skips) {
-            let input = input
-                + batch
-                    .iter()
-                    .position(|own| std::ptr::eq(own, record))
-                    .unwrap();
-            if QueryScopes::repeat(Some(&*scopes), first).is_none() {
-                scopes.note_dusted(input, record, |_| masks(record.seq()));
-            }
-            first += 1;
-        }
-        input += batch.len();
+        first += skipped.iter().filter(|&&skips| !skips).count();
     }
     (letters, None, String::from_utf8(warnings).unwrap())
 }
@@ -430,5 +442,48 @@ fn dusts_bind_does_not_tell_the_reading_of_a_later_query_where_no_find_is_told()
         assert_eq!(read(&mut scopes, &batches).1, None);
         let best = |item: usize| Some(&batches[item][0].believed()?.best);
         assert_eq!(scopes.later_own_handle(&bare, &best), later);
+    }
+}
+
+// Handles that a `-subject` record holds, or that another accession made, exist when DUST asks for
+// the synonyms of a batch's query (NCBI BLAST+ 2.17.0, `h/lead149/ST2B/p`): in the first batch each
+// is the masked query from then on; past it a report may have looked the record up before, which
+// the scopes do not know, so a later query of the record's id is refused.
+#[test]
+fn a_later_query_is_the_masked_one_whose_synonym_existed_before_it() {
+    let record = nucleotides(b">gb|ZZZ91010.1|KCNB s\nACGTT\n");
+    let masked = ">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n";
+    let run = |subjects: &[FastaRecord], batches: &[&str]| {
+        let batches: Vec<_> = (batches.iter())
+            .map(|batch| nucleotides(batch.as_bytes()))
+            .collect();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let (letters, refusal, _) = read_beside(&mut scopes, subjects, &batches, (false, false));
+        let repeats = QueryScopes::repeats_in(Some(&scopes), 0..9).to_vec();
+        (letters, refusal.is_some(), repeats)
+    };
+    let named = ">gb|ZZZ91010.1|KCNB b\nACGT\n";
+    let first = |query| vec![(query, repeat_of(0, 10))];
+    assert_eq!(
+        run(&record, &[masked, named]),
+        (vec![10, 10], false, first(1))
+    );
+    assert_eq!(run(&[], &[masked, named]), (vec![10, 4], false, vec![]));
+    let other = ">lcl|o o\nACG\n";
+    let (letters, refused, _) = run(&record, &[other, masked, named]);
+    assert_eq!((letters, refused), (vec![3, 10, 4], true));
+    // The accession alone, by one of the same prefix and number of digits, whoever read it.
+    let bare = ">gb|ZZZ91010| b\nACGT\n";
+    let like = nucleotides(b">emb|ZZZ55555| s\nACGTT\n");
+    assert_eq!(run(&like, &[masked, bare]), (vec![10, 10], false, first(1)));
+    let query = ">gb|ZZZ55555| a\nACG\n".to_owned() + masked;
+    let of_query = vec![(2, repeat_of(1, 10))];
+    assert_eq!(
+        run(&[], &[&query, bare]),
+        (vec![3, 10, 10], false, of_query)
+    );
+    let unlike = nucleotides(b">gb|ZZZ555555| s\nACGTT\n");
+    for subjects in [&unlike[..], &[]] {
+        assert!(run(subjects, &[masked, bare]).1);
     }
 }

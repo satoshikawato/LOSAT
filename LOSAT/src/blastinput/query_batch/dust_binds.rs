@@ -3,36 +3,46 @@
 //!
 //! NCBI's reader takes each record's length without resolving its Seq-id in the scope, so that a
 //! batch's set-up is the first to look the ids of its queries up. DUST reads the batch's queries
-//! in order: it resolves each query's own id (the first added Bioseq with the handle), and where
-//! it masks a letter, its map of the masks to the query's Seq-loc asks the scope for the synonyms
-//! of that Bioseq, once a Bioseq: every handle that exists then and that one of the Bioseq's ids
-//! reverse-matches (`mask_handle::AccessionForm::reverse_matches`: the accession in the same tree,
-//! the version or none, whatever the name), and each id without its name and release. A synonym
-//! that nothing has resolved yet is bound to the Bioseq for as long as the scope lasts: a later
-//! query `gb|X.1|` or `gb|X.1|KCNB` of `gb|X.1|KCNA` is then searched and shown as that one, as an
-//! exact repeat is (`RepeatQuery`). A synonym resolved to another Bioseq stays so, and NCBI
-//! writes `Warning: (1202.17) [blastn] CScope::GetSynonyms: ...` (`scope_warnings`).
+//! in order: it resolves each query's own id, and where it masks a letter, its map of the masks to
+//! the query's Seq-loc asks the scope for the synonyms of that Bioseq. A later query `gb|X.1|` or
+//! `gb|X.1|KCNB` of `gb|X.1|KCNA` is then searched and shown as that one, as an exact repeat is
+//! (`RepeatQuery`), in its batch and in every later one of the same scope; a synonym resolved to
+//! another Bioseq stays so, and NCBI writes `Warning: (1202.17) [blastn] CScope::GetSynonyms: ...`
+//! (`scope_warnings`). What is resolved to what is the scope's log (`seqid::scope_log::ScopeLog`);
+//! this module tells it what DUST asks.
+//!
+//! A scope has a log only once two of its records share an accession in two forms, or a
+//! `-subject` record is found as a query with other contents. The log of a scope of the run is
+//! then made from the records of the batches before (`QueryScopes::catch_up`): those of one
+//! accession, asked for again once, played batch by batch. The reader needs it before its count of
+//! the batch, which reads a later query by the letters of the one that it is: a count that meets
+//! such a record is made again with the log (`QueryScopes::next_dusted_batch`).
 //!
 //! No other program filters its queries so: `tblastx`, `blastx` and the protein programs mask in
 //! the core, and WindowMasker's and the repeat filter's masks are made without such a map.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130, 168-190
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 2935-2969, 3136-3205
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{CountedBatch, Meets, QueryScope, QueryScopeSpan, QueryScopes, RecordRead, SetUpRead};
+use super::{BatchCount, CountedBatch, Meets, QueryScope, QueryScopeSpan, QueryScopes};
+use super::{RecordRead, SetUpRead};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
 use crate::seqid::mask_handle::AccessionForm;
-use crate::seqid::relation::RecordHandles;
+use crate::seqid::relation::{query_handle_into, OwnKeys, RecordHandles};
+use crate::seqid::scope_log::{AccessionKey, Answer, ScopeLog, Taken};
+use crate::seqid::ParsedSeqId;
 
 #[path = "scope_warnings.rs"]
 mod scope_warnings;
-use scope_warnings::{FailedBind, Synonyms};
 
-/// What `QueryScopes::bind_dusted` asks of its caller.
+/// What the scopes ask of the caller whose queries DUST reads (`QueryScopes::bind_dusted`,
+/// `QueryScopes::next_dusted_batch`).
 pub(crate) struct DustAsks<'r> {
     /// Whether DUST masks a letter of a query's searched interval.
     pub(crate) masks: &'r dyn Fn(&[u8]) -> bool,
@@ -43,267 +53,392 @@ pub(crate) struct DustAsks<'r> {
     /// Whether a report of the run is the BLAST archive, which holds the warnings: refused where
     /// NCBI's lines are not determined.
     pub(crate) archive: bool,
-    /// The Seq-ids of input records of the batches before, by their numbers in the run (ascending
-    /// and distinct), in that order: asked once a batch, where its records share an accession
-    /// with them.
-    pub(crate) earlier: &'r dyn Fn(&[usize]) -> Vec<Option<std::sync::Arc<BelievedIds>>>,
+    /// The input records of the batches before with these numbers in the run (ascending and
+    /// distinct), in that order, each with whether the test given masks its letters (the whole
+    /// record's): asked where a batch's records share an accession with them.
+    pub(crate) earlier: &'r EarlierQueries<'r>,
+    /// The `-subject` records, which NCBI's scope holds before the first query; whether the run
+    /// searches a database instead, whose reports load sequences into the scope.
+    pub(crate) subjects: &'r [FastaRecord],
+    pub(crate) database: bool,
+    /// Whether a read met a `-subject` record that the scope finds as a query with other contents
+    /// (`IdScope::differs`), whose finds the run resolves.
+    pub(crate) subject_found: bool,
 }
 
-/// The Seq-ids of the records of the batches before that share an accession with a batch's.
-pub(super) type EarlierIds = FxHashMap<usize, std::sync::Arc<BelievedIds>>;
+/// `DustAsks::earlier`.
+type EarlierQueries<'r> =
+    dyn Fn(&[usize], &dyn Fn(&[u8]) -> bool) -> Vec<Option<EarlierQuery>> + 'r;
 
-/// The query that a batch's DUST bound a handle to, for the reports that look a database sequence
-/// with that id up (`QueryScopes::dust_bound`), and with the run's span for the later batches'
-/// queries of that id (`QueryScope::kept`).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Bound {
-    /// The scope (`QueryScopes::starts`) and the first searched query of the batch that bound it.
-    scope: usize,
-    batch: usize,
-    /// The query's number in the scope.
-    record: usize,
+/// A query record of a batch before.
+pub(crate) struct EarlierQuery {
+    pub(crate) ids: Arc<BelievedIds>,
+    pub(crate) masked: bool,
 }
 
-/// The records of the run's scope that DUST masked and whose ids may have bound the id without
-/// their name (`AccessionForm::nameless`), by their numbers there, a bit a record: a later batch's
-/// query of that id is read as the record. Empty in a run without such records.
-#[derive(Clone, Debug, Default)]
-pub(super) struct MaskedNamed(Vec<u64>);
+/// What the log of the run's scope is fed with besides the batches.
+#[derive(Debug, Default)]
+pub(super) struct LogFeed {
+    /// The `-subject` records that hold each accession, by subject index.
+    subjects: FxHashMap<AccessionKey, Vec<u32>>,
+    /// Whether the log follows every query with an accession of a `-subject` record
+    /// (`DustAsks::subject_found`).
+    follows_subjects: bool,
+}
 
-impl MaskedNamed {
-    fn note(&mut self, record: usize) {
-        let word = record / 64;
-        if self.0.len() <= word {
-            self.0.resize(word + 1, 0);
+/// The accessions of the ids `ids`, each once.
+fn accessions_of(ids: &[ParsedSeqId]) -> Vec<AccessionKey> {
+    let mut accessions = Vec::new();
+    let mut form = Vec::new();
+    for id in ids {
+        form.clear();
+        if !query_handle_into(id, &mut form) {
+            continue;
         }
-        self.0[word] |= 1 << (record % 64);
+        let accession = AccessionForm::of(&form).map(|form| form.accession_key());
+        accessions.extend(accession.filter(|accession| !accessions.contains(accession)));
     }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn has(&self, record: usize) -> bool {
-        self.0
-            .get(record / 64)
-            .is_some_and(|word| (word >> (record % 64)) & 1 == 1)
-    }
+    accessions
 }
 
-/// The record of the run's scope `scope` to which DUST bound the handle `handle` in an earlier
-/// batch, whose own keys are `own_keys`: the first masked one whose id without its name it is.
-pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) -> Option<usize> {
-    if scope.masked_named.is_empty() {
-        return None;
-    }
-    let first = own_keys
-        .iter()
-        .find_map(|&key| scope.index.first_holder(key))?;
-    let form = AccessionForm::of(handle)?;
-    let accession = form.accession_key();
-    // A `-subject` record's handle exists before the queries: the first batch's DUST binds it.
-    let of_record = is_records(scope, &accession, handle);
-    let holder = || {
-        let before = crate::seqid::relation::HandlesBefore {
-            store: None,
-            below: 0,
-        };
-        scope.handles.first_holder(before, Some(handle), first)
-    };
-    (scope.handles.held_beside(first, &accession))
-        .filter(|&(record, _)| scope.masked_named.has(record))
-        .find(|&(record, held)| {
-            let Some(held) = AccessionForm::of(held) else {
-                return false;
-            };
-            held.nameless().is_some_and(|nameless| nameless == handle)
-                || (of_record
-                    && record < scope.first_batch
-                    && held.reverse_matches(&form)
-                    && holder().is_none_or(|holder| holder > record))
-        })
-        .map(|(record, _)| record)
-}
-
-/// Whether a `-subject` record of the scope `scope` has the handle `handle`, of the accession
-/// `accession`.
-fn is_records(scope: &QueryScope, accession: &(u8, Vec<u8>), handle: &[u8]) -> bool {
-    (scope.record_handles.get(accession))
-        .is_some_and(|handles| handles.iter().any(|held| held == handle))
-}
-
-/// A record of the batch that shares an accession with another of its scope.
+/// A record of the batch that the log follows.
 struct Peer {
     /// Its place in the batch.
     place: usize,
-    /// The handles of its ids, and of its Seq-loc id (`None`: an id whose own key is its handle,
-    /// which nothing of another accession holds).
-    forms: Vec<Vec<u8>>,
-    best: Option<Vec<u8>>,
+    ids: Arc<BelievedIds>,
+    /// Whether it shares an accession with a record that holds it in another form than an earlier
+    /// one of its scope (`RecordRead::other_form`).
+    of_several: bool,
 }
 
-/// The state of the walk over a batch's queries (`QueryScopes::bind_dusted`).
-#[derive(Default)]
-struct Walk {
-    /// By handle, the record (its number in the scope) that the batch has resolved it to.
-    resolved: FxHashMap<Vec<u8>, usize>,
-    /// The handles of the batch's accessions that exist from the batches before, with the record
-    /// that the scope resolved each to; `None` where LOSAT does not follow whether one did
-    /// (`QueryScopes::earlier_handles`).
-    earlier: FxHashMap<Vec<u8>, Option<usize>>,
-    /// The records whose synonyms the scope has.
-    asked: FxHashSet<usize>,
-    /// The synonyms resolved to another Bioseq, in the order of NCBI's warnings of them.
-    failed: Vec<FailedBind>,
-    /// The ids taken without their name, in order (`scope_warnings::Texts::nameless`).
-    nameless: Vec<(usize, usize)>,
-    /// Whether a synonym is one that LOSAT does not follow.
-    unexplained: bool,
+/// Notes in `unfollowed` the handles `handles` of the ids `ids` of a record that a count of the
+/// run's scope adds after the records `earlier`: those of an accession that one of them holds in
+/// another form and that the scope's log does not cover.
+#[cold]
+pub(super) fn note_unfollowed(
+    unfollowed: &mut Vec<Vec<u8>>,
+    earlier: &QueryScope,
+    below: usize,
+    (ids, handles): (&[ParsedSeqId], &RecordHandles),
+) {
+    for (id, form) in ids.iter().zip(handles.each()) {
+        let Some(form) = form else {
+            continue;
+        };
+        let Some(accession) = AccessionForm::of(form).map(|form| form.accession_key()) else {
+            continue;
+        };
+        if earlier
+            .log
+            .as_deref()
+            .is_some_and(|log| log.covers(&accession))
+        {
+            continue;
+        }
+        let own = OwnKeys::of(id);
+        let other_kind = crate::seqid::id_scope::version_key(id, false);
+        if (own.keys().iter().copied().chain(other_kind))
+            .any(|key| super::earlier_holder(Some(earlier), below, key).is_some())
+        {
+            unfollowed.push(form.to_vec());
+        }
+    }
 }
 
-impl Walk {
-    /// Resolves the handle `handle` of an own id: to the record that has it, else to `default`.
-    fn resolve(&mut self, handle: &[u8], default: usize) -> usize {
-        match self.earlier.get(handle) {
-            Some(&Some(held)) => held,
-            _ => *self.resolved.entry(handle.to_vec()).or_insert(default),
+/// Where a count of the run's scope was before it read a batch (`BatchCount::mark`).
+struct CountMark {
+    first: usize,
+    keyed: bool,
+    key_letters: usize,
+    key_cut: bool,
+    key_ends_here: bool,
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    met: bool,
+    met_before: bool,
+}
+
+impl BatchCount {
+    /// The state of a count that keeps no record of the run itself before it reads a batch.
+    fn mark(&self) -> CountMark {
+        CountMark {
+            first: self.scope.next_record(),
+            keyed: self.keyed.is_some(),
+            key_letters: self.key_letters,
+            key_cut: self.key_cut,
+            key_ends_here: self.key_ends_here,
+            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+            met: self.met,
+            met_before: self.met_before,
         }
     }
 
-    /// Adds `handle` to the synonyms of `record` (`x_AddSynonym`), one of the synonyms `of`.
-    fn bind(&mut self, handle: &[u8], record: usize, of: Synonyms) {
-        let held = match self.earlier.get(handle) {
-            Some(&Some(held)) => held,
-            Some(None) => {
-                self.unexplained = true;
-                return;
-            }
-            None => match self.resolved.get(handle) {
-                Some(&held) => held,
-                None => {
-                    self.resolved.insert(handle.to_vec(), record);
-                    return;
-                }
-            },
-        };
-        if held != record {
-            self.failed.push(FailedBind {
-                record,
-                of,
-                handle: handle.to_vec(),
-                held,
-            });
+    /// Takes the batch read since `mark` back, to read it again.
+    fn back_to(&mut self, mark: CountMark) {
+        debug_assert!(self.span == QueryScopeSpan::Run && !self.alone);
+        self.scope = QueryScope::starting_at(mark.first);
+        self.batch = CountedBatch::default();
+        // Of the run's span it holds nothing (`BatchCount::note_keyed`).
+        self.keyed = mark.keyed.then(Default::default);
+        self.key_letters = mark.key_letters;
+        self.key_cut = mark.key_cut;
+        self.key_ends_here = mark.key_ends_here;
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            self.met = mark.met;
         }
+        self.met_before = mark.met_before;
     }
 }
 
 impl QueryScopes {
-    /// Whether the scopes follow the queries that DUST binds in a later batch, for which the
-    /// caller tells the masked records of each batch (`note_dusted`): a scope of the run that no
-    /// read before the search filled.
-    fn follows_dust_of_batches(&self) -> bool {
+    /// Whether the log of the scopes follows the batches: a scope of the run that no read before
+    /// the search filled.
+    fn follows_batches(&self) -> bool {
         self.span == QueryScopeSpan::Run && !self.read_ahead
     }
 
-    /// Notes the searched record `query`, whose number in the run's scope is `record` (its input
-    /// record), of a batch that the scopes hold, where DUST masks a letter of its searched interval
-    /// (`masked` of that interval, asked only of a record whose ids may bind a later batch's
-    /// query, in scopes that follow it): not of a query that the scope reads as another record,
-    /// whose synonyms it has.
-    pub(crate) fn note_dusted(
-        &mut self,
-        record: usize,
-        query: &FastaRecord,
-        masked: impl FnOnce(std::ops::Range<usize>) -> bool,
-    ) {
-        if !self.follows_dust_of_batches() {
-            return;
-        }
-        let of_record = |id: &crate::seqid::ParsedSeqId| {
-            let mut form = Vec::new();
-            !self.adding.record_handles.is_empty()
-                && crate::seqid::relation::query_handle_into(id, &mut form)
-                && AccessionForm::of(&form).is_some_and(|form| {
-                    self.adding
-                        .record_handles
-                        .contains_key(&form.accession_key())
-                })
+    /// `BatchCount::next_batch` of a loop whose queries DUST reads (`asks`; `None`: no DUST), each
+    /// batch after the reports of the one before: `count` reads a query that DUST bound to one of
+    /// a batch before by that one's letters.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn next_dusted_batch(
+        scopes: Option<&mut Self>,
+        count: Option<&mut BatchCount>,
+        believed: &dyn Fn(usize) -> Option<Arc<BelievedIds>>,
+        (input_lengths, skipped): (&[usize], &[bool]),
+        start: usize,
+        batch_size: u32,
+        asks: Option<&DustAsks<'_>>,
+    ) -> (usize, bool) {
+        let next = |count: Option<&mut BatchCount>, scopes: Option<&Self>| {
+            BatchCount::next_batch(
+                count,
+                believed,
+                input_lengths,
+                skipped,
+                start,
+                batch_size,
+                scopes,
+            )
         };
-        let binds = query.believed().is_some_and(|believed| {
-            (believed.ids.iter())
-                .any(|id| binds_nameless(id) && !self.nameless_taken(id, record) || of_record(id))
-        });
-        let (from, to) = self.reading.interval(query.seq().len());
-        if binds && masked(from..to) {
-            self.adding.masked_named.note(record);
+        if !scopes.as_deref().is_some_and(Self::follows_batches) || asks.is_none() {
+            return next(count, scopes.as_deref());
+        }
+        let (Some(count), Some(scopes), Some(asks)) = (count, scopes, asks) else {
+            unreachable!("scopes of the queries' ids come with a count");
+        };
+        scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)))
+    }
+
+    /// What `read` gives of `count` once it has counted a batch, whose log knows then what DUST did
+    /// in every batch before with the accessions that the batch's records share.
+    fn count_dusted<T>(
+        &mut self,
+        count: &mut BatchCount,
+        asks: &DustAsks<'_>,
+        mut read: impl FnMut(&mut BatchCount, &Self) -> T,
+    ) -> T {
+        if let Some(log) = self.adding.log.as_deref_mut() {
+            log.ask_deferred();
+            log.take_asked();
+        }
+        loop {
+            let mark = count.mark();
+            let batch = read(count, self);
+            if !self.follow_met(std::mem::take(&mut count.unfollowed), asks) {
+                return batch;
+            }
+            count.back_to(mark);
         }
     }
 
-    /// The `-subject` records' Seq-ids `ids` exist in NCBI's scope before the first query: DUST
-    /// binds such a handle too (`bound_before`). For a run where a query has a record's accession.
-    pub(crate) fn note_record_handles<'s>(
-        &mut self,
-        ids: impl Iterator<Item = &'s crate::seqid::ParsedSeqId>,
-    ) {
-        if !self.follows_dust_of_batches() || !self.adding.record_handles.is_empty() {
+    /// The log covers the accessions of the handles `met`, which a count met in another form in a
+    /// batch before (`note_unfollowed`). Whether the scope reads one of them as such a query, so
+    /// that the batch is to be counted again.
+    fn follow_met(&mut self, met: Vec<Vec<u8>>, asks: &DustAsks<'_>) -> bool {
+        if met.is_empty() {
+            return false;
+        }
+        let accessions = met.iter().filter_map(|form| AccessionForm::of(form));
+        self.catch_up(accessions.map(|form| form.accession_key()).collect(), asks);
+        let log = self.adding.log.as_deref();
+        log.is_some_and(|log| met.iter().any(|form| log.takes(form).is_some()))
+    }
+
+    /// The log of the run's scope exists, with what made handles before the batch being read.
+    fn start_feed(&mut self, asks: &DustAsks<'_>) {
+        if self.log_feed.is_some() {
             return;
         }
-        for id in ids {
-            let mut handle = Vec::new();
-            if crate::seqid::relation::query_handle_into(id, &mut handle) {
-                if let Some(form) = AccessionForm::of(&handle) {
-                    let held = (self.adding.record_handles)
-                        .entry(form.accession_key())
-                        .or_default();
-                    held.push(handle);
+        let mut feed = LogFeed::default();
+        let QueryScope { log, handles, .. } = &mut self.adding;
+        let log = log.get_or_insert_with(Default::default);
+        log.of_run(self.after_calls, asks.database);
+        let mut form = Vec::new();
+        for (index, record) in (0u32..).zip(asks.subjects) {
+            for id in record.believed().into_iter().flat_map(|ids| &ids.ids) {
+                form.clear();
+                if !query_handle_into(id, &mut form) {
+                    continue;
+                }
+                let Some(accession) = AccessionForm::of(&form).map(|form| form.accession_key())
+                else {
+                    continue;
+                };
+                log.note_made(&form, 0);
+                let records = feed.subjects.entry(accession).or_default();
+                if records.last() != Some(&index) {
+                    records.push(index);
+                }
+            }
+        }
+        let batch_of = |record: usize| self.batch_starts.partition_point(|&(_, at)| at <= record);
+        for (record, form) in handles.each() {
+            log.note_made(form, batch_of(record));
+        }
+        self.log_feed = Some(Box::new(feed));
+    }
+
+    /// Whether the log follows the records with the accession `accession`.
+    fn watches(&self, accession: &AccessionKey) -> bool {
+        (self.adding.log.as_deref()).is_some_and(|log| log.covers(accession))
+            || (self.log_feed.as_deref())
+                .is_some_and(|feed| feed.follows_subjects && feed.subjects.contains_key(accession))
+    }
+
+    /// The log covers the accessions `wanted`, and every other of the records that hold them: those
+    /// records are played batch by batch, as DUST and the reports asked of them (each query's own
+    /// id looked up, the synonyms of a masked one, then the finds that the batch's reports told).
+    /// Whether the log did not cover them all before.
+    fn catch_up(&mut self, mut wanted: Vec<AccessionKey>, asks: &DustAsks<'_>) -> bool {
+        self.start_feed(asks);
+        let reading = self.reading;
+        let masked = |letters: &[u8]| {
+            let (from, to) = reading.interval(letters.len());
+            from < to && (asks.masks)(&letters[from..to])
+        };
+        let mut log = self.adding.log.take().expect("the feed made it");
+        let feed = self.log_feed.as_deref().expect("made above");
+        // By number, the earlier queries (`None`: not at hand) with their handles found.
+        let mut queries: BTreeMap<usize, Option<EarlierQuery>> = BTreeMap::new();
+        let mut forms: FxHashMap<usize, Vec<Vec<u8>>> = FxHashMap::default();
+        let mut subjects: BTreeSet<u32> = BTreeSet::new();
+        let mut told = Vec::new();
+        let mut covered = false;
+        loop {
+            wanted.retain(|accession| log.cover(accession));
+            if wanted.is_empty() {
+                break;
+            }
+            covered = true;
+            let new: FxHashSet<AccessionKey> = wanted.drain(..).collect();
+            told.extend(new.iter().flat_map(|accession| log.untell(accession)));
+            let mut numbers = BTreeSet::new();
+            for (record, form) in self.adding.handles.each() {
+                let accession = AccessionForm::of(form).map(|form| form.accession_key());
+                if accession.is_some_and(|accession| new.contains(&accession)) {
+                    forms.entry(record).or_default().push(form.to_vec());
+                    if !queries.contains_key(&record) {
+                        numbers.insert(record);
+                    }
+                }
+            }
+            let numbers: Vec<usize> = numbers.into_iter().collect();
+            if !numbers.is_empty() {
+                let read = (asks.earlier)(&numbers, &masked);
+                for (number, query) in numbers.into_iter().zip(read) {
+                    wanted.extend(query.iter().flat_map(|query| accessions_of(&query.ids.ids)));
+                    queries.insert(number, query);
+                }
+            }
+            for &index in new
+                .iter()
+                .filter_map(|key| feed.subjects.get(key))
+                .flatten()
+            {
+                let ids = asks.subjects[index as usize].believed();
+                if let Some(ids) = ids.filter(|_| subjects.insert(index)) {
+                    wanted.extend(accessions_of(&ids.ids));
+                }
+            }
+        }
+        if covered {
+            told.sort();
+            log.begin_batch(0);
+            for index in subjects {
+                if let Some(ids) = asks.subjects[index as usize].believed_shared() {
+                    log.add(Taken::Record(index), &ids);
+                }
+            }
+            for batch in 0..=self.batch_starts.len() {
+                if let Some(first) = batch.checked_sub(1).map(|at| self.batch_starts[at].1) {
+                    let end = self
+                        .batch_starts
+                        .get(batch)
+                        .map_or(usize::MAX, |next| next.1);
+                    log.begin_batch(batch);
+                    self.play_batch(&mut log, queries.range(first..end), &forms, asks.requested);
+                }
+                for (_, form, query) in told.iter().filter(|&&(at, ..)| at == batch) {
+                    log.tell(form.clone(), *query);
+                }
+            }
+            log.take_asked();
+        }
+        self.adding.log = Some(log);
+        covered
+    }
+
+    /// Plays the queries `queries` of a batch before in the log: they are added, and DUST reads
+    /// those with letters in the run's range (`requested` as `DustAsks::requested`).
+    fn play_batch<'q>(
+        &self,
+        log: &mut ScopeLog,
+        queries: impl Iterator<Item = (&'q usize, &'q Option<EarlierQuery>)> + Clone,
+        forms: &FxHashMap<usize, Vec<Vec<u8>>>,
+        requested: bool,
+    ) {
+        for (&number, query) in queries.clone() {
+            let taken = Taken::Query(number);
+            match query {
+                Some(query) => log.add(taken, &query.ids),
+                None => log.add_unknown(taken, forms.get(&number).map_or(&[], Vec::as_slice)),
+            }
+        }
+        let searched = |number: usize| {
+            let (from, to) = (self.reading).interval(self.adding.own_letter_count(number));
+            self.skipped.binary_search(&number).is_err()
+                && (self.reading.query_range.is_none() || from < to)
+        };
+        let read = queries
+            .clone()
+            .filter_map(|(&number, query)| Some((number, query.as_ref()?)))
+            .filter(|&(number, _)| searched(number));
+        if requested {
+            for (_, query) in read.clone() {
+                log.look_up(&query.ids.best);
+            }
+        }
+        let masked: Vec<usize> = queries
+            .filter(|(_, query)| query.as_ref().is_some_and(|query| query.masked))
+            .map(|(&number, _)| number)
+            .collect();
+        for (_, query) in read {
+            if let Some(Answer::Of(taken @ Taken::Query(number))) = log.look_up(&query.ids.best) {
+                if masked.binary_search(&number).is_ok() {
+                    log.ask_synonyms(taken);
                 }
             }
         }
     }
 
-    /// Whether DUST of a batch after the first may have bound the `-subject` record's id `id`: to
-    /// a masked query, unless a report looked the record up before, which LOSAT does not follow.
-    pub(super) fn dust_may_bind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
-        let mut handle = Vec::new();
-        if self.adding.masked_named.is_empty()
-            || !crate::seqid::relation::query_handle_into(id, &mut handle)
-        {
-            return false;
-        }
-        let own = crate::seqid::relation::OwnKeys::of(id);
-        let first = (own.keys().iter()).find_map(|&key| self.adding.index.first_holder(key));
-        let (Some(first), Some(form)) = (first, AccessionForm::of(&handle)) else {
-            return false;
-        };
-        (self
-            .adding
-            .handles
-            .held_beside(first, &form.accession_key()))
-        .filter(|&(record, _)| self.adding.masked_named.has(record))
-        .any(|(_, held)| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&form)))
-    }
-
-    /// Whether the run's scope has the id `id` of the record `record`, without its name, resolved
-    /// otherwise than by the synonyms of that record: a record holds it, or the scope keeps it.
-    fn nameless_taken(&self, id: &crate::seqid::ParsedSeqId, record: usize) -> bool {
+    /// Whether DUST of a batch before, or of several queries of the batch's, may have bound the
+    /// `-subject` record's id `id` to a masked query.
+    pub(super) fn dust_may_bind(&self, id: &ParsedSeqId) -> bool {
         let mut form = Vec::new();
-        crate::seqid::relation::query_handle_into(id, &mut form);
-        let Some(nameless) = AccessionForm::of(&form).and_then(|form| form.nameless()) else {
-            return false;
-        };
-        let own = crate::seqid::relation::OwnKeys::of(id);
-        self.adding.kept.contains_key(&nameless)
-            || (own.keys().iter())
-                .filter_map(|&key| self.adding.index.first_holder(key))
-                .any(|first| {
-                    let before = crate::seqid::relation::HandlesBefore {
-                        store: None,
-                        below: 0,
-                    };
-                    (self.adding.handles)
-                        .first_holder(before, Some(nameless.as_slice()), first)
-                        .is_some_and(|holder| holder != record)
-                })
+        (self.adding.log.as_deref()).is_some_and(|log| {
+            log.binds() && query_handle_into(id, &mut form) && log.may_be_bound(&form)
+        })
     }
 
     /// Reads the queries of the batch `records` (`skipped`, `first_searched` as
@@ -311,7 +446,7 @@ impl QueryScopes {
     /// one, in what the batch's count read of them (`counted`), before the scopes take it. The
     /// warnings that NCBI's scope writes while DUST asks for its queries' synonyms: after the
     /// batch's request, before its search. No letter is read in a batch whose records share no
-    /// accession under two handles.
+    /// accession under two handles, but of the queries that have a `-subject` record's.
     pub(crate) fn bind_dusted(
         &mut self,
         counted: &mut CountedBatch,
@@ -334,67 +469,196 @@ impl QueryScopes {
         first_searched: usize,
         asks: &DustAsks<'_>,
     ) -> Vec<u8> {
+        let of_run = self.span == QueryScopeSpan::Run;
+        let several = counted.reads.iter().any(|(_, read)| read.other_form);
         if self.read_ahead
             || counted.unexplained
-            || !counted.reads.iter().any(|(_, read)| read.other_form)
+            || !(several || of_run && (asks.subject_found || self.log_feed.is_some()))
         {
             return Vec::new();
         }
-        let before = match self.span {
-            QueryScopeSpan::Batch => 0,
-            QueryScopeSpan::Run => self.adding.records,
+        if of_run && asks.subject_found {
+            self.follow_subjects(asks);
+        }
+        let peers = self.follow_batch(counted, records, asks);
+        let (batch, before) = match self.span {
+            QueryScopeSpan::Batch => (1, 0),
+            QueryScopeSpan::Run => (self.batch_starts.len() + 1, self.adding.records),
         };
-        let peers = peers_of(counted, records);
-        let (existing, earlier) = match self.span {
-            QueryScopeSpan::Batch => Default::default(),
-            QueryScopeSpan::Run => self.earlier_handles(&peers, records, asks.earlier),
-        };
-        let mut walk = Walk {
-            earlier: existing.iter().cloned().collect(),
-            ..Walk::default()
-        };
-        let own_record = |counted: &CountedBatch, place: usize| match counted.read_of(place).meets {
-            Meets::New => Some(before + place),
-            Meets::Repeat { first } => first.map(|(record, _)| record),
-            Meets::Other => None,
-        };
+        let mut log = (self.adding.log.take()).expect("the batch's records are followed");
+        log.begin_batch(batch);
+        for (_, form) in counted.scope.iter().flat_map(|scope| scope.handles.each()) {
+            log.note_made(form, batch);
+        }
+        for peer in &peers {
+            log.add(Taken::Query(before + peer.place), &peer.ids);
+        }
+        let place = (peers.iter().find(|peer| peer.of_several)).map(|peer| peer.place);
+        let searched = peers.iter().filter(|peer| !skipped[peer.place]);
+        let walked = self.walk_batch(&mut log, counted, records, (searched, before), asks);
+        let asked = log.take_asked();
+        let warnings = walked.and_then(|walked| {
+            let texts = scope_warnings::Texts {
+                batch: records,
+                before,
+                log: &log,
+                records: Default::default(),
+                read_earlier: &|numbers| {
+                    let read = (asks.earlier)(numbers, &|_| false).into_iter();
+                    read.map(|query| Some(query?.ids)).collect()
+                },
+                nameless: &asked.nameless,
+                first_ids: !of_run && self.starts.is_empty(),
+            };
+            let mut failed = asked.failed;
+            let lines = texts.warnings(&mut failed, self.program);
+            match lines.filter(|_| !(asked.unexplained || walked.untold)) {
+                Some(lines) if !asks.archive || texts.exact(&failed) => Some((walked, lines)),
+                _ => {
+                    counted.refuse_dusted(place.unwrap_or(0), records);
+                    None
+                }
+            }
+        });
+        let warnings = warnings.map_or_else(Vec::new, |(walked, lines)| {
+            for (place, record) in walked.changed {
+                let letters = match record.checked_sub(before) {
+                    Some(place) => records[place].seq().len(),
+                    None => self.adding.own_letter_count(record),
+                };
+                counted.read_as(place, (record, letters), records);
+            }
+            lines
+        });
+        if of_run {
+            self.adding.log = Some(log);
+        } else if log.binds() {
+            self.batch_logs.push((self.starts.len(), log));
+        }
+        warnings
+    }
+
+    /// The log follows every query with an accession of a `-subject` record from now on, those of
+    /// the batches before too.
+    fn follow_subjects(&mut self, asks: &DustAsks<'_>) {
+        self.start_feed(asks);
+        let feed = self.log_feed.as_deref_mut().expect("made above");
+        if std::mem::replace(&mut feed.follows_subjects, true) {
+            return;
+        }
+        let shared: FxHashSet<AccessionKey> = (self.adding.handles.each())
+            .filter_map(|(_, form)| Some(AccessionForm::of(form)?.accession_key()))
+            .filter(|accession| feed.subjects.contains_key(accession))
+            .collect();
+        self.catch_up(shared.into_iter().collect(), asks);
+    }
+
+    /// The records of the batch `records` that the scope's log follows, in order: those with an
+    /// accession that it covers, or that two records of the scope hold in two forms, or that a
+    /// record so followed holds; the log covers them all then.
+    fn follow_batch(
+        &mut self,
+        counted: &CountedBatch,
+        records: &[FastaRecord],
+        asks: &DustAsks<'_>,
+    ) -> Vec<Peer> {
+        let of_run = self.span == QueryScopeSpan::Run;
+        let held: Vec<(usize, Vec<AccessionKey>)> = (records.iter().enumerate())
+            .filter_map(|(place, record)| Some((place, accessions_of(&record.believed()?.ids))))
+            .filter(|(_, accessions)| !accessions.is_empty())
+            .collect();
+        let several: FxHashSet<&AccessionKey> = (held.iter())
+            .filter(|&&(place, _)| counted.read_of(place).other_form)
+            .flat_map(|(_, accessions)| accessions)
+            .collect();
+        let mut followed: FxHashSet<&AccessionKey> = several.clone();
+        loop {
+            let before = followed.len();
+            for (_, accessions) in &held {
+                let follows = |of: &AccessionKey| followed.contains(of) || self.watches(of);
+                if accessions.iter().any(follows) {
+                    followed.extend(accessions);
+                }
+            }
+            let new: Vec<AccessionKey> = (followed.iter())
+                .filter(|accession| !self.watches_whole(accession))
+                .map(|&accession| accession.clone())
+                .collect();
+            // Another accession of an earlier record may be a record's of the batch.
+            let covered = match of_run {
+                true => self.catch_up(new, asks),
+                false => {
+                    let log = self.adding.log.get_or_insert_with(Default::default);
+                    new.iter().for_each(|accession| {
+                        log.cover(accession);
+                    });
+                    false
+                }
+            };
+            if followed.len() == before && !covered {
+                break;
+            }
+        }
+        (held.iter())
+            .filter(|(_, accessions)| accessions.iter().any(|of| followed.contains(of)))
+            .filter_map(|(place, accessions)| {
+                Some(Peer {
+                    place: *place,
+                    ids: records[*place].believed_shared()?,
+                    of_several: accessions.iter().any(|of| several.contains(of)),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the log covers the accession `accession`.
+    fn watches_whole(&self, accession: &AccessionKey) -> bool {
+        (self.adding.log.as_deref()).is_some_and(|log| log.covers(accession))
+    }
+
+    /// DUST reads the searched records `peers` of the batch `records`, whose first is numbered
+    /// `before` in the scope: each looks its own id up, and the synonyms of a masked record are
+    /// asked. Those of a query that shares its accession with no other query of the scope are asked
+    /// after the batch's reports: in its batch, a `-subject` record found as it is judged as one
+    /// that no query is known to be yet (`SubjectFinds::resolve`). `None` for a batch with a record
+    /// that LOSAT does not follow.
+    fn walk_batch<'p>(
+        &self,
+        log: &mut ScopeLog,
+        counted: &CountedBatch,
+        records: &[FastaRecord],
+        (peers, before): (impl Iterator<Item = &'p Peer> + Clone, usize),
+        asks: &DustAsks<'_>,
+    ) -> Option<Walked> {
         if asks.requested {
-            for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
-                if let Some((best, record)) =
-                    peer.best.as_ref().zip(own_record(counted, peer.place))
-                {
-                    walk.resolve(best, record);
-                }
+            for peer in peers.clone() {
+                log.look_up(&peer.ids.best);
             }
         }
-        let mut same_accession: FxHashMap<(u8, Vec<u8>), Vec<Vec<u8>>> = FxHashMap::default();
-        let of_batch = peers.iter().flat_map(|peer| &peer.forms);
-        for held in existing.iter().map(|(form, _)| form).chain(of_batch) {
-            if let Some(form) = AccessionForm::of(held) {
-                let forms = same_accession.entry(form.accession_key()).or_default();
-                if !forms.contains(held) {
-                    forms.push(held.clone());
-                }
-            }
-        }
-        // The handles of the batch's record at `place` (`peers`: ascending places).
-        let forms_at = |place: usize| {
-            peers
-                .binary_search_by_key(&place, |peer| peer.place)
-                .map_or(&[][..], |at| peers[at].forms.as_slice())
-        };
-        let mut changed = Vec::new();
-        for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
+        let mut walked = Walked::default();
+        for peer in peers {
             let length = records[peer.place].seq().len();
-            let Some(default) = own_record(counted, peer.place) else {
-                return Vec::new();
+            let own = match counted.read_of(peer.place).meets {
+                Meets::New => Some(before + peer.place),
+                Meets::Repeat { first } => first.map(|(record, _)| record),
+                Meets::Other => None,
             };
-            let record = match &peer.best {
-                Some(handle) => walk.resolve(handle, default),
-                None => default,
+            let Some(own) = own else {
+                if peer.of_several {
+                    return None;
+                }
+                continue;
             };
-            if record != default {
-                changed.push((peer.place, record));
+            let record = match log.look_up(&peer.ids.best) {
+                Some(Answer::Of(Taken::Query(record))) => record,
+                Some(Answer::Of(Taken::Record(_)) | Answer::Untold) => {
+                    walked.untold = true;
+                    own
+                }
+                None => own,
+            };
+            if record != own {
+                walked.changed.push((peer.place, record));
             }
             // An earlier batch's record: its synonyms were asked for there.
             let Some(place) = record.checked_sub(before) else {
@@ -410,263 +674,60 @@ impl QueryScopes {
                 Some(SetUpRead::PastFirst { .. }) => break,
                 _ => continue,
             };
-            if walk.asked.contains(&record) || !(asks.masks)(&letters[from..to]) {
+            let taken = Taken::Query(record);
+            if log.has_asked(taken) || !(asks.masks)(&letters[from..to]) {
                 continue;
             }
-            walk.asked.insert(record);
-            let forms = forms_at(place).iter().enumerate();
-            for (at, id) in forms.filter_map(|(at, form)| Some((at, AccessionForm::of(form)?))) {
-                let accession = id.accession_key();
-                for held in same_accession.get(&accession).into_iter().flatten() {
-                    if AccessionForm::of(held).is_some_and(|held| id.reverse_matches(&held)) {
-                        walk.bind(held, record, Synonyms::Matching(at));
-                    }
-                }
-                if let Some(nameless) = id.nameless() {
-                    walk.nameless.push((record, at));
-                    walk.bind(&nameless, record, Synonyms::Nameless(at));
-                    // A handle from now on, which a later query's ids reverse-match.
-                    let forms = same_accession.entry(accession).or_default();
-                    if !forms.contains(&nameless) {
-                        forms.push(nameless);
-                    }
-                }
+            if peer.of_several {
+                log.ask_synonyms(taken);
+            } else if place == peer.place {
+                log.defer(record);
             }
         }
-        let texts = scope_warnings::Texts {
-            batch: records,
-            before,
-            earlier: &earlier,
-            read_earlier: asks.earlier,
-            nameless: &walk.nameless,
-            first_ids: self.span == QueryScopeSpan::Batch && self.starts.is_empty(),
-        };
-        let warnings = match texts.warnings(&mut walk.failed, self.program) {
-            Some(lines) if !walk.unexplained && (!asks.archive || texts.exact(&walk.failed)) => {
-                lines
-            }
-            _ => {
-                counted.refuse_dusted(peers[0].place, records);
-                return Vec::new();
-            }
-        };
-        if changed.is_empty() && walk.asked.is_empty() {
-            return warnings;
-        }
-        for (place, record) in changed {
-            let letters = match record.checked_sub(before) {
-                Some(place) => records[place].seq().len(),
-                None => self.adding.own_letter_count(record),
-            };
-            counted.read_as(place, (record, letters), records);
-        }
-        let scope = match self.span {
-            QueryScopeSpan::Batch => self.starts.len(),
-            QueryScopeSpan::Run => 0,
-        };
-        for (handle, record) in walk.resolved {
-            // Each later batch's query of a handle that its Bioseq does not hold itself is read as
-            // that Bioseq too; of one that it holds, as its repeat.
-            let holds = record
-                .checked_sub(before)
-                .is_none_or(|place| forms_at(place).contains(&handle));
-            if self.span == QueryScopeSpan::Run && !holds {
-                self.adding.keep(handle.clone(), record);
-            }
-            self.dust_bound.entry(handle).or_default().push(Bound {
-                scope,
-                batch: first_searched,
-                record,
-            });
-        }
-        warnings
-    }
-
-    /// The handles of the accessions of `peers` (of the batch `records`) that exist in the run's
-    /// scope from the batches before, each once, in the order in which they came, with the record
-    /// that the scope resolved each to: the one kept for it, or the record whose own Seq-loc id it
-    /// is, which its batch looked up. `None` for another id of a record (`gb|X.1|` of
-    /// `gi|7|gb|X.1|`), which nothing may have looked up, and of a record without an interval of
-    /// letters under `-query_loc`, which nothing did where the range skips it. And the Seq-ids of those records (`earlier`, `DustAsks::earlier`).
-    #[allow(clippy::type_complexity)]
-    fn earlier_handles(
-        &self,
-        peers: &[Peer],
-        records: &[FastaRecord],
-        earlier: &dyn Fn(&[usize]) -> Vec<Option<std::sync::Arc<BelievedIds>>>,
-    ) -> (Vec<(Vec<u8>, Option<usize>)>, EarlierIds) {
-        // The record of each handle, and whether it is one that the scope resolved to it.
-        let mut found: Vec<(usize, Vec<u8>, bool)> = Vec::new();
-        let mut seen: FxHashSet<Vec<u8>> = FxHashSet::default();
-        let mut shares: Vec<usize> = Vec::new();
-        for id in peers
-            .iter()
-            .filter_map(|peer| records[peer.place].believed())
-            .flat_map(|believed| &believed.ids)
-        {
-            let mut form = Vec::new();
-            crate::seqid::relation::query_handle_into(id, &mut form);
-            let Some(accession) = AccessionForm::of(&form).map(|form| form.accession_key()) else {
-                continue;
-            };
-            let own = crate::seqid::relation::OwnKeys::of(id);
-            for first in (own.keys().iter()).filter_map(|&key| self.adding.index.first_holder(key))
-            {
-                for (record, held) in self.adding.handles.held_beside(first, &accession) {
-                    let Some(held_form) = AccessionForm::of(held) else {
-                        continue;
-                    };
-                    if held_form.accession_key() != accession {
-                        continue;
-                    }
-                    shares.push(record);
-                    if !self.adding.kept.contains_key(held) && seen.insert(held.to_vec()) {
-                        found.push((record, held.to_vec(), false));
-                    }
-                    if !self.adding.masked_named.has(record) {
-                        continue;
-                    }
-                    if let Some(nameless) = held_form.nameless() {
-                        // Not where a report resolved it before DUST asked (`kept`, below).
-                        if !self.adding.kept.contains_key(&nameless)
-                            && seen.insert(nameless.clone())
-                        {
-                            found.push((record, nameless, true));
-                        }
-                    }
-                }
-            }
-            for handle in (self.adding.kept_accessions.get(&accession).into_iter()).flatten() {
-                if seen.insert(handle.clone()) {
-                    let kept = self.adding.kept[handle];
-                    shares.push(kept);
-                    found.push((kept, handle.clone(), true));
-                }
-            }
-        }
-        found.sort_by_key(|&(record, ..)| record);
-        shares.sort_unstable();
-        shares.dedup();
-        let ids: EarlierIds = if shares.is_empty() {
-            EarlierIds::default()
-        } else {
-            (shares.iter().copied().zip(earlier(&shares)))
-                .filter_map(|(record, ids)| Some((record, ids?)))
-                .collect()
-        };
-        let searched = |record: usize| {
-            let (from, to) = (self.reading).interval(self.adding.own_letter_count(record));
-            self.reading.query_range.is_none() || from < to
-        };
-        let mut best = Vec::new();
-        let mut looked_up = |record: usize, handle: &[u8]| {
-            best.clear();
-            searched(record)
-                && ids.get(&record).is_some_and(|ids| {
-                    crate::seqid::relation::query_handle_into(&ids.best, &mut best)
-                        && best == handle
-                })
-        };
-        let handles = found
-            .into_iter()
-            .map(|(record, handle, resolved)| {
-                let held = (resolved || looked_up(record, &handle)).then_some(record);
-                (handle, held)
-            })
-            .collect();
-        (handles, ids)
+        Some(walked)
     }
 
     /// The query that DUST bound the reported Seq-id `id` to in the scope of the searched query
     /// `query` before the report of the searched query `first`, the first to look `id` up
-    /// (`report::query_bioseq::FirstReports`). `None` where DUST bound none.
+    /// (`report::query_bioseq::FirstReports`), or that the set-up of its batch found for it. `None`
+    /// where DUST bound none in the scope.
     pub(crate) fn dust_bound(
         &self,
         (query, first): (usize, usize),
-        id: &crate::seqid::ParsedSeqId,
+        id: &ParsedSeqId,
     ) -> Option<HolderRecord> {
-        if self.dust_bound.is_empty() && self.adding.masked_named.is_empty() {
-            return None;
-        }
-        let mut handle = Vec::new();
-        if !crate::seqid::relation::query_handle_into(id, &mut handle) {
-            return None;
-        }
-        // The scope and the input record of its first record.
-        let (scope, start) = match self.span {
-            QueryScopeSpan::Run => (0, 0),
+        let of_scope = |starts: &[(usize, usize)], query: usize| {
+            starts.partition_point(|&(start, _)| start <= query)
+        };
+        // The scope's log and first input record, and the batches that count.
+        let (log, start, batch) = match self.span {
+            QueryScopeSpan::Run => {
+                let log = self.adding.log.as_deref()?;
+                (log, 0, of_scope(&self.batch_starts, first))
+            }
             QueryScopeSpan::Batch => {
-                let scope = self.starts.partition_point(|&(start, _)| start <= query);
-                let scope = scope.saturating_sub(1);
-                (scope, self.starts.get(scope).map_or(0, |&(_, input)| input))
+                let scope = of_scope(&self.starts, query).checked_sub(1)?;
+                let at = (self.batch_logs).binary_search_by_key(&scope, |&(scope, _)| scope);
+                (&*self.batch_logs[at.ok()?].1, self.starts[scope].1, 1)
             }
         };
-        let bound = (self.dust_bound.get(&handle).into_iter().flatten())
-            .find(|bound| {
-                bound.scope == scope && (self.span == QueryScopeSpan::Batch || bound.batch <= first)
-            })
-            .map(|bound| start + bound.record);
-        let bound = bound.or_else(|| {
-            let own = crate::seqid::relation::OwnKeys::of(id);
-            let held = self.batch_records_of(first)?.end;
-            bound_before(&self.adding, &handle, own.keys()).filter(|&record| record < held)
-        });
-        bound.map(|record| self.holder_of(record))
-    }
-}
-
-/// Whether the synonyms of a Bioseq with the id `id` hold another id, without its name and
-/// release (`AccessionForm::nameless`).
-fn binds_nameless(id: &crate::seqid::ParsedSeqId) -> bool {
-    id.textseq().is_some_and(|text| {
-        text.accession.is_some()
-            && text.version.is_some()
-            && (text.name.is_some() || text.release.is_some())
-    })
-}
-
-/// The records of the batch `records` that hold an accession which a record of the batch holds in
-/// another form than an earlier one of its scope (`RecordRead::other_form`), in order.
-fn peers_of(counted: &CountedBatch, records: &[FastaRecord]) -> Vec<Peer> {
-    let mut handles = RecordHandles::default();
-    let mut accessions: FxHashSet<(u8, Vec<u8>)> = FxHashSet::default();
-    for &(place, read) in &counted.reads {
-        let Some(believed) = records[place].believed().filter(|_| read.other_form) else {
-            continue;
-        };
-        handles.make(&believed.ids);
-        accessions.extend(
-            handles
-                .each()
-                .flatten()
-                .filter_map(|form| AccessionForm::of(form).map(|id| id.accession_key())),
-        );
-    }
-    let mut peers = Vec::new();
-    for (place, record) in records.iter().enumerate() {
-        let Some(believed) = record.believed() else {
-            continue;
-        };
-        handles.make(&believed.ids);
-        let shares = handles.each().flatten().any(|form| {
-            AccessionForm::of(form).is_some_and(|id| accessions.contains(&id.accession_key()))
-        });
-        if !shares {
-            continue;
+        let mut form = Vec::new();
+        if !log.binds() || !query_handle_into(id, &mut form) {
+            return None;
         }
-        let best = believed
-            .ids
-            .iter()
-            .position(|id| *id == believed.best)
-            .and_then(|at| handles.get(at))
-            .map(<[u8]>::to_vec);
-        peers.push(Peer {
-            place,
-            forms: handles.each().flatten().map(<[u8]>::to_vec).collect(),
-            best,
-        });
+        let record = log.resolved_by(&form, batch)?;
+        Some(self.holder_of(start + record))
     }
-    peers
+}
+
+/// What DUST's reading of a batch found (`QueryScopes::walk_batch`).
+#[derive(Default)]
+struct Walked {
+    /// The records of the batch, by place, that are another record (its number in the scope) than
+    /// the count read.
+    changed: Vec<(usize, usize)>,
+    /// Whether the log does not know which record one is.
+    untold: bool,
 }
 
 impl CountedBatch {

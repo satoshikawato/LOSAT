@@ -10991,42 +10991,80 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshown() {
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::blastinput::query_batch::{
+        BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, SubjectFinds,
+    };
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
     // Whether the last of `batches`, whose reports show no hit, is written; `masked`: the queries
     // that DUST masks; `shown_before`: a report before showed the record.
     let followed = |record_ids: &str, batches: &[&str], masked: &[usize], shown_before: bool| {
-        let record_ids = believed(record_ids);
+        let read = |fasta: String| {
+            let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+            read_all(&mut source, &mut |_| Ok(())).unwrap()
+        };
+        let subjects = read(format!(">{record_ids} subject\nACGTT\n"));
+        let record_ids = subjects[0].believed().unwrap();
         let scope = IdScope::new();
         scope.add_record(&record_ids.ids, mark(b"ACGTT"), "subject");
         let mut scopes =
             QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_record_finds(true, true, false);
-        scopes.note_record_handles(record_ids.ids.iter());
-        let mut queries = Vec::new();
-        let mut start = 0;
+        // A masked query is one of A.
+        let letters = |item: usize| if masked.contains(&item) { "AAA" } else { "ACG" };
+        let ids = batches.iter().flat_map(|batch| batch.split(' '));
+        let queries = read(
+            ids.enumerate()
+                .map(|(item, id)| format!(">{id} q\n{}\n", letters(item)))
+                .collect(),
+        );
+        let earlier = |wanted: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
+            let query = |&item: &usize| {
+                Some(EarlierQuery {
+                    ids: queries[item].believed_shared()?,
+                    masked: masked(queries[item].seq()),
+                })
+            };
+            wanted.iter().map(query).collect::<Vec<_>>()
+        };
+        let asks = DustAsks {
+            masks: &|letters| letters == b"AAA",
+            requested: false,
+            archive: false,
+            earlier: &earlier,
+            subjects: &subjects,
+            database: false,
+            subject_found: true,
+        };
+        let lengths = vec![3; queries.len()];
+        let skipped = vec![false; queries.len()];
+        let mut count = BatchCount::of(Some(&scopes));
+        let (mut start, mut end) = (0, 0);
         for batch in batches {
-            let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-            let fasta: String = batch
-                .split(' ')
-                .map(|id| format!(">{id} q\nACG\n"))
-                .collect();
-            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
-            let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
-            start = queries.len();
-            for record in &records {
+            start = end;
+            end += batch.split(' ').count();
+            for record in &queries[start..end] {
                 let ids = &record.believed().unwrap().ids;
                 scope.add_record(ids, mark(record.seq()), "query");
             }
-            scopes
-                .add_batch(&records, &vec![false; records.len()], start)
-                .unwrap();
-            for (item, record) in (start..).zip(&records) {
-                scopes.note_dusted(item, record, |_| masked.contains(&item));
+            let read = QueryScopes::next_dusted_batch(
+                Some(&mut scopes),
+                count.as_mut(),
+                &|item| queries[item].believed_shared(),
+                (&lengths[..end], &skipped[..end]),
+                start,
+                u32::MAX,
+                Some(&asks),
+            );
+            assert_eq!(read, (end, false));
+            let mut counted = count.as_mut().unwrap().take_counted();
+            let (records, skipped) = (&queries[start..end], &skipped[start..end]);
+            scopes.bind_dusted(&mut counted, records, skipped, start, &asks);
+            if (scopes.add_counted_batch(records, skipped, start, Some(counted))).is_err() {
+                return false;
             }
-            queries.extend(records);
         }
-        let reported = ParsedSubject::of_record(&record_ids, b"subject");
+        let reported = ParsedSubject::of_record(record_ids, b"subject");
         let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
         let writers = FoundWriters {
             program: Program::Blastn,

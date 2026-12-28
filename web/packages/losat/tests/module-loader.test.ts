@@ -62,9 +62,12 @@ describe('the module loader', () => {
     expect(loader.terminated).toBe(true);
   });
 
-  it('gives the asset when the page cannot read the posted module (the loader checked it; the Engine worker compiles it)', async () => {
+  it.each([
+    ['WebKit', (loader: FakeLoader) => loader.onmessageerror?.()],
+    ['Chromium', (loader: FakeLoader) => loader.answer(null as unknown as LoaderAnswer)],
+  ])('gives the asset when the page cannot read the posted module, as %s says it (the loader checked it; the Engine worker compiles it)', async (_browser, lose) => {
     const { loader, loading } = start();
-    loader.onmessageerror?.();
+    lose(loader);
     await expect(loading).resolves.toEqual({ asset: ASSET });
     expect(loader.terminated).toBe(true);
     expect(loader.onmessageerror).toBeNull();

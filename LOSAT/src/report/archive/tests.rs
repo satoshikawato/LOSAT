@@ -383,19 +383,14 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
         seen,
         b"c\nq0 line\nown result\nc\nq1 line\nown result\nc\nq2 line\nown result\nafter\nown\n"
     );
-    // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
+    // In the archive's turn (unmuted), where the first format was refused before it wrote its
+    // posts, its own are not saved either.
     let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
     posts.first_format_lines(b"own result\n");
     let mut sink = std::io::sink();
     let mut tee = DiagTee::new(&mut sink, handle.clone());
     handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
-    assert_eq!(
-        handle.take_messages(),
-        vec![
-            (WARNING, b"q4 line".to_vec()),
-            (WARNING, b"own result".to_vec())
-        ]
-    );
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q4 line".to_vec())]);
 }
 
 /// The archives of a call with several archive formats each take the messages of a run of that

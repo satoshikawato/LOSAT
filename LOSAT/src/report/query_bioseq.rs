@@ -331,12 +331,6 @@ pub struct FoundShown {
     dusted: Option<Box<DustedQueries>>,
     /// What the reports of the walk do not show of a found query.
     hidden: HiddenParts,
-    /// Whether the sequence checked last is a database's in a search without a `-query_loc` range,
-    /// whose every find LOSAT wrote before it held the queries that NCBI keeps apart: such a find that
-    /// it does not write as NCBI does it writes as before ([`Self::find_as_first`]).
-    unranged: bool,
-    /// The queries of the span asked last so.
-    as_first: Option<Box<HoldersAsFirst>>,
     /// Under a `-query_loc` range, by the scope's key of the Seq-align id and the ordinal of a
     /// sequence found: the first searched query of the batch that asked last whether NCBI surely takes
     /// the query found, and that query ([`Self::surely_takes`]), which another report of the batch
@@ -1275,9 +1269,6 @@ impl FoundShown {
     /// ([`Self::alike_holder`]); but not for a query that is itself shown as an earlier one
     /// ([`Self::is_shown_as_other`]).
     ///
-    /// In a `-db` search without a range, what is not written so is written as before the queries that
-    /// NCBI keeps apart were held ([`Self::find_as_first`]).
-    ///
     /// Gives the query noted, as [`Self::span_holder`] numbers it.
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
@@ -1301,69 +1292,9 @@ impl FoundShown {
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
     ) -> Result<usize, NotNoted> {
-        let (first, repeats) = (span.start, repeat.is_some());
-        let queries = (span.clone(), known.clone());
-        let mut found = self.find_noted(
-            (query, repeat),
-            (keys, reported),
-            expected_weak,
-            (span, known, first_lookup),
-            (&record, skipped),
-            protein,
-            several,
-        );
-        if matches!(found, Err(NotNoted::NoHolder))
-            && self.unranged
-            && several == OfSeveral::FirstAdded
-        {
-            let held = (&record, skipped);
-            let (holder, weak, own) =
-                self.find_as_first((query, reported), queries, held, |index| index.found(keys))?;
-            if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
-                return Err(NotNoted::NoHolder);
-            }
-            let of = |holder| holder_record(holder, first, &record, skipped);
-            let made = self.holder_bioseq((holder, weak), reported, &of, protein)?;
-            let own_by_repeat =
-                repeats && holder != query && own.ok_or(NotNoted::NoHolder)? == holder;
-            found = Ok((holder, made, own_by_repeat));
-        }
-        let (holder, made, own_by_repeat) = found?;
-        self.note_in(to, made, |notes, made| {
-            notes.add_pair(query, ordinal, made);
-            if own_by_repeat {
-                notes.own_by_repeat.insert((query, ordinal));
-            }
-        });
-        Ok(holder)
-    }
-
-    /// The query that [`Self::note_found`] notes, its Bioseq, and whether it is the reporting query's own
-    /// id's ([`Self::own_id_holder`]).
-    #[allow(clippy::too_many_arguments)]
-    fn find_noted<'r>(
-        &mut self,
-        (query, repeat): (usize, Option<std::ops::Range<usize>>),
-        (keys, reported): (
-            &crate::seqid::relation::ReportedKeys,
-            &crate::seqid::model::ParsedSeqId,
-        ),
-        expected_weak: Option<bool>,
-        (span, known, first_lookup): (
-            std::ops::Range<usize>,
-            std::ops::Range<usize>,
-            impl Fn(std::ops::Range<usize>) -> std::ops::Range<usize>,
-        ),
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
-        protein: bool,
-        several: OfSeveral,
-    ) -> Result<(usize, Arc<FoundBioseq>, bool), NotNoted> {
         use crate::seqid::relation::Found;
         let first = span.start;
-        let held = (record, skipped);
+        let held = (&record, skipped);
         let holders = self.span_holders(span.clone(), known.clone(), held)?;
         let found = holders.index.found(keys);
         let taken = match found {
@@ -1386,7 +1317,7 @@ impl FoundShown {
         if taken.is_ok_and(|(_, weak)| other_weak(weak)) {
             return Err(NotNoted::NoHolder);
         }
-        let of = |holder| holder_record(holder, first, record, skipped);
+        let of = |holder| holder_record(holder, first, &record, skipped);
         // No record that the range skips repeats another: none is read again for it.
         let apart = taken.is_ok_and(|(holder, _)| {
             holder < SKIPPED_HOLDER && of(holder).is_some_and(QueryRecordRef::is_apart)
@@ -1451,11 +1382,17 @@ impl FoundShown {
                 holder != query
             }
             Some(scope) if holder != query => {
-                self.own_id_holder(query, scope, known, held)? == holder
+                self.own_id_holder(query, scope, known, (&record, skipped))? == holder
             }
             _ => false,
         };
-        Ok((holder, made, own_by_repeat))
+        self.note_in(to, made, |notes, made| {
+            notes.add_pair(query, ordinal, made);
+            if own_by_repeat {
+                notes.own_by_repeat.insert((query, ordinal));
+            }
+        });
+        Ok(holder)
     }
 
     /// The first of the queries of `span` that the id `id` finds, where they have one accession and
@@ -1630,34 +1567,32 @@ impl FoundShown {
         let holders = self.span_holders(span.clone(), known.clone(), held)?;
         let found = holders.index.display_found(keys);
         let taken = holders.taken((found, display), held, several);
-        let of = |holder| holder_record(holder, first, &record, skipped);
+        let record = |holder| holder_record(holder, first, &record, skipped);
         // Where LOSAT does not write the first added, DUST may have bound the id to an earlier query.
         let written = |&(holder, _): &(usize, bool)| {
-            holder < SKIPPED_HOLDER && !of(holder).is_some_and(QueryRecordRef::is_apart)
+            holder < SKIPPED_HOLDER && !record(holder).is_some_and(QueryRecordRef::is_apart)
         };
-        let queries = (span, known);
-        let taken = if taken.as_ref().is_ok_and(written) {
-            taken
-        } else if let Some(bound) = self.dusts_first(display, queries.clone(), held) {
-            Ok((bound, true))
-        } else {
-            taken.or_else(|refused| {
-                let alike = self.alike_holder(display, queries.clone(), held);
-                let weak = found.is_some_and(crate::seqid::relation::Found::weak);
-                alike.map(|holder| (holder, weak)).ok_or(refused)
-            })
+        let holder = match taken.as_ref().is_ok_and(written) {
+            true => taken?,
+            false => {
+                let bound = self.dusts_first(display, (span.clone(), known.clone()), held);
+                match bound {
+                    Some(bound) => (bound, true),
+                    None => taken.or_else(|refused| {
+                        let alike = self.alike_holder(display, (span, known), held);
+                        let weak = found.is_some_and(crate::seqid::relation::Found::weak);
+                        alike.map(|holder| (holder, weak)).ok_or(refused)
+                    })?,
+                }
+            }
         };
-        let pair = (query, ordinal);
-        let noted = taken.and_then(|holder| {
-            self.note_display_holder(pair, (holder, display), &of, protein, (lookup, to))
-        });
-        // SAM read the sequence itself before.
-        if noted != Err(NotNoted::NoHolder) || !self.unranged || lookup == DisplayLookup::Rows {
-            return noted;
-        }
-        let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
-        let (holder, weak, _) = self.find_as_first((query, display), queries, held, find)?;
-        self.note_display_holder(pair, ((holder, weak), display), &of, protein, (lookup, to))
+        self.note_display_holder(
+            (query, ordinal),
+            (holder, display),
+            &record,
+            protein,
+            (lookup, to),
+        )
     }
 
     /// Notes the query `holder` (`span_holder`'s, and whether weakly; `record(holder)` its record)
@@ -1959,49 +1894,9 @@ impl FoundShown {
         }
     }
 
-    /// Notes the reports of the walk (`hidden`), and whether the sequence checked is a database's in a
-    /// search without a range (`unranged`).
-    fn note_hidden(&mut self, writers: Option<&FoundWriters<'_>>, unranged: bool) {
+    /// Notes the reports of the walk (`hidden`).
+    fn note_hidden(&mut self, writers: Option<&FoundWriters<'_>>) {
         self.hidden = writers.map_or_else(Default::default, FoundWriters::hidden_parts);
-        self.unranged = unranged;
-    }
-
-    /// What LOSAT found by `find` of the queries of `span` (for the id `id`) before it held the ones
-    /// that NCBI keeps apart ([`QueryRecordRef::is_apart`]): each was the query that it repeats, whose
-    /// contents LOSAT shows for it. The holder, whether weakly, and the holder of the reporting query
-    /// `query`'s own id, as [`Self::own_id_holder`] gives it. NCBI's bytes in single runs, other bytes
-    /// with exit status 0 in the others, as before: line RG-XT, #2244, corrects them.
-    #[cold]
-    fn find_as_first<'r>(
-        &mut self,
-        (query, id): (usize, &crate::seqid::model::ParsedSeqId),
-        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
-        find: impl Fn(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
-    ) -> Result<(usize, bool, Option<usize>), NotNoted> {
-        if !self.unranged || span.start < known.start || span.end > known.end {
-            return Err(NotNoted::NoHolder);
-        }
-        let read = self.as_first.take().filter(|read| read.span == span);
-        let mut read = read.unwrap_or_else(|| Box::new(HoldersAsFirst::new(span)));
-        read.read((record, skipped));
-        let HoldersAsFirst {
-            holders, firsts, ..
-        } = &mut *read;
-        let as_first = |query: usize| record(firsts.get(&query).copied().unwrap_or(query));
-        let held = (&as_first, skipped);
-        let found = find(&holders.index);
-        let taken = holders.taken((found, id), held, OfSeveral::FirstAdded);
-        let found = taken.map(|(holder, weak)| {
-            let own = as_first(query).and_then(|query| query.believed);
-            let own = own.and_then(|own| holders.first_added(&own.best, held));
-            (holder, weak, own)
-        });
-        self.as_first = Some(read);
-        found
     }
 
     /// Whether the scope holds several queries that DUST masks, of which one may bind an id of
@@ -2358,7 +2253,6 @@ impl FoundShown {
     /// alike, `per_format`) stay.
     pub(crate) fn walk_again(&mut self) {
         self.holders.clear();
-        self.as_first = None;
         if let Some(displays) = &mut self.first_reports.displays {
             displays.read_span = None;
         }
@@ -2692,60 +2586,6 @@ impl SpanHolders {
         self.handles = handles.into_inner();
         self.handled = places;
         found
-    }
-}
-
-/// The queries of a span with each that NCBI keeps apart as the one that it repeats
-/// ([`FoundShown::find_as_first`]).
-#[derive(Clone, Debug)]
-struct HoldersAsFirst {
-    span: std::ops::Range<usize>,
-    holders: SpanHolders,
-    /// The next searched query to read.
-    next: usize,
-    /// By a query that NCBI keeps apart, the one that it repeats.
-    firsts: rustc_hash::FxHashMap<usize, usize>,
-    /// By the scope's own keys of its ids, the first query with one that repeats none.
-    keys: rustc_hash::FxHashMap<u64, usize>,
-}
-
-impl HoldersAsFirst {
-    fn new(span: std::ops::Range<usize>) -> Self {
-        Self {
-            holders: SpanHolders::new(span.start),
-            next: span.start,
-            span,
-            firsts: Default::default(),
-            keys: Default::default(),
-        }
-    }
-
-    /// Reads on as far as the caller has the span's queries ([`SpanHolders::read`]).
-    fn read<'r>(
-        &mut self,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
-    ) {
-        use crate::seqid::relation::OwnKeys;
-        while let Some(found) = (self.next < self.span.end)
-            .then(|| record(self.next))
-            .flatten()
-        {
-            for own in found.bioseq_ids().iter().map(OwnKeys::of) {
-                for &key in own.keys() {
-                    let first = *self.keys.entry(key).or_insert(self.next);
-                    if found.is_apart() && first != self.next {
-                        self.firsts.entry(self.next).or_insert(first);
-                    }
-                }
-            }
-            self.next += 1;
-        }
-        let firsts = &self.firsts;
-        let as_first = |query: usize| record(firsts.get(&query).copied().unwrap_or(query));
-        self.holders.read(self.span.clone(), (&as_first, skipped));
     }
 }
 
@@ -5461,8 +5301,7 @@ pub(crate) fn check(
         {
             return Err(NotNoted::NoHolder);
         }
-        let unranged = matches!(named, Named::Database(_)) && ranged_scope.is_none();
-        seen.note_hidden(run.writers, unranged);
+        seen.note_hidden(run.writers);
         seen.note_found(
             (query, repeat),
             ordinal,
@@ -5618,10 +5457,8 @@ fn check_display_find(
     // None where the display id is the Seq-align id: that lookup is the one of `check`.
     let found = finds.display_found(keys);
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
-    // SAM wrote a database sequence itself before in every search without a range.
-    let unranged = matches!(named, Named::Database(_)) && scopes.ids_under_range().is_none();
     if found.is_some() {
-        seen.note_hidden(Some(writers), unranged);
+        seen.note_hidden(Some(writers));
     }
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
@@ -5629,7 +5466,7 @@ fn check_display_find(
                 SamLookup::SeqAlign => continue,
                 SamLookup::Display => {}
                 SamLookup::Other(id) => {
-                    if !unranged && finds.finds_id(id) {
+                    if finds.finds_id(id) {
                         return Err(sam_find_refusal(subject, named, id, program));
                     }
                     continue;
@@ -5703,9 +5540,6 @@ fn check_display_find(
                     let taken = taken.map(|(holder, _)| holder);
                     let bound = seen.dust_takes_other(display_id, taken, span.clone(), run, lookup);
                     if bound != Ok(None) {
-                        if unranged {
-                            continue;
-                        }
                         return Err(sam_find_refusal(subject, named, display_id, program));
                     }
                 }
@@ -5720,7 +5554,7 @@ fn check_display_find(
             (lookup, to),
         );
         // What a description line does not note, the description tables refuse.
-        if let (DisplayLookup::Rows, Err(_), false) = (lookup, noted, unranged) {
+        if let (DisplayLookup::Rows, Err(_)) = (lookup, noted) {
             return Err(sam_find_refusal(subject, named, display_id, program));
         }
     }

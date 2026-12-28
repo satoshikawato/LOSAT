@@ -7707,7 +7707,7 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
         // without a version), and so do these checks, but where the masked query is the first.
         (".u | *.1u | qr", "!"),
         ("*.1u | .u | qr", "0"),
-        ("*.1u | tu | qr", "!"),
+        ("*.1u | tu | qr", "0"),
         ("tr | *.1r", "=="),
     ] {
         for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
@@ -11200,8 +11200,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 /// What BLASTN's check gives for the database sequence `sequence`, which the first query of each
 /// batch of `batches` reports (separated by `|` between spaces, the ids of its queries by spaces;
 /// after a `*` where DUST masks the query, after a `^` of the title of the query before, after a `%` of
-/// letters that no other has, after a `-` of which the later batches hold the record as it was read,
-/// without what it repeats; a batch after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
+/// letters that no other has, after a `-` of which every batch but the first holds the record as it was
+/// read, without what it repeats, as BLASTN's of outfmt 5; a batch after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
 /// batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!` LOSAT's refusal,
 /// which ends the run. `ranged`: under a `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
 /// (BLASTN's set-up reads a repeat within the earlier record), or with `alike` as every other. After
@@ -11271,7 +11271,7 @@ fn found_by_reporter(
             continue;
         }
         let record = |h: usize| {
-            let held = match h < start && ids[h].contains('-') {
+            let held = match start > 0 && ids[h].contains('-') {
                 true => &as_read,
                 false => &read,
             };
@@ -11633,7 +11633,10 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
     let pair = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
     assert_eq!(xml(&format!("~*gb|KCW91010.1|NMX | {pair}")), ".0");
     assert_eq!(xml(&format!("~gb|KCW91010.1|NMX | {pair}")), ".!");
-    assert_eq!(xml(&format!("lcl|r | *{pair}")), "=!");
+    assert_eq!(
+        xml("lcl|r | *-gb|KCW91010.1|KCNB -gb|KCW91010.1|KCNA"),
+        "=!"
+    );
     // BLASTN holds the queries as they were read there, not that one repeats another, whose title and
     // hits its report may show: refused, as before the item (NCBI BLAST+ 2.17.0 beside n1.txt of
     // h/lead152/QM2).

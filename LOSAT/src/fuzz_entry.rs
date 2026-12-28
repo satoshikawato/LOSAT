@@ -392,7 +392,7 @@ const LOSAT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// The largest seed file, and the most seeds of a target that read their file and that do not.
 const MAX_SEED: u64 = 64 << 10;
-const MAX_SEEDS: [usize; 2] = [240, 60];
+const MAX_SEEDS: [usize; 2] = [800, 60];
 
 const TEXT: &[&str] = &[".asn", ".asn.gz", ".smp", ".ss"];
 const BINARY: &[&str] = &[".asnb", ".asnb.gz", ".bin"];
@@ -683,8 +683,9 @@ fn one_file_seeds(target: &OneFile) -> Vec<(String, Vec<u8>)> {
         .zip(MAX_SEEDS)
         .flat_map(|(seeds, most)| {
             let count = seeds.len();
-            let step = count.div_ceil(most).max(1);
-            seeds.into_iter().step_by(step)
+            let taken = count.min(most);
+            let mut seeds: Vec<_> = seeds.into_iter().map(Some).collect();
+            (0..taken).filter_map(move |place| seeds[place * count / taken].take())
         })
         .collect()
 }

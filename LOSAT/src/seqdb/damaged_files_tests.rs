@@ -175,27 +175,28 @@ impl Case {
 /// The cases of a target file: every cut length of a small file and a spread of them for a
 /// larger one, then `ROUNDS` seeded rounds of damage.
 pub(super) fn cases(orig: &[u8], rng: &mut Rng) -> Vec<Case> {
-    cases_of(orig, rng, 256, ROUNDS)
+    cases_of(orig, rng, 256, ROUNDS).collect()
 }
 
-/// [`cases`] with at most `cuts` cut lengths and `rounds` seeded rounds.
-pub(crate) fn cases_of(orig: &[u8], rng: &mut Rng, cuts: usize, rounds: usize) -> Vec<Case> {
+/// [`cases`] with at most `cuts` cut lengths and `rounds` seeded rounds, each made when it is taken.
+pub(crate) fn cases_of<'a>(
+    orig: &'a [u8],
+    rng: &'a mut Rng,
+    cuts: usize,
+    rounds: usize,
+) -> impl Iterator<Item = Case> + 'a {
     let step = orig.len().div_ceil(cuts).max(1);
-    let mut cases: Vec<Case> = (0..orig.len())
-        .step_by(step)
-        .map(|cut| Case {
-            round: None,
-            bytes: orig[..cut].to_vec(),
-        })
-        .collect();
-    for round in 0..rounds {
+    let cuts = (0..orig.len()).step_by(step).map(|cut| Case {
+        round: None,
+        bytes: orig[..cut].to_vec(),
+    });
+    cuts.chain((0..rounds).map(|round| {
         let (kind, bytes) = damage(orig, rng, round);
-        cases.push(Case {
+        Case {
             round: Some((round, kind)),
             bytes,
-        });
-    }
-    cases
+        }
+    }))
 }
 
 /// Damages each file of `targets` (in turn, the others intact) of the databases `stems`, and

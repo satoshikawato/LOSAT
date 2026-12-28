@@ -26,7 +26,7 @@ pub(crate) const KINDS: [&str; 3] = ["-input_type asn1_txt", "-input_type asn1_b
 /// The most objects read of one mask file, and the most Bioseqs of one input.
 const MAX_OBJECTS: usize = 256;
 
-/// The most letters that the literals of a delta sequence may state for it to be expanded.
+/// The most letters without data that the delta sequences expanded of one input may state.
 const MAX_DELTA_LETTERS: u64 = 1 << 26;
 
 /// Reads `bytes` as the input of makeblastdb of this number: the Bioseqs of its entries with their
@@ -51,6 +51,9 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
     // `found` of `BuildDatabase::add_seq_entries` for a nucleotide and a protein database: the
     // Bioseqs of the objects after one that gave a sequence are not read.
     let mut found = [false; 2];
+    // Whether an error has ended the run that makes that database.
+    let mut ended = [false; 2];
+    let mut letters = MAX_DELTA_LETTERS;
     let error = loop {
         let warn = &mut |line: &[u8]| lines.push(line.to_vec());
         let mut source = match stream.next_source(false, warn, &mut utf8_once) {
@@ -69,11 +72,15 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
                     trace.note(&bioseq);
                     trace.note(&bioseq.first_id_fasta());
                     let kind = usize::from(bioseq.is_aa);
-                    if !before[kind] {
+                    if !before[kind] && !ended[kind] {
                         let built = stream.classes();
-                        match read_sequence(&mut bioseq, built, warn, &mut utf8_once, trace) {
+                        let once = &mut utf8_once;
+                        match read_sequence(&mut bioseq, built, warn, once, &mut letters, trace) {
                             Ok(added) => found[kind] |= added,
-                            Err(error) => break Some(error),
+                            Err(error) => {
+                                trace.note(&error);
+                                (found[kind], ended[kind]) = (true, true);
+                            }
                         }
                     }
                 }
@@ -94,13 +101,15 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
 }
 
 /// What `BuildDatabase::add_asn_bioseqs` reads of a Bioseq of the database's type, behind the same
-/// conditions: its binary definition lines and its delta sequence. Whether it has a sequence to
-/// add, or the error that ends the run.
+/// conditions: its binary definition lines, or else the line of its `CFastaReader` user object, and
+/// its delta sequence, whose letters without data are taken from `letters`. Whether it has a
+/// sequence to add, or the error that ends the run.
 fn read_sequence(
     bioseq: &mut AsnBioseq,
     built: &mut Built,
     warn: Warn<'_>,
     utf8_once: &mut Utf8TagOnce,
+    letters: &mut u64,
     trace: &mut Trace,
 ) -> Result<bool, WriteDbError> {
     if deflines::large_gi_to_skip(&bioseq.ids, &mut *warn).is_some() {
@@ -127,13 +136,28 @@ fn read_sequence(
         if read.null_defline || !read.null_seqids.is_empty() {
             return Err(null_pointer(main_diag_failbit()));
         }
+    } else {
+        let field = bioseq.cfastareader_defline.as_deref();
+        let set =
+            field.and_then(|field| deflines::second_parse_field(field, bioseq.is_aa, &mut *warn));
+        trace.note(&set);
+        let old = bioseq.hist_old_id.as_ref();
+        let used =
+            set.is_some_and(|set| deflines::use_fasta_reader_deflines(&bioseq.ids, old, &set));
+        if !used && bioseq.ids.is_empty() {
+            let message = "Error: No deflines provided.";
+            return Err(WriteDbError::Creation(message.into()));
+        }
     }
     if bioseq.seq_data.is_none() {
-        // makeblastdb allocates what the literals state, as NCBI does: a few bytes of input may
-        // ask for gigabytes, which is no finding. Such a sequence is not expanded here.
-        if stated_letters(bioseq) > MAX_DELTA_LETTERS {
+        // makeblastdb allocates the length that a gap or a literal without data states, as NCBI
+        // does: a few bytes of input may ask for gigabytes, which is no finding. A sequence past
+        // the limit is not expanded here.
+        let stated = letters_without_data(bioseq);
+        if stated > *letters {
             return Ok(true);
         }
+        *letters -= stated;
         fix_asn_delta(bioseq)?;
         trace.note(&bioseq.length);
         if let Some(SeqData::Ncbi4na(letters)) = &bioseq.seq_data {
@@ -143,15 +167,24 @@ fn read_sequence(
     Ok(bioseq.seq_data.is_some())
 }
 
-/// The sum of the lengths that the literals of the Bioseq's delta sequence state.
-fn stated_letters(bioseq: &AsnBioseq) -> u64 {
-    let items = bioseq.delta.iter().flatten();
+/// The sum of the lengths that the gaps and the literals without data of the Bioseq's delta sequence
+/// state, where `fix_asn_delta` expands it: a protein's is refused, and one that starts with a
+/// location is left as it is.
+fn letters_without_data(bioseq: &AsnBioseq) -> u64 {
+    let items = bioseq.delta.as_deref().unwrap_or_default();
+    let location = matches!(
+        items.first(),
+        Some(AsnDeltaItem::LocNull | AsnDeltaItem::LocOther)
+    );
+    if !bioseq.is_na || location {
+        return 0;
+    }
     items
+        .iter()
         .map(|item| match item {
-            AsnDeltaItem::LiteralNoData(length)
-            | AsnDeltaItem::LiteralNcbi2na { length, .. }
-            | AsnDeltaItem::LiteralNcbi4na { length, .. }
-            | AsnDeltaItem::LiteralGap { length } => u64::from(length.unwrap_or(0)),
+            AsnDeltaItem::LiteralNoData(length) | AsnDeltaItem::LiteralGap { length } => {
+                u64::from(length.unwrap_or(0))
+            }
             _ => 0,
         })
         .sum()

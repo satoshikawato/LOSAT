@@ -1,4 +1,4 @@
-//! The reading of the archives of rpsbproc that the damaged-input tests
+//! The reading of the archives and the BLAST XML of rpsbproc that the damaged-input tests
 //! (`report/serial/asn_types/damaged_asn_tests.rs`) and the fuzz targets (`LOSAT/fuzz`, through
 //! `crate::fuzz_entry`) share. Compiled for tests and under `cfg(losat_fuzz)`, never in a build of
 //! the product. No NCBI counterpart: test plumbing.
@@ -46,8 +46,19 @@ fn read_xml(first: &[u8], rest: &[u8], trace: &mut Trace) {
     let data = CddData::default();
     loop {
         match stream.next_document(EVALUE, &data) {
-            Ok(Some(document)) => {
+            Ok(Some(mut document)) => {
                 trace.opened += 1;
+                // The residues have the length that the document states: as bytes, not as text.
+                for query in document.queries.iter_mut().flatten() {
+                    trace.note_bytes(&std::mem::take(&mut query.residues));
+                    for frame in query
+                        .translated
+                        .iter_mut()
+                        .flat_map(|frames| frames.iter_mut())
+                    {
+                        trace.note_bytes(&std::mem::take(frame));
+                    }
+                }
                 trace.note(&document);
                 if document.matrix.is_none() || document.queries.iter().any(Result::is_err) {
                     return;

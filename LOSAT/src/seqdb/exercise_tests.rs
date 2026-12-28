@@ -345,7 +345,18 @@ impl Trace {
     }
 
     pub(crate) fn note<T: Debug + ?Sized>(&mut self, value: &T) {
-        format!("{value:?}").hash(&mut self.digest);
+        // Hashed piece by piece: the text of a large value is no allocation of the reader's.
+        struct Text<'a>(&'a mut DefaultHasher);
+        impl std::fmt::Write for Text<'_> {
+            fn write_str(&mut self, piece: &str) -> std::fmt::Result {
+                self.0.write(piece.as_bytes());
+                Ok(())
+            }
+        }
+        std::fmt::Write::write_fmt(&mut Text(&mut self.digest), format_args!("{value:?}"))
+            .expect("the text of a value");
+        // The end of a value, as `str` marks it.
+        self.digest.write_u8(0xff);
     }
 
     /// A long run of bytes read, without the text of `note`.

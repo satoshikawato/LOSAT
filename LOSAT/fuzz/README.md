@@ -12,11 +12,11 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 | `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
-| `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML, as values: the types of the files that the next five targets read, but for search strategies, and two types that such files hold (`Seq-annot`, `Bioseq`) |
+| `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML, as values: the types of the files that the next five targets read, but for search strategies and BLAST XML, and two types that such files hold (`Seq-annot`, `Bioseq`) |
 | `asn_pssm` | `-in_pssm` of psiblast and tblastn, the profiles of makeprofiledb |
 | `asn_archive` | BLAST archives: blast_formatter in formats 0, 5, 6, 11, 15 and 17, and rpsbproc's readers of archives and of BLAST XML |
 | `asn_strategy` | `-import_search_strategy` of blastn, blastp, blastx, tblastn and tblastx |
-| `asn_seq_entry` | `-input_type asn1_txt` and `asn1_bin` of makeblastdb with the binary definition lines of the entries, and its `-mask_data` |
+| `asn_seq_entry` | `-input_type asn1_txt` and `asn1_bin` of makeblastdb with the definition lines that the entries hold (binary, or the text of `CFastaReader`), and its `-mask_data` |
 | `defline_ber` | one record of a database's header file |
 
 A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
@@ -30,8 +30,9 @@ read.
 
 Not read by the `asn_` targets either:
 
-- delta sequences whose literals state more than 2^26 letters in all: makeblastdb allocates the length
-  that they state, as NCBI's does, so the allocation is no finding, and `asn_seq_entry` does not expand them;
+- delta sequences whose gaps and literals without data state more than 2^26 letters, summed over the
+  sequences of an input: makeblastdb allocates the length that they state, as NCBI's does, so the
+  allocation is no finding, and `asn_seq_entry` does not expand them;
 - the second reading of an archive that blast_formatter makes with `-logfile` (`next_request`);
 - the merging of the masks read, by sequence (`MaskedRangeSet::insert`): `asn_seq_entry` stops at the
   objects of the mask file.

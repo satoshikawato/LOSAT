@@ -17,9 +17,12 @@ use super::table::named;
 use crate::seqdb::damaged_files_tests::{cases_of, Damage, Rng};
 use crate::seqdb::exercise_tests::{header_records, Trace};
 
-/// The most cuts of a file, and its seeded rounds of damage.
+/// The most cuts of a file, and its seeded rounds of damage: `ROUNDS`, then more until one gives a
+/// copy that still opens and reads differently, at most `MOST_ROUNDS` in all. Most bytes of an XML
+/// file are markup, whose damage a reader refuses: few rounds change a value alone.
 const CUTS: usize = 48;
 const ROUNDS: usize = 200;
+const MOST_ROUNDS: usize = 4000;
 
 /// Reads damaged copies of each file of `files` (a path under `LOSAT/tests` and the number that
 /// `read` takes with it).
@@ -54,7 +57,10 @@ fn sweep_input(
     assert_eq!(again, first, "{name} ({number}): two readings differ");
     let mut changed = 0;
     let mut rng = Rng::seeded(&format!("{name}/{number}"));
-    for case in cases_of(intact, &mut rng, CUTS, ROUNDS) {
+    for case in cases_of(intact, &mut rng, CUTS, MOST_ROUNDS) {
+        if changed > 0 && case.round.is_some_and(|(round, _)| round >= ROUNDS) {
+            break;
+        }
         match outcome(&case.bytes) {
             // The cuts do not count: one between two objects reads differently by what it lacks.
             Ok((opened, digest)) => {

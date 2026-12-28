@@ -4220,6 +4220,12 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `v_nsp.fa` (line DBID item s7v fix 17): the hit list A, M, B is one hit, for an id without a version matches one
   with any version, and `-sorthsps 3` orders its HSPs A, B, M, where two versions do not match: NCBI shows two hits,
   `AAA00001.1 A`, and `AAA00001.2 B` with M's alignment (`db.x7.s7.v.*.sp.hs3`).
+- `v_nqg.fa` (`v_nq.fa`'s letters under the Seq-id `gb|AB000001|`), `v_ns1r.fa` (`v_ns1.fa` with its two Seq-ids
+  swapped), `v_npdb.fa` (`v_ns1.fa`'s letters as `pdb|1ABC|A part A` and `pdb|1ABC| part B`) and its query
+  `v_npdb_q.fa` (`v_nq.fa`'s letters as `pdb|1ABC|A`; line DBID item s7v, review 9 B3): the two records are one `Hit`
+  of BLAST XML and JSON, and NCBI's scope finds the query for the one record with the query's Seq-id. That record's
+  alignments show the query's letters, the other's its own, also where the record found is the second of the `Hit`
+  (`v_ns1r.fa`): BLASTN and TBLASTX, `db.x7.s7.v.*.nqg.f5`, `.nqg.f15`, `.nqgr.f5`, `.pdb.f5`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

@@ -738,6 +738,28 @@ impl XmlSubjects<'_> {
         found.query_bioseqs.of(q_idx, ordinal)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:114-116, 283-303
+    // (each alignment of a `Hit` reads its rows from the scope by the ids of its own Seq-align)
+    /// The HSPs of `lists` in order, each with the query Bioseq that the scope of the call's query
+    /// `q_idx` finds for its own subject (`found`), asked once for each list, whose HSPs are of one
+    /// subject (`subject_of`): the lists of a `Hit` may be those of several subjects (`joins`).
+    pub fn with_found<'s, 'l, T: 'l>(
+        &'s self,
+        q_idx: usize,
+        lists: impl Iterator<Item = &'l [T]> + 's,
+        subject_of: impl Fn(&T) -> usize + 's,
+    ) -> impl Iterator<Item = (Option<&'s crate::report::shown_bioseq::FoundBioseq>, &'l T)> + 's
+    where
+        'l: 's,
+    {
+        lists.flat_map(move |list| {
+            let found = list
+                .first()
+                .and_then(|hsp| self.found(q_idx, subject_of(hsp)));
+            list.iter().map(move |hsp| (found, hsp))
+        })
+    }
+
     /// The queries that NCBI's scopes find for the subjects ([`FoundHits`]).
     fn found_hits(&self) -> FoundHits<'_> {
         match self {

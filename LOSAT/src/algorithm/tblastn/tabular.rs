@@ -410,7 +410,7 @@ pub(super) fn write_tblastn_tabular(
                         .then(|| usize::try_from(list.oid).ok())
                         .flatten()
                 },
-                |previous, oid| crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid),
+                |first, oid| crate::report::db_subject::rank_joins_in_hit(parsed, first, oid),
                 |previous, oid| {
                     crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
                 },

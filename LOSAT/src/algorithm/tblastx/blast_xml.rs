@@ -440,9 +440,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 let s_idx = query_hits[first].hit.s_idx;
                 let (subject, subject_record_length) =
                     cache.hit(Some(q_idx), s_idx as usize, program)?;
-                // The rows of a sequence whose Bioseq the scope finds as a query read that
-                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
-                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
@@ -455,7 +452,13 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                 })?;
                 sink.hit(&hit, |hsps| {
-                    for (index, hsp) in (first..end).zip(&query_hits[first..end]) {
+                    // The rows of a sequence whose Bioseq the scope finds as a query read that
+                    // query's letters (line RG item X7-2c), each subject's HSPs by their own.
+                    let lists = query_hits[first..end]
+                        .chunk_by(|hsp, next| hsp.hit.s_idx == next.hit.s_idx);
+                    let own = |hsp: &TblastxHsp| hsp.hit.s_idx as usize;
+                    let shown = subjects.with_found(q_idx, lists, own);
+                    for (index, (found, hsp)) in (first..end).zip(shown) {
                         let identities = read_num_ident(
                             identities.map_or(hsp.hit.num_ident as i64, |identities| {
                                 i64::from(identities[query_start + index])

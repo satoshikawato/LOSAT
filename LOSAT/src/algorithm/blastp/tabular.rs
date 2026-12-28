@@ -1216,9 +1216,7 @@ fn write_tabular_rows<const RPS: bool>(
             crate::report::tabular::subject_coverage(
                 lists,
                 |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
+                |first, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, first, s_idx),
                 |previous, s_idx| {
                     crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
                 },

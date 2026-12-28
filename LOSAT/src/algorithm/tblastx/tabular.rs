@@ -338,9 +338,7 @@ pub(super) fn write_tblastx_tabular(
             crate::report::tabular::subject_coverage(
                 &lists,
                 |list| Some(subject_of(list)),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
+                |first, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, first, s_idx),
                 |previous, s_idx| {
                     crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
                 },

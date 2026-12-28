@@ -15,7 +15,7 @@
 
 use anyhow::{Context, Result};
 
-use super::hsp::BlastnHitList;
+use super::hsp::{BlastnHitList, BlastnHsp};
 use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -290,9 +290,6 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
                 let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
-                // The rows of a sequence whose Bioseq the scope finds as a query read that
-                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
-                let found = xml.subjects.found(q_idx, s_idx);
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
@@ -311,7 +308,11 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 )?;
                 sink.hit(&hit, |hsps| {
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
-                    for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
+                    // The rows of a sequence whose Bioseq the scope finds as a query read that
+                    // query's letters (line RG item X7-2c), each list's by its own subject.
+                    let lists = lists[range].iter().map(|hsp_list| &hsp_list.hsps[..]);
+                    let own = |hsp: &BlastnHsp| hsp.s_idx as usize;
+                    for (found, hsp) in xml.subjects.with_found(q_idx, lists, own) {
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,

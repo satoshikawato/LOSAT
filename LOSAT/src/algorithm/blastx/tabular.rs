@@ -600,8 +600,8 @@ pub(super) fn write_blastx_tabular(
                                 .any(|hsp| has_seqalign(hsp, options.gapped))
                                 .then_some(list.oid)
                         },
-                        |previous, oid| {
-                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
+                        |first, oid| {
+                            crate::report::db_subject::rank_joins_in_hit(parsed, first, oid)
                         },
                         |previous, oid| {
                             crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)

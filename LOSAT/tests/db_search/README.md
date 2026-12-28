@@ -4460,20 +4460,25 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_sevd_onerep.faa`: `gb|KCW91004.1| other` (120 other letters), the record itself, `rep` (rows
   `db.qlo.{bp,ps}.sub.sevd.onerep.f0`: every report shows the record's own title).
 - `qnn_twotrees.fna`, `qpp_twotrees.faa`: `>ref|AAQ00004.1| ref` and `>gb|AAQ00004.1| gb` (`KCW91004`; random letters, the
-  second record the shorter), then `rep`: two sequences of one accession and version for NCBI, which LOSAT reads as one and
-  a repeat of it; it refuses the reports that show the second (rows `db.qlo.{bn,bp}.sub.trees.f0.reject`).
+  second record the shorter), then `rep`: two sequences of one accession and version; which of them the display ID finds
+  follows NCBI's memory addresses, so LOSAT refuses the reports that look it up (rows `db.qlo.{bn,bp}.sub.trees.f0.reject`).
 - `qnn_twonames.fna`, `qpp_twonames.faa`: `>gb|AAQ00004.1|NMX first` and `>gb|AAQ00004.1| second` (`KCW91004`; random
-  letters, the second record the shorter), then `rep`: as `qnn_twotrees.fna`, but NCBI shows the first for the display ID, and
-  LOSAT would show the second query's own report as the first's (rows `db.qlo.{bn,bp,ps}.sub.names.f0.reject`; a table looks
-  no display ID up, row `db.qlo.bn.sub.names.f6`). `qnn_twonames_late.fna`: `rep`, `gb|AAQ00004.1| first`, then
+  letters, the second record the shorter), then `rep`: as `qnn_twotrees.fna`, but NCBI shows the first for the display ID,
+  and each query is itself in its own report (rows `db.qlo.{bn,bp,ps}.sub.names.f0`; a table looks no display ID up, row
+  `db.qlo.bn.sub.names.f6`). `qnn_twonames_late.fna`: `rep`, `gb|AAQ00004.1| first`, then
   `gb|AAQ00004.1|NMX second` with bases 101-300 of the record, in query batches of one: no report after the first batch
-  shows the record, and the second query's own hit is lost in the first's letters (rows
-  `db.qlo.bn.sub.names.late.{f0,f6}.reject`).
+  shows the record as another query, and the second query has its own hit (rows `db.qlo.bn.sub.names.late.{f0,f6}`).
+  `sn_sevdver.fa`: the record of `sn_sevd.fa` as `gi|91011|gb|AAQ00004.1|`, whose display ID is the second of
+  `qnn_twonames.fna`'s queries itself (row `db.qlo.bn.sub.names.ver.f17sq`).
+  `qnn_twonames_skip.fna`: `gb|AAQ00004.1|NMZ skipped` (10 bases, which `-query_loc 15-500` skips), then those records (rows
+  `db.qlo.bn.sub.names.skip.{f0,f17}`).
 - `sn_name.fa`, `sp_name.fa`: the letters of `sn_sevd.fa` and `sp_sevd.fa` as `>gi|5|gb||NMX subj named`, a record whose
   display ID is a name. `qnn_twonames_rev.fna`, `qpp_twonames_rev.faa`: `rep`, `gb|AAQ00004.1|NMX first` (`KCW91004`;
   random letters), then `gb|AAQ00004.1| second` with bases 101-300 (residues 21-80) of the record, in query batches of one:
-  the display ID finds the first of the two alone, and the second's own hit is lost in the first's letters (rows
-  `db.qlo.{bn,bp}.sub.names.byname.f6.reject`).
+  the display ID finds the first of the two alone, and the second has its own hit (rows
+  `db.qlo.{bn,bp}.sub.names.byname.f6`). `qpp_twonames_skip.faa`: `gb|KCW91004.2| skipped` (12 residues, which `-query_loc
+  15-500` skips), then those records: the display ID finds the skipped one, the better version (row
+  `db.qlo.bp.sub.names.skip.f0`).
 - `qnn_threenames.fna`: `rep`, then `gb|AAQ00004.1| first` and `gb|AAQ00004.2| other` in one query batch (`BATCH_SIZE=240`),
   then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
   `db.qlo.bn.sub.names.three.f6`). `qnn_twonames_itself.fna`: `rep`, `gb|AAQ00004.1| first`, `gb|AAQ00004.1|NMX second`

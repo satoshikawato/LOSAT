@@ -73,3 +73,58 @@ Lambda      K        H
     1.28    0.460    0.850 
 
 Effective search space used: 108100
+
+
+Query= AAQ00004.1 second
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00004 subject own title                                            370     3e-107
+
+
+>AAQ00004 subject own title
+Length=480
+
+ Score = 370 bits (200),  Expect = 3e-107
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  1    GAGGATCCTAGCCTAGCTACGCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  101  GAGGATCCTAGCCTAGCTACGCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCC  160
+
+Query  61   CCTCAAATTATCCGGACTCGGTAAGGGCAGCGAGTAAATATTTTACAATACGTTTCTTGT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  161  CCTCAAATTATCCGGACTCGGTAAGGGCAGCGAGTAAATATTTTACAATACGTTTCTTGT  220
+
+Query  121  CAATCTGCTGCTTTGTACGCGTCACAGTTACTCGGCGAAGGCCCGTCTTTTTGCTGACCA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  221  CAATCTGCTGCTTTGTACGCGTCACAGTTACTCGGCGAAGGCCCGTCTTTTTGCTGACCA  280
+
+Query  181  GGAAATTTCACAGCTGAGCC  200
+            ||||||||||||||||||||
+Sbjct  281  GGAAATTTCACAGCTGAGCC  300
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 89300
+
+
+  Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 480
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

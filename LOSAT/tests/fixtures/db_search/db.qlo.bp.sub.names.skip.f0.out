@@ -1,0 +1,123 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/qlo/sp_sevd.fa).
+           1 sequences; 160 total letters
+
+
+
+Query= rep reports
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 skipped                                                      308     1e-114
+
+
+>KCW91004 subject own title
+Length=160
+
+ Score = 308 bits (789),  Expect = 1e-114, Method: Compositional matrix adjust.
+ Identities = 146/146 (100%), Positives = 146/146 (100%), Gaps = 0/146 (0%)
+
+Query  15   LFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQD  74
+            LFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQD
+Sbjct  15   LFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQD  74
+
+Query  75   WHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAHGPYWECFHRKAYMLPDDDHWIAYN  134
+            WHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAHGPYWECFHRKAYMLPDDDHWIAYN
+Sbjct  75   WHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAHGPYWECFHRKAYMLPDDDHWIAYN  134
+
+Query  135  NYRFWSWFPGFLIYIHGVHPSYDQCE  160
+            NYRFWSWFPGFLIYIHGVHPSYDQCE
+Sbjct  135  NYRFWSWFPGFLIYIHGVHPSYDQCE  160
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.141    0.536    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 18447
+
+
+Query= KCW91004.1 first
+
+Length=70
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.142    0.540    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 6900
+
+
+Query= KCW91004.1 second
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 skipped                                                      97.8    3e-33
+
+
+>KCW91004 subject own title
+Length=160
+
+ Score = 97.8 bits (242),  Expect = 3e-33, Method: Compositional matrix adjust.
+ Identities = 46/46 (100%), Positives = 46/46 (100%), Gaps = 0/46 (0%)
+
+Query  15  RMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  60
+           RMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL
+Sbjct  35  RMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  80
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.133    0.474    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 5776
+
+
+  Database: User specified sequence set (Input: tests/db_search/qlo/sp_sevd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 160
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

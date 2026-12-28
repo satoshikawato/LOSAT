@@ -5138,15 +5138,20 @@ impl QueryScopes {
         id: &crate::seqid::ParsedSeqId,
         found: HolderRecord,
     ) -> Option<KeptFind> {
-        let follows = self.record_finds && self.reading.query_range.is_none();
         let mut handle = Vec::new();
-        (follows
+        (self.follows_record_finds()
             && (self.finds_ahead || !self.keeps(id))
             && crate::seqid::relation::query_handle_into(id, &mut handle))
         .then(|| KeptFind {
             handle,
             query: self.item_of(found),
         })
+    }
+
+    /// Whether the program reads its later batches by the finds of the `-subject` records that its
+    /// reports tell (`with_record_finds`): under a `-query_loc` range none does.
+    fn follows_record_finds(&self) -> bool {
+        self.record_finds && self.reading.query_range.is_none()
     }
 
     /// `record_find_to_keep` of a record's display id `id`, which a description line looked up and
@@ -5186,7 +5191,7 @@ impl QueryScopes {
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Vec<RecordFind> {
         let mut expected = Vec::new();
-        if !self.record_finds || self.reading.query_range.is_some() {
+        if !self.follows_record_finds() {
             return expected;
         }
         for (record, subject) in records {
@@ -5237,13 +5242,13 @@ impl QueryScopes {
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-142, 440-452
     /// Whether LOSAT does not follow NCBI's SAM of the `-subject` record `subject`, whose accession
-    /// a query has (`ids`: the Seq-ids of each query at hand): its target lines take the Bioseq
-    /// that the scope finds by either id of the record, and one line for the queries that a
-    /// repeated id joins though their other ids differ, where one of them has an id of the record
-    /// (a query that is not at hand has none). A record that a report before showed as a query
-    /// (`record_kept`), or whose Seq-align id is a query's GI, is that query in every line, whose
-    /// Bioseq NCBI looks up again by its accession, as it does each query of the batch: followed
-    /// where each of these finds itself.
+    /// a query has (`ids`: the Seq-ids of each query at hand): its target lines take one line for
+    /// the queries that a repeated id joins though their other ids differ, where one of them has an
+    /// id of the record (a query that is not at hand has none). A record that a report before showed
+    /// as a query (`record_kept`), or whose Seq-align id is a query's GI, is that query in every
+    /// line, whose Bioseq NCBI looks up again by its accession, as it does each query of the batch:
+    /// followed where each of these finds itself. The query that the record's display id finds is
+    /// followed by the reports (`report::query_bioseq::DisplayLookup::Rows`).
     fn sam_unsure<'r>(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
@@ -5274,8 +5279,8 @@ impl QueryScopes {
             };
             return hidden(kept) || (batch..self.input_records).filter_map(read_as).any(hidden);
         }
-        let display = subject.display_other_id();
-        let looked_up = || std::iter::once(subject.alignment_id()).chain(display);
+        let looked_up =
+            || std::iter::once(subject.alignment_id()).chain(subject.display_other_id());
         let held = looked_up().any(|id| self.first_with_own_key(id).is_some());
         let related = |query: &BelievedIds| {
             query.ids.iter().any(|own| {
@@ -5298,7 +5303,7 @@ impl QueryScopes {
                 }
             })
         };
-        held && ((display.is_some() && self.adding.handles.past_another_handle() > 0) || joined())
+        held && joined()
     }
 
     /// The query as which a report of an earlier batch showed the `-subject` record of the
@@ -5372,16 +5377,17 @@ impl QueryScopes {
     /// whose Seq-loc id has the handle of the Seq-id `id` (`best(item)`: that id of each query
     /// at hand), where an earlier query holds the own key of `id` by another handle and the scope
     /// does not keep the find of `id` (`SubjectFinds::resolve`): what a report found for `id`
-    /// decides how NCBI reads it. A query that has the handle by another id only is read by its
-    /// Seq-loc id (`gi|5|gb|X.1|` by the gi).
+    /// decides how NCBI reads it. Also where the scope keeps DUST's find of `id` in a run whose
+    /// reports look records up and tell no find (`follows_record_finds`): a report before DUST may
+    /// have resolved `id` to another query. A query that has the handle by another id only is read
+    /// by its Seq-loc id (`gi|5|gb|X.1|` by the gi).
     pub(crate) fn later_own_handle<'r>(
         &self,
         id: &crate::seqid::ParsedSeqId,
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Option<usize> {
-        (!self.keeps(id))
-            .then(|| self.first_read_by(id, best))
-            .flatten()
+        let keeps = self.keeps(id) && (!self.record_finds || self.follows_record_finds());
+        (!keeps).then(|| self.first_read_by(id, best)).flatten()
     }
 
     /// `later_own_handle`, whether or not the scope keeps the find of `id`.

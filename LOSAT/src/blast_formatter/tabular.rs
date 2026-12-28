@@ -4358,8 +4358,12 @@ impl<'db> Subjects<'db> {
             let (id, index) = &self.keys[key_at];
             if when.is_unordered() {
                 if let SubjectSource::Bioseq(at) = self.sources[*index] {
+                    // A read after it, which the sort can put before it, loaded the better match.
+                    let better =
+                        self.own_key_reads.remove(&key_at) && self.best_match_loaded(scope, id, at);
                     if decided.insert(key_at)
-                        && (self.matches_read_copy(scope, id, at)
+                        && (better
+                            || self.matches_read_copy(scope, id, at)
                             || when == When::Sorted && self.own_key_found_other(scope, id, at))
                     {
                         return Err(loaded_match_refusal(formats));
@@ -4580,9 +4584,10 @@ impl<'db> Subjects<'db> {
     }
 
     /// Whether the reads of the report load the `-subject` Bioseqs one by one, and so decide which
-    /// of them an id finds: without the prefetch, in a request without query locations.
+    /// of them an id finds: without the prefetch. With query locations the hits' reads load them in
+    /// the same way; one that a location loaded is a query's, found before (`query_source`).
     fn reads_load(scope: &ScopeBioseqs<'_, '_>) -> bool {
-        scope.own_finds.at_reads && !scope.own_finds.locations
+        scope.own_finds.at_reads
     }
 
     /// The subject index of the `-subject` Bioseq `at`, where an id found it.
@@ -4732,6 +4737,9 @@ impl<'db> Subjects<'db> {
             }
             When::Sorted | When::Unordered => {
                 let read = self.last.map(|key_at| (key_at, self.when));
+                if std::mem::take(&mut self.took_own_key) {
+                    self.own_key_reads.extend(self.last);
+                }
                 if scope.own_finds.at_reads
                     && self.further.last().copied() != read
                     && scope.subjects_matched_weakly(id).is_some()
@@ -5451,11 +5459,12 @@ impl<'db> Subjects<'db> {
     /// handle that unequal Bioseqs hold): where that one is not loaded and the loaded match is the
     /// one Bioseq that the own keys find, by another handle, that one (`gb|AB000013|LOCN` after
     /// `gb|AB000013|`, beside `gb|AB000013.1|LOCN`: NCBI BLAST+ 2.17.0 shows the Bioseq of
-    /// `gb|AB000013|` for both). A read of the alignments has before it those that the driver looked up before, and `end_query` asks whether the table loads the better
-    /// match before it (`best_match_loaded`). Under a sort the reads before are those that the
-    /// driver looked up before, and `own_key_found_other` decides the others. With query locations
-    /// the hits' reads load the Bioseqs in the same way; one that a location loaded is a query's,
-    /// found before this (`query_source`).
+    /// `gb|AB000013|` for both). A read of the alignments has before it those that the driver
+    /// looked up before, and `end_query` asks whether the table loads the better match before it
+    /// (`best_match_loaded`). Under a sort the reads before are those that the driver looked up
+    /// before, and `own_key_found_other` decides the others. With query locations the hits' reads
+    /// load the Bioseqs in the same way; one that a location loaded is a query's, found before this
+    /// (`query_source`).
     fn loaded_by_own_key(
         &self,
         scope: &ScopeBioseqs<'_, '_>,

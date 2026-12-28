@@ -388,6 +388,28 @@ describe('rpc', () => {
       expect(await client.add(2, 3)).toBe(5);
     });
 
+    it('stops asking a served side that can read nothing', async () => {
+      let unread = 0;
+      const unreadable = (message: unknown) => 'check' in (message as object) || 'method' in (message as object);
+      const client = connect(undefined, { unread: () => unread++ }, undefined, unreadable, unreadAs);
+      await expect(client.add(2, 3)).rejects.toMatchObject(LOST);
+      // The call, then the checks.
+      expect(unread).toBe(UNREAD_LIMIT + 1);
+    });
+
+    it('keeps a call that runs while many answers that cannot be read arrive together', async () => {
+      const client = connect(undefined, undefined, undefined, holding(5), unreadAs);
+      const stop = new AbortController();
+      let ended = false;
+      const running = client.wait(stop.signal).finally(() => (ended = true));
+      const lost = await Promise.allSettled(Array.from({ length: 100 }, () => client.add(2, 3)));
+      expect(lost.filter((call) => call.status === 'rejected' && call.reason.name === 'MessageLostError')).toHaveLength(100);
+      await turns();
+      expect(ended).toBe(false);
+      stop.abort();
+      await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
     it('is an answer of a worker that started: a later error event does not end the client', async () => {
       const target = new EventTarget();
       const posted: unknown[] = [];

@@ -151,7 +151,7 @@ export interface CountsChanges {
 
 /**
  * `store.beginCounts` with a token of the caller's: a call whose answer was lost on the way (infra/data-worker/rpc.ts) has
- * begun the writing, which held the taxonomy ID's lock until the tab ended; the failed call closes it.
+ * begun the writing, which held the taxonomy ID's lock until the tab ended; the failed call closes it first.
  */
 export function beginWriting(
   store: Pick<CountsStore, 'beginCounts' | 'closeCounts'>,
@@ -159,8 +159,8 @@ export function beginWriting(
   start: CountsStart,
 ): Promise<string | undefined> {
   const token = crypto.randomUUID();
-  return store.beginCounts(taxid, start, token).catch((error: unknown) => {
-    void store.closeCounts(token).catch(() => undefined);
+  return store.beginCounts(taxid, start, token).catch(async (error: unknown) => {
+    await store.closeCounts(token).catch(() => undefined);
     throw error;
   });
 }

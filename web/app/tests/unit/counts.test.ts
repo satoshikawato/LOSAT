@@ -1067,6 +1067,38 @@ describe('CountsLoader', () => {
     expect(tabs.other.state.get().list).toEqual([]);
   });
 
+  // Review 2 of item WPUB-DBREAD-MSGERR (2026-12-29): the page went on showing the copy that the store had overwritten.
+  it('shows that the copy of before is gone when a Replace began but the answer was lost on the way', async () => {
+    const tabs = setupTwoTabs();
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    await tabs.other.idle();
+    const begin = tabs.store.beginCounts.bind(tabs.store);
+    tabs.store.beginCounts = async (...args) => {
+      await begin(...args);
+      throw new Error('The answer was lost.');
+    };
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'The answer was lost. The counts saved before for 562 are no longer kept.',
+    });
+    await tabs.one.loader.idle();
+    await tabs.other.idle();
+    for (const loader of [tabs.one.loader, tabs.other]) expect(loader.state.get().saved[562]?.complete).not.toBe(true);
+    expect(tabs.otherDraft.get(562)).toBeUndefined();
+
+    // A start that failed before it touched the copy: the copy stays, and the message does not say that it is gone.
+    tabs.store.beginCounts = begin;
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1), { replace: true })).toMatchObject({ ok: true });
+    tabs.store.beginCounts = () => Promise.reject(new Error('The request was lost.'));
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'The request was lost.',
+    });
+    expect(tabs.one.loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
   it('tells the other tabs as soon as a Replace begins so they drop the copy of before while it writes, and read the new copy when it ends', async () => {
     const { one, other, otherDraft, pauseNextAppend } = setupTwoTabs();
     expect(await one.loader.saveMade(562, new File([bytesOf(320, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });

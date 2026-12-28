@@ -367,10 +367,10 @@ export class CountsLoader {
           token = await begin(true);
           replacing = true;
         } catch (retryError) {
-          return refusedSave(retryError, taxid, this.writerOf(taxid));
+          return this.refusedBegin(retryError, taxid);
         }
       } else {
-        return refusedSave(error, taxid, this.writerOf(taxid));
+        return this.refusedBegin(error, taxid);
       }
     }
 
@@ -441,11 +441,25 @@ export class CountsLoader {
       this.clearMessages(taxid, { note: false, refusal: false });
       this.deps.changes?.announce(taxid);
       await this.reloadList();
-      const gone = replacing ? ` The counts saved before for ${taxid} are no longer kept.` : '';
-      return { ok: false, reason: 'failed', message: `${failureText(error).message}${gone}` };
+      return { ok: false, reason: 'failed', message: `${failureText(error).message}${replacing ? goneSentence(taxid) : ''}` };
     } finally {
       clearSave();
     }
+  }
+
+  /**
+   * A save whose start failed. For a reason that is not one of the store's own refusals the start may have been made and its
+   * answer lost on the way (beginWriting), with the copy of before overwritten: shows what is kept now.
+   */
+  private async refusedBegin(error: unknown, taxid: number): Promise<Extract<SaveCountsResult, { ok: false }>> {
+    const refused = refusedSave(error, taxid, this.writerOf(taxid));
+    if (refused.reason !== 'failed') return refused;
+    const whole = () => this.state.get().saved[taxid]?.complete === true;
+    const before = whole();
+    await this.reread(taxid);
+    this.deps.changes?.announce(taxid);
+    await this.reloadList();
+    return before && !whole() ? { ...refused, message: `${refused.message}${goneSentence(taxid)}` } : refused;
   }
 
   /** Waits until no Delete of the ID runs, this tab's or another tab's, also one heard while it waits. */
@@ -826,6 +840,11 @@ function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string 
 }
 
 /** A save that could not start: refused in place (the ID's lock is held), or failed. */
+/** Said after the reason of a save that failed once the copy of before was overwritten. */
+function goneSentence(taxid: number): string {
+  return ` The counts saved before for ${taxid} are no longer kept.`;
+}
+
 function refusedSave(error: unknown, taxid: number, writer: BusyWriter): Extract<SaveCountsResult, { ok: false }> {
   const name = failureName(error);
   if (name === COUNTS_IN_USE) return { ok: false, reason: 'in-use', message: inUseSentence(taxid, 'replace') };

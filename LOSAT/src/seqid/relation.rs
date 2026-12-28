@@ -581,15 +581,30 @@ fn only_name_match<'a>(
 /// skips a handle that the one it holds is better than): both in one tree
 /// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
 /// a version where `other` has none or a lower one. Ids of no text tree have no version.
-pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-    use super::mask_handle::handle_tree;
-    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
-        return false;
-    };
-    handle_tree(better) == handle_tree(other)
-        && text
-            .version
-            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+fn better_handle(better: HandleRank, other: HandleRank) -> bool {
+    better.tree == other.tree && better.version > other.version
+}
+
+/// What NCBI's walk of the handles that an id matches weakly asks of one ([`weak_match_ends_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HandleRank {
+    /// `mask_handle::handle_tree`.
+    pub(crate) tree: u8,
+    /// `None` without one, as every id of no text tree is.
+    pub(crate) version: Option<i32>,
+    /// `mask_handle::mask_handle_order` of its packed value.
+    pub(crate) order: u64,
+}
+
+impl HandleRank {
+    pub(crate) fn of(id: &ParsedSeqId) -> Self {
+        use super::mask_handle::{mask_handle_order, mask_handle_packed};
+        Self {
+            tree: handle_tree(id),
+            version: id.textseq().and_then(|text| text.version),
+            order: mask_handle_order(mask_handle_packed(id)),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -608,8 +623,9 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 /// (`report::db_subject::archive_listed`), blast_formatter's `-subject` Bioseqs and loaded
 /// database sequences (line DBID item s7wk-a11), the query Bioseqs added one by one
 /// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB),
-/// and the Bioseqs makeblastdb's feature lookups find (`writedb::asn_defline`, through
-/// [`weak_match_ends`]; item wm-wdb of line RG-KB).
+/// the Bioseqs makeblastdb's feature lookups find (`writedb::asn_defline`, through
+/// [`weak_match_ends`]; item wm-wdb of line RG-KB), and the database sequences that a run's scope
+/// loaded (`report::db_subject::IdMatch::best`, through [`weak_match_ends_of`]).
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
     weak_match_choice_of(held, |_| true)
 }
@@ -622,7 +638,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
 ) -> Option<T> {
-    let mut holders = weak_match_ends_at(held, sure)
+    let mut holders = weak_match_ends_of(&ranks(held), sure)
         .into_iter()
         .map(|at| at.map(|at| held[at].1));
     let first = holders.next()??;
@@ -635,7 +651,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
 /// tie rather than one holder.
 pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Vec<Option<T>> {
     let mut ends = Vec::new();
-    for at in weak_match_ends_at(held, |_| true) {
+    for at in weak_match_ends_of(&ranks(held), |_| true) {
         let holder = at.map(|at| held[at].1);
         if !ends.contains(&holder) {
             ends.push(holder);
@@ -644,20 +660,21 @@ pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -
     ends
 }
 
+fn ranks<T>(held: &[(&ParsedSeqId, T)]) -> Vec<HandleRank> {
+    held.iter().map(|(id, _)| HandleRank::of(id)).collect()
+}
+
 /// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
 /// end, `None` first where it may take none.
-fn weak_match_ends_at<T>(
-    held: &[(&ParsedSeqId, T)],
+pub(crate) fn weak_match_ends_of(
+    held: &[HandleRank],
     sure: impl Fn(usize) -> bool,
 ) -> Vec<Option<usize>> {
-    use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
-    let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
-    // `better_handle` holds only within one text tree.
-    let tree = |at: usize| held[at].0.textseq().map(|_| handle_tree(held[at].0));
+    let better = |a: usize, b: usize| better_handle(held[a], held[b]);
     let mut order: Vec<(u64, usize)> = held
         .iter()
         .enumerate()
-        .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
+        .map(|(at, handle)| (handle.order, at))
         .collect();
     order.sort_unstable();
     // The handles that the walk may have taken after the groups so far (`None`: none yet). A
@@ -665,15 +682,14 @@ fn weak_match_ends_at<T>(
     // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
     // than `m` (it takes only a handle that the one before is not better than), so the walk ends
     // at a member `m` exactly where the members that `m` is not better than can come first and
-    // leave a handle not better than `m`: where another member is of another tree than `m` (or of
-    // none; walked last of them, it leaves a handle of its tree), or where no sure member is better
-    // than `m` and the one before is not either (the members that `m` is better than come after
-    // it). It ends at the one before where that one is better than every sure member.
+    // leave a handle not better than `m`: where another member is of another tree than `m` (walked
+    // last of them, it leaves a handle of its tree), or where no sure member is better than `m` and
+    // the one before is not either (the members that `m` is better than come after it). It ends at
+    // the one before where that one is better than every sure member.
     let mut taken: Vec<Option<usize>> = vec![None];
     for group in order.chunk_by(|a, b| a.0 == b.0) {
         let members = || group.iter().map(|&(_, at)| at);
-        let apart =
-            |m: usize| members().any(|o| o != m && (tree(o).is_none() || tree(o) != tree(m)));
+        let apart = |m: usize| members().any(|o| held[o].tree != held[m].tree);
         let topped = |m: usize| members().any(|o| sure(o) && better(o, m));
         let mut next = Vec::new();
         for &before in &taken {

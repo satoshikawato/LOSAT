@@ -1153,7 +1153,7 @@ pub(crate) fn handle_tree(id: &ParsedSeqId) -> u8 {
 /// characters and at most twice the digit count (the `prefix_len == 3` branch at 851 sits after
 /// `prefix_len <= 4` and never runs). With more than 6 digits and leading zeros, the zeros
 /// beyond 6 move into the prefix, which must then be at most 7 characters.
-fn textseq_packed_split(acc: &[u8]) -> Option<(usize, usize)> {
+pub(crate) fn textseq_packed_split(acc: &[u8]) -> Option<(usize, usize)> {
     let len = acc.len();
     let mut prefix_len = len;
     let mut most_significant = None;

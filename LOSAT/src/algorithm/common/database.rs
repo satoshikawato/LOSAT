@@ -4027,8 +4027,9 @@ impl BatchPrefetch {
     /// `stops_report`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every TBLASTN report
     /// that would read a found subject's throw is refused (its call spans the query batches):
-    /// `TblastnDatabase::open_for_rows` and `subject_read_texts`, `tblastn::stage_e_report`'s
-    /// default rows and `stopped_subject`, `common::tabular::TabularSubjects::stopped_subject`
+    /// `TblastnDatabase::open_for_rows` and `subject_read_texts`,
+    /// `tblastn::database::reported_subjects`, `tblastn::stage_e_report`'s default rows and
+    /// `stopped_subject`, `common::tabular::TabularSubjects::stopped_subject`
     /// (with BLASTN's and TBLASTX's), `blast_xml::HitNames::of` and the organism report
     /// (`report::tax_report`). Its owner is line RG-KB's item x73-finds, the pull request after
     /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes the

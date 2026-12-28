@@ -558,8 +558,9 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
 //   database type or none): NCBI's scope holds both; LOSAT reads the second as a repeat of the
 //   first. In the first six inputs the record matches both queries, in the next five only the first
 //   (its name or GI).
-// - A query and a record have one handle in two spellings (`gb|X.1|` and `emb|X.1|`): NCBI shows
-//   the record's, which it reads first, for the queries too, those that do not match it included.
+// - A query and a record have one handle in two spellings (`gb|X.1|` and `emb|X.1|`, a name in
+//   another letter case): NCBI shows the record's, which it reads first, for the queries too, those
+//   that do not match it included. It keeps the letter case of an accession and of a local id.
 #[test]
 fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_refused() {
     let nucleotide_or_protein: [(&[&str], &str); 12] = [
@@ -580,7 +581,7 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
             &["gi|5|", "gb|AAQ00002.1|", "gi|5|"],
             "gi|5|emb|AAQ00002.1|",
         ),
-        (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|AAQ00002.1|"),
+        (&["gb||NAMEA", "gb||NAMEA"], "gb||namea"),
     ];
     let protein: [(&[&str], &str); 5] = [
         (&["sp|P12345|", "sp|P12345|OTH_X"], "sp|P12345|"),
@@ -592,6 +593,13 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
         (&["sp|P12345|NAM_X", "sp|P12345|OTH_X"], "sp||NAM_X"),
         (&["pir|AB1234|NAM12", "pir|AB1234|"], "pir||NAM12"),
     ];
+    // Repeats of one id, which the record has too, or in another letter case that NCBI keeps:
+    // written.
+    let written: [(&[&str], &str); 3] = [
+        (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|AAQ00002.1|"),
+        (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|aaq00002.1|"),
+        (&["lcl|abc", "lcl|abc"], "lcl|ABC"),
+    ];
     // Not BLASTX and TBLASTN, where NCBI stops at the alignment and LOSAT writes its error.
     for search in (DISPLAY_ID_SEARCHES.iter())
         .filter(|search| matches!(search.program, "blastp" | "blastn" | "tblastx"))
@@ -599,7 +607,10 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
         let (query, subject) = search.nucleotide;
         let letters = (drawn(query, 11), drawn(subject, 11));
         let more: &[(&[&str], &str)] = if query { &[] } else { &protein };
-        for (ids, record) in nucleotide_or_protein.iter().chain(more) {
+        let refused = nucleotide_or_protein.iter().chain(more);
+        for ((ids, record), is_refused) in
+            (refused.map(|input| (input, true))).chain(written.iter().map(|input| (input, false)))
+        {
             let titled: Vec<String> = (ids.iter().zip(1..))
                 .map(|(id, number)| format!("{id} query {number}"))
                 .collect();
@@ -625,13 +636,11 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
                 "1e-10",
                 "-parse_deflines",
             ];
-            // The last input of `nucleotide_or_protein`: a plain repeat, in the record's spelling.
-            let written = ids.iter().all(|id| id == record);
             for outfmt in ["0", "5", "6", "15"] {
                 let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
                 let words = "a query and a subject record have the Seq-id";
                 // TBLASTX writes no found `-subject` record in its pairwise report.
-                let refuses = !written || (search.program, outfmt) == ("tblastx", "0");
+                let refuses = is_refused || (search.program, outfmt) == ("tblastx", "0");
                 assert_eq!(
                     refusal.as_ref().map(|refusal| refusal.contains(words)),
                     refuses.then_some(true),
@@ -735,11 +744,12 @@ fn a_held_report_finds_the_queries_of_the_batch_that_makes_it_alone_beside_outfm
                 for other in [("15", false), ("16", refuses("16"))] {
                     for formats in [[other, xml], [xml, other]] {
                         // Two rounds: the scopes of the two formats can give the next round's PSSM
-                        // other letters, for which the shared search refuses the call, on dev too
-                        // (`scopes_pssm_refusal`); the library's and LOSAT Web's calls then give
-                        // each format its run alone.
-                        match iterations {
-                            "1" => assert_formats_as_alone(argv, &formats),
+                        // other letters, for which the shared search refuses the call
+                        // (`scopes_pssm_refusal`); so it does for a generated id of an earlier
+                        // batch (`EarlierFind::Generated`), both on dev too. The library's and
+                        // LOSAT Web's calls then give each format its run alone.
+                        match (iterations, reading) {
+                            ("1", [_, ..]) => assert_formats_as_alone(argv, &formats),
                             _ => assert_owned_formats_as_alone(argv, &formats),
                         }
                     }

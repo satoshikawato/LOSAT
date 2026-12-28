@@ -1616,9 +1616,10 @@ impl SubjectFinds {
 ///   accession and version) but not by its handle (`gb|X.1|` and `tpe|X.1|`, or two names): the
 ///   scopes read it as a repeat of that query (`Meets::Repeat`) and show the earlier one's id for
 ///   it, where NCBI's holds both;
-/// - no record has a query's handle in another spelling (`gb|X.1|` and `emb|X.1|`, one handle):
-///   NCBI shows the id of a handle as it was first read, the record's, for the query too. Of the
-///   queries of one handle the first tells: a repeat shows that query's id.
+/// - no record has a query's handle in a spelling that the handle does not give back
+///   ([`handle_gives_back`]: `gb|X.1|` and `emb|X.1|`, or the names `NAMEA` and `namea`): NCBI
+///   shows the id of a handle as it was first read, the record's, for the query too. Of the queries
+///   of one handle the first tells: a repeat shows that query's id.
 fn ids_shown_as_ncbi<'q, 's>(
     queries: impl Iterator<Item = &'q crate::seqid::ParsedSeqId>,
     mut records: impl Iterator<Item = &'s crate::seqid::ParsedSeqId>,
@@ -1646,8 +1647,33 @@ fn ids_shown_as_ncbi<'q, 's>(
     }
     records.all(|id| {
         let query = key_of(id).and_then(|key| first.get(&key));
-        query.is_none_or(|&(handle, query)| query == id || handle != handle_key(id))
+        query
+            .is_none_or(|&(handle, query)| handle != handle_key(id) || handle_gives_back(query, id))
     })
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
+// (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
+/// Whether NCBI shows the id `id` with its own letters where its scope first read the id `first` of
+/// the same handle: the handle gives back the letter case of an accession, a local or general id
+/// and a PDB id, not the type (`gb`, `emb`, `dbj`) nor the case of a name or a patent's country
+/// (NCBI BLAST+ 2.17.0, 2026-12-28).
+fn handle_gives_back(id: &crate::seqid::ParsedSeqId, first: &crate::seqid::ParsedSeqId) -> bool {
+    use crate::seqid::ParsedSeqId;
+    match (id.textseq(), first.textseq()) {
+        (Some(text), Some(other)) => {
+            id.alternative() == first.alternative()
+                && text.name == other.name
+                && text.release == other.release
+        }
+        _ => {
+            let cased = matches!(
+                id,
+                ParsedSeqId::Local(_) | ParsedSeqId::General(_) | ParsedSeqId::Pdb(_)
+            );
+            cased || id == first
+        }
+    }
 }
 
 /// The query, by its number in the scope `queries`, that NCBI's scope takes of the several that

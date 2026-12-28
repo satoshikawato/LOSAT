@@ -1,13 +1,14 @@
-// The FASTA files of the letters of hits (design §11.4): NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)"
-// of the Descriptions' marked subjects and of the subject that the Alignments show. This is their one writer: each file
-// names its HSPs (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans the intervals of their
-// records, and `residues` gives the letters, read by the engine's reader from the run's own input, or for the subjects of a
-// search of a database (`-db`) by blastdbcmd from the database's files. What cannot be written is listed with its reason
+// The FASTA files of hits (design §11.4): NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)" of the
+// Descriptions' marked subjects and of the subject that the Alignments show, and the Candidates tab's sequences and gapped
+// alignments. This is their one writer: each file names its HSPs (`HitSource`, from the results browser),
+// domain/extraction.ts plans the intervals of their records, and `residues` gives the letters, read by the engine's reader
+// from the run's own input, or for the subjects of a search of a database (`-db`) by blastdbcmd from the database's files;
+// the gapped alignments are the rows of the stored HSP records. What cannot be written is listed with its reason
 // (`notWritten`), and the rest is written.
 //
 // Only a completed run has HSPs to write. A file is written as it is read, through the writer of the exports
 // (design §12.1), so that neither a file nor a long record is held whole; one file at a time. The writing itself
-// (sequence-writing.ts) loads on the first Download, so that the page's first load does not carry it: a load that fails
+// (sequence-writing.ts) loads with the first file, so that the page's first load does not carry it: a load that fails
 // is a file that could not be written, and the screen gives the remedy.
 import { failureText, type InputRole, type ProgramId } from 'losat/domain';
 import { isUnavailable, UnavailableError } from 'losat/ports';
@@ -111,7 +112,7 @@ export interface SequencesSummary {
   readonly notWritten: readonly NotWritten[];
   /** The sequences that a record's end cut, with the interval asked for and the one written. */
   readonly clipped: readonly ClippedSequence[];
-  /** What the extraction did not decide: the strand of an HSP of one letter (`ExtractionPlan.notes`). */
+  /** What the Candidates tab's file leaves undecided: the strand of an HSP of one letter (`ExtractionPlan.notes`). */
   readonly notes: readonly string[];
 }
 
@@ -221,7 +222,7 @@ const INITIAL: SequenceFilesState = Object.freeze<SequenceFilesState>({});
 /** Why a file could not be written when the code that writes it (sequence-writing.ts) could not be loaded. */
 export const WRITING_NOT_LOADED = 'the code that writes them could not be loaded';
 
-/** The code that writes the files, which loads on the first Download. */
+/** The code that writes the files, which loads with the first of them. */
 const writingCode = () =>
   import('./sequence-writing').catch((error: unknown) => {
     throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });

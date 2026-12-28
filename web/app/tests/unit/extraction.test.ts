@@ -181,7 +181,7 @@ describe('planning', () => {
 
   it('says that it does not decide the strand of a one-letter BLASTN HSP, and why', () => {
     const one = record({ rank: 4, q_start: 10, q_end: 10, s_start: 20, s_end: 20 });
-    const plan = planExtraction([target(one)], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
+    const plan = planExtraction([target(one)], { region: { kind: 'hit' }, join: 'separate', form: 'candidates' });
     expect(plan.pieces[0]!.strand).toBe('unknown');
     expect(sequenceHeader(plan.pieces[0]!, 'candidates')).toMatch(/hit_strand=unknown$/);
     expect(sequenceHeader(plan.pieces[0]!, 'ncbi')).toBe('chr1:20-20');
@@ -189,9 +189,11 @@ describe('planning', () => {
       'HSP 1.5 of run 3 covers one letter of subject record 1, so its HSP record does not give its strand and the extraction does not decide it (hit_strand=unknown); the Strand= line of its outfmt 0 section shows it.',
     ]);
     // A database subject is counted by its OID, as in the header.
-    expect(planExtraction([target({ ...one, s_idx: 6 }, { ...BLASTN, database: true })], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }).notes[0]).toMatch(
+    expect(planExtraction([target({ ...one, s_idx: 6 }, { ...BLASTN, database: true })], { region: { kind: 'hit' }, join: 'separate', form: 'candidates' }).notes[0]).toMatch(
       /^HSP 1\.5 of run 3 covers one letter of subject OID 6, so /,
     );
+    // NCBI's form has no `hit_strand` to explain.
+    expect(planExtraction([target(one)], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }).notes).toEqual([]);
   });
 
   it('refuses HSPs that disagree about one record', () => {
@@ -241,7 +243,7 @@ describe('subjects of a database, and subjects found as a query', () => {
 });
 
 describe('record names', () => {
-  it('names a record without an ID as the engine does in outfmt 6, and a database subject by its OID', () => {
+  it('names a record without an ID by its place, as BLAST names it, and a database subject by its OID', () => {
     expect(recordLabel('', { role: 'query', source: 'query', position: 0 })).toBe('Query_1');
     expect(recordLabel('', { role: 'subject', source: 'subject', position: 6 })).toBe('Subject_7');
     expect(recordLabel('', { role: 'subject', source: 'database', position: 6 })).toBe('gnl|BL_ORD_ID|6');

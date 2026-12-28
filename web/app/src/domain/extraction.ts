@@ -192,7 +192,7 @@ export interface ExtractionPlan {
   readonly pieces: readonly ExtractionPiece[];
   /** The form of the file that `extractionFasta` writes of it. */
   readonly form: SequenceForm;
-  /** What extraction did not decide, and why (English, one sentence each). */
+  /** What the headers of the Candidates tab's form leave undecided, and why (English, one sentence each); none in NCBI's form. */
   readonly notes: readonly string[];
 }
 
@@ -304,7 +304,9 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       pieces.push(piece(members, interval));
     }
   }
-  const notes = [...new Set(targets.filter((target) => target.span.strand === 'unknown').map(unknownStrandNote))];
+  // NCBI's headers have no strand, so there is nothing to explain in their file.
+  const undecided = form === 'candidates' ? targets.filter((target) => target.span.strand === 'unknown') : [];
+  const notes = [...new Set(undecided.map(unknownStrandNote))];
   return { pieces, form, notes };
 }
 
@@ -354,9 +356,8 @@ const lettersOf = (request: ResidueRequest): number => request.intervals.reduce(
  * The FASTA file of a plan's sequences in blocks, in the order of its pieces. `read` is asked for each record once,
  * whatever the number of pieces on it; records are read together up to EXTRACTION_READ_RESIDUES letters and
  * EXTRACTION_READ_RECORDS records. The letters that the pieces on a record need are held from its reading to its last
- * piece; a longer sequence that is its record's only one is written as it is read, and not held, unless it is a reverse
- * complement, which begins with its last letter. `onRecords` is told how many of the records to read have all their
- * letters, 0 of them first. The headers have the titles that `read` gives.
+ * piece; a longer sequence that is its record's only one is written as it is read, and not held. `onRecords` is told how
+ * many of the records to read have all their letters, 0 of them first. The headers have the titles that `read` gives.
  */
 export async function* extractionFasta(
   plan: ExtractionPlan,

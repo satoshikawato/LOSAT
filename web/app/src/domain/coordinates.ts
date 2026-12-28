@@ -6,8 +6,6 @@
 // nucleotides of a translated sequence (the BLASTX query, the TBLASTN subject, both of TBLASTX;
 // docs/web/results_columns.md), so a frame changes no coordinate here. Nothing here computes a
 // BLAST value. Drawing transforms (the dot plot's view, plot-geometry.ts) stay with the drawing.
-// Only the FASTA files of hits use these intervals, so this module loads with their writing, on
-// the first Download (application/sequence-writing.ts).
 import type { InputRole, SequenceKind } from 'losat/domain';
 import { strandOf, type Strand } from './hsp-table';
 

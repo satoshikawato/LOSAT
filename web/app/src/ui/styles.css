@@ -2512,8 +2512,8 @@ label.inline {
 }
 
 /* Where the table is wider than the window, the note and the buttons are a second line of the row (CandidatesPanel's
-   useNarrow has the same width), so that nothing lies outside it. */
-@media (min-width: 801px) and (max-width: 1199px) {
+   useNarrow has the same width), so that nothing lies outside it. The rules for phones, below, replace these. */
+@media (max-width: 1199px) {
   .candidate-grid {
     grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 23ch 6ch 9.5ch 9.5ch 13ch;
   }
@@ -3076,6 +3076,7 @@ pre.range-text > .output-chunk {
     grid-template-rows: 58px 20px 18px 18px 40px 36px;
     gap: 2px 8px;
     align-items: center;
+    align-content: normal;
     padding: 4px 8px 4px 0;
   }
 

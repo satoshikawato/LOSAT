@@ -129,7 +129,8 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
 const ResultsPanel = resultsLazy.component;
-const CandidatesPanel = lazyPanel(tabName('candidates'), () => import('./CandidatesPanel.vue')).component;
+const candidatesLazy = lazyPanel(tabName('candidates'), () => import('./CandidatesPanel.vue'));
+const CandidatesPanel = candidatesLazy.component;
 const WindowMaskerPanel = lazyPanel(tabName('windowmasker'), () => import('./WindowMaskerPanel.vue')).component;
 const MaskingPanel = lazyPanel(tabName('masking'), () => import('./MaskingPanel.vue')).component;
 const makeblastdbLazy = lazyPanel(tabName('makeblastdb'), () => import('./MakeblastdbPanel.vue'));
@@ -504,13 +505,15 @@ const keep = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 };
 /**
- * After the page's first paint, the code of the Results tab and of the tool panels loads, and the tool panels go into
- * the page: the first code is smaller, and the first visit of a tab shows it at once.
+ * After the page's first paint, the code of the Results and Candidates tabs and of the tool panels loads, and the tool
+ * panels go into the page: the first code is smaller, and the first visit of a tab shows it at once, also when the site
+ * was updated since.
  */
 function warmUp(): void {
   if (unmounted) return;
   toolPanelsMounted.value = true;
   resultsLazy.load().catch(() => undefined);
+  candidatesLazy.load().catch(() => undefined);
 }
 onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));

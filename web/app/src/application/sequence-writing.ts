@@ -1,10 +1,10 @@
 // The writing of one FASTA file of hits, for SequenceFiles (sequence-files.ts), its one caller, which loads this module on
-// the first Download: neither the page's first code nor the Results tab's carries it, nor what only it uses
+// the first file: neither the page's first code nor the Results tab's carries it, nor what only it uses
 // (domain/extraction.ts plans the intervals of the records and writes the alignments, residues.ts reads the records'
 // letters with the engine's reader or, for the subjects of a search of a database, with blastdbcmd, export-writer.ts writes
 // the file). What cannot be written is listed with its reason (`notWritten`), and the rest is written, as it is read, so
 // that neither a file nor a long record is held whole.
-import type { HspRecord } from 'losat/ports';
+import { isUnavailable, type HspRecord } from 'losat/ports';
 import { isClipped } from '../domain/coordinates';
 import { recordLabel } from '../domain/dataset';
 import {
@@ -19,7 +19,7 @@ import {
 import { hspLabel } from '../domain/hsp-table';
 import type { RunView } from './coordinator';
 import { writeFile } from './export-writer';
-import { openRunResidues } from './residues';
+import { openRunResidues, untilAborted } from './residues';
 import { unreadableResults } from './results';
 import {
   noSequence,
@@ -108,8 +108,7 @@ export async function writeAlignments(
     for (const batch of batches(deps, sources)) {
       tell(read, sources.length);
       signal.throwIfAborted();
-      const records = await hspRecords(deps, runs, batch, unreadable);
-      signal.throwIfAborted();
+      const records = await hspRecords(deps, runs, batch, unreadable, signal);
       read += batch.length;
       for (const source of batch) {
         const record = records.get(source);
@@ -151,13 +150,14 @@ function* batches(
 
 /**
  * The HSP records of a batch, each checked against its HSP, with one read for each run. A run whose records cannot be
- * read goes into `unreadable` with the reason, and is not read again.
+ * read goes into `unreadable` with the reason, and is not read again; a part of LOSAT that ended, or `signal`, ends the file.
  */
 async function hspRecords(
   deps: Pick<SequenceFilesDeps, 'data'>,
   runs: () => ReadonlyMap<string, RunView>,
   batch: readonly AlignedSource[],
   unreadable: Map<string, string>,
+  signal: AbortSignal,
 ): Promise<ReadonlyMap<AlignedSource, HspRecord>> {
   const byRun = new Map<string, AlignedSource[]>();
   for (const source of batch) {
@@ -169,7 +169,7 @@ async function hspRecords(
   for (const [runId, list] of byRun) {
     if (unreadable.has(runId)) continue;
     try {
-      const read = await deps.data.readHspRecords(runId, list.map((source) => source.index));
+      const read = await untilAborted(deps.data.readHspRecords(runId, list.map((source) => source.index)), signal);
       list.forEach(({ id, index }, i) => {
         const record = read[i];
         if (record === undefined || record.q_idx !== id.qIdx || (record.round ?? 0) !== id.round || record.rank !== id.rank) {
@@ -178,6 +178,7 @@ async function hspRecords(
       });
       list.forEach((source, i) => records.set(source, read[i]!));
     } catch (error) {
+      if (signal.aborted || isUnavailable(error)) throw error;
       unreadable.set(runId, unreadableResults(runs().get(runId)!, error));
     }
   }

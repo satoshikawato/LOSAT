@@ -158,7 +158,8 @@ function flankOf(text: string): number | string {
   if (!/^\s*\d*\s*$/.test(text)) return 'A flank is a whole number, 0 or more.';
   return Number(text) <= MAX_FLANK ? Number(text) : `A flank is at most ${formatCount(MAX_FLANK)}.`;
 }
-const flankErrorId = useId();
+const ids = useId();
+const flankErrorId = `${ids}-flank-error`;
 const left = computed(() => flankOf(flanks.value.left));
 const right = computed(() => flankOf(flanks.value.right));
 const flankError = computed(() => (whole.value ? undefined : [left.value, right.value].find((flank) => typeof flank === 'string')));
@@ -376,12 +377,12 @@ const origins = computed(() => {
         <div class="extract-options">
           <fieldset class="radios">
             <legend>Sequence</legend>
-            <label class="radio"><input v-model="role" type="radio" value="subject" data-testid="extract-role-subject" /> Subject</label>
-            <label class="radio"><input v-model="role" type="radio" value="query" data-testid="extract-role-query" /> Query</label>
+            <label class="radio"><input v-model="role" :name="`${ids}-role`" type="radio" value="subject" data-testid="extract-role-subject" /> Subject</label>
+            <label class="radio"><input v-model="role" :name="`${ids}-role`" type="radio" value="query" data-testid="extract-role-query" /> Query</label>
           </fieldset>
           <fieldset class="radios">
             <legend>Region</legend>
-            <label class="radio"><input v-model="whole" type="radio" :value="false" data-testid="extract-region-hit" /> Hit range</label>
+            <label class="radio"><input v-model="whole" :name="`${ids}-region`" type="radio" :value="false" data-testid="extract-region-hit" /> Hit range</label>
             <div class="extract-flanks">
               <span>with flanks:</span>
               <label>Left <input v-model="flanks.left" type="text" inputmode="numeric" size="7" :disabled="whole" v-bind="flankMark(left)" data-testid="extract-flank-left" /></label>
@@ -389,12 +390,12 @@ const origins = computed(() => {
               <span class="muted">{{ flankUnit }}</span>
             </div>
             <p v-if="flankError" :id="flankErrorId" class="error" data-testid="extract-flank-error">{{ flankError }}</p>
-            <label class="radio"><input v-model="whole" type="radio" :value="true" data-testid="extract-region-whole" /> Complete sequence</label>
+            <label class="radio"><input v-model="whole" :name="`${ids}-region`" type="radio" :value="true" data-testid="extract-region-whole" /> Complete sequence</label>
           </fieldset>
           <fieldset class="radios" :disabled="whole">
             <legend>HSPs on the same sequence</legend>
-            <label class="radio"><input v-model="join" type="radio" value="separate" data-testid="extract-join-separate" /> Separate sequences</label>
-            <label class="radio"><input v-model="join" type="radio" value="spanning" data-testid="extract-join-spanning" /> One region spanning them</label>
+            <label class="radio"><input v-model="join" :name="`${ids}-join`" type="radio" value="separate" data-testid="extract-join-separate" /> Separate sequences</label>
+            <label class="radio"><input v-model="join" :name="`${ids}-join`" type="radio" value="spanning" data-testid="extract-join-spanning" /> One region spanning them</label>
           </fieldset>
         </div>
         <p class="muted small extract-letters" data-testid="extract-letters">{{ letterWords }}</p>

@@ -223,6 +223,12 @@ const Q1_HITS = [
   { header: header('s3', 1, 40, 'subject', 3, 80, '1.4', 'plus'), letters: slice(S.s3, 1, 40) },
 ];
 
+test("the tab's code loads with the page, not on the first visit: a failure is said before the tab is opened", async ({ page }) => {
+  await page.route('**/assets/CandidatesPanel-*.js', (route) => route.abort());
+  await openSearch(page);
+  await expect(page.getByTestId('losat-unavailable')).toHaveText('The Candidates tab could not be loaded. Reload the page.');
+});
+
 // --- FakeEngine build ----------------------------------------------------------------------------
 
 test.describe('FakeEngine build', fakeEngineOnly("the expected files follow the FakeEngine's HSPs"), () => {
@@ -509,6 +515,26 @@ test.describe('FakeEngine build', fakeEngineOnly("the expected files follow the 
     await expect(page.getByTestId('extract-flank-error')).toHaveCount(0);
     await expect(right).not.toHaveAttribute('aria-invalid');
     expectRecords((await saved(page, 'extract-download')).text, Q1_HITS);
+  });
+
+  test("the form's radio buttons are three groups: the arrow keys stay in one, and each is one Tab stop", async ({ page }) => {
+    await openSearch(page);
+    await blastnRun(page);
+    await addAllOfQuery(page, 4);
+    await openCandidates(page, 4);
+    const radio = (name: string) => page.getByTestId(`extract-${name}`);
+    await radio('region-whole').check();
+    await radio('role-query').check();
+    await radio('role-query').press('ArrowDown');
+    await expect(radio('role-subject')).toBeFocused();
+    await expect(radio('role-subject')).toBeChecked();
+    await expect(radio('region-whole')).toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(radio('region-whole')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(radio('region-hit')).toBeChecked();
+    await expect(radio('role-subject')).toBeChecked();
+    await expect(radio('join-separate')).toBeChecked();
   });
 
   test("the Descriptions' Download saves the marked subjects' complete and aligned sequences, and says what it saved", async ({ page }) => {

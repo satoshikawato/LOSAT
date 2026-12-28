@@ -63,10 +63,6 @@ export interface CandidatesState {
   readonly selected: ReadonlySet<string>;
   /** The runs whose stored results cannot be read back (`resultsLost`), by run ID: the browser removed them, or their reading failed. */
   readonly lost: ReadonlyMap<string, 'removed' | 'unreadable'>;
-  /** Why the last addition or file was refused or failed. */
-  readonly message?: string;
-  /** The last file written. */
-  readonly last?: SequencesSummary | AlignmentsSummary;
 }
 
 /** A run that candidates come from: its command, inputs, database, build and times are in `run`. */
@@ -101,7 +97,7 @@ export class Candidates {
    */
   add(sources: readonly CandidateSource[]): AddResult {
     const refused = this.refusal(sources);
-    if (refused !== undefined) return this.refuse(refused);
+    if (refused !== undefined) return { ok: false, message: refused };
     const state = this.state.get();
     const present = new Set(state.candidates.map((candidate) => candidate.key));
     const selected = new Set(state.selected);
@@ -114,7 +110,7 @@ export class Candidates {
       selected.add(key);
       added.push({ ...source, key, note: '', addedAt, serial: this.serial++ });
     }
-    this.set({ candidates: [...state.candidates, ...added], selected, message: undefined });
+    this.set({ candidates: [...state.candidates, ...added], selected });
     return { ok: true, added: added.length, already: sources.length - added.length };
   }
 
@@ -165,11 +161,6 @@ export class Candidates {
     this.set({ selected: new Set(on ? this.state.get().candidates.map((candidate) => candidate.key) : []) });
   }
 
-  /** Empties the list. The runs and their results are not touched. */
-  clear(): void {
-    this.set({ candidates: [], selected: new Set(), message: undefined, last: undefined });
-  }
-
   /** Takes the answer of a check of the stored results (`RunStore.checkStoredResults`): the candidates and notes stay. */
   resultsLost(check: StoredResultsCheck): void {
     this.set({ lost: new Map([...check.unreadable.map((id) => [id, 'unreadable'] as const), ...check.removed.map((id) => [id, 'removed'] as const)]) });
@@ -195,16 +186,12 @@ export class Candidates {
     return this.write((sources) => this.deps.files.exportAlignments({ sources, fileName: ALIGNMENTS_FILE }));
   }
 
-  /** Writes a file of the selected candidates, and keeps what it wrote or why it failed; a cancelled one leaves both as they were. */
+  /** Writes a file of the selected candidates. */
   private async write<S extends SequencesSummary | AlignmentsSummary>(write: (sources: readonly Candidate[]) => Promise<OutputResult<S>>): Promise<OutputResult<S>> {
     const { candidates, selected } = this.state.get();
     const chosen = candidates.filter((candidate) => selected.has(candidate.key));
-    if (chosen.length === 0) return this.refuse('Select one or more candidates.');
-    this.set({ message: undefined });
-    const result = await write(chosen);
-    if (result.ok) this.set({ last: result.summary });
-    else if (result.cancelled !== true) this.set({ message: result.message });
-    return result;
+    if (chosen.length === 0) return { ok: false, message: 'Select one or more candidates.' };
+    return write(chosen);
   }
 
   /** Why HSPs are refused (REQ-10), or undefined when every run of theirs has completed. */
@@ -222,14 +209,8 @@ export class Candidates {
     return new Map(this.deps.runs.get().runs.flatMap((run) => (isToolRun(run) ? [] : [[run.snapshot.runId, run] as const])));
   }
 
-  private refuse(message: string): { readonly ok: false; readonly message: string } {
-    this.set({ message });
-    return { ok: false, message };
-  }
-
-  private set(change: { [K in keyof CandidatesState]?: CandidatesState[K] | undefined }): void {
-    const next = Object.entries({ ...this.state.get(), ...change }).filter(([, value]) => value !== undefined);
-    this.state.set(Object.fromEntries(next) as unknown as CandidatesState);
+  private set(change: Partial<CandidatesState>): void {
+    this.state.set({ ...this.state.get(), ...change });
   }
 }
 

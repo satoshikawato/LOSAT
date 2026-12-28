@@ -1,6 +1,8 @@
 // The Candidates tab (ui/CandidatesPanel.vue) over the real list of candidates (application/candidates.ts): what its rows,
 // its form and its runs say, drawn to HTML, and what its buttons do to the list, the focus and the files. The browser
 // tests (tests/e2e/candidates.spec.ts) do the same with a page, its keys and real files.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, nextTick, shallowRef } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALIGNMENTS_FILE, Candidates, SEQUENCES_FILE, type CandidateSource } from '../../src/application/candidates';
@@ -232,6 +234,27 @@ describe('what the Candidates tab shows', () => {
   });
 });
 
+describe('the form of the files', () => {
+  it('names its three groups of radio buttons, so that the arrow keys stay in one', async () => {
+    const html = await three().html();
+    const names = ['role-subject', 'role-query', 'region-hit', 'region-whole', 'join-separate', 'join-spanning'].map((id) => /\bname="([^"]+)"/.exec(inputTag(html, `extract-${id}`))?.[1]);
+    expect(names).not.toContain(undefined);
+    expect([names[0], names[2], names[4]]).toEqual([names[1], names[3], names[5]]);
+    expect(new Set(names).size).toBe(3);
+  });
+});
+
+describe('the layout of the rows', () => {
+  it('has two lines at every width up to 1199 px, also between 800 and 801 px, as in a zoomed window', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../../src/ui/styles.css'), 'utf8');
+    const conditions = [...css.matchAll(/^@media ([^{]*)\{\n([\s\S]*?)^\}/gm)].filter(([, , rules]) => rules!.includes('.candidate-grid.table-row {')).map(([, condition]) => condition!);
+    /** How many of those parts of styles.css apply: the rows' two lines, and over them a phone's card. */
+    const layouts = (width: number) =>
+      conditions.filter((condition) => [...condition.matchAll(/\((min|max)-width: (\d+)px\)/g)].every(([, side, px]) => (side === 'min' ? width >= Number(px) : width <= Number(px)))).length;
+    expect([1200, 1199, 801, 800.8, 800, 390].map(layouts)).toEqual([0, 1, 1, 1, 2, 2]);
+  });
+});
+
 describe('the order of the candidates', () => {
   it('Up and Down move a candidate and the focus with it, on the same button; the list stays where it is scrolled', async () => {
     const { panel, focus, ranks } = shown(three());
@@ -267,7 +290,7 @@ describe('the order of the candidates', () => {
     await nextTick();
     expect(panel.order).toBe('added');
     sortBy('run');
-    candidates.clear();
+    candidates.remove(candidates.state.get().candidates.map(({ key }) => key));
     await nextTick();
     expect(panel.order).toBe('added');
   });

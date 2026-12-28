@@ -4,7 +4,7 @@
 // `openRunResidues` that the code writing the files (application/sequence-writing.ts) opens for each file
 // (residues.test.ts tests that one).
 import { describe, expect, it, vi } from 'vitest';
-import { recordIds, recordKeys, type ProgramId, type ShownIds } from 'losat/domain';
+import { recordIds, recordKeys, withFoundSubjects, type ProgramId, type ShownIds } from 'losat/domain';
 import { UnavailableError, type HspRecord } from 'losat/ports';
 import { ALIGNMENTS_FILE, candidateKey, Candidates, SEQUENCES_FILE, type CandidateSource } from '../../src/application/candidates';
 import type { AppState, RunView } from '../../src/application/coordinator';
@@ -55,6 +55,10 @@ interface RunSpec {
   readonly queryFile?: '-in_pssm' | '-in_msa';
   readonly hsps?: readonly HspSpec[];
 }
+
+/** What a run shows that read these IDs and found these subjects as queries, as the Engine worker makes it. */
+const foundAs = (query: readonly string[], subject: readonly string[], ...found: ReadonlyArray<readonly [index: number, id: string, length: number]>): ShownIds =>
+  withFoundSubjects({ query: recordIds(query), subject: recordIds(subject) }, found.map(([index, shownId, length]) => ({ index, shownId, length })));
 
 const QUERIES: Records = [
   ['q0', 300],
@@ -161,7 +165,8 @@ const cut = (request: Parameters<typeof letters>[0], from: number, to: number): 
 
 /** Sources whose reading for one file is `open`: `openRunResidues` below gives it, with the file's signal. */
 const standIn = (open: (signal: AbortSignal) => RunResidues): ResidueSources => ({ open }) as unknown as ResidueSources;
-vi.mock('../../src/application/residues', () => ({
+vi.mock('../../src/application/residues', async (original) => ({
+  ...(await original<typeof import('../../src/application/residues')>()),
   openRunResidues: (sources: { open: (signal: AbortSignal) => RunResidues }, signal: AbortSignal) => sources.open(signal),
 }));
 
@@ -172,7 +177,7 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
   const reads: Array<readonly ResidueRequest[]> = [];
   const hspReads: Array<readonly [runId: string, indices: readonly number[]]> = [];
   /** What the readings throw, once set: an Error with the message, or the error given. */
-  const fail: { letters?: string | Error; records: Map<string, string> } = { records: new Map() };
+  const fail: { letters?: string | Error; records: Map<string, string | Error> } = { records: new Map() };
   const read: ReadResidues = async function* (requests, onTitle) {
     reads.push(requests);
     for (const [k, request] of requests.entries()) {
@@ -195,7 +200,8 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     data: {
       readHspRecords: async (runId, indices) => {
         hspReads.push([runId, indices]);
-        if (fail.records.has(runId)) throw new Error(fail.records.get(runId));
+        const failure = fail.records.get(runId);
+        if (failure !== undefined) throw typeof failure === 'string' ? new Error(failure) : failure;
         return indices.map((index) => made.get(runId)!.records[index]!);
       },
     },
@@ -274,7 +280,7 @@ describe('what the results give the candidates', () => {
   });
 
   it('gives a subject found as a query the ID and length that the results show, and that query', async () => {
-    const shownIds = { query: recordIds(['A.1', 'B.1']), subject: recordIds(['A.1', 'x', 'B.1']), subjectLengths: { 0: 300, 2: 999 } };
+    const shownIds = foundAs(['A.1', 'B.1'], ['s0', 'x', 's2'], [0, 'A.1', 300], [2, 'B.1', 999]);
     const { sources } = setup([{ runId: 'f', number: 1, shownIds, hsps: [{ q: 0, s: 0, coords: [1, 9, 250, 258] }, { q: 0, s: 2, coords: [1, 9, 1, 9] }, { q: 0, s: 1, coords: [1, 9, 1, 9] }] }]);
     expect((await sources('f')).map((source) => source.subject)).toEqual([
       { position: 0, id: 'A.1', length: 300, unit: 'nt', foundAs: 0 },
@@ -287,7 +293,7 @@ describe('what the results give the candidates', () => {
     const { sources } = setup([{
       ...{ runId: 'm', number: 1, queries: [['a', 200], ['b', 100], ['c', 90]], subjects: [['x', 40], ['y', 100]] },
       readRecords: { query: [['a', 300], ['c', 90]], subject: [['x', 45], ['y', 100]] },
-      shownIds: { query: recordIds(['a', 'c']), subject: recordIds(['x', 'c']), subjectLengths: { 1: 90 } },
+      shownIds: foundAs(['a', 'c'], ['x', 'y'], [1, 'c', 90]),
       hsps: [{ q: 1, s: 1, coords: [1, 9, 1, 9] }, { q: 0, s: 0, coords: [250, 258, 1, 9] }],
     }]);
     expect((await sources('m')).map(({ query, subject }) => [query.position, query.id, query.length, subject.id, subject.length, subject.foundAs])).toEqual([
@@ -337,10 +343,8 @@ describe('the list of candidates', () => {
       runs.set({ runs: [runView({ runId: 'r1', number: 1, status })] });
       const message = `Only HSPs of completed runs can be candidates. ${words}`;
       expect(candidates.add(all)).toEqual({ ok: false, message });
-      expect(candidates.state.get().message).toBe(message);
       const refused = `Only the sequences of completed runs can be written. ${words}`;
       expect(await candidates.extract()).toEqual({ ok: false, message: refused });
-      expect(candidates.state.get().message).toBe(refused);
     }
     runs.set({ runs: [] });
     expect(candidates.add(all)).toEqual({ ok: false, message: 'Only HSPs of completed runs can be candidates. Run 1 is not on this page.' });
@@ -353,7 +357,7 @@ describe('the list of candidates', () => {
     expect(keys(candidates)).toEqual(['psi/0/1/0', 'psi/0/2/0', 'psi/0/0/0']);
   });
 
-  it('removes, moves, notes, selects and clears', async () => {
+  it('removes, moves, notes and selects', async () => {
     const { candidates, sources } = setup();
     const all = await sources('r1');
     const k = all.map((source) => candidateKey(source.id));
@@ -384,12 +388,9 @@ describe('the list of candidates', () => {
     candidates.remove([k[3]!]);
     candidates.add([all[3]!]);
     expect(candidates.state.get().candidates.map((c) => [c.key, c.note])).toEqual([[k[4], ''], [k[2], ''], [k[3], '']]);
-    // What was said of the last file goes with the list.
-    await candidates.extract();
     candidates.selectAll(false);
-    await candidates.extract();
-    expect(candidates.state.get()).toMatchObject({ message: 'Select one or more candidates.', last: { output: 'sequences' } });
-    candidates.clear();
+    expect(await candidates.extract()).toEqual({ ok: false, message: 'Select one or more candidates.' });
+    candidates.remove(keys(candidates));
     expect(candidates.state.get()).toEqual({ candidates: [], selected: new Set(), lost: new Map() });
   });
 
@@ -474,7 +475,6 @@ describe('the sequences of the candidates', () => {
         notes: [expect.stringMatching(/^HSP 1\.4 of run 1 covers one letter of subject record 2/)],
       },
     });
-    expect(candidates.state.get()).toMatchObject({ last: (result as { summary: object }).summary });
     expect(files.state.get()).toEqual({});
   });
 
@@ -494,7 +494,7 @@ describe('the sequences of the candidates', () => {
 
   it('reads database subjects by OID and a subject found as a query from that query, and lists what cannot be written', async () => {
     const found: RunSpec = {
-      ...{ runId: 'f', number: 1, shownIds: { query: recordIds(['A', 'B', 'B']), subject: recordIds(['A', 'x', 'B']), subjectLengths: { 0: 300, 2: 200 } } },
+      ...{ runId: 'f', number: 1, shownIds: foundAs(['A', 'B', 'B'], ['s0', 'x', 's2'], [0, 'A', 300], [2, 'B', 200]) },
       queries: [['A', 300], ['B', 200], ['B', 200]],
       hsps: [{ q: 0, s: 0, coords: [1, 9, 250, 258] }, { q: 0, s: 2, coords: [1, 9, 1, 9] }, { q: 1, s: 2, coords: [1, 9, 1, 9] }],
     };
@@ -652,17 +652,9 @@ describe('the sequences of the candidates', () => {
     expect(await candidates.exportAlignments()).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
     expect(await first).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);
-    expect(candidates.state.get()).toMatchObject({ candidates: before, message: 'The sequences could not be written: the file is gone' });
+    expect(candidates.state.get().candidates).toBe(before);
     delete fail.letters;
-    const written = await candidates.extract();
-    expect(written.ok).toBe(true);
-    expect(candidates.state.get()).not.toHaveProperty('message');
-    // A failed file leaves what was said of the last one written; an addition takes the message away.
-    fail.letters = 'the file is gone';
-    expect((await candidates.extract()).ok).toBe(false);
-    expect(candidates.state.get()).toMatchObject({ message: expect.any(String) as string, last: (written as { summary: object }).summary });
-    candidates.add([]);
-    expect(candidates.state.get()).not.toHaveProperty('message');
+    expect((await candidates.extract()).ok).toBe(true);
   });
 
   it('says that a file failed as a part of LOSAT could not be loaded, for the remedy, and keeps the candidates and notes', async () => {
@@ -707,7 +699,7 @@ describe('the sequences of the candidates', () => {
 describe('the gapped alignments of the candidates', () => {
   const TWO: readonly RunSpec[] = [
     { runId: 'r1', number: 1 },
-    { runId: 'r2', number: 2, shownIds: { query: recordIds(['q0', 'q1']), subject: recordIds(['s0', 'x', 'q0']), subjectLengths: { 2: 300 } }, hsps: [{ q: 1, s: 2, coords: [50, 41, 200, 209], aligned: ['GGTTAACCAA', 'GGTTAACCTA'] }] },
+    { runId: 'r2', number: 2, shownIds: foundAs(['q0', 'q1'], ['s0', 'x', 's2'], [2, 'q0', 300]), hsps: [{ q: 1, s: 2, coords: [50, 41, 200, 209], aligned: ['GGTTAACCAA', 'GGTTAACCTA'] }] },
   ];
 
   it('writes the aligned rows as the engine wrote them, and lists the HSPs whose records have none', async () => {
@@ -746,7 +738,6 @@ describe('the gapped alignments of the candidates', () => {
     expect(await candidates.exportAlignments()).toEqual({ ok: false, cancelled: true, message: 'The alignments were not written: cancelled.' });
     expect(hspReads).toHaveLength(1);
     expect(saved).toHaveLength(1);
-    expect(candidates.state.get()).not.toHaveProperty('message');
     expect(files.state.get()).not.toHaveProperty('busy');
   });
 
@@ -786,6 +777,32 @@ describe('the gapped alignments of the candidates', () => {
     expect(await candidates.exportAlignments()).toEqual({ ok: false, message: `The alignments could not be written: ${reason}` });
     candidates.resultsLost({ removed: [], unreadable: [] });
     expect(candidates.state.get().lost.size).toBe(0);
+  });
+
+  it('says that a part of LOSAT ended while it read the HSP records, which is not a fault of the run', async () => {
+    const { candidates, sources, fail, saved } = setup();
+    candidates.add(await sources('r1'));
+    fail.records.set('r1', new UnavailableError('The part of LOSAT that keeps the results stopped'));
+    expect(await candidates.exportAlignments()).toEqual({
+      ...{ ok: false, unavailable: true },
+      message: 'The alignments could not be written: The part of LOSAT that keeps the results stopped',
+    });
+    expect(saved).toEqual([]);
+  });
+
+  it('is cancelled at once while the HSP records are read', async () => {
+    let asked!: () => void;
+    const reading = new Promise<void>((resolve) => (asked = resolve));
+    // A reading that never answers.
+    const data = { readHspRecords: () => (asked(), new Promise<never>(() => undefined)) };
+    const { candidates, files, sources, saved } = setup([{ runId: 'r1', number: 1 }], { data });
+    candidates.add(await sources('r1'));
+    const written = candidates.exportAlignments();
+    await reading;
+    files.cancel();
+    expect(await written).toEqual({ ok: false, cancelled: true, message: 'The alignments were not written: cancelled.' });
+    expect(files.state.get()).not.toHaveProperty('busy');
+    expect(saved).toEqual([]);
   });
 
   it('does not write an HSP record that is not the HSP of the candidate', async () => {

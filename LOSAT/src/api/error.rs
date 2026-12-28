@@ -153,7 +153,13 @@ impl Error {
 /// would write U+FFFD.
 pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for (at, cause) in error.chain().enumerate() {
+    // The mark of a format's own error (`local_blast::AloneExact`) is no text of the error: the
+    // format's check and the end of a run take it off, and no text is made of it where an error
+    // reaches the caller otherwise.
+    let causes = error
+        .chain()
+        .filter(|cause| !cause.is::<super::local_blast::AloneExact>());
+    for (at, cause) in causes.enumerate() {
         if at > 0 {
             bytes.extend_from_slice(b": ");
         }

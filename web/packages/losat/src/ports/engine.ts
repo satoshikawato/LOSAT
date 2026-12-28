@@ -1,7 +1,7 @@
 // Engine port: the application's only view of the search engine. The Wasm implementation
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
-import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import type { RecordKeys, ShownIds } from '../domain/dataset.js';
 import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
@@ -253,9 +253,17 @@ export interface RuntimeInfo {
    * Absent when the engine read the same records as the table.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it says (ABI v2 §9 *database*). It decides which definition line of a database sequence gives the title that
+   * the run's outputs show: under a list, the first line that the list keeps; without one, the record's first line. False
+   * without a list and for a list that gave no ID (a list file of comments only; `-taxids` without the taxonomy file and
+   * without `-no_taxid_expansion`). Absent for a run of `-subject` and where the engine sent no answer.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /** One input of a run: the exact FASTA bytes of the run snapshot and their record table. */
@@ -271,7 +279,7 @@ export interface EngineInput {
    * the run with InputMismatchError, before searching, if they differ (plan §5.4), unless
    * `assembled` is true.
    */
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Because NCBI's line reader keeps line-end state across parts,

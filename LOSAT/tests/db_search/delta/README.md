@@ -73,3 +73,10 @@ batch (rows `db.dl.rps.*` of `../../db_search_manifest/deltablast.tsv`, with `-d
 `pd_ord_sp_o7.faa` (2026-12-24): the first record of `subj_serpin.faa` (`s1 serpin variant a`, 369 letters) named
 `gnl|BL_ORD_ID|7 s1 serpin variant a`, a `-subject` record that `-parse_deflines` reads as its own sequence (rows
 `db.pd.ord.dl.*` of `tests/db_search_manifest/deltablast.tsv`).
+
+Line DBID item pig-rps-range (review 1 S1, 2026-12-24) adds `dt_f2.pal` and `dt_f3.pal` (`DBLIST deltatest`, `FIRST_OID 2` and
+`FIRST_OID 3`: OIDs 1 and 2, `CDD:200983` and `CDD:197513`, or OID 2 alone) and `q_oid2.faa` (`f1`: letters 41-80 of OID 2's
+sequence, smart00093). With `-domain_inclusion_ethresh 1e-15` only OID 2's domain hit is kept, whose ordinal id the alias
+moves (1 or 0); NCBI builds the PSSM of OID 2's columns (rows `db.dlz.dlr.dtf2.*`, `.dtf3.*` of
+`../../db_search_manifest/deltablast.dlz.tsv`). LOSAT before the fix read the ordinal id as an OID: OID 1's PSSM (other
+E-values and subjects) over `dt_f2`, and over `dt_f3` OID 0, whose Seq-align id the range does not hold (LOSAT's refusal).

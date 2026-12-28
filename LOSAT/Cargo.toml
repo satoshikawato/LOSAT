@@ -221,11 +221,13 @@ panic = "abort"
 opt-level = 3
 
 # Optimized test code; the test profile keeps the dev profile's debug assertions
-# and overflow checks. CI builds it at opt-level 3 with line tables only
-# (CARGO_PROFILE_TEST_* in .github/workflows/ci.yml and platform-checks.yml): the
-# tests ran 5 % faster than at level 1, and line tables cut the build by a fifth.
+# and overflow checks. CI builds it at opt-level 3 (CARGO_PROFILE_TEST_* in
+# .github/workflows/ci.yml and platform-checks.yml): the tests ran 5 % faster than at
+# level 1. Line tables only: they cut the build by a fifth, and with full debug
+# information the wasm32 test binary passed the 1 GiB that Node compiles (#2285).
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 
 # Lint levels of every target of the package (lib, bins, tests, examples).
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose

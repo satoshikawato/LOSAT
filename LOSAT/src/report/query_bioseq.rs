@@ -481,7 +481,7 @@ fn dust_binds(
 }
 
 /// Whether NCBI's scope finds a sequence of the ids `ids` for the id `own` of a query that it dropped
-/// (`QueryScopes::drops_queries`) by more than the id's own handle, which LOSAT does not
+/// (`QueryScopes::reports_after_drop`) by more than the id's own handle, which LOSAT does not
 /// follow.
 fn takes_dropped_query<'i>(
     ids: impl Iterator<Item = &'i crate::seqid::model::ParsedSeqId> + Clone,
@@ -4953,12 +4953,12 @@ pub(crate) fn check(
     // sequence for the query `dropped`, by more than the handle by which LOSAT does.
     let takes_query = |dropped: Option<QueryRecordRef<'_>>| {
         let own = dropped
-            .filter(|_| scopes.drops_queries())
+            .filter(|_| scopes.reports_after_drop())
             .and_then(|own| own.believed);
         let ids = subject.deflines().iter().flat_map(|line| &line.ids);
         own.is_some_and(|own| takes_dropped_query(ids, &own.best))
     };
-    if let (Named::Database(oid), Some(ranged)) = (named, scopes.ranged()) {
+    if let (Named::Database(oid), Some(ranged)) = (named, scopes.ids_under_range()) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
         let takes_query = takes_query((run.record)(query));
         if ranged.refuses_sequence(&mut ids, takes_query) {
@@ -5031,7 +5031,9 @@ pub(crate) fn check(
     // (`own_record_of_another_batch`).
     let later_own_id = batch == BatchOfFind::Later && !found.weak();
     let later_span = later_own_id.then(|| span.clone());
-    let ranged = scopes.ranged().map(|ranged| (ranged, span.clone()));
+    let ranged = scopes
+        .ids_under_range()
+        .map(|ranged| (ranged, span.clone()));
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
     let throws_in_read = run.loads_found

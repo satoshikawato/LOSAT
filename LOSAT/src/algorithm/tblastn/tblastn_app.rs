@@ -1988,7 +1988,7 @@ impl SubjectFound {
         let archive_alone = outputs.formats.iter().all(|format| {
             format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
         });
-        if archive_alone && scopes.ranged().is_none() {
+        if archive_alone && scopes.ids_under_range().is_none() {
             return Ok(());
         }
         // The batch's searched queries (`range`), the scope's span.

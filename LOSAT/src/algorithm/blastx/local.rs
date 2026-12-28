@@ -388,7 +388,9 @@ type SubjectFinding<'a> = Option<(
 
 /// The strand of the queries that the call's set-up reads (`-strand` of its first options; the
 /// options of a call's formats share the search's), for its scopes (`QueryScopes::with_strand`).
-fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args::QueryStrand {
+pub(super) fn query_strand(
+    resolved: &[ResolvedOptions],
+) -> crate::algorithm::blastn::args::QueryStrand {
     resolved.first().map_or(
         crate::algorithm::blastn::args::QueryStrand::Both,
         |options| crate::algorithm::blastn::args::QueryStrand::from_option(&options.strand),

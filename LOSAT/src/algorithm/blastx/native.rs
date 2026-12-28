@@ -465,9 +465,7 @@ fn run_inner(
                 .named(program.refusal)
                 .with_query_range(query_range)
                 .with_subject_ids(id_scope.as_deref())
-                .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
-                    &options.strand,
-                ))
+                .with_strand(super::local::query_strand(std::slice::from_ref(&options)))
         })
     };
     let mut read_ahead_scopes = None;
@@ -563,8 +561,7 @@ fn run_inner(
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
     query_stream.hold_skipped =
         query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
-    // So does it the letters outside the interval, which the rows of a query found for a database
-    // sequence show; else they are read again for such a query (`BatchTake::read_found_letters`).
+    // So it keeps the letters that a found query's rows show (else `BatchTake::read_found_letters`).
     let shows_letters = args.db.is_some() && shows_found_letters(std::slice::from_ref(&options));
     query_stream.keep_whole |= query_stream.hold_skipped && shows_letters;
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
@@ -940,13 +937,9 @@ fn run_inner(
                 subjects: &subjects,
                 query_scopes: &query_scopes,
             };
-            batch.check_ranged_finds(
-                &subject_finds,
-                (&records_parsed.subjects, subject_records.as_ref()),
-                results,
-                queries,
-                queries_before,
-            )?;
+            let found_subjects = (&records_parsed.subjects[..], subject_records.as_ref());
+            let checked = (results.as_slice(), queries, queries_before);
+            batch.check_ranged_finds(&subject_finds, found_subjects, checked)?;
             rps_posts.read.write(diagnostics, Some(handle))?;
             return batch.write(writer, diagnostics, queries, results, queries_before);
         }

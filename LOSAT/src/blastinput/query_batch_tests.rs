@@ -2631,7 +2631,7 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
             .with_batch_scope(Some(shared))
             .with_query_range(range);
         call.add_batch(&parsed_records(fasta), &[false], 0)?;
-        anyhow::Ok(call.ranged().unwrap().refuses_find())
+        anyhow::Ok(call.ids_under_range().unwrap().refuses_find())
     };
     assert!(!call(b">gb|KCW91010.1| x\nAC\n").unwrap());
     assert!(!call(b">gb|KCW91011.1| x\nAC\n").unwrap());

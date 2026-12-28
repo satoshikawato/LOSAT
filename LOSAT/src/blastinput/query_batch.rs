@@ -3218,7 +3218,7 @@ impl QueryScopes {
     }
 
     /// With `drops`: whether the run writes XML2 or JSON reports of queries that NCBI drops from
-    /// its scope before (`report::blast_xml2::queries_dropped`; `drops_queries`).
+    /// its scope before (`report::blast_xml2::queries_dropped`; `reports_after_drop`).
     pub(crate) fn with_dropped_queries(mut self, drops: bool) -> Self {
         self.drops_queries = drops;
         self
@@ -3701,13 +3701,13 @@ impl QueryScopes {
 
     /// What the refusal of the finds of a `-query_loc` search reads of the run's ids; `None` without
     /// a range.
-    pub(crate) fn ranged(&self) -> Option<&ShownIds> {
+    pub(crate) fn ids_under_range(&self) -> Option<&ShownIds> {
         (self.shown.as_deref()).filter(|_| self.reading.query_range.is_some())
     }
 
     /// Whether NCBI makes reports of the run after it drops their query from its scope
     /// (`with_dropped_queries`), which then finds the query's id among the database's sequences.
-    pub(crate) fn drops_queries(&self) -> bool {
+    pub(crate) fn reports_after_drop(&self) -> bool {
         self.drops_queries
     }
 

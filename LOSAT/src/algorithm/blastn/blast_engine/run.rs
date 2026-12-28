@@ -10814,7 +10814,7 @@ fn check_batch_finds(
     let finds = query_scopes.is_some_and(|scopes| {
         use crate::blastinput::query_batch::QueryScopes;
         let repeats = QueryScopes::repeats_in(query_scopes, start..usize::MAX);
-        scopes.ranged().is_some()
+        scopes.ids_under_range().is_some()
             || matches!(source, SubjectSource::Database(_)) && !repeats.is_empty()
     });
     let reads_binds = output_formats.iter().any(binds) || finds;

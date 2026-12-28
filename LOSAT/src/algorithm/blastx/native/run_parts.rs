@@ -388,9 +388,7 @@ impl ArchiveBatch<'_> {
             &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
             Option<&super::SubjectRecords<'_>>,
         ),
-        results: &[BatchResults],
-        queries: &[FastaRecord],
-        queries_before: usize,
+        (results, queries, queries_before): (&[BatchResults], &[FastaRecord], usize),
     ) -> Result<()> {
         if self.options.query_range.is_none() {
             return Ok(());

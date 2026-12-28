@@ -90,8 +90,9 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 24 since `register` and `register_inputs` take the
-/// length of each input and ask the host for its bytes (`losat_host.input_read`, `input.rs`); 23 since the *scan*, *register* and *inputs*
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 24 since `register` and `register_inputs` take
+/// the length of each input and ask the host for its bytes (`losat_host.input_read`, `input.rs`);
+/// 23 since the *scan*, *register* and *inputs*
 /// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
 /// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
 /// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 22 since a run of `-db` ends with the *database* response, which says

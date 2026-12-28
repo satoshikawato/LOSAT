@@ -9562,7 +9562,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 fn made_title_finds(queries: std::ops::Range<usize>) -> crate::report::made_titles::FormatFinds {
     let find = crate::report::made_titles::RecordFind {
         looked_up: crate::report::made_titles::Holder::Subject(0),
-        found: 1,
+        found: crate::report::made_titles::Holder::Subject(1),
+        read_by: crate::report::made_titles::ReadBy::Reports,
     };
     crate::report::made_titles::FormatFinds {
         finds: vec![(queries, find)],

@@ -252,6 +252,17 @@ fn a_held_report_makes_its_titles_after_the_next_batch_is_looked_up() {
         }
         anyhow::Ok(())
     };
+    // The results of one query, each a call that reads it again (deltablast's one for each subject,
+    // probe `c2.deltablast.lo.q.15`), are one held report: no title before the next query's lookups.
+    let mut run = scope(&records).unwrap();
+    let mut result = |query: &str, hit: Option<usize>, last| {
+        let (ids, titled) = (ids(gb(query, None)), hits(hit.as_slice()));
+        let queries = [(Some(&ids), title(true))];
+        run.batch_finds(TitledBy::HeldHits, queries, hit, titled, last)
+    };
+    assert!(result("q1", Some(1), false).is_empty());
+    assert!(result("q1", None, true).is_empty());
+    assert!(result("q2", Some(0), true).is_empty());
     batches(1).unwrap();
     let error = batches(2).unwrap_err().to_string();
     assert!(error.contains("gb|AAA00001| and gb|AAA00001.1|"), "{error}");

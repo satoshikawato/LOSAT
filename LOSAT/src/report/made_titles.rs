@@ -455,13 +455,13 @@ impl MadeTitles {
         let earlier = self.pending.len();
         for (at, titled) in titled.into_iter().enumerate() {
             let query = batch.get(at).copied().flatten();
+            let joins = by == TitledBy::HeldHits
+                && self
+                    .pending
+                    .last()
+                    .is_some_and(|held| self.same_query(held.query, query));
             match self.pending.last_mut() {
-                // A result of the held report's query joins it (psiblast's rounds).
-                Some(held)
-                    if by == TitledBy::HeldHits && query.is_some() && held.query == query =>
-                {
-                    held.titled.extend(titled);
-                }
+                Some(held) if joins => held.titled.extend(titled),
                 _ => self.pending.push(QueryReport { query, titled }),
             }
         }
@@ -523,6 +523,14 @@ impl MadeTitles {
             };
             self.title(found);
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2374-2378
+    /// Whether the result of the query `query` joins the held report of `held`: by the queries' ids
+    /// (psiblast's rounds and deltablast's subjects are results of one query, each read again).
+    fn same_query(&self, held: Option<Holder>, query: Option<Holder>) -> bool {
+        let best = |holder: Option<Holder>| Some(&self.bioseq(holder?)?.best);
+        best(query).is_some_and(|query| best(held) == Some(query))
     }
 
     /// Whether `found` is a query with the id of the handle `key` itself, which the reports find on

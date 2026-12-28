@@ -11271,7 +11271,8 @@ fn found_by_reporter(
             continue;
         }
         let record = |h: usize| {
-            let held = match start > 0 && ids[h].contains('-') {
+            let as_was_read = ids.get(h).is_some_and(|id| id.contains('-'));
+            let held = match start > 0 && as_was_read {
                 true => &as_read,
                 false => &read,
             };

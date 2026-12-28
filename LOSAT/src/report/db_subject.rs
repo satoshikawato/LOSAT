@@ -12918,8 +12918,8 @@ impl HitLoads {
     /// (`ScopeWalk::made_later`), one of its own where `CallReads::dropped`: where a subject is in
     /// both with other loads, that record mixes them. No run reaches it: the calls of psiblast's
     /// rounds hold one query each, and a block of the block search (`LOSAT_X_BPQBLOCK`), which
-    /// hands psiblast's last report on in outfmt 13 to 16, is searched only of a database without
-    /// parsed Seq-ids (`blast_engine::x_handed_on_loads`).
+    /// hands psiblast's last report on in outfmt 13 to 16, is searched only of a database of which
+    /// no sequence has parsed Seq-ids (`blast_engine::x_handed_on_loads`).
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,

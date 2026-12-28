@@ -9276,9 +9276,7 @@ fn x_query_block_plan(
         // first block that holds a valid query makes it, and `run_one_block` writes it as the
         // search of all queries does (review D of line RG D1a-4, SF1; line RG item bp-SF1).
         BlastpSubjectSource::Database(database) => {
-            if database.num_sequences() == 0
-                || kinds.contains(&XBlockReport::Xml2) && x_handed_on_loads(args, database)
-            {
+            if database.num_sequences() == 0 {
                 return None;
             }
         }
@@ -9290,6 +9288,12 @@ fn x_query_block_plan(
     // search of all queries does.
     let query_batches = query_input.batches(batch_size);
     let blocks = x_batch_blocks(args, queries, &query_batches, true)?;
+    // Asked of a run of several blocks alone: it may read the taxids of the database.
+    if let BlastpSubjectSource::Database(database) = subject_source {
+        if kinds.contains(&XBlockReport::Xml2) && x_handed_on_loads(args, database) {
+            return None;
+        }
+    }
     x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
         kinds,
         blocks,
@@ -9297,17 +9301,19 @@ fn x_query_block_plan(
     ))
 }
 
-/// Whether the `Hit`s of a report that one block of the block search would hand on to the next load
-/// something that the blocks do not follow: psiblast's one round holds each query's XML2 or JSON
+/// Whether the `Hit`s of a report that one block of the block search would hand on to the next may
+/// make a load that the blocks do not follow: psiblast's one round holds each query's XML2 or JSON
 /// report until the next query's result ([`report_prep::holds_reports`]), so NCBI makes a block's
 /// last report after the prefetch of the next block's first batch, and its `Hit`s then load
-/// sequences by their parsed Seq-ids and look taxids up in a taxonomy database. A block's walk
+/// sequences by their parsed Seq-ids ([`database::BlastpDatabase::hits_load_by_id`]) and look their
+/// taxids up, which can fail ([`database::BlastpDatabase::hit_taxids_may_refuse`]). A block's walk
 /// ends before that prefetch, its record of the loads does not hold them, and the search again of a
 /// failed block does not undo them. Such a run is one search of all queries, whose one walk
-/// holds these loads; without parsed Seq-ids and a taxonomy database a `Hit` loads nothing that
-/// another load changes.
+/// holds these loads. Elsewhere a `Hit` loads the sequence that it is of, and the lookup of its
+/// taxid gives the same answer whenever it is made.
 fn x_handed_on_loads(args: &ResolvedBlastpArgs, database: &database::BlastpDatabase) -> bool {
-    report_prep::holds_reports(args) && (database.parsed_seqids() || database.taxdb_found())
+    report_prep::holds_reports(args)
+        && (database.hits_load_by_id() || database.hit_taxids_may_refuse())
 }
 
 // No NCBI counterpart: the end of the block search at a failed batch of a block

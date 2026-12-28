@@ -3323,8 +3323,8 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
 /// search of all queries' one walk holds at that block's first batch (`TaxdbRun::loads_before`).
 /// blastp's `-db` reports are not held (`blast_xml2::records::reports_held`). psiblast's one round
 /// holds its reports in outfmt 13 to 16, and a block hands its last one on to the next block only
-/// where its `Hit`s load nothing by a parsed Seq-id and look no taxid up (`x_handed_on_loads`): no
-/// note leaves a load out, and the arrival notes none (`arrived` is of the calls of psiblast's and
+/// where no sequence has a parsed Seq-id to load it by (`x_handed_on_loads`): no
+/// note leaves such a load out, and the arrival notes none (`arrived` is of the calls of psiblast's and
 /// deltablast's rounds). No other call holds a block's batches (`HitLoads::batch_pass`:
 /// deltablast's). So `arrived` and the batch's pass are empty.
 fn record_block_loads<I: Iterator<Item = (usize, usize)>>(

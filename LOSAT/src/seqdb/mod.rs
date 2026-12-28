@@ -3963,6 +3963,15 @@ impl SeqDb {
         Ok(*self.parsed_seqids.get_or_init(|| parsed))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:88-137
+    /// Whether some volume has an index of Seq-ids (`.pog`, or a string or GI index), which
+    /// makeblastdb writes where it keeps parsed Seq-ids (`-parse_seqids`, or `-input_type blastdb` of
+    /// a database that has them): so also for a volume of which a later sequence has them and the
+    /// first, which alone [`SeqDb::has_parsed_seqids`] asks, has none. It reads no file.
+    pub(crate) fn has_seqid_index(&self) -> bool {
+        self.volumes.iter().any(Volume::has_seqid_index)
+    }
+
     /// `deflines` of the first sequence of volume `at` (non-empty) whose header NCBI's read does
     /// not fail on, whether a list includes it or not, and with every definition line: the check
     /// reads the header as stored, before a taxid list's `DeflineRule`

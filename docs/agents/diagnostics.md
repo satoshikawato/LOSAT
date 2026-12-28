@@ -3421,7 +3421,9 @@ Rebuilding less:
   LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
   a batch) is written as the search of all queries writes it: the run is taken back to the block's start
   (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
-  searched again as one call. An empty database takes the search of all queries.
+  searched again as one call. An empty database takes the search of all queries, and so does psiblast's one round
+  in outfmt 13 to 16 against a database in which a sequence has parsed Seq-ids or a taxonomy database whose
+  lookups can be refused (`x_handed_on_loads`).
   Refusals by format with `-subject`, checked before the first block with the writers' own functions; where one
   applies, the search of all queries runs and refuses (or completes) exactly as it does:
   outfmt 0 needs every shown subject title writable (not a title of punctuation that NCBI's `x_CleanAndCompress`

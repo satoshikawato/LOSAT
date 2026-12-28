@@ -1787,7 +1787,8 @@ impl BatchPrefetch {
 /// `input::shown_ids`; `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter
 /// keeps, those of the batches before, which the run keeps as they are reported (`reported`)
 /// against a database whose prefetch can stop (`BlastxDatabase::prefetch_can_stop`, asked at the
-/// first batch reported; review 3 of line DBID loadord, M1). Under `-parse_deflines` nothing is
+/// first batch reported; review 3 of line DBID loadord, M1) or where a lookup gave another
+/// sequence. Under `-parse_deflines` nothing is
 /// kept here: the run's scopes answer (`query_batch::QueryScopes::at_prefetch`). `of_batch`, the
 /// records of one batch, would answer there only for a library call of one batch whose scopes hold
 /// no ids (`QueryScopes::with_batch_scope`), which no run reaches: such a call has no database

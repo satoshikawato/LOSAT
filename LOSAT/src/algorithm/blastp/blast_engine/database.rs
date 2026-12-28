@@ -844,6 +844,19 @@ impl BlastpDatabase {
         self.formatter_reads.parsed_seqids()
     }
 
+    /// Whether the `Hit`s of XML2 and JSON may load a sequence by a parsed Seq-id, whose lookup can
+    /// give another sequence: some sequence has parsed Seq-ids, not only a volume's first.
+    pub(super) fn hits_load_by_id(&self) -> bool {
+        self.parsed_seqids() || self.db.has_seqid_index()
+    }
+
+    /// Whether a lookup of a `Hit`'s taxid in the taxonomy database may be refused, at any batch
+    /// (`shared::taxdb_may_refuse`, `shared::TaxdbRun::cache_may_refuse`).
+    pub(super) fn hit_taxids_may_refuse(&self) -> bool {
+        self.taxdb_found()
+            && (self.taxdb.cache_may_refuse(&self.db) || shared::taxdb_may_refuse(&self.db))
+    }
+
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
     /// sequences (`rps_hooks`).
     pub(super) fn seqdb(&self) -> &SeqDb {

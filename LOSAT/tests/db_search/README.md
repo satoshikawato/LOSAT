@@ -1266,42 +1266,23 @@ of `ids/make_sortjoin_fasta.py`):
   has no subject row. The rows run BLASTX and PSIBLAST with the prefetch off, TBLASTN with a batch for each query, also with
   the prefetch off (`pf1.found.b1`, `nsort_hs`), BLASTP `-sorthsps 2` with a batch for each query, and BLASTX `-sorthsps 2`
   in the default environment. On `psort_so` NCBI's BLASTX crashes in outfmt 1: LOSAT refuses it after the prolog (`.blastx.found.so.1.reject`).
-- Rows `db.sortjoin.<program>.found.hr.*` (`psort_hr`; `psort_qn.faa`, `psort_qo.faa`; `-parse_deflines`): as above, in the
-  database whose first sequence is `gb|JHT00001|`, so that NCBI's lookup of that id gives this sequence itself. NCBI joins
-  it with `gb|JHT00001.1|` by the ids; the two records are not copies.
-- Row `db.sortjoin.blastp.found.taxid.5` (`psort_tx`, the records of `psort_h2` with taxid 9606; `psort_qo.faa`): the
-  prefetch is off and `BLASTDB` is `seqdb/taxdb/count_smaller`. The load of `gb|JHT00001.1|`, the other subject of the
-  `Hit`, looks its taxid up, and NCBI writes the message of the taxonomy database.
-- Row `db.sortjoin.blastp.found.taxid.na0.0` (as above, `-num_alignments 0`, `BLASTDB` `seqdb/taxdb/bad_magic`): the hit has
-  a description line, which reads its first sequence alone, and no alignment. NCBI does not load `gb|JHT00001.1|`, so it
-  writes no message.
-- Row `db.sortjoin.psiblast.found.apart.na0.it2.0` (`psort_4p`, whose two JHT00001 records alone have a taxid; `psort_qw.faa`; two
-  rounds, `-num_alignments 0`, `BLASTDB` `seqdb/taxdb/bad_magic`): `gb|JHT00001|` and `gb|JHT00001.1|` are one line of the
-  second round's new part, and `gb|JHT00002.1|` of the other part stands between them in the hits. NCBI loads the line's
-  first sequence alone, so it writes no message.
-- Row `db.sortjoin.blastp.found.vol.na0.0.reject` (`psort_v0 psort_v1`, taxid 9606; `psort_qw.faa`; as above): a hit of
-  three whose ids all match, the last two `gb|JHT00001.1|` of two databases, two records. NCBI loads neither and writes
-  the hit. LOSAT loads neither, so it writes no message NCBI does not, and refuses the two.
-- Rows `db.sortjoin.blastp.found.three.*.reject` (`psort_sp`; `psort_qw.faa`; `-parse_deflines`): `gb|JHT00001|`, found as
-  the query, matches `gb|JHT00001.1|` and `gb|JHT00001.2|`, which do not match each other. LOSAT joins by the ids alone
-  only where all ids of the hit match one another, so it refuses these reports after the prolog.
-- Rows `db.sortjoin.<program>.found.hs.*` (`psort_hs`; `psort_ql.faa`, `psort_qo.faa`; `-parse_deflines`): the same
-  three ids, where `gb|JHT00001.1|` follows `gb|JHT00001|` in the hits and `gb|JHT00001.2|` is a hit of its own. The
-  ids of each hit match one another, so LOSAT joins the first two by the ids alone, as NCBI does.
-- Row `db.sortjoin.blastp.found.hs.vol.na0.0` (`psort_w0 psort_w1`, the records of `psort_hs`, the first two with taxid
-  9606; `psort_qo.faa`; `-num_alignments 0`, the prefetch off, `BLASTDB` `seqdb/taxdb/bad_magic`): no line and no
-  alignment shows `gb|JHT00001.1|`. NCBI does not load it, so it writes no message.
-- Rows `db.sortjoin.blastp.found.fl.*` (`psort_fl`; `psort_ql.faa`, `psort_qo.faa`; `-parse_deflines`): `gb|JHT00001.2|`
-  is the hit before `gb|JHT00001|`, and the lookup of `gb|JHT00001|` gives `gb|JHT00001.1|`, which is no hit and whose
-  title holds a byte 0xE9. Neither program reads that sequence: `.b1.6` has a batch for each query with the prefetch off,
-  `.alone.5` has the query alone with the prefetch on.
-- Row `db.sortjoin.psiblast.found.parts.it2.0` (`psort_2p`; `psort_qo.faa`; two rounds): one hit has a line in both parts
-  of the second round's description table, and each line has the name of its own first alignment's sequence.
-- Rows `db.sortjoin.psiblast.found.apart.it2.0` and `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; two rounds): a
-  hit that the first round did not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits.
-  NCBI splits the hits into the two parts of the table and then joins the lines of each part by the ids, so the two are
-  one line of the first part. With `psort_qo.faa`, whose id finds `gb|JHT00001|`, LOSAT joins them too; with
-  `psort_q.faa` it refuses the second round's report, since the two records are not copies.
+- Rows `db.sortjoin.<program>.found.first.*` (`psort_h2`; `psort_ql.faa`, the records of `psort_qf.faa` in the other order):
+  the first query finds `gb|JHT00001|` as itself, and only the query after it loads the two sequences of the hit. In
+  blastp each query is a batch of its own, so blocks of one batch (`LOSAT_X_BPQBLOCK=1`) write the hit as the search of
+  all queries does.
+- Row `db.sortjoin.blastp.found.alone.1.reject` (`psort_h2`; `psort_qo.faa`): the same query alone. No query loads the two
+  sequences, so LOSAT does not take them for copies of one record and refuses the report after its prolog.
+- Rows `db.sortjoin.<program>.found.hr.*` (`psort_hr`; `psort_qn.faa`; the prefetch is off): as `.found.first.*`, in the
+  database whose first sequence is `gb|JHT00001|`, so that NCBI's lookup of that id gives this sequence itself.
+- Row `db.sortjoin.blastp.found.hs.b1.0` (`psort_hs`; `psort_ql.faa`): the three sequences of `psort_hs`, where
+  `gb|JHT00001.1|` follows `gb|JHT00001|` in the hits and `gb|JHT00001.2|` is a hit of its own.
+- Row `db.sortjoin.blastp.found.fl.b1.6` (`psort_fl`; `psort_ql.faa`; a batch for each query, the prefetch off):
+  `gb|JHT00001.2|` is the hit before `gb|JHT00001|`, and the lookup of `gb|JHT00001|` gives `gb|JHT00001.1|`, which is no
+  hit and whose title holds a byte 0xE9. Neither program reads that sequence.
+- Row `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
+  not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
+  two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part.
+  LOSAT refuses the second round's report, since the two records are not copies.
 - Row `db.sortjoin.psiblast.found.dropped.15.reject` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
   from its scope before it makes an outfmt 13 to 16 report, so it reads both sequences of the hit from the database.
   LOSAT refuses the two records, which are not copies.

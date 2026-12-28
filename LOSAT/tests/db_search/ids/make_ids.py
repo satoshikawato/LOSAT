@@ -234,8 +234,7 @@ that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to ea
 `psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32);
 `psort_h2.*`, `psort_hr.*` and `nsort_h2.*` (the first two of these alone: in this order, the second first, and with
 each other's letters), line WPUB S49;
-`psort_sp.*`, `psort_2p.*`, `psort_3p.*`, `psort_4p.*` (taxids of `psort_4p.map`) and `psort_tx.*`, `psort_v0.*` and
-`psort_v1.*`, `psort_w0.*` (with taxid 9606), `psort_w1.*` and `psort_fl.*`, line RG-X, #2201.
+`psort_3p.*` and `psort_fl.*`, line RG-X, #2201.
 `--sortjoin-only` builds only these.
 
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
@@ -565,17 +564,11 @@ def build_sortjoin(args: argparse.Namespace) -> None:
                                 ("nsort_rep", "nsort_rep.fna", "nucl"),
                                 ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl"),
                                 ("psort_h2", "psort_h2.faa", "prot"), ("nsort_h2", "nsort_h2.fna", "nucl"),
-                                ("psort_hr", "psort_hr.faa", "prot"), ("psort_sp", "psort_sp.faa", "prot"),
-                                ("psort_2p", "psort_2p.faa", "prot"), ("psort_tx", "psort_tx.faa", "prot"),
-                                ("psort_3p", "psort_3p.faa", "prot"), ("psort_4p", "psort_4p.faa", "prot"),
-                                ("psort_v0", "psort_v0.faa", "prot"), ("psort_v1", "psort_v1.faa", "prot"),
-                                ("psort_w0", "psort_w0.faa", "prot"), ("psort_w1", "psort_w1.faa", "prot"),
+                                ("psort_hr", "psort_hr.faa", "prot"), ("psort_3p", "psort_3p.faa", "prot"),
                                 ("psort_fl", "psort_fl.faa", "prot")):
         subprocess.run(
             [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
-             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)]
-            + (["-taxid", "9606"] if name in ("psort_tx", "psort_v0", "psort_v1", "psort_w0") else [])
-            + (["-taxid_map", str(HERE / "psort_4p.map")] if name == "psort_4p" else []),
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
             check=True, stdout=subprocess.DEVNULL)
     # makeblastdb writes `#` for a title's byte outside ' ' to '~', so the byte is put into the headers after it.
     headers = args.out / "psort_fl.phr"

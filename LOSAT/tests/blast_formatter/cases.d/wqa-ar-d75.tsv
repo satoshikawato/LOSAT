@@ -256,3 +256,10 @@ d75_gd_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_gd.asn -outfmt 0 -sorthits
 d75_gew_17sq_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_gew.asn -outfmt '17 SQ'
 d75_ocw_17sq_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ocw.asn -outfmt '17 SQ'
 d75_on_0sh1	-archive in/d75_on.asn -outfmt 0 -sorthits 1
+# Rows d75_la_6_np to d75_ubd_17_np (line WQA-AR item D75, PR #2182), frozen 2026-12-28; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, under unshare -cn, each run twice with identical bytes, rc 0, stderr empty. Generated -subject archives of ids that match each other: gb|AB000013|, AB000013.1, AB000013.2, gb||LOCN and gb|AB000013|LOCN. Written: d75_la_6_np, d75_va_6_np, without the prefetch a hit's id gb|AB000013|LOCN that no Bioseq holds takes the Bioseq gb|AB000013| that a hit before loaded (la: the query is a location on a -subject Bioseq; va: beside two unequal Bioseqs of AB000013.1); d75_rs138_0sh2, a sort that puts the hits of AB000013.2 and of lcl|s0, whose Bioseq also holds gb|AB000013|, next to each other: they stay two hits. Refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs): d75_ta_0sh1, a sort of a hit whose Seq-aligns name two Bioseqs, where one id finds another Bioseq than the one of its accession alone, without any unequal copies; d75_sbd_0sh1_np, under a sort without the prefetch an id that matches another Bioseq, beside two unequal Bioseqs of a third id (lcl|z); d75_ubd_17_np, the second SAM record of an id, which NCBI BLAST+ prints as AB000013.1 after the first one printed AB000013.
+d75_la_6_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_la.asn -outfmt '6 qseqid sseqid stitle sseq'
+d75_va_6_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_va.asn -outfmt '6 qseqid sseqid stitle sseq'
+d75_rs138_0sh2	-archive in/d75_rs138.asn -outfmt 0 -sorthits 2
+d75_ta_0sh1	-archive in/d75_ta.asn -outfmt 0 -sorthits 1
+d75_sbd_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_sbd.asn -outfmt 0 -sorthits 1
+d75_ubd_17_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ubd.asn -outfmt 17

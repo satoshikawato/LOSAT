@@ -4738,6 +4738,18 @@ from `LOSAT/tests/db_search/sh1_ids`:
 
     for d in phc pho; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
 
+`za` and `zb` (proteins, searched as `-db "za zb"` with `q12.faa`) each hold a `gb|AAA00001.1| first` with other letters
+and a neighbour of the family. Without the prefetch (`PRE_FETCH_SEQS_LIMIT=0`) the reports show the two in one hit, each
+Seq-align loads its id by itself, and the lookup gives the record of `za` for both, whichever subject the sort puts first
+(rows `db.sh1ids.blastp.loads.s1.f3` and `.loads.s3.f3`). `zc` and `zd` (`-db "zc zd"` with `q13.faa`) hold
+`gb|AAA00001.1| holder` (in `zc`) and a `gb|AAA00001| t` each, whose ids give `holder` too: `-sorthits 3` puts the two `t`
+in one hit after that of `holder`, and the rows of both hits are those of one sequence (`.loads.rows.f3`). With
+`-num_alignments 0` a hit loads the subject of its description line alone, and its other subject is not read (rows
+`.line.s1.f3`, `.line.s3.f3` and `.line.join.f3`, one line for the two `t`). Made with NCBI BLAST+ 2.17.0 from
+`LOSAT/tests/db_search/sh1_ids`:
+
+    for d in za zb zc zd; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+
 `t` holds the two proteins of `g` as `gb|AAA00005.1| line L1` and `gb|AAA00005.2|NAMEB line L2`, for the archives
 `sh1_ids_name.asn` and `sh1_ids_gone.asn` of `tests/blast_formatter`, in which a Seq-align names the second by
 `gb||NAMEB` alone; `sh1_ids_table.asn`, `sh1_ids_table3.asn`, `sh1_ids_part.asn` and `sh1_ids_global.asn` are archives

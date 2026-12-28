@@ -7601,8 +7601,8 @@ fn copies_of_one_record_share_the_first_copys_row() {
 // Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3`): a call's walk notes the
 // reports whose batch's prefetch loaded the subjects and noted their rows (`ReportReads`), so that a
 // subject shown in another subject's hit whose loads note no row is a Bioseq of its own in those
-// reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`), batch by
-// batch; adjacent runs of reports join.
+// reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`); the reports
+// of one batch that are read alike are one run.
 #[test]
 fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it() {
     let a = sequence(vec![gb("AA000001", 1)], 0);

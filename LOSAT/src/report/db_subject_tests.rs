@@ -9692,7 +9692,7 @@ fn a_description_line_names_the_sequence_that_its_display_id_found_before() {
     let x = ParsedSubject::of_seq_align_id(x.set.clone(), Some(&gb("NPX00001", 1)));
     let x = x.unwrap().in_database(DbSequence::of_unrestricted(0));
     let y = sequence(vec![ParsedSeqId::Gi(9101), gb("NPX00001", 1)], 1);
-    let e = sequence(vec![emb("NPX00001", 1)], 2);
+    let e = sequence(vec![gb_unversioned("NPX00001")], 2);
     let other = sequence(vec![ParsedSeqId::Gi(9102), gb("ZZZ00001", 1)], 3);
     let walk_of = |subjects: &[&ParsedSubject]| {
         let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
@@ -9712,7 +9712,8 @@ fn a_description_line_names_the_sequence_that_its_display_id_found_before() {
     assert!(walk.displays_own(&y) && walk.loads_own(&y));
     assert_eq!(walk.display_line(&y), LineFinds::Own);
     let walk = walk_of(&[&e, &y]);
-    assert!(walk.displays_own(&y) && !walk.loads_own(&e));
+    assert!(walk.displays_own(&y));
+    assert!(!walk.loads_own(&e));
 }
 
 // Line DBID hr2w2, F5 / R3 F2: the recorded scope's `by_id` keeps the first `(load_index,

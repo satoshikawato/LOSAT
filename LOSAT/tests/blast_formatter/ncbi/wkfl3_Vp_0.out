@@ -1,0 +1,111 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: aa7; fa/d_aa_pir.fa; fa/d_gi_self.fa
+           9 sequences; 1,086 total letters
+
+
+
+Query= query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ABXY db pir AA11 gb ABXY NAMEY                                        154     6e-75
+ABXY db pir AA11 gb ABXY NAMEY                                        104     9e-75
+AB000001.1 dB                                                         204     3e-75
+
+
+>ABXY db pir AA11 gb ABXY NAMEY
+Length=78
+
+ Score = 154 bits (400),  Expect = 6e-75, Method: Compositional matrix adjust.
+ Identities = 2/105 (2%), Positives = 11/105 (10%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+                +             +                  +   +  + +         +   
+Sbjct  1    GSHMWWPCCYNNRRHHPPWWCCYYMMFFGGSSTTQQNNDDEEKKRRHHWWYYCCPPMMFF  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+             L         S    ++                           
+Sbjct  61   LLIIVVAAGGSSTTNNQQ---------------------------  105
+
+
+>ABXY db gi 5 pir AB12 gb ABXY NAMEY
+Length=105
+
+ Score = 104 bits (300),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 96/105 (91%), Positives = 102/105 (97%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAK+R ISFVKSHFSRQLEERLGLI+VQAPILSRV DGTQDNLSGAEKAV+VKVK
+Sbjct  1    MKTAYIAKERQISFVKSHFSRQLEERLGLIDVQAPILSRVGDGTQDNLSGAEKAVKVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEV+ SLAKWKRQ+LGQHDFSAGEGLY+HMKALRPDEDR
+Sbjct  61   ALPDAQFEVIHSLAKWKRQSLGQHDFSAGEGLYSHMKALRPDEDR  105
+
+
+>AB000001.1 dB
+Length=133
+
+ Score = 204 bits (519),  Expect = 3e-75, Method: Compositional matrix adjust.
+ Identities = 5/105 (5%), Positives = 17/105 (16%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            +   +        F       + + R       + +            + +     V   
+Sbjct  1    LPIRWREVVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRH  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+             +        +                A    +      R +   
+Sbjct  61   WICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKRGNRSP  105
+
+
+
+Lambda      K        H
+   0.319    0.131    0.397 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 8836
+
+
+  Database: aa7
+    Posted date:  Dec 26, 2026  9:26 AM
+  Number of letters in database: 798
+  Number of sequences in database:  6
+
+  Database: fa/d_aa_pir.fa
+    Posted date:  Dec 6, 2026  10:19 PM
+  Number of letters in database: 183
+  Number of sequences in database:  2
+
+  Database: fa/d_gi_self.fa
+    Posted date:  Dec 6, 2026  10:19 PM
+  Number of letters in database: 105
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

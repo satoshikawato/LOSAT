@@ -120,6 +120,18 @@ impl BlastDefline {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4767-4777
+/// Whether the definition line `defline` is the one that the Seq-align id `aln_id` names for the
+/// description line (`CAlignFormatUtil::GetDisplayIds`): it holds that id, or a `general` id of
+/// the same database.
+pub(crate) fn line_names(defline: &BlastDefline, aln_id: &ParsedSeqId) -> bool {
+    defline.ids.iter().any(|id| {
+        compare(id, aln_id) == Sic::Yes
+            || matches!((id, aln_id),
+                (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
+    })
+}
+
 impl DeflineSet {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:956-1019
     /// The title of the Bioseq: the first definition line's title, then ` >` with the FASTA
@@ -230,13 +242,7 @@ impl DeflineSet {
     /// `aln_id` or a `general` id of the same database, else the last one. `None` for a set
     /// without definition lines.
     pub fn display_defline(&self, aln_id: &ParsedSeqId) -> Option<DisplayDefline> {
-        self.display_defline_by(|defline| {
-            defline.ids.iter().any(|id| {
-                compare(id, aln_id) == Sic::Yes
-                    || matches!((id, aln_id),
-                        (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
-            })
-        })
+        self.display_defline_by(|defline| line_names(defline, aln_id))
     }
 
     /// `display_defline` of the line that `named` finds: of a Seq-align with a "use this seqid"

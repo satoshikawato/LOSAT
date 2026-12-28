@@ -1076,7 +1076,8 @@ fn plan_hit_lists(
                     if let Some(own) = own {
                         let list = pq.list_of(listed, ListReads::Table).map_err(read_stop)?;
                         let id = align.seq_id(1).map_err(super::archive::stop_error)?;
-                        found.join_own(own.description(&list, id))?;
+                        let ids = (id, pq.run_ids[run as usize]);
+                        found.join_own(own.description(&list, ids))?;
                     }
                 }
                 if headed && heads < firsts {

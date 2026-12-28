@@ -3053,7 +3053,7 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     };
     let no_list: [&[u8]; 0] = [];
     let describes = |lines: &[BlastDefline], aln_id: &str, of: &[&str], shown| {
-        let bytes = own(lines, of, shown).description(&no_list, &id(aln_id));
+        let bytes = own(lines, of, shown).description(&no_list, (&id(aln_id), &id(aln_id)));
         bytes.expect("no string throws").unlisted
     };
     let heads = |lines: &[BlastDefline], of: &[&str], shown| {
@@ -3093,7 +3093,14 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     assert!(!describes(&ref_line, with_gi[1], &with_gi, html));
     let gi_line = [line(&with_gi)];
     assert!(describes(&gi_line, with_gi[1], &with_gi, gis));
-    assert!(!describes(&gi_line, "lcl|s1", &with_gi, gis));
+    // (LOSAT's line, of the Bioseq's ids, has GI 0 too where the id that it is found by is none
+    // of them.)
+    assert!(describes(&gi_line, "lcl|s1", &with_gi, gis));
+    assert!(!describes(&ref_line, "lcl|s1", &["gi|7", "lcl|s1"], gis));
+    let written_by = own(&gi_line, &with_gi, gis);
+    let bytes = written_by.description(&no_list, (&id("lcl|s1"), &id(with_gi[1])));
+    assert!(!bytes.expect("no string throws").unlisted);
+    assert!(bytes.is_some_and(|bytes| !bytes.listed));
 
     // The heading: one line, of the Bioseq's title or none.
     for shown in [text, gis, html, other_url] {

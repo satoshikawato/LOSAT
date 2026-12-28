@@ -4860,13 +4860,16 @@ impl OwnLines {
     /// The bytes of the description line of a hit under the list `list` (empty: none, by the
     /// Seq-align id `aln_id`): the display id of one line, its GI (0 where the list or the
     /// Seq-align id does not name it) and the title of the Bioseq that the id finds. No other
-    /// member of a line is written. `None` where NCBI throws at a string of the list.
+    /// member of a line is written. `None` where NCBI throws at a string of the list. LOSAT's line
+    /// is that of the Bioseq's ids as one line, found by the Seq-align id `written_id`
+    /// (`ParsedSubject::described_id`), so it has GI 0 too where that id is none of them.
     pub(super) fn description<S: AsRef<[u8]>>(
         &self,
         list: &[S],
-        aln_id: &ParsedSeqId,
+        (aln_id, written_id): (&ParsedSeqId, &ParsedSeqId),
     ) -> Option<LineBytes> {
         use crate::report::use_this_seq::shows;
+        use crate::seqid::defline_set::line_names;
         let shown = if list.is_empty() {
             self.set.display_defline(aln_id)
         } else {
@@ -4883,13 +4886,16 @@ impl OwnLines {
             return Some(LineBytes::OTHERS);
         }
         let gi = if shown.found { line.gi() } else { 0 };
-        let listed_gi = match shows(list, &self.bioseq) {
-            Some(true) => self.bioseq.gi(),
-            _ => 0,
+        let gi_where = |named: bool| if named { self.bioseq.gi() } else { 0 };
+        let unlisted = gi_where(line_names(&self.bioseq, written_id));
+        let listed = if list.is_empty() {
+            unlisted
+        } else {
+            gi_where(shows(list, &self.bioseq) == Some(true))
         };
         Some(LineBytes {
-            unlisted: !self.shows_gi || gi == self.bioseq.gi(),
-            listed: !self.shows_gi || gi == listed_gi,
+            unlisted: !self.shows_gi || gi == unlisted,
+            listed: !self.shows_gi || gi == listed,
         })
     }
 

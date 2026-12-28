@@ -4511,7 +4511,7 @@ unsafe fn x_cell_w128_batches<const ARM: u8, H: XHit, F>(
         held = lanes & ((1u32 << n) - 1);
     } else if ARM == 3 || ARM == 5 {
         let lane_coords: [u32; X_DIAG_LANES] =
-            std::array::from_fn(|i| coord(if i < 4 { i } else { n - 8 + i }));
+            std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
         // SAFETY: as above; a hit in two lanes has the same outcome and stores the same in both.
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
         held = (lanes & 15) | ((lanes >> 4) << (n - 4));

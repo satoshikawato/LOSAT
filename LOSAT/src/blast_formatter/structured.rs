@@ -5628,7 +5628,7 @@ fn bioseq_subject_names<'s>(
         SubjectSource::Bioseq(at) => Some(at),
         _ => None,
     };
-    let titles = (scope.made_titles(bioseq, subject, &ids))
+    let titles = (scope.shown_titles(bioseq, subject, &ids))
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)

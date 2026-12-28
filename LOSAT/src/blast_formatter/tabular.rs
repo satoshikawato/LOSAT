@@ -82,10 +82,10 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
-    PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
+    mask_handle_key, mask_handle_key_into, packed_genbank_family, reverse_matches_text,
+    text_handle_of_key, unpacked_accession, PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
 };
-use crate::seqid::model::ObjectId;
+use crate::seqid::model::{ObjectId, PdbSeqId};
 use crate::seqid::relation::{
     asks_name_blockers, found_by_handle_alone, found_by_name_alone, index_keys, loaded_find,
     weak_keys, weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
@@ -1435,6 +1435,13 @@ fn subject_untitled_tie() -> Cow<'static, str> {
 const UNTITLED_TIE_TITLE: &str = "without a title of its own, a Seq-id of which names an earlier \
     -subject Bioseq of the request that is not equal to it, whose title NCBI BLAST+ 2.17.0 makes \
     with a warning about that Seq-id, which LOSAT does not write";
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+/// LOSAT's words, after "a subject Bioseq", for a title that NCBI makes with `GetSynonyms`, which
+/// binds a Seq-id that a later lookup of the report reads ([`SubjectScope::title_binds`]).
+const UNTITLED_BINDS: &str = "without a title of its own, a Seq-id of which matches a less \
+    specific Seq-id of the archive that names another Bioseq of the request, where NCBI BLAST+ \
+    2.17.0 takes the Bioseq without a title for that Seq-id once it has made its title";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 202-219
 /// The unpacked accessions of the handles that NCBI's process holds before the object's lookups
@@ -2910,6 +2917,23 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return Err(UNTITLED_TIE_TITLE);
         }
         bioseq_titles(bioseq, ids)
+    }
+
+    /// [`Self::made_titles`] in a report that shows them (`-outfmt 0` to `5`, `13` to `16`, `18`:
+    /// `GenerateDefline`; the tabular rows read the title descriptor alone): refused too where
+    /// making the title changes a later lookup ([`UNTITLED_BINDS`]).
+    pub(super) fn shown_titles(
+        &self,
+        bioseq: Bioseq<'_>,
+        subject: Option<usize>,
+        ids: &[ParsedSeqId],
+    ) -> std::result::Result<BioseqTitles, &'static str> {
+        if let Some(at) = subject.filter(|_| untitled(bioseq)) {
+            if (self.subject_scope()).is_some_and(|scope| scope.title_binds(self.subjects, at)) {
+                return Err(UNTITLED_BINDS);
+            }
+        }
+        self.made_titles(bioseq, subject, ids)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
@@ -6762,6 +6786,13 @@ pub(crate) fn bioseq_titles(
         .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928
+/// Whether `GenerateDefline` makes the title of `bioseq` of its annotations: it has no title
+/// descriptor, or one of no more than the marks that NCBI strips from its end.
+fn untitled(bioseq: Bioseq<'_>) -> bool {
+    (bioseq.title()).is_none_or(|title| title.iter().all(|byte| b".,;~ ".contains(byte)))
+}
+
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
 /// whose taxid `sequence::GetTaxId` reads: each descriptor told by its variant's index
 /// (`V::variant`), not its name.
@@ -6892,7 +6923,10 @@ impl BioseqRecords {
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-            let make_titles = || scope.made_titles(bioseq, subject, &ids);
+            let make_titles = || match read {
+                TitlesRead::SubjectIds { .. } => scope.made_titles(bioseq, subject, &ids),
+                _ => scope.shown_titles(bioseq, subject, &ids),
+            };
             let mut titles = made.then(make_titles);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
@@ -8537,6 +8571,13 @@ pub(super) struct SubjectScope {
     /// Which of tied `-subject` Bioseqs a lookup finds, in the replay and after it.
     tied: TiedSubjects,
     turn: u32,
+    /// The number of handles bound since the prefetch, plus one (0: up to the prefetch).
+    moment: u32,
+    /// By `-subject` Bioseq, the moment of the first lookup after the prefetch that gave it, before
+    /// which the report made no title of it (0: none).
+    shown_from: Vec<u32>,
+    /// The `-subject` Bioseqs of [`Self::title_binds`], found at its first question.
+    titles_bind: std::sync::OnceLock<FxHashSet<usize>>,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
@@ -8557,6 +8598,8 @@ pub(super) struct SubjectScope {
 struct HandleState {
     resolved: Option<(ScopeAnswer, u32)>,
     queries: Option<Finds>,
+    /// The moment of the lookup that bound it ([`SubjectScope::moment`]).
+    bound: u32,
 }
 
 impl HandleState {
@@ -8565,12 +8608,25 @@ impl HandleState {
         self.resolved.is_some() || self.queries.is_some()
     }
 
+    /// The one `-subject` Bioseq (its position) that the binding gives.
+    fn gives(&self) -> Option<usize> {
+        (self.resolved.as_ref()).and_then(|(answer, _)| one_subject(answer))
+    }
+
     /// The answer of [`SubjectScope::find_after_queries`] that the binding gives, if bound.
     fn answer(&self) -> Option<std::result::Result<ScopeAnswer, Finds>> {
         match &self.resolved {
             Some((answer, _)) => Some(Ok(answer.clone())),
             None => self.queries.map(Err),
         }
+    }
+}
+
+/// The one `-subject` Bioseq (its position) that the lookup `answer` gives.
+fn one_subject(answer: &ScopeAnswer) -> Option<usize> {
+    match answer {
+        Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. }) => Some(*at),
+        _ => None,
     }
 }
 
@@ -8975,6 +9031,9 @@ impl SubjectScope {
             readded: false,
             tied: TiedSubjects::default(),
             turn: 0,
+            moment: 0,
+            shown_from: vec![0; count],
+            titles_bind: std::sync::OnceLock::new(),
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
@@ -9093,7 +9152,93 @@ impl SubjectScope {
         }
         if let Some(at) = handle {
             self.state_mut(at).resolved = Some((answer.clone(), self.turn));
+            self.bound_now(at);
         }
+    }
+
+    /// Notes the moment at which the handle `handle` was bound.
+    fn bound_now(&mut self, handle: u32) {
+        self.state_mut(handle).bound = self.moment;
+        self.moment += u32::from(self.moment > 0);
+    }
+
+    /// Notes that a lookup gave the `-subject` Bioseq `subject`, whose title the report can make
+    /// from now on.
+    fn gave(&mut self, subject: Option<usize>) {
+        if let (Some(at), 1..) = (subject, self.moment) {
+            let from = &mut self.shown_from[at];
+            if *from == 0 {
+                *from = self.moment;
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
+    /// Whether the title that the report makes of the `-subject` Bioseq at `at`, which has none
+    /// ([`untitled`]), changes what a later lookup finds: NCBI makes it through `GetSynonyms`,
+    /// which binds to that Bioseq every handle not bound before that one of its ids matches in
+    /// reverse (`reverse_matches_text`; of a PDB id with a release date also the one without).
+    /// Read of the state after the object's lookups: such a handle that one of them bound to
+    /// anything else, after the first that gave the Bioseq. Line RG-F3 item WKF-L3, review 18 H-2:
+    /// cells `r18_z2`, `r18_z5` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    fn title_binds(&self, subjects: &[Bioseq<'_>], at: usize) -> bool {
+        (self.titles_bind)
+            .get_or_init(|| self.titles_that_bind(subjects))
+            .contains(&at)
+    }
+
+    /// The `-subject` Bioseqs of [`Self::title_binds`].
+    fn titles_that_bind(&self, subjects: &[Bioseq<'_>]) -> FxHashSet<usize> {
+        let mut by_accession: FxHashMap<Vec<u8>, Vec<(usize, &ParsedSeqId)>> = FxHashMap::default();
+        let mut found = FxHashSet::default();
+        let takes = |at: usize, id: &ParsedSeqId, handle: u32| {
+            (self.state(Some(handle))).is_some_and(|state| {
+                state.is_bound()
+                    && state.bound >= self.shown_from[at]
+                    && state.gives() != Some(at)
+                    && self.ids.read(id).handle != Some(handle)
+            })
+        };
+        for (at, subject) in subjects.iter().enumerate() {
+            if self.shown_from[at] == 0 || !untitled(*subject) {
+                continue;
+            }
+            for id in subject.ids() {
+                if let Some(accession) = id.textseq().and_then(|text| text.accession.as_ref()) {
+                    (by_accession.entry(accession.to_ascii_lowercase()))
+                        .or_default()
+                        .push((at, id));
+                } else if let ParsedSeqId::Pdb(pdb) = id {
+                    let undated = ParsedSeqId::Pdb(PdbSeqId {
+                        rel: None,
+                        ..pdb.clone()
+                    });
+                    let handle = self.ids.read(&undated).handle;
+                    if handle.is_some_and(|handle| takes(at, id, handle)) {
+                        found.insert(at);
+                    }
+                }
+            }
+        }
+        if by_accession.is_empty() {
+            return found;
+        }
+        for handle in 0..self.states.len() as u32 {
+            // A handle key of another id than a local one: `1`, then `mask_handle_key_into`'s.
+            let [1, key @ ..] = self.ids.handle_key(handle) else {
+                continue;
+            };
+            let Some(text) = text_handle_of_key(key) else {
+                continue;
+            };
+            for &(at, id) in by_accession.get(text.accession).into_iter().flatten() {
+                if reverse_matches_text(id, &text) && takes(at, id, handle) {
+                    found.insert(at);
+                }
+            }
+        }
+        found
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
@@ -9160,6 +9305,7 @@ impl SubjectScope {
     ) -> std::result::Result<ScopeAnswer, Finds> {
         let entry = self.ids.entry(id);
         if let Some(answer) = (self.state(entry.handle)).and_then(HandleState::answer) {
+            self.gave(answer.as_ref().ok().and_then(one_subject));
             return answer;
         }
         self.find_unbound(held, entry, id)
@@ -9180,6 +9326,7 @@ impl SubjectScope {
         }
         let answer = self.unresolved(held, &entry.own, id, self.blockers());
         self.keep(held.subjects, entry.handle, &answer);
+        self.gave(one_subject(&answer));
         Ok(answer)
     }
 
@@ -9200,6 +9347,7 @@ impl SubjectScope {
         let queries = (held.queries_hold).and_then(|holds| holds(&entry, id, self.blockers()))?;
         if let Some(at) = entry.handle {
             self.state_mut(at).queries = Some(queries);
+            self.bound_now(at);
         }
         Some(queries)
     }
@@ -9354,6 +9502,7 @@ impl SubjectScope {
         locations: &[&ParsedSeqId],
     ) -> Vec<ScopeAnswer> {
         let mut answers = Vec::with_capacity(locations.len());
+        self.moment = 1;
         // The rows of a held report that the object's flush makes (`plan.held`), at the
         // prefetch's turn: no location of theirs is looked up again (`QueryScope::query_lookup`).
         let mut stopped = false;
@@ -9447,8 +9596,14 @@ impl SubjectScope {
             };
             debug_assert_eq!(self.ids.find(id), Ok(number));
             let entry = self.ids.at(number);
-            if !(self.state(entry.handle)).is_some_and(HandleState::is_bound) {
-                let _ = self.find_unbound(held, entry, id);
+            match self.state(entry.handle).filter(|state| state.is_bound()) {
+                None => {
+                    let _ = self.find_unbound(held, entry, id);
+                }
+                Some(state) => {
+                    let gives = state.gives();
+                    self.gave(gives);
+                }
             }
         }
         true

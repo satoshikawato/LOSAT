@@ -592,17 +592,77 @@ pub(crate) fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
 /// tree and the accession in lower case (as the key keeps it), where the key is a text Seq-id's
 /// whose handle is not packed and that has an accession.
 pub(crate) fn unpacked_accession_of_key(key: &[u8]) -> Option<(u8, &[u8])> {
+    let handle = text_handle_of_key(key)?;
+    (!handle.packed).then_some((handle.tree, handle.accession))
+}
+
+/// What the handle key ([`mask_handle_key_into`]) of a text Seq-id with an accession says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextHandle<'k> {
+    pub(crate) tree: u8,
+    /// The accession in lower case, as the key keeps it.
+    pub(crate) accession: &'k [u8],
+    pub(crate) version: Option<i32>,
+    packed: bool,
+}
+
+/// The [`TextHandle`] of the handle key `key` ([`textseq_fields_key`]'s two forms); `None` of an
+/// id of another kind or without an accession.
+pub(crate) fn text_handle_of_key(key: &[u8]) -> Option<TextHandle<'_>> {
+    /// The next field of `rest`: its bytes, after their length.
+    fn field<'k>(rest: &mut &'k [u8]) -> Option<&'k [u8]> {
+        let (length, after) = rest.split_first_chunk::<4>()?;
+        let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
+        let (bytes, after) = after.split_at_checked(length)?;
+        *rest = after;
+        Some(bytes)
+    }
     let (&tree, body) = key.split_first()?;
     if !TEXT_TREES.contains(&tree) {
         return None;
     }
-    // `textseq_fields_key`'s plain form: `L`, the alternative, then the accession present.
-    let [b'L', _, 1, accession @ ..] = body else {
-        return None;
+    let (packed, mut rest) = match body {
+        [b'P', rest @ ..] => (true, rest),
+        [b'L', _, 1, rest @ ..] => (false, rest),
+        _ => return None,
     };
-    let (length, accession) = accession.split_first_chunk::<4>()?;
-    let length = usize::try_from(u32::from_le_bytes(*length)).ok()?;
-    accession.get(..length).map(|accession| (tree, accession))
+    let accession = field(&mut rest)?;
+    if !packed {
+        // The name and the release.
+        for _ in 0..2 {
+            let (&present, after) = rest.split_first()?;
+            rest = after;
+            if present == 1 {
+                field(&mut rest)?;
+            }
+        }
+    }
+    let version = match *rest {
+        [0] => None,
+        [1, a, b, c, d] => Some(i32::from_le_bytes([a, b, c, d])),
+        _ => return None,
+    };
+    Some(TextHandle {
+        tree,
+        accession,
+        version,
+        packed,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1300-1350, 1581-1630
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3588-3616
+/// Whether `FindReverseMatch` of the id `id` gives the text handle `handle` besides the id's own:
+/// one of its tree and accession (without case), without a version or with the version of `id`.
+/// A name alone matches nothing.
+pub(crate) fn reverse_matches_text(id: &ParsedSeqId, handle: &TextHandle<'_>) -> bool {
+    let Some(text) = id.textseq() else {
+        return false;
+    };
+    handle_tree(id) == handle.tree
+        && (text.accession.as_deref())
+            .is_some_and(|accession| accession.eq_ignore_ascii_case(handle.accession))
+        && (handle.version.is_none() || handle.version == text.version)
 }
 
 /// `unpacked_accession` with the accession in its own letter case.

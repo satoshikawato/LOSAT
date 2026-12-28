@@ -2425,6 +2425,97 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+/// Review 18 H-2 of line RG-F3 item WKF-L3 (cells `r18_z2` and `r18_z5`, NCBI BLAST+ 2.17.0 rc 0,
+/// each twice): the shown title of a `-subject` Bioseq without one is refused where a lookup after
+/// the first that gave the Bioseq bound a less specific Seq-id to another Bioseq
+/// (`SubjectScope::title_binds`), not where that Seq-id was bound before, nor of a Bioseq with a
+/// title, nor where the rows read the title descriptor alone (`ScopeBioseqs::made_titles`).
+#[test]
+fn a_title_that_binds_another_bioseqs_id_is_refused() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let read = |ids: &str, title: &str| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ {ids} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    };
+    let id = |text: &str| {
+        let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
+        seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
+    };
+    // Whether the title of the first Bioseq (its id `own`, its title `title`) is refused after the
+    // lookups `lookups`, the first `before` of them the prefetch's; the second is `other`.
+    let refused = |(own, title): (&str, &str), other: &str, before: usize, lookups: &[&str]| {
+        let values = [read(own, title), read(other, "two")];
+        let subjects: Vec<Bioseq<'_>> = (values.iter())
+            .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+            .collect();
+        let deflines = RefCell::default();
+        let held = ScopeHeld {
+            subjects: &subjects,
+            queries: &[],
+            queries_hold: None,
+            deflines: &deflines,
+        };
+        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        for (n, lookup) in lookups.iter().enumerate() {
+            if n == before {
+                scope.moment = 1;
+            }
+            assert!(matches!(scope.find(held, &id(lookup)), Ok(Some(_))));
+        }
+        let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
+        let ids: Vec<ParsedSeqId> = subjects[0].ids().cloned().collect();
+        assert!(of.made_titles(subjects[0], Some(0), &ids).is_ok());
+        assert!(of.shown_titles(subjects[1], Some(1), &[]).is_ok());
+        of.shown_titles(subjects[0], Some(0), &ids).err() == Some(UNTITLED_BINDS)
+    };
+    let versioned = "genbank { accession \"ABCDE7\", version 1 }";
+    let (bare, named) = (
+        "embl { accession \"abcde7\" }",
+        "genbank { name \"NAMEX\", accession \"ABCDE7\" }",
+    );
+    let (first, second) = ("gb|ABCDE7.1|", "emb|abcde7|");
+    for title in ["", " .;"] {
+        let own = (versioned, title);
+        assert!(refused(own, bare, 0, &[first, second]));
+        assert!(refused(own, named, 0, &[first, "gb|ABCDE7|NAMEX"]));
+        assert!(refused(own, bare, 1, &[first, first, second]));
+    }
+    let own = (versioned, "");
+    // Bound before: by an earlier lookup or by the prefetch.
+    assert!(!refused(own, bare, 0, &[second, first]));
+    assert!(!refused(own, bare, 2, &[first, second, first, second]));
+    // A title of its own, another version, accession or tree, and a name alone.
+    assert!(!refused((versioned, "one"), bare, 0, &[first, second]));
+    let packed = |version: &str| format!("genbank {{ accession \"AB000007\"{version} }}");
+    let one = packed(", version 1");
+    for (other, lookup, binds) in [
+        (packed(""), "gb|AB000007|", true),
+        (packed(", version 2"), "gb|AB000007.2|", false),
+        (
+            "genbank { accession \"AB000008\" }".into(),
+            "gb|AB000008|",
+            false,
+        ),
+        (
+            "tpg { accession \"AB000007\" }".into(),
+            "tpg|AB000007|",
+            false,
+        ),
+    ] {
+        let lookups = ["gb|AB000007.1|", lookup];
+        assert_eq!(refused((&one, ""), &other, 0, &lookups), binds, "{other}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
 /// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
 /// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs

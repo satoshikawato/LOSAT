@@ -481,12 +481,22 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
             "{program}: {alone:?}"
         );
         assert!(!given.refused[3], "{program}: {given:?}");
-        // Without receivers: every other format after the first, then the archive first.
+        // Without receivers: every other format after the first, then the archive first. The
+        // subject keeps its id: a table that is the first format refuses a `Subject_` id beside
+        // such a title for the whole call.
+        let subject = std::fs::read(&search.subject.0).expect("subject");
+        let subject = [
+            &b">s1 bad x\x81y title"[..],
+            &subject[b">Subject_9 bad x\x81y title".len()..],
+        ]
+        .concat();
+        std::fs::write(&search.subject.0, subject).expect("subject");
         let formats = ["0", "6", "7", "8", "9", "11", "15", "18"];
         for lead in ["0", "6", "8", "11"] {
             let mut call = vec![lead];
             call.extend(formats.iter().copied().filter(|&format| format != lead));
             let alone = search.run(&[lead], false);
+            assert_eq!(alone.diagnostics.contains(post), lead == "11", "{program}");
             let called = search.run(&call, false);
             assert_eq!(
                 called.diagnostics, alone.diagnostics,

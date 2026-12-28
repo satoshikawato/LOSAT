@@ -738,6 +738,56 @@ fn the_handles_seq_id_is_its_infos_with_the_case_of_its_own() {
     );
 }
 
+// Line RG-XT item X7-2g-R3, review RVR3H H1: of two ids of one handle, one shows as it is written
+// where the other made the info exactly where the info keeps the same of both.
+#[test]
+fn an_infos_spelling_tells_which_ids_its_handle_gives_back() {
+    let number = |n: &str| PatentNumber::Number(b(n));
+    let tag = |s: &str| ObjectId::Str(b(s));
+    let long = "Abcdefghij".repeat(7);
+    let tail = format!("{}{}", &long[..66], long[66..].to_ascii_uppercase());
+    let ids = [
+        lstr("Query_1"),
+        lstr("QUERY_1"),
+        lstr(&long),
+        lstr(&tail),
+        lstr(&long.to_ascii_uppercase()),
+        gnl("DB", tag(&long)),
+        gnl("db", tag(&long)),
+        gnl("DB", tag(&tail)),
+        P::Other(tx("NP_000549", Some(1), "", "")),
+        P::Other(tx("np_000549", Some(1), "", "")),
+        P::Genbank(tx("AB000001", Some(1), "ABC", "")),
+        P::Genbank(tx("ab000001", Some(1), "ABC", "")),
+        P::Genbank(tx("AB000001", Some(1), "abc", "")),
+        P::Genbank(tx("", None, "ABC", "")),
+        P::Genbank(tx("", None, "abc", "")),
+        P::Embl(tx("", None, "ABC", "")),
+        P::Swissprot(tx("P69905", None, "HBA_HUMAN", "reviewed")),
+        P::Swissprot(tx("P69905", None, "hba_human", "reviewed")),
+        P::Swissprot(tx("p69905", None, "HBA_HUMAN", "reviewed")),
+        pat(1, "US", number("RE33188"), None),
+        pat(1, "us", number("RE33188"), None),
+        pat(1, "US", number("re33188"), None),
+        pat(1, "12", number("123"), None),
+        pdb("1ABC", Some(65), None, None),
+        pdb("1abc", Some(65), None, None),
+    ];
+    let mut told = [0, 0];
+    for first in &ids {
+        for id in (ids.iter()).filter(|id| mask_handle_key(id) == mask_handle_key(first)) {
+            let as_written = handle_seq_id(first, id) == *id;
+            assert_eq!(
+                info_spelling(first) == info_spelling(id),
+                as_written,
+                "{first:?} {id:?}"
+            );
+            told[usize::from(as_written)] += 1;
+        }
+    }
+    assert!(told[0] > 8 && told[1] > ids.len(), "{told:?}");
+}
+
 // The packed tree's info (seq_id_tree.hpp:359-388): one for every accession of a prefix (without
 // case), digit count and version, across GenBank, EMBL and DDBJ; any other Seq-id's info is its
 // handle's.

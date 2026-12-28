@@ -494,6 +494,37 @@ pub(crate) fn handle_seq_id(first: &ParsedSeqId, id: &ParsedSeqId) -> ParsedSeqI
     }
 }
 
+/// What the info of `id`'s handle keeps of the Seq-id `id` that made it and the handle does not give
+/// back for another one ([`handle_seq_id`]), as its hash: two Seq-ids of one handle, whichever made
+/// its info, show alike exactly where theirs are equal. `None` where the handle gives back all
+/// ([`handle_fasta_is_own`]). Not for a GenBank, EMBL or DDBJ accession that packs, whose info keeps
+/// the alternative for other accessions too ([`packed_genbank_family`]).
+pub(crate) fn info_spelling(id: &ParsedSeqId) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if handle_fasta_is_own(id) {
+        return None;
+    }
+    // The letters that a handle gives back, of an id without case.
+    let mut own = id.clone();
+    match &mut own {
+        ParsedSeqId::Local(ObjectId::Str(text)) => text.make_ascii_lowercase(),
+        ParsedSeqId::General(dbtag) => {
+            dbtag.db.make_ascii_lowercase();
+            if let ObjectId::Str(text) = &mut dbtag.tag {
+                text.make_ascii_lowercase();
+            }
+        }
+        other => {
+            if let Some(accession) = other.textseq_mut().and_then(|text| text.accession.as_mut()) {
+                accession.make_ascii_lowercase();
+            }
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    handle_seq_id(id, &own).hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// Whether `AsString()` of `id`'s handle writes `id`'s FASTA text whatever Seq-id of the handle
 /// made its info (`handle_seq_id`): false where the info's Seq-id shows through, namely a GenBank,
 /// EMBL or DDBJ accession that packs (the alternative), a Textseq-id name with a letter, a patent

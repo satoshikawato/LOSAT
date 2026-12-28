@@ -3,6 +3,7 @@
 //! RG-XT item X7-2g-R3, in a run whose reports show an id otherwise. Every such find was refused
 //! before, so such a run is refused as before.
 
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rustc_hash::FxHashMap;
@@ -10,9 +11,7 @@ use rustc_hash::FxHashMap;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::{is_acc_ver, text_accession};
 use crate::report::query_bioseq::{ButIn, OfSeveral, QueryRecordRef};
-use crate::seqid::mask_handle::{
-    handle_fasta_is_own, handle_seq_id, packed_genbank_family, PackedGenbankFamily,
-};
+use crate::seqid::mask_handle::{info_spelling, packed_genbank_family, PackedGenbankFamily};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, KeptHandles, OwnKeys, QueryFinds};
 
@@ -51,8 +50,9 @@ struct Noted {
     /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
     /// accessions of one prefix, digit count and version, which keep one.
     types: FxHashMap<PackedGenbankFamily, u8>,
-    /// By its key, the first id read of another handle that does not give back what it is asked by.
-    first: FxHashMap<u64, ParsedSeqId>,
+    /// By its key, of another handle that does not give back all of an id, what it keeps of the first
+    /// id read (`mask_handle::info_spelling`).
+    first: FxHashMap<u64, u64>,
     /// From which number of queries read on (0: of a record's id) an id shows another way: in every
     /// report, and in the formats of [`ButIn`].
     misread: Option<usize>,
@@ -63,82 +63,60 @@ struct Noted {
 }
 
 /// The first query with an id, as a later one that repeats it is compared with it.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct FirstQuery {
-    /// The id's handle (`exact_handle_key`).
-    handle: Option<u64>,
-    /// The name of the query's text Seq-id in SAM (`text_accession`), if it has one.
-    text: Option<Box<[u8]>>,
+    /// The id's handle (`exact_handle_key`); 0 for an id without one.
+    handle: u64,
+    /// The name of the query's text Seq-id in SAM ([`text_name`]).
+    text: u64,
 }
 
 impl Noted {
     // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-313
     /// Notes the id `id` as NCBI read it; whether NCBI shows it otherwise than it is written, as the
-    /// first id read of its handle's info gives it back (`mask_handle::handle_seq_id`).
+    /// first id read of its handle's info gives it back.
     fn shows_otherwise(&mut self, id: &ParsedSeqId) -> bool {
-        use std::collections::hash_map::Entry;
         if let Some(family) = packed_genbank_family(id) {
             let read = id.alternative();
             return *self.types.entry(family).or_insert(read) != read;
         }
-        if handle_fasta_is_own(id) {
-            return false;
-        }
-        let Some(handle) = exact_handle_key(id) else {
-            return false;
-        };
-        match self.first.entry(handle) {
-            Entry::Vacant(place) => {
-                place.insert(id.clone());
-                false
-            }
-            Entry::Occupied(first) => handle_seq_id(first.get(), id) != *id,
+        match info_spelling(id).zip(exact_handle_key(id)) {
+            Some((spelling, handle)) => *self.first.entry(handle).or_insert(spelling) != spelling,
+            None => false,
         }
     }
 
     /// Notes the ids `query` of the query read last, its own.
     fn note_query(&mut self, query: &BelievedIds) {
-        let mut text = None;
+        let text = text_name(query);
+        let (mut repeated, mut best_otherwise) = (None, false);
         for id in &query.ids {
             let otherwise = self.shows_otherwise(id);
+            best_otherwise |= otherwise && *id == query.best;
             // An id has one key at most.
-            let Some(key) = OwnKeys::of(id).keys().first().copied() else {
+            let key = OwnKeys::of(id).keys().first().copied();
+            let handle = exact_handle_key(id).unwrap_or(0);
+            let Some(first) = key.and_then(|key| self.queries.get(&key).copied()) else {
                 since(&mut self.misread, self.read, otherwise);
+                if let Some(key) = key {
+                    self.queries.insert(key, FirstQuery { handle, text });
+                }
                 continue;
             };
-            let handle = exact_handle_key(id);
-            let Some(first) = self.queries.get(&key) else {
-                since(&mut self.misread, self.read, otherwise);
-                let text = text.get_or_insert_with(|| text_accession(&query.ids).map(sam_name));
-                let text = text.clone();
-                self.queries.insert(key, FirstQuery { handle, text });
-                continue;
-            };
-            let other_handle = handle.is_none() || first.handle != handle;
-            let sam = self.sam_names_otherwise(query, first);
+            let other_handle = handle == 0 || first.handle != handle;
             since(&mut self.misread, self.read, other_handle);
             since(&mut self.aligns, self.read, otherwise);
-            since(&mut self.sam, self.read, sam);
+            repeated = Some(first.text);
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
-    /// Whether SAM names the query of the ids `query`, which repeats the query `first`, by another
-    /// name than NCBI (`report::sam::fasta_sam_id`): NCBI asks the id of the query's Seq-loc, as
-    /// its handle gives it back, for the accession of the Bioseq that the scope finds for it, the
-    /// first one's (`X.1` for `gi|5|` after `gi|5|gb|X.1|`).
-    fn sam_names_otherwise(&self, query: &BelievedIds, first: &FirstQuery) -> bool {
-        let best = &query.best;
-        if is_acc_ver(best) {
-            return false;
-        }
-        let written = sam_name(text_accession(&query.ids).unwrap_or(best));
-        if let Some(text) = &first.text {
-            return *text != written;
-        }
-        let read = exact_handle_key(best).and_then(|handle| self.first.get(&handle));
-        let named = read.map(|read| sam_name(&handle_seq_id(read, best)));
-        named.unwrap_or_else(|| sam_name(best)) != written
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
+        // SAM names a query by the id of its Seq-loc (`report::sam::fasta_sam_id`): an accession
+        // with its version as it is, for another id the accession of the Bioseq that the scope
+        // finds for it, in NCBI the repeated query's (`X.1` for `gi|5|` after `gi|5|gb|X.1|`), else
+        // the id as its handle gives it back.
+        let otherwise = repeated.is_some_and(|first| {
+            !is_acc_ver(&query.best) && (first != text || (text == 0 && best_otherwise))
+        });
+        since(&mut self.sam, self.read, otherwise);
     }
 
     /// What the records and the first `end` queries tell of a find of several queries.
@@ -163,11 +141,18 @@ fn since(from: &mut Option<usize>, read: usize, holds: bool) {
     }
 }
 
-/// The name of the Seq-id `id` in SAM (`report::seqid::SeqId::sam_name`).
-fn sam_name(id: &ParsedSeqId) -> Box<[u8]> {
+/// The name in SAM (`report::seqid::SeqId::sam_name`) of the text Seq-id that names a query of the ids
+/// `query` whose best id is no accession with a version (`text_accession`), as its hash; 0 where it
+/// has none.
+fn text_name(query: &BelievedIds) -> u64 {
+    let Some(id) = text_accession(&query.ids) else {
+        return 0;
+    };
     let mut name = Vec::new();
     crate::report::seqid::SeqId::Db(id).sam_name(&mut name);
-    name.into_boxed_slice()
+    let mut hasher = DefaultHasher::new();
+    hasher.write(&name);
+    hasher.finish() | 1
 }
 
 impl ShownIds {

@@ -326,6 +326,29 @@ Table: [`snapshot/webassembly.tsv`](snapshot/webassembly.tsv). Summary: [WebAsse
 
 - **Runs.** Medians of three at 1 and 16 threads; `psiblast`, `rpsblast` and `rpstblastn` were not run as WebAssembly. Native LOSAT and the threaded build took turns on the same cores; the serial build (`wasm32-wasip1`) is only in the table.
 - **BLAST+.** Its times and memory are those of §1's standard searches where native LOSAT's time was within 2% of its time there (`suite_a_same_run` in the column `ncbi_source`); the other searches were timed again (`g1_runs`).
+- **Node.js memory floor.** Running `wasm32-wasip1-threads` in Node.js starts from a memory floor before any search runs. On development build `c0f77120b9` (not the release build `6739af03d` of Figure 5; Node.js 26.8.2, Linux x86_64 workstation, 2026-12-23, medians of three runs), `losat.wasm blastp -version` peaked at 118 MiB at 1 thread, 179 MiB at 8, 251 MiB at 16 and 307 MiB at 32 (native LOSAT: 4 MiB; BLAST+ 2.17.0: 68 MiB). The floor is Node.js itself, V8's copy of the compiled module, and one Node.js worker per thread. A search adds about what native LOSAT uses (in `blastx` at 16 threads, native LOSAT used 19 MiB in all). Small searches can therefore peak above BLAST+: at 16 threads, WebAssembly peaked above BLAST+ in `blastp` (304 against 134 MiB), `megablast` (350 against 146 MiB) and `blastx` (287 against 95 MiB), while native LOSAT stayed below BLAST+ in every search below.
+
+<details>
+<summary>Node.js memory floor and small searches (development build c0f77120b9)</summary>
+
+Peak resident memory (`max RSS`, MiB), Node.js 26.8.2, `wasm32-wasip1-threads`, development build `c0f77120b9`, Linux x86_64 workstation, 2026-12-23. Floors are medians of three runs; searches are one run each.
+
+Floor with no search: Node.js alone 40 MiB; Node.js with 1 / 7 / 15 / 31 idle worker threads: 58 / 107 / 173 / 314 MiB; `losat.wasm blastp -version` with `-num_threads` 1 / 8 / 16 / 32: 118 / 179 / 251 / 307 MiB; BLAST+ 2.17.0 `blastp -version`: 68 MiB; native LOSAT: 4 MiB.
+
+| Search | 1 thread: WebAssembly / native / BLAST+ (MiB) | 16 threads: WebAssembly / native / BLAST+ (MiB) |
+| --- | ---: | ---: |
+| `blastp` (3,000 proteins against 6,600 proteins, 2.9 million residues) | 143 / 32 / 77 | 304 / 50 / 134 |
+| `blastp-fast` (23,879 proteins against the same 6,600) | 207 / 84 / 95 | 384 / 106 / 558 |
+| `megablast` (100 queries against 28,036 16S rRNA sequences, 41 Mb) | 179 / 43 / 136 | 350 / 72 / 146 |
+| `blastn` (31,168 fruit fly cDNAs against 3 Mb of its genome) | 203 / 43 / 126 | 368 / 79 / 1,910 |
+| `dc-megablast` (the same) | 245 / 90 / 150 | 401 / 111 / 683 |
+| `blastn-short` (30,000 short queries against 3 Mb) | 195 / 70 / 390 | 385 / 95 / 412 |
+| `blastx` (50 kb of the fruit fly genome against its 30,802 proteins) | 120 / 18 / 93 | 287 / 19 / 95 |
+| `tblastn` (one human protein of 411 residues against the human genome) | 243 / 118 / 1,087 | 1,080 / 679 / 5,532 |
+
+Native LOSAT and WebAssembly read the subject with `-subject` in the first six searches and BLAST+ with `-db`; `blastx` and `tblastn` used `-db` in all three. WebAssembly peaked above BLAST+ in `blastp`, `megablast` and `blastx` at 16 threads, and in `blastp`, `blastp-fast`, `megablast`, `blastn`, `dc-megablast` and `blastx` at 1 thread (1.3 to 2.2 times). Native LOSAT was below BLAST+ in every one of them.
+
+</details>
 
 ## 6. From v0.1.0 to v0.2.0 (Figure 6)
 

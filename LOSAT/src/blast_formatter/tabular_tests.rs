@@ -2449,10 +2449,9 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
         seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
     };
-    // Whether a title binds an id of another Bioseq in the lookups `lookups`, the first `before` of
-    // them the prefetch's, each later one with the title of the Bioseq found; the Bioseqs are
-    // `own` and `other` (ids, title).
-    let binds = |own: (&str, &str), other: (&str, &str), before: usize, lookups: &[&str]| {
+    // The refusal of the lookups `lookups`, the first `before` of them the prefetch's, each later one
+    // with the title of the Bioseq found; the Bioseqs are `own` and `other` (ids, title).
+    let words = |own: (&str, &str), other: (&str, &str), before: usize, lookups: &[&str]| {
         let values = [read(own.0, own.1), read(other.0, other.1)];
         let subjects: Vec<Bioseq<'_>> = (values.iter())
             .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
@@ -2465,6 +2464,7 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
             deflines: &deflines,
         };
         let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        scope.query_heads.push(1);
         for (n, lookup) in lookups.iter().enumerate() {
             if n == before {
                 scope.moment = 1;
@@ -2477,7 +2477,10 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         }
         let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
         assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
-        of.refused_binds() == Some(UNTITLED_BINDS)
+        of.refused_binds()
+    };
+    let binds = |own: (&str, &str), other: (&str, &str), before: usize, lookups: &[&str]| {
+        words(own, other, before, lookups) == Some(UNTITLED_BINDS)
     };
     let refused = |own: (&str, &str), other: &str, before: usize, lookups: &[&str]| {
         binds(own, (other, "two"), before, lookups)
@@ -2527,6 +2530,16 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         let lookups = ["gb|AB000007.1|", lookup];
         assert_eq!(refused((&one, ""), &other, 0, &lookups), binds, "{other}");
     }
+    // A PDB id without a release date after the one with it, not before, nor where the Bioseq that
+    // holds it was found before by its other id.
+    let pdb = "pdb { mol \"1ABC\", chain 65";
+    let dated = format!("{pdb}, rel str \"x\" }}, local str \"d\"");
+    let undated = format!("{pdb} }}, local str \"u\"");
+    let dates =
+        |lookups: &[&str]| words((&dated, "one"), (&undated, "two"), 0, lookups) == Some(PDB_DATED);
+    assert!(dates(&["lcl|d", "pdb|1ABC|A"]));
+    assert!(!dates(&["pdb|1ABC|A", "lcl|d"]));
+    assert!(!dates(&["lcl|u", "lcl|d", "pdb|1ABC|A"]));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157

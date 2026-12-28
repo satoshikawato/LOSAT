@@ -1516,9 +1516,8 @@ impl SubjectFinds {
                 Some(RecordFound {
                     found: Found::Several { .. },
                     ..
-                }) => taken(index, subject, own).filter(|&item| {
-                    item < read.start && !mapped(subject, item) && told != OfSeveral::Refused
-                }),
+                }) if told != OfSeveral::Refused => taken(index, subject, own)
+                    .filter(|&item| item < read.start && !mapped(subject, item)),
                 _ => None,
             };
             let query = item.and_then(ids_of);

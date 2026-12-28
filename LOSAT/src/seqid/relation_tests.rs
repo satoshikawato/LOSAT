@@ -990,6 +990,13 @@ fn an_index_tells_the_later_holders_of_a_key() {
     assert_eq!(later(&all, "lcl|c"), [14]);
     assert_eq!(later(&all, "lcl|b"), [13]);
     assert_eq!(all.first_holder(key("lcl|b")), Some(11));
+    // Another index's keys come in no order, their Bioseqs in the order added.
+    let mut other = ScopeIndex::default();
+    (0..40).for_each(|item| other.add(item, &id(&format!("lcl|q{item}"))));
+    let mut both = other.clone();
+    both.extend(&other, 40);
+    let items: Vec<usize> = both.later.iter().map(|&(_, item)| item).collect();
+    assert_eq!(items, (40..80).collect::<Vec<_>>());
 }
 
 // Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,

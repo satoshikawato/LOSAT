@@ -1268,9 +1268,12 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
+        let before = self.later.len();
         let later = other.later.iter();
         self.later
             .extend(later.map(|&(key, item)| (key, item + offset)));
+        // `entries` has no order.
+        self.later[before..].sort_by_key(|&(_, item)| item);
     }
 }
 

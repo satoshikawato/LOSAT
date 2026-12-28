@@ -209,7 +209,8 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
     let shown = ShownIds::of_queries(&queries);
     let asked = std::cell::RefCell::new(Vec::new());
     let mut several = 0;
-    for end in 1..=queries.len() {
+    // The last asks an earlier batch again.
+    for end in (1..=queries.len()).chain([4]) {
         let index = crate::blastinput::query_batch::index_of_shown(
             queries[..end].iter().map(|query| ("", Some(query))),
         );

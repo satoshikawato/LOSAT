@@ -15,7 +15,7 @@ use crate::seqid::mask_handle::{
     general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{exact_handle_key, OwnKeys, QueryFinds, ReportedKeys};
+use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds, ReportedKeys};
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
 /// its ids: the records' first, as NCBI's readers do, then the queries', each once and in the order
@@ -82,9 +82,20 @@ struct Several {
     /// The ids of the queries asked for, which a later batch asks where the caller no longer holds
     /// the query (BLASTX's).
     ids: FxHashMap<usize, Box<[ParsedSeqId]>>,
-    /// By the record's subject index and whether by its Seq-align id: the queries that hold a key of
-    /// it, and the one that NCBI's scope takes of them, which stays while they do.
-    taken: FxHashMap<(u32, bool), (Vec<usize>, Option<usize>)>,
+    /// By the record's subject index and whether by its Seq-align id.
+    taken: FxHashMap<(u32, bool), Taken>,
+}
+
+/// Of the queries that an id of a `-subject` record finds, the one that NCBI's scope takes.
+#[derive(Debug, Default)]
+struct Taken {
+    /// The queries that hold a key of the id, ascending, and whether the caller no longer held one.
+    held: Vec<usize>,
+    gone: bool,
+    /// Their handles, each added once, where the keys tell no query (`QueryFinds::first_added`).
+    handles: OnceCell<AddedHandles>,
+    /// The query taken of `held`, which stays while they do.
+    query: Option<usize>,
 }
 
 impl Noted {
@@ -308,10 +319,15 @@ impl ShownIds {
             .collect();
         held.sort_unstable();
         held.dedup();
-        if let Some((_, query)) = (taken.get(&(subject, own))).filter(|(asked, _)| *asked == held) {
-            return *query;
+        let taken = taken.entry((subject, own)).or_default();
+        if !held.starts_with(&taken.held) {
+            *taken = Taken::default();
         }
-        let known = held.iter().all(|item| {
+        let new = &held[taken.held.len()..];
+        if new.is_empty() && !held.is_empty() {
+            return taken.query;
+        }
+        taken.gone |= !new.iter().all(|item| {
             ids.contains_key(item)
                 || record(*item)
                     .and_then(|query| query.believed)
@@ -319,13 +335,22 @@ impl ShownIds {
                     .is_some()
         });
         let ids_of = &|item: usize| ids.get(&item).into_iter().flat_map(|ids| ids.iter());
-        let added = || (held.iter()).flat_map(|&item| ids_of(item).map(move |id| (item, id)));
-        let query = match known {
-            true => queries.first_added((&OwnKeys::of(id), id), &OnceCell::new(), added, ids_of),
-            false => None,
+        let added = |items: &[usize]| {
+            let ids = |item| ids_of(item).map(move |id| (item, id));
+            items.iter().copied().flat_map(ids).collect::<Vec<_>>()
         };
-        taken.insert((subject, own), (held, query));
-        query
+        if let Some(handles) = taken.handles.get_mut() {
+            handles.extend(added(new), ids_of);
+        }
+        taken.query = match taken.gone {
+            true => None,
+            false => {
+                let sought = (&OwnKeys::of(id), id);
+                queries.first_added(sought, &taken.handles, || added(&held), ids_of)
+            }
+        };
+        taken.held = held;
+        taken.query
     }
 }
 

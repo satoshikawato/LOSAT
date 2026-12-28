@@ -3807,6 +3807,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI BLAST+",
     },
+    // A query location on one of two Bioseqs that hold AB000013.2: NCBI shows the first of them for
+    // both hits.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h042_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI BLAST+",
+    },
     // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
     // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
     // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).

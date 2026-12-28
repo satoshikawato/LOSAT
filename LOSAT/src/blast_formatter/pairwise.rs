@@ -902,8 +902,8 @@ fn shown_sources<'a>(
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_mixed_hits(planned, subjects, (table.0, table.1, display.0))?;
-    let order_decides = scope.own_finds.at_reads || scope.own_finds.locations;
-    refuse_writer_groups(planned, &shown, table.0.sorts() && order_decides)?;
+    let own_ids = scope.own_finds.locations || (table.0.sorts() && scope.own_finds.at_reads);
+    refuse_writer_groups(planned, &shown, own_ids)?;
     let hit_reads = lines.into_inner().map_or_else(Vec::new, |(_, reads)| reads);
     Ok((shown, records.own_lines, hit_reads))
 }
@@ -4283,10 +4283,10 @@ fn refuse_bioseq_in_hits(
 /// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
 /// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
 /// the writer's hits: the plan's counts, sorts and reads take a run as a hit. Refuses too the hits
-/// that a sort joins in NCBI and the writers do not (`PlannedQuery::sort_joins`). `own_ids`: under
-/// a sort whose reads load the Bioseqs the subjects are compared by their own ids also where
-/// another id found one, as LOSAT's Bioseq of an id may there be another than the loaded one that
-/// NCBI shows.
+/// that a sort joins in NCBI and the writers do not (`PlannedQuery::sort_joins`). `own_ids`: of
+/// queries given as locations, and under a sort whose reads load the Bioseqs, the subjects are
+/// compared by their own ids also where another id found one, as LOSAT's Bioseq of an id may there
+/// be another than the loaded one that NCBI shows (row `d75_h042_0`).
 fn refuse_writer_groups(
     planned: &[PlannedQuery<'_>],
     shown: &[SourceShown],

@@ -268,3 +268,5 @@ d75_zb2_0	-archive in/d75_zb2.asn -outfmt 0
 d75_zb1_0sh1	-archive in/d75_zb1.asn -outfmt 0 -sorthits 1
 d75_zb5_0sh1	-archive in/d75_zb5.asn -outfmt 0 -sorthits 1
 d75_zb4_0sh3_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_zb4.asn -outfmt 0 -sorthits 3
+# Row d75_h042_0 (line WQA-AR item D75, PR #2182), frozen 2026-12-28; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, under unshare -cn, run twice with identical bytes, rc 0, stderr empty. A generated -subject archive whose query is a location on lcl|s2: the Bioseqs lcl|s1 (t1) and lcl|s2 (t2) both hold AB000013.2, and the hits are lcl|s2 and lcl|s1. NCBI shows t1 for both. Refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs).
+d75_h042_0	-archive in/d75_h042.asn -outfmt 0

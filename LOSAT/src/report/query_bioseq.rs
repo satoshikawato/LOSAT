@@ -2127,8 +2127,8 @@ impl FoundWriters<'_> {
     /// refuses all the same, but for a profile past RPSTBLASTN's cut, which no report reads.
     /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D);
     /// TBLASTN's leaves it out, but its loads still count the batch's prefetch as failed, and its
-    /// writers other than the pairwise report's and the query-anchored formats' read a throw of the
-    /// call's record (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
+    /// default tables, BLAST XML and the organism report read a throw of the call's record
+    /// (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
     /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's and TBLASTX's, and
     /// psiblast's and deltablast's next or saved PSSM takes the found query's letters without a
     /// load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
@@ -3368,10 +3368,11 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
     /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load, and of
-    /// TBLASTN, whose prefetch still fails at it (`FoundWriters::reads_found_loads`; a generated-id
-    /// find keeps their refusal anyway, `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds
-    /// passes the finds of BLASTX and RPSTBLASTN to their walks and TBLASTN's to its prefetch
-    /// (`PrefetchQueries::finding`), and removes this guard
+    /// TBLASTN, whose loads still count the batch's prefetch as failed there
+    /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
+    /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX and
+    /// RPSTBLASTN to their walks and TBLASTN's to its prefetch (`PrefetchQueries::finding`), and
+    /// removes this guard
     /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,

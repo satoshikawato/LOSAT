@@ -366,6 +366,91 @@ fn own_lines_hold(deflines: &[BlastDefline]) -> bool {
     held_by_own_lines(deflines, keys.into_iter())
 }
 
+/// A random Seq-id of the alternative number `kind` (0 to 11) for [`own_lines_hold`]: each of its
+/// members is one of the usual form of its alternative, but in one of `odd` draws any (`odd` 1:
+/// always any). `below(n)` draws a number below `n`.
+fn random_id(kind: usize, odd: usize, below: &mut impl FnMut(usize) -> usize) -> ParsedSeqId {
+    use crate::seqid::model::{Date, IdPat, PatentSeqId, TextseqId};
+    let bytes = |text: &str| text.as_bytes().to_vec();
+    let number = below(4);
+    // The index of a member: one of `usual`, or any below `all`.
+    let mut member = |usual: std::ops::Range<usize>, all: usize| match below(odd) {
+        0 => below(all),
+        _ => usual.start + below(usual.len()),
+    };
+    // The members of a text Seq-id with an accession, or of one that has a name alone.
+    let mut text = |named: bool| {
+        let [accession, name, version, release] = match named {
+            true => [0..1, 1..5, 0..1, 0..1],
+            false => [1..6, 0..5, 1..3, 0..4],
+        };
+        TextseqId {
+            accession: [
+                None,
+                Some("AAA00001"),
+                Some("aaa00001"),
+                Some("LOCUSB"),
+                Some("AAA00002"),
+                Some("AAA00003"),
+            ][member(accession, 6)]
+            .map(bytes),
+            name: [
+                None,
+                Some("LOCUSA"),
+                Some("locusa"),
+                Some("LOCUSB"),
+                Some("S00001"),
+            ][member(name, 5)]
+            .map(bytes),
+            version: [None, Some(1), Some(2)][member(version, 3)],
+            release: [None, None, None, Some("r")][member(release, 4)].map(bytes),
+        }
+    };
+    match kind {
+        0 => ParsedSeqId::Genbank(text(false)),
+        1 => ParsedSeqId::Embl(text(false)),
+        2 => ParsedSeqId::Tpg(text(false)),
+        3 => ParsedSeqId::Other(text(false)),
+        4 => ParsedSeqId::Swissprot(text(false)),
+        5 | 6 => ParsedSeqId::Pir(text(true)),
+        7 | 8 => {
+            let chain = member(1..4, 6);
+            let chain_id = member(chain..chain + 1, 6);
+            ParsedSeqId::Pdb(PdbSeqId {
+                mol: bytes(["1ABC", "1abc", "2ABC", "3ABC"][number]),
+                chain: [None, Some(65), Some(66), None, Some(321), Some(233)][chain],
+                rel: [None, None, None, None, Some(Date::Str(bytes("d")))][member(0..1, 5)].clone(),
+                chain_id: [
+                    None,
+                    Some(&b"A"[..]),
+                    Some(b"B"),
+                    Some(b"AA"),
+                    Some(b"\xe9"),
+                    None,
+                ][chain_id]
+                    .map(<[u8]>::to_vec),
+            })
+        }
+        9 => ParsedSeqId::Gi(1 + number as i64),
+        10 => ParsedSeqId::Local(match number {
+            0 => ObjectId::Id(1),
+            at => ObjectId::Str(bytes(["1", "AAA00001.1", "LOCUSA"][at - 1])),
+        }),
+        _ if number == 0 => ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1 + below(2) as i32,
+            cit: IdPat {
+                country: bytes(["US", "us"][below(2)]),
+                id: PatentNumber::Number(bytes("1")),
+                doc_type: None,
+            },
+        }),
+        _ => ParsedSeqId::General(Dbtag {
+            db: bytes(["a", "A", "b"][number - 1]),
+            tag: [ObjectId::Id(1), ObjectId::Str(bytes("1"))][below(2)].clone(),
+        }),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
 // No row of its own (review 8 of #2271, M1): the keys of a sequence whose ids are each held by
 // their own line alone (`held_by_own_lines`) are made without the index of its lines, and are
@@ -373,7 +458,8 @@ fn own_lines_hold(deflines: &[BlastDefline]) -> bool {
 // versions, names, PDB chains and dates, and local forms.
 #[test]
 fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
-    use crate::seqid::model::{Date, IdPat, PatentSeqId, TextseqId};
+    use crate::seqid::model::TextseqId;
+    let bytes = |text: &str| text.as_bytes().to_vec();
     // xorshift64, a fixed seed.
     let mut state = 0x2271_0b4d_63a1_9e37_u64;
     let mut below = |n: usize| {
@@ -382,67 +468,18 @@ fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
         state ^= state << 17;
         (state >> 11) as usize % n
     };
-    let text = [
-        ParsedSeqId::Genbank as fn(TextseqId) -> ParsedSeqId,
-        ParsedSeqId::Embl,
-        ParsedSeqId::Tpg,
-        ParsedSeqId::Other,
-        ParsedSeqId::Swissprot,
-        ParsedSeqId::Pir,
-    ];
-    let bytes = |text: &str| text.as_bytes().to_vec();
     let mut held = 0;
     let mut elsewhere = 0;
     for _ in 0..60_000 {
-        // Few alternatives and values in one sequence, so that its ids meet.
-        let (kinds, first) = (1 + below(3), below(12));
+        // Few alternatives and values in one sequence, so that its ids meet; in two sequences of
+        // three, ids of which nearly every member is usual.
+        let (kinds, first, odd) = (1 + below(6), below(12), [1, 8, 8][below(3)]);
         let mut deflines = Vec::new();
         for _ in 0..1 + below(4) {
             let mut ids = Vec::new();
-            for _ in 0..1 + below(2) {
-                let number = below(4);
-                let id = match (first + below(kinds)) % 12 {
-                    at @ 0..=6 => text[at % 6](TextseqId {
-                        accession: [None, Some("AAA00001"), Some("aaa00001"), Some("LOCUSB")]
-                            [number]
-                            .map(bytes),
-                        name: [None, None, Some("LOCUSA"), Some("locusb")][below(4)].map(bytes),
-                        version: [None, Some(1), Some(2)][below(3)],
-                        release: [None, None, None, Some("r")][below(4)].map(bytes),
-                    }),
-                    7 | 8 => ParsedSeqId::Pdb(PdbSeqId {
-                        mol: bytes(["1ABC", "1ABC", "1abc", "2ABC"][number]),
-                        chain: [None, Some(65), Some(66), Some(321), Some(233)][below(5)],
-                        rel: [None, None, None, None, Some(Date::Str(bytes("d")))][below(5)]
-                            .clone(),
-                        chain_id: [
-                            None,
-                            Some(&b"A"[..]),
-                            Some(b"B"),
-                            Some(b"AA"),
-                            Some(b"\xe9"),
-                        ][below(5)]
-                        .map(<[u8]>::to_vec),
-                    }),
-                    9 => ParsedSeqId::Gi(1 + number as i64),
-                    10 => ParsedSeqId::Local(match number {
-                        0 => ObjectId::Id(1),
-                        at => ObjectId::Str(bytes(["1", "AAA00001.1", "LOCUSA"][at - 1])),
-                    }),
-                    _ if number == 0 => ParsedSeqId::Patent(PatentSeqId {
-                        seqid: 1 + below(2) as i32,
-                        cit: IdPat {
-                            country: bytes(["US", "us"][below(2)]),
-                            id: PatentNumber::Number(bytes("1")),
-                            doc_type: None,
-                        },
-                    }),
-                    _ => ParsedSeqId::General(Dbtag {
-                        db: bytes(["a", "A", "b"][number - 1]),
-                        tag: [ObjectId::Id(1), ObjectId::Str(bytes("1"))][below(2)].clone(),
-                    }),
-                };
-                ids.push(id);
+            for _ in 0..1 + usize::from(below(3) == 0) {
+                let kind = (first + below(kinds)) % 12;
+                ids.push(random_id(kind, odd, &mut below));
             }
             deflines.push(BlastDefline {
                 ids,

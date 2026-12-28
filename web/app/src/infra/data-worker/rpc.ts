@@ -25,13 +25,14 @@
 // value that cannot be cloned at all) still fails the call with the browser's error.
 //
 // A message that arrives but cannot be read (the receiving side has no memory for its copy, for one) gives that side an event
-// that does not say which message it was: a `messageerror`, or in Chromium a `message` without data (isUnread). The client then sends the numbers of its pending calls
-// (RpcCheck), and the served side answers with those that it is not running (RpcLost): it has answered them, or it never read
-// them. Messages arrive in the order they were sent, so every answer sent before RpcLost that could be read has arrived by
+// that does not say which message it was: a `messageerror`, or in Chromium a `message` without data (isUnread). The client
+// then sends the numbers of its pending calls (RpcCheck), and the served side answers with those that it is not running
+// (RpcLost): it has answered them, or it never read them. Messages arrive in the order they were sent, so every answer sent before RpcLost that could be read has arrived by
 // then: a call that RpcLost names and that is still pending has lost its request or its answer, and fails with
 // MessageLostError. The served side's own `messageerror` asks the client for the same check (RpcUnread). An update that is
 // lost fails nothing: its call still runs; so does a call whose abort is lost, to its end. A client that can read no message at
-// all fails its pending calls after UNREAD_LIMIT of them in a row. Before line WPUB-DB-READ's fix of 2026-12-27 such a call waited for good.
+// all fails its pending calls after UNREAD_LIMIT of them in a row. Before line WPUB-DB-READ's fix of 2026-12-27 such a call
+// waited for good.
 import { failureText, isUnread } from 'losat/domain';
 import { isMemoryFailure } from '../memory-failure';
 

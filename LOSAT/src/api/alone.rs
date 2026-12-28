@@ -1691,6 +1691,38 @@ impl Posted {
         }
     }
 
+    /// Leaves out the posts whose lines are those of `copies`, each line as many times as they hold
+    /// it: what one format's run writes there (`LaterPosts::copies`), which no post of the later
+    /// search repeats, since those are lines of the run of every format of that search.
+    fn leave_out<'c>(&mut self, copies: impl Iterator<Item = &'c [u8]>) {
+        let mut copied: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
+        for line in copies.flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\n')) {
+            *copied.entry(line).or_default() += 1;
+        }
+        if copied.is_empty() {
+            return;
+        }
+        let mut kept = Self::default();
+        for post in self.posts() {
+            let lines = || post.split_inclusive(|&byte| byte == b'\n');
+            let mut taken = 0;
+            for line in lines() {
+                match copied.get_mut(line).filter(|count| **count > 0) {
+                    Some(count) => *count -= 1,
+                    None => break,
+                }
+                taken += 1;
+            }
+            if taken < lines().count() {
+                for line in lines().take(taken) {
+                    *copied.entry(line).or_default() += 1;
+                }
+                kept.note(post);
+            }
+        }
+        *self = kept;
+    }
+
     /// The posts, in their order: a write that ends a line ends a post, and a line that starts
     /// with a post's header (`diag_log::severity_header`: `Warning: `, `Error: `, `Critical: `)
     /// starts one, but where it follows the line of a replaced byte (`Bad char [0x..] in string at
@@ -2019,12 +2051,16 @@ impl ReportOutputs<'_> {
     /// call's first format has the call's diagnostics; the other is a later search of the call
     /// (`later_search`: its `-html` posts kept apart, `html_posts`, and its formats' queries'
     /// warnings going to their receivers, `later_warnings`, or nowhere), whose diagnostics repeat
-    /// the first's but for the posts that only its formats make (where the caller has no receivers,
-    /// a later format's writer's own lines and the archive's posts): those follow the first
-    /// search's in the call's diagnostics, each post of the first search's matching one repeat
-    /// (`new_posts`), then its `-html` posts. The hit list and the observer's events, each query's statistics
-    /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one
-    /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
+    /// the first's but for the posts that only its formats make, each post of the first search's
+    /// matching one repeat (`new_posts`). Those go to the receiver of each of its formats, whose
+    /// runs alone all write them, and the first search's formats' do not; a line that one format's
+    /// run wrote in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`:
+    /// NCBI's warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
+    /// post at its read). Where the caller has no receivers they (also a later format's writer's own
+    /// lines and the archive's posts) follow the first search's in the call's diagnostics. Its
+    /// `-html` posts come after them. The hit list and the observer's events, each query's
+    /// statistics among them (`FormatObserver::query_stats`), are those of the search of the formats
+    /// of one batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
     /// of the call's first format runs first. Of the errors with which its two searches fail the
     /// call, each at its own first check that refuses one of its formats, the call fails with the
     /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the
@@ -2139,40 +2175,42 @@ impl ReportOutputs<'_> {
             for (&at, refusal) in places.iter().zip(refusals) {
                 formats[at].refusal = SpanCalls::given_back(calls.as_ref(), refusal);
             }
+            // The later search's lines, after its search and before its error.
+            let mut new = match later {
+                false => Vec::new(),
+                true => new_posts(&first_copy, &later_lines),
+            };
             if let Some(receivers) = later_warnings.as_deref_mut() {
-                for (&at, posts) in places.iter().zip(warnings) {
+                for (&at, posts) in places.iter().zip(&warnings) {
                     if let Some(receiver) = receivers.get_mut(at) {
-                        receiver.append(&posts);
+                        receiver.own.extend_from_slice(&new);
+                        receiver.append(posts);
                     }
                 }
+                new.clear();
             }
-            // The later search's lines, after its search and before its error.
-            if later {
-                Self::later_lines(
-                    &mut **diagnostics,
-                    html_posts,
-                    &first_copy,
-                    &later_lines,
-                    &later_posts,
-                )?;
+            match later {
+                false => first_copy.leave_out(warnings.iter().flat_map(LaterPosts::copies)),
+                true => {
+                    Self::later_lines(&mut **diagnostics, html_posts, &new, &later_posts)?;
+                }
             }
             SpanCalls::after_step(calls.as_ref(), usize::from(later), &mut held, result)?;
         }
         Ok(())
     }
 
-    /// The later search's posts that the call's diagnostics take after the first search's
-    /// (`first`, what it wrote there): those of `later` that do not repeat one of the first's
-    /// (`new_posts`), then its `-html` posts `posts`, which go to the call's receiver of them
-    /// where it has one (`html_posts`).
+    /// The later search's posts that the call's diagnostics take after the first search's: `new`,
+    /// those that do not repeat one of the first's (`new_posts`; none where its formats' receivers
+    /// have them), then its `-html` posts `posts`, which go to the call's receiver of them where it
+    /// has one (`html_posts`).
     fn later_lines(
         diagnostics: &mut (dyn Write + Send),
         html_posts: &mut Option<&mut (dyn Write + Send)>,
-        first: &Posted,
-        later: &Posted,
+        new: &[u8],
         posts: &[u8],
     ) -> anyhow::Result<()> {
-        diagnostics.write_all(&new_posts(first, later))?;
+        diagnostics.write_all(new)?;
         if !posts.is_empty() {
             match html_posts.as_deref_mut() {
                 Some(earlier) => earlier.write_all(posts)?,

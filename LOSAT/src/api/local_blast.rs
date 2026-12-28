@@ -998,7 +998,9 @@ impl FormatOutput<'_> {
 pub struct LaterPosts {
     /// What the format's reports write to its standard error in the call's shared search
     /// (`later_receivers`), up to where the search stopped writing them: the caller counts it on
-    /// top of the lines that the run of every format writes.
+    /// top of the lines that the run of every format writes. In a later search of the call also the
+    /// lines that the run of every format of that search writes and the first search's do not
+    /// (`ReportOutputs::search_apart`).
     pub own: Vec<u8>,
     /// The parts of `own` that the call's diagnostics hold too, noted where the writer of both
     /// wrote them (`copy`): in order, apart from each other. The other lines of `own` went here

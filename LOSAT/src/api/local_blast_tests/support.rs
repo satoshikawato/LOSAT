@@ -514,7 +514,8 @@ pub(super) fn assert_marked_receivers_as_alone(
     (called.refused, later)
 }
 
-/// The call that [`assert_marked_receivers_as_alone`] checks, with each format's receiver.
+/// The call that [`assert_marked_receivers_as_alone`] checks, with each format's receiver. The
+/// bytes of each format that the call does not refuse are those of its run alone too.
 pub(super) fn call_with_receivers_as_alone(
     argv: &[&str],
     marked: &[(&str, bool)],
@@ -542,12 +543,28 @@ pub(super) fn call_with_receivers_as_alone(
         }
     }
     for (at, &outfmt) in formats.iter().enumerate() {
-        let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        let (result, sinks, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
         assert_eq!(
             called.refused[at],
             result.err(),
             "{what}: outfmt {outfmt} refused as its run alone"
         );
+        if called.refused[at].is_none() && called.sinks[at] != sinks[0] {
+            let (call, alone) = (&called.sinks[at], &sinks[0]);
+            let same = call.iter().zip(alone).take_while(|(a, b)| a == b).count();
+            let text = |bytes: &[u8]| {
+                let end = bytes.len().min(same + 80);
+                String::from_utf8_lossy(&bytes[same.saturating_sub(80)..end]).into_owned()
+            };
+            panic!(
+                "{what}: the bytes of outfmt {outfmt} differ from its run alone at {same}: \
+                 {:?} of {} for {:?} of {}",
+                text(call),
+                call.len(),
+                text(alone),
+                alone.len()
+            );
+        }
         let mut expected = match called.received[at].alone {
             Some(_) => Vec::new(),
             None => shared.clone(),

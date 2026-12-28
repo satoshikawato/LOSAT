@@ -1435,8 +1435,10 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
     );
 }
 
-/// The databases of the tests below, whose titles hold a UTF8String: the later batch's reported
-/// sequence is one of the first's, which only a prefetch or a report's own read loads there.
+/// The databases of the tests below, whose titles hold a UTF8String. The first batch's query hits
+/// `DUP00005`, of two copies of which the other one's title is the UTF8String: only a load (a
+/// prefetch, or a report's own read) reads that copy there. The second batch's hits `DUP00001`,
+/// whose own title is one, which the read of that batch's Seq-aligns meets.
 const DUP5: [(&str, &str, &str); 3] = [
     (
         "blastx",
@@ -1544,5 +1546,131 @@ fn a_seq_align_format_has_no_text_of_another_format_s_reads_one_by_one() {
                 ended_alone(&argv, &formats, web);
             }
         }
+    }
+}
+
+/// The query of the tests below: the records `q0`, `q1` and `q2` of `file`, then `q0` again, whose
+/// id under `-parse_deflines` makes a call of outfmt 5 and formats of one batch's scope two
+/// searches (`ReportOutputs::search_spans_apart`).
+fn repeated_query(name: &str, file: &str) -> super::support::TempFasta {
+    let text = std::fs::read_to_string(file).expect("the queries");
+    let record = |id: &str| {
+        let mut records = text.split_inclusive('\n').collect::<Vec<_>>();
+        let start = (records.iter())
+            .position(|line| line.strip_prefix('>').map(str::trim_end) == Some(id))
+            .expect("the record");
+        records.drain(..start);
+        let end = (records.iter().skip(1)).position(|line| line.starts_with('>'));
+        records.truncate(end.map_or(records.len(), |end| end + 1));
+        records.concat()
+    };
+    let path = super::support::temp_path(name);
+    std::fs::write(&path, ["q0", "q1", "q2", "q0"].map(record).concat())
+        .expect("write the repeated query");
+    super::support::TempFasta(path)
+}
+
+/// Each of `lists`, of `program` against `db` with [`repeated_query`] of `query`, one query a batch
+/// (`BATCH_SIZE=1`): each format has its run alone's bytes and text, NCBI's warning (803.10) once
+/// in it, as NCBI BLAST+ 2.17.0's run of that format writes it.
+fn assert_title_warning_once_searched_apart(
+    (program, db, query): (&str, &str, &str),
+    lists: &[&[&str]],
+) {
+    let query = repeated_query(&format!("repeated_{program}.fa"), query);
+    let query = query.0.display().to_string();
+    let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
+    argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
+    argv.push("-parse_deflines");
+    let outfmts = ["5", "8", "11"];
+    for (outfmt, (bytes, posts)) in outfmts.iter().zip(alone(&argv, &outfmts)) {
+        let warnings = String::from_utf8_lossy(&posts).matches("(803.10)").count();
+        assert_eq!(warnings, 1, "{program}: outfmt {outfmt} alone");
+        // The archive wraps its strings.
+        let bytes: Vec<u8> = (bytes.expect("the run alone").into_iter())
+            .filter(|&byte| byte != b'\n')
+            .collect();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes).matches("(803.10)").count(),
+            usize::from(*outfmt == "11"),
+            "{program}: the bytes of outfmt {outfmt} alone"
+        );
+    }
+    for formats in lists {
+        for web in [true, false] {
+            ended_alone(&argv, formats, web);
+        }
+    }
+}
+
+/// The archive of BLASTX's later search saves the warning where a format before it that prefetches
+/// has it from its own prefetch, or is refused there (finding M1 of round 7 of PR #2426's review: it
+/// was lost).
+fn assert_archive_searched_apart_holds_the_title_warning() {
+    let db = "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 \
+              tests/db_search/t5/ppig1 tests/db_search/t5/pdo5b_same";
+    assert_title_warning_once_searched_apart(
+        ("blastx", db, "tests/db_search/t5/hd_q.fna"),
+        &[&["5", "6", "11"], &["5", "6", "7", "11"]],
+    );
+}
+
+/// [`assert_archive_searched_apart_holds_the_title_warning`] where outfmt 5, 6 and 7 prefetch.
+#[test]
+fn an_archive_searched_apart_holds_its_title_warning_after_a_prefetch() {
+    let test = "an_archive_searched_apart_holds_its_title_warning_after_a_prefetch";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_archive_searched_apart_holds_the_title_warning();
+    }
+}
+
+/// [`assert_archive_searched_apart_holds_the_title_warning`] where they read their subjects one by
+/// one.
+#[test]
+fn an_archive_searched_apart_holds_its_title_warning_after_reads_one_by_one() {
+    let test = "an_archive_searched_apart_holds_its_title_warning_after_reads_one_by_one";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_archive_searched_apart_holds_the_title_warning();
+    }
+}
+
+/// The formats of a later search have the warning that outfmt 5's run posts at a load in the first
+/// search, and that theirs post at the read of the search, also where none of them loads a subject
+/// (`Posted::leave_out`; finding L1 of round 7 of PR #2426's review: outfmt 8 and 11 lost it).
+fn assert_later_search_has_the_title_warning() {
+    let (blastn, blastp) = (
+        ("blastn", DUP5[2].1, DUP5[2].2),
+        ("blastp", DUP5[0].1, DUP5[1].2),
+    );
+    for program in DUP5.into_iter().chain([blastn, blastp]) {
+        assert_title_warning_once_searched_apart(
+            program,
+            &[
+                &["5", "8"],
+                &["5", "11"],
+                &["5", "6", "11"],
+                &["6", "5", "8"],
+            ],
+        );
+    }
+}
+
+/// [`assert_later_search_has_the_title_warning`] where outfmt 5 and 6 prefetch.
+#[test]
+fn a_later_search_has_its_title_warning_after_a_prefetch() {
+    let test = "a_later_search_has_its_title_warning_after_a_prefetch";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_later_search_has_the_title_warning();
+    }
+}
+
+/// [`assert_later_search_has_the_title_warning`] where they read their subjects one by one.
+#[test]
+fn a_later_search_has_its_title_warning_after_reads_one_by_one() {
+    let test = "a_later_search_has_its_title_warning_after_reads_one_by_one";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_later_search_has_the_title_warning();
     }
 }

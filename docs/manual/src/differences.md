@@ -188,6 +188,10 @@ In `blastp -task blastp-fast`, `blastx` and `tblastn` with large `-word_size` an
 
 Native NCBI binaries on Windows, macOS and Linux aarch64 can differ from NCBI's Linux x86_64 output within bounds recorded in [the decision record on differences between NCBI builds](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-NCBI-PLATFORM-VARIANCE.md). LOSAT's tests compare its output with the Linux x86_64 bytes; on the release test set it is the same on every supported platform, macOS included.
 
+### WebAssembly memory in Node.js
+
+WebAssembly in Node.js needs memory before a search starts, and more with more threads: 118 MiB at 1 thread and 251 MiB at 16 threads for the threaded build (development build `c0f77120b9`, Node.js 26.8.2), against 4 MiB for native LOSAT. Most of it is Node.js itself, V8's copy of the module, and one worker for each thread after the first. In small searches it therefore peaked above native BLAST+: 2.3 to 3.0 times in `blastp`, `megablast` and `blastx` at 16 threads, and 1.3 to 2.2 times in six of eight searches at 1 thread. Some large searches are above BLAST+ too ([known differences of v0.2.0](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md#open-known-differences-at-v020)). Fewer threads lower the peak; the native program lowers it most.
+
 ## Command line and files
 
 ### Threads with `-subject`

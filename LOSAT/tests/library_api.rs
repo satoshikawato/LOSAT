@@ -4144,7 +4144,7 @@ fn psiblast_held_and_table_call_without_prefetch() {
             assert_eq!(message, alone, "the call's error is outfmt 15's alone");
             assert!(
                 message.starts_with(
-                    "database sequences 1 and 0 follow each other in the hits of query 1 and have \
+                    "database sequences 1 and 0 follow each other in the hits of query 2 and have \
                      Seq-align ids that NCBI BLAST+ takes for one sequence"
                 ),
                 "{message}"

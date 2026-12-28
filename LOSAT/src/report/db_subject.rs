@@ -11467,32 +11467,35 @@ struct ReadRun {
 }
 
 impl ReportReads {
-    /// Takes the reports `reports` after those held, their rows noted or not.
-    fn extend(&mut self, reports: &[(ReportRead, ReportKeys)], noted: bool) {
+    /// Takes the reports `reports` after those held, their rows noted or not. A report that reads
+    /// as the one before it costs one comparison: a call has a report for each of its queries.
+    fn extend(&mut self, mut reports: &[(ReportRead, ReportKeys)], noted: bool) {
         self.noted |= noted && !reports.is_empty();
-        for (read, _) in reports {
-            let last = self.more.last_mut().or(self.first.as_mut());
-            let run = ReadRun {
-                end: last.as_ref().map_or(0, |last| last.end) + 1,
-                batch: PrefetchAnswer::number(read.batch)
-                    .expect("a query batch's number is a query's index"),
-                one_by_one: read.one_by_one,
-                prefetch_fails: read.prefetch_fails,
-                noted,
-            };
-            match last {
-                Some(last)
-                    if run
-                        == (ReadRun {
-                            end: run.end,
-                            ..*last
-                        }) =>
-                {
-                    last.end = run.end
-                }
-                Some(_) => self.more.push(run),
-                None => self.first = Some(run),
-            }
+        while let Some(&(read, _)) = reports.first() {
+            let alike = reports
+                .iter()
+                .position(|&(other, _)| other != read)
+                .unwrap_or(reports.len());
+            self.push(read, alike, noted);
+            reports = &reports[alike..];
+        }
+    }
+
+    /// Takes `count` reports that read as `read` after those held.
+    fn push(&mut self, read: ReportRead, count: usize, noted: bool) {
+        let end = (self.len() + count) as u32;
+        let run = ReadRun {
+            end,
+            batch: PrefetchAnswer::number(read.batch)
+                .expect("a query batch's number is a query's index"),
+            one_by_one: read.one_by_one,
+            prefetch_fails: read.prefetch_fails,
+            noted,
+        };
+        match self.more.last_mut().or(self.first.as_mut()) {
+            Some(last) if run == (ReadRun { end, ..*last }) => last.end = end,
+            Some(_) => self.more.push(run),
+            None => self.first = Some(run),
         }
     }
 

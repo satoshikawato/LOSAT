@@ -14,7 +14,36 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 | `--db-gencode 11` | `-db_gencode 11` |
 | `--outfmt 6` | `-outfmt 6` |
 
+- **Source copies older than v0.1.0:** Copies of LOSAT's source from before 11 September 2026 (older than the release v0.1.0) had other option spellings that v0.1.0 and later refuse with an error (NCBI BLAST+ has no such options):
+
+| Old | Write |
+|:---|:---|
+| `-q`, `--query` | `-query` |
+| `-s`, `--subject` | `-subject` |
+| `-o`, `--out` | `-out` |
+| `-n`, `--num-threads` | `-num_threads` (for `0`, every core, write the number of cores) |
+| `-w`, `--word-size` | `-word_size` |
+| `-e` (`blastp`, `tblastx`), `--evalue` | `-evalue` |
+| `--gap-open`, `--gap-extend` | `-gapopen`, `-gapextend` |
+| `--percent-identity` | `-perc_identity` |
+| `--max-target-seqs` | `-max_target_seqs` |
+| `--max-hsps-per-subject` | `-max_hsps` (for `0`, no limit, leave it out) |
+
+Other long options that NCBI BLAST+ has change the same way: one dash, and `_` for each `-` inside the name (`--window-size` is `-window_size`; `-t` is `-threshold`). The filters take one value: `--dust-level 20 --dust-window 64 --dust-linker 1` is `-dust "20 64 1"`, and `--seg-window 12 --seg-locut 2.2 --seg-hicut 2.5` is `-seg "12 2.2 2.5"`.
+
+Two defaults of those copies differ from today's, which are NCBI's: without `--outfmt`, `blastn` and `tblastx` wrote tabular rows (`6`); today every search writes the pairwise report (`0`), so write `-outfmt 6`. Without `-n`, `blastn` and `tblastx` used every core; today `-num_threads` is `1`.
+
 - **v0.1.0 commands still work:** Supported v0.1.0 searches produce NCBI BLAST+ 2.17.0 output, keeping `tblastx -subject` translation via `-db_gencode` (NCBI uses code 1; [Differences](differences.md)).
+
+## Results to run again
+
+Some `blastn` searches (every `-task`) of v0.1.0, and of the older source copies above, gave missing or wrong rows without a message. v0.2.0's output for them is NCBI BLAST+ 2.17.0's: run them again with v0.2.0 or later.
+
+- **Lower-case letters in the query:** an all-lower-case query lost every minus-strand hit. A partly lower-case query lost some and had others cut at the lower-case letters, with other coordinates, scores and E-values; with `-max_target_seqs` or `-max_hsps`, weaker plus-strand hits could take their places. In a test of 720 queries with `-task megablast`, v0.1.0 wrote 301 of 604 rows for a lower-case copy of the queries, and for a copy half in lower case 538 rows, whose 237 minus-strand rows were all cut short.
+- **`U` (RNA letters) in the query or the subject:** hits on both strands are missing or wrong, in `tblastx` too (in the same test with `U` for `T` in the queries: 0 of 604 rows).
+- **Ambiguity codes (`N`, `R`, `Y`, ...) in the subject:** some rows differ from BLAST+'s.
+
+With `U` or ambiguity codes in the subject, `-task blastn` could also stop with a crash.
 
 ## What is new
 

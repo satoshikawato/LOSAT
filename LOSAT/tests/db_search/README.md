@@ -1266,6 +1266,9 @@ of `ids/make_sortjoin_fasta.py`):
   has no subject row. The rows run BLASTX and PSIBLAST with the prefetch off, TBLASTN with a batch for each query, also with
   the prefetch off (`pf1.found.b1`, `nsort_hs`), BLASTP `-sorthsps 2` with a batch for each query, and BLASTX `-sorthsps 2`
   in the default environment. On `psort_so` NCBI's BLASTX crashes in outfmt 1: LOSAT refuses it after the prolog (`.blastx.found.so.1.reject`).
+- Rows `db.sortjoin.<program>.found.hr.*` (`psort_hr`; `psort_qn.faa`, `psort_qo.faa`; `-parse_deflines`): as above, in the
+  database whose first sequence is `gb|JHT00001|`, so that NCBI's lookup of that id gives this sequence itself. NCBI joins
+  it with `gb|JHT00001.1|` by the ids; the two records are not copies.
 - Row `db.sortjoin.blastp.pdb1.sp2.0` (`-subject ids/psort_pdb1.faa`, `-parse_deflines -sorthsps 2`, the default
   environment): `pdb|1ABC|AA` is found first, but the hit has the name of `pdb|1ABC|`, whose alignment starts first in
   the query.

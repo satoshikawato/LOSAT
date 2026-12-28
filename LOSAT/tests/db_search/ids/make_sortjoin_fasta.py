@@ -56,6 +56,7 @@ Queries of the line WPUB S49, for these databases:
                               as this query with -parse_deflines
   nsort_qf.fna                N1 as gb|JHT00001.3|
   psort_ql.faa, psort_qo.faa  the records of psort_qf.faa in the other order, and its second alone (line RG-X, #2201)
+  psort_qn.faa                gb|JHT00001.3| as in psort_qf.faa, then psort_qs.faa's residues 1-105 of Q1 (line RG-X, #2201)
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -182,6 +183,7 @@ def main() -> int:
     found = f">gb|JHT00001.3| another query\n{wrap(q1[:159])}"
     (out / "psort_ql.faa").write_text(f"{found}>psq1 plain query\n{wrap(q1)}")
     (out / "psort_qo.faa").write_text(found)
+    (out / "psort_qn.faa").write_text(f"{found}>psq1s query one, start\n{wrap(q1[:105])}")
     (out / "psort_qe.faa").write_text(f">psq1e query one, end and start\n{wrap(q1[100:145] + q1[:60])}")
     (out / "psort_qm.faa").write_text(f">psq1m query one, middle\n{wrap(q1[34:90])}")
     (out / "nsort_qf.fna").write_text(f">gb|JHT00001.3| query one\n{wrap(''.join(n1))}")

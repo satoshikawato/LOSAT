@@ -828,8 +828,8 @@ pub(super) fn nucleotide_problem(rng: &mut Rng, scale: i32, len: usize) -> Probl
     Problem { q, s, n, m }
 }
 
-// No NCBI counterpart: a kernel's result against that of the scalar loops (`reference`): offsets, score, fence flag,
-// edit script and, where no fence ended the call, cell count.
+// No NCBI counterpart: a kernel's result against that of the scalar loops (`reference`): offsets,
+// score, fence flag, edit script and, where no fence ended the call, cell count.
 pub(super) fn assert_scalar(
     tag: &str,
     r: &XdropResult,

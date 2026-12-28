@@ -3197,8 +3197,9 @@ fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
 
 // Line RG-XT item qloc-ownid, review RVQLK Q7: a query read as a repeat whose id NCBI keeps apart
 // from the earlier record's (another handle: another tree, or a name beside one accession and
-// version) is a Bioseq of its own in NCBI's scope (`FastaRecord::scope_believed`), also once cut;
-// one of the same handle, or of one of the earlier record's ids, is the earlier record's.
+// version) is a Bioseq of its own in NCBI's scope (`FastaRecord::scope_believed`), also once cut,
+// marked with what the view holds of it; one of the same handle, or of one of the earlier record's
+// ids, is the earlier record's.
 #[test]
 fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
     use super::RepeatQuery;
@@ -3208,14 +3209,41 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
         first_input: 0,
         first_length: 5,
     };
-    for (first, second, apart) in [
-        ("gb|AB000001.1|", "ref|AB000001.1|", true),
-        ("gb|AB000001.1|", "gb|AB000001.1|NAMEA", true),
-        ("gb|AB000001.1|", "emb|AB000001.1|", false),
-        ("gb|AB000001.1|ref|NP_1.1|", "ref|NP_1.1|", false),
-        ("lcl|q1", "lcl|q1", false),
+    for (first, second, rest, apart) in [
+        (
+            "gb|AB000001.1|",
+            "ref|AB000001.1|",
+            "b\nMKVLA",
+            Apart::SameLetters,
+        ),
+        (
+            "gb|AB000001.1|",
+            "gb|AB000001.1|NAMEA",
+            "a\nmKVLA",
+            Apart::SameRecord,
+        ),
+        (
+            "gb|AB000001.1|",
+            "gb|AB000001.1|NAMEA",
+            "a\nMKVL",
+            Apart::Yes,
+        ),
+        (
+            "gb|AB000001.1|",
+            "gb|AB000001.1|NAMEA",
+            "b\nMKVLK",
+            Apart::Yes,
+        ),
+        ("gb|AB000001.1|", "emb|AB000001.1|", "b\nMKVLA", Apart::No),
+        (
+            "gb|AB000001.1|ref|NP_1.1|",
+            "ref|NP_1.1|",
+            "b\nMKVLA",
+            Apart::No,
+        ),
+        ("lcl|q1", "lcl|q1", "b\nMKVLA", Apart::No),
     ] {
-        let fasta = format!(">{first} a\nMKVLA\n>{second} b\nMKVLA\n");
+        let fasta = format!(">{first} a\nMKVLA\n>{second} {rest}\n");
         let mut records = parsed_records(fasta.as_bytes());
         let mut view = records.pop().unwrap();
         let (own, earlier) = (view.believed().unwrap().ids.clone(), records.pop().unwrap());
@@ -3227,8 +3255,9 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
         assert_eq!(&view.believed().unwrap().ids, shown, "{second}");
         for record in [&view, &view.cut(1, 4)] {
             let scope = record.scope_believed().unwrap();
-            assert_eq!(scope.apart != Apart::No, apart, "{second}");
-            assert_eq!(&scope.ids, if apart { &own } else { shown }, "{second}");
+            assert_eq!(scope.apart, apart, "{second}");
+            let ids = if apart == Apart::No { shown } else { &own };
+            assert_eq!(&scope.ids, ids, "{second}");
         }
     }
 }

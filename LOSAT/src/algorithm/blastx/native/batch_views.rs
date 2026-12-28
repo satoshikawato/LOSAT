@@ -13,6 +13,7 @@ use crate::algorithm::blastx::held_record::HeldRecord;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround, ScopePlace};
 use crate::algorithm::blastx::input_source::{QueryStreamSettings, RecordsAgain};
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
+use crate::blastinput::fasta_reader::believed::Apart;
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -275,6 +276,10 @@ impl BatchTake<'_> {
 fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery, around: usize) {
     let from = view.placement().offset;
     let runs = view.whole_record_runs();
+    let own = view.archive_letters();
+    let same_letters =
+        own.len() == repeat.first_length && own.eq_ignore_ascii_case(&first.whole_letters());
+    let apart = Apart::of(same_letters, view.title == first.title());
     // A read past the earlier record's end reads none of its letters.
     let letters = if repeat.past_end.is_none() {
         first.letters_from(from, view.sequence.len())
@@ -296,6 +301,9 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
         || std::borrow::Cow::Owned(first.whole_letters()),
         runs,
     );
+    if let Some(source) = view.source.as_deref_mut().filter(|_| same_letters) {
+        source.mark_apart(apart);
+    }
     if repeat.past_end.is_none() {
         set_up_around(view, first, around);
     } else {

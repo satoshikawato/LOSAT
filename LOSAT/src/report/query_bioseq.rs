@@ -329,9 +329,26 @@ pub struct FoundShown {
     /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]); `None` in every other
     /// run and where it masks none.
     dusted: Option<Box<DustedQueries>>,
-    /// Whether the reports of the walk are SAM alone, which shows of a found query its length and
-    /// letters.
-    letters_alone: bool,
+    /// What the reports of the walk do not show of a found query.
+    hidden: HiddenParts,
+}
+
+/// What no report of a walk shows of a query and of the query that its scope finds for a reported
+/// sequence ([`FoundWriters::hidden_parts`]): two queries of one accession and version that differ
+/// in a hidden part alone give the same bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HiddenParts {
+    /// The title, and the ids beyond an accession and its version.
+    names: bool,
+    /// The length and the letters of the found one.
+    letters: bool,
+}
+
+impl HiddenParts {
+    const ALL: Self = Self {
+        names: true,
+        letters: true,
+    };
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
@@ -389,6 +406,11 @@ impl DustedQueries {
             let Some(found) = record(query) else {
                 return false;
             };
+            // Its own id is bound to an earlier one, which NCBI's set-up then finds for it.
+            if !self.unsure && self.takes_id_of(found, query) {
+                self.read += 1;
+                continue;
+            }
             let keys =
                 (found.bioseq_ids().iter()).filter_map(crate::seqid::relation::reverse_match_keys);
             for key in keys.flatten() {
@@ -417,6 +439,18 @@ impl DustedQueries {
             self.read += 1;
         }
         true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
+    /// Whether an earlier masked query than `query`, of the record `found`, bound the id of its
+    /// Seq-loc: `gb|X.1|` after `gb|X.1|NAME`, whose synonyms are the id without its name too.
+    fn takes_id_of(&self, found: QueryRecordRef<'_>, query: usize) -> bool {
+        let Some(own) = found.believed else {
+            return false;
+        };
+        let unnamed =
+            |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
+        own.best.textseq().is_some_and(unnamed) && self.holders(&own.best, query).is_some()
     }
 
     /// The masked queries before `end` that the id `id` is bound to, as [`Self::read_to`] read them.
@@ -1220,7 +1254,10 @@ impl FoundShown {
     /// ([`QueryRecordRef::is_apart`]) is not written, but where the id was bound to a query before:
     /// at the first lookup, in a batch before its own (outfmt 5), or by BLASTN's DUST. NCBI then
     /// finds that query by the later one's own id too, as LOSAT does. So where the range skips the
-    /// later one.
+    /// later one. Where the reports show nothing that tells the queries apart ([`HiddenParts`]), it is
+    /// written, and of several of which LOSAT does not tell which one NCBI takes the first
+    /// ([`Self::alike_holder`]); but not for a query that is itself searched in an earlier one's
+    /// letters ([`Self::searched_as_other`]).
     ///
     /// Gives the query noted, as [`Self::span_holder`] numbers it.
     #[allow(clippy::too_many_arguments)]
@@ -1259,6 +1296,13 @@ impl FoundShown {
             }
             found => holders.taken((found, reported), held, several),
         };
+        let first_added = several == OfSeveral::FirstAdded;
+        let alike = match (found, taken) {
+            (Some(Found::Several { weak }), Err(_)) if first_added => self
+                .alike_holder(reported, (span.clone(), known.clone()), held)
+                .map(|holder| (holder, weak)),
+            _ => None,
+        };
         let other_weak = |weak| expected_weak.is_some_and(|scope_weak| scope_weak != weak);
         if taken.is_ok_and(|(_, weak)| other_weak(weak)) {
             return Err(NotNoted::NoHolder);
@@ -1268,10 +1312,17 @@ impl FoundShown {
         let apart = taken.is_ok_and(|(holder, _)| {
             holder < SKIPPED_HOLDER && of(holder).is_some_and(QueryRecordRef::is_apart)
         });
-        let mut made = taken.and_then(|taken| {
+        let shown = alike.map_or(taken, Ok);
+        let mut made = shown.and_then(|taken| {
             let made = self.holder_bioseq(taken, reported, &of, protein)?;
             Ok((taken.0, made))
         });
+        if first_added
+            && (apart || alike.is_some())
+            && self.searched_as_other(query, (span.clone(), known.clone()), held)
+        {
+            made = Err(NotNoted::NoHolder);
+        }
         // A record that the range skips, beside queries of its accession and version that were there at
         // the first lookup, in a batch before the query's: those took the id then.
         let skipped_later = matches!(found, Some(Found::Several { weak: false }))
@@ -1280,7 +1331,7 @@ impl FoundShown {
                 .as_ref()
                 .is_ok_and(|&(holder, _)| holder >= SKIPPED_HOLDER);
         let refused = made.is_err() && (apart || taken.is_err());
-        let bound_before = several == OfSeveral::FirstAdded && (skipped_later || refused);
+        let bound_before = first_added && (skipped_later || refused);
         let mut by_dust = false;
         if bound_before {
             let looked_up = first_lookup(span.clone());
@@ -1332,6 +1383,68 @@ impl FoundShown {
             }
         });
         Ok(holder)
+    }
+
+    /// The first of the queries of `span` that the Seq-align id `id` finds, where they have one
+    /// accession and version and the reports show nothing that tells them apart ([`HiddenParts`]).
+    fn alike_holder<'r>(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> Option<usize> {
+        let hidden = self.hidden;
+        if !hidden.names {
+            return None;
+        }
+        let start = span.start;
+        let holders = &self.span_holders(span, known, held).ok()?.holders;
+        let mut first: Option<(usize, (Vec<u8>, Option<i32>))> = None;
+        for &holder in holders {
+            let query = holder_record(holder, start, held.0, held.1)?;
+            let found = |held: &&_| crate::seqid::relation::scope_finds(held, id);
+            for held in query.bioseq_ids().iter().filter(found) {
+                let text = held.textseq()?;
+                let shown = (text.accession.as_ref()?.to_ascii_uppercase(), text.version);
+                let apart = query.believed.map_or(Apart::No, |own| own.apart);
+                let (_, of_first) = first.get_or_insert_with(|| (holder, shown.clone()));
+                if holder >= SKIPPED_HOLDER
+                    || *of_first != shown
+                    || apart == Apart::Yes && !hidden.letters
+                {
+                    return None;
+                }
+            }
+        }
+        first.map(|(holder, _)| holder)
+    }
+
+    /// Whether LOSAT searches the query `query` of `span` in other letters than NCBI does: those of
+    /// an earlier query that it reads it as a repeat of, where NCBI finds a Bioseq of its own for the
+    /// id of its Seq-loc ([`Apart::Yes`]).
+    fn searched_as_other<'r>(
+        &mut self,
+        query: usize,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> bool {
+        let own = (held.0)(query).and_then(|query| query.believed);
+        let Some(own) = own.filter(|own| own.apart == Apart::Yes) else {
+            return false;
+        };
+        let Ok(holders) = self.span_holders(span, known, held) else {
+            return true;
+        };
+        let mut earlier = holders.holders.iter().filter(|&&holder| holder < query);
+        !earlier.any(|&holder| {
+            (held.0)(holder).is_some_and(|earlier| has_handle_of(earlier.bioseq_ids(), &own.best))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
@@ -1620,7 +1733,8 @@ impl FoundShown {
     /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
-    /// ([`check_replaced_queries`]). Where a query repeats the record (`twin`, [`Named::Twin`]) and
+    /// ([`check_replaced_queries`]), or a query of several that hold the id in a run whose reports show
+    /// an id another way than NCBI's (`QueryScopes::refuses_shown_find`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
     /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
     /// contents are the record's. Nothing where no report looked the id up
     /// ([`Described::No`]).
@@ -1636,9 +1750,16 @@ impl FoundShown {
         run: &SeenRun<'_, '_>,
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
+        use crate::seqid::relation::Found;
         let first = self.first_reports.described(keys, query, lookup);
         if first.possible > query {
             return Ok(());
+        }
+        // A title found among several queries, which LOSAT refused before in every run.
+        let several =
+            !twin && lookup == DisplayLookup::Lines && matches!(found, Found::Several { .. });
+        if several && scopes.refuses_shown_find() {
+            return Err(NotNoted::NoHolder);
         }
         // The two reports, one report where the caller knows the first.
         let lookups = [first.possible, first.sure.min(query)];
@@ -1684,6 +1805,7 @@ impl FoundShown {
                 && took_another
                 && !repeat
                 && scopes.later_searched_holds(query, &keys.display)
+                && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run)
         {
             return Err(NotNoted::NoHolder);
         }
@@ -1724,11 +1846,9 @@ impl FoundShown {
         }
     }
 
-    /// Notes the reports of the walk (`letters_alone`).
-    fn note_letters_alone(&mut self, writers: Option<&FoundWriters<'_>>) {
-        self.letters_alone = writers.is_some_and(|writers| {
-            (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::Sam { .. }))
-        });
+    /// Notes the reports of the walk (`hidden`).
+    fn note_hidden(&mut self, writers: Option<&FoundWriters<'_>>) {
+        self.hidden = writers.map_or_else(Default::default, FoundWriters::hidden_parts);
     }
 
     /// Whether the scope holds several queries that DUST masks, of which one may bind an id of
@@ -2017,8 +2137,8 @@ impl FoundShown {
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
     /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err`
-    /// where the record does not hold that Bioseq ([`QueryRecordRef::is_apart`]; its length and
-    /// letters may be the ones that the record holds, [`Apart::SameLetters`]), a weak or name-only
+    /// where the record does not hold that Bioseq ([`QueryRecordRef::is_apart`]) and a report shows
+    /// what it does not hold ([`HiddenParts`]), a weak or name-only
     /// find is not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids, or
     /// does not make the titles of its whole Bioseq that a report reads ([`NotNoted::Untitled`]).
     /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
@@ -2035,9 +2155,11 @@ impl FoundShown {
         let Some(found) = record(holder) else {
             return Err(NotNoted::NoHolder);
         };
-        let same_letters = |own: &BelievedIds| own.apart == Apart::SameLetters;
-        let apart =
-            found.is_apart() && !(self.letters_alone && found.believed.is_some_and(same_letters));
+        let apart = match found.believed.map_or(Apart::No, |own| own.apart) {
+            Apart::No | Apart::SameRecord => false,
+            Apart::SameLetters => !self.hidden.names,
+            Apart::Yes => self.hidden != HiddenParts::ALL,
+        };
         if apart || !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
@@ -2989,6 +3111,49 @@ impl FoundWriters<'_> {
             FoundWriter::Sam { target_letters, .. } => target_letters,
             FoundWriter::TaxReport | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
+    }
+
+    /// What no writer in `self` shows of a query and of the query that the scope finds for a reported
+    /// sequence ([`HiddenParts`]). The default fields of the tables (`None`) are those of outfmt 7
+    /// too, whose comments show the query's title: as in every run before, LOSAT shows the earlier
+    /// query's there.
+    fn hidden_parts(&self) -> HiddenParts {
+        use crate::report::tabular::{TabularField::*, TabularKind};
+        const NAMES: &[crate::report::tabular::TabularField] = &[
+            QuerySeqId,
+            QueryGi,
+            SubjectSeqId,
+            SubjectAllSeqIds,
+            SubjectGi,
+            SubjectAllGis,
+            SubjectAllAccessions,
+        ];
+        let of = |writer: &FoundWriter<'_>| match *writer {
+            FoundWriter::Annots => HiddenParts::ALL,
+            FoundWriter::Sam { .. } => HiddenParts {
+                names: true,
+                letters: false,
+            },
+            FoundWriter::Table(None) => HiddenParts {
+                names: true,
+                letters: self.program == crate::blastinput::app::Program::Blastn,
+            },
+            FoundWriter::Table(Some(spec)) => {
+                let shown = matches!(spec.kind, TabularKind::Commented | TabularKind::TaxReport);
+                let fields = found_fields(spec, self.program, 1);
+                HiddenParts {
+                    names: !shown && !spec.has_any(NAMES),
+                    letters: !(fields.length || fields.frames || fields.letters || fields.throws),
+                }
+            }
+            _ => HiddenParts::default(),
+        };
+        let mut hidden = HiddenParts::ALL;
+        for writer in self.writers.iter().map(of) {
+            hidden.names &= writer.names;
+            hidden.letters &= writer.letters;
+        }
+        hidden
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
@@ -5057,7 +5222,7 @@ pub(crate) fn check(
         {
             return Err(NotNoted::NoHolder);
         }
-        seen.note_letters_alone(run.writers);
+        seen.note_hidden(run.writers);
         seen.note_found(
             (query, repeat),
             ordinal,
@@ -5205,7 +5370,7 @@ fn check_display_find(
     let found = finds.display_found(keys);
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
     if found.is_some() {
-        seen.note_letters_alone(Some(writers));
+        seen.note_hidden(Some(writers));
     }
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
@@ -5381,6 +5546,24 @@ fn repeats_alone(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+/// Whether the id of the Seq-loc of a searched query from `from` on, of those that the caller `run`
+/// holds, has the handle of `id`: NCBI looks that query up by it. `true` where the caller holds none.
+/// Another id of the query (`gi|7|gb|X.1|` for `gb|X.1|`) is not looked up.
+fn is_looked_up_from(
+    from: usize,
+    id: &crate::seqid::model::ParsedSeqId,
+    run: &SeenRun<'_, '_>,
+) -> bool {
+    let from = from.max(run.known.start);
+    let mut later = (from..run.known.end).map_while(run.record).peekable();
+    later.peek().is_none()
+        || later.any(|query| {
+            let own = query.believed.map(|own| std::slice::from_ref(&own.best));
+            own.is_some_and(|own| has_handle_of(own, id))
+        })
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
 /// LOSAT's refusal of a batch (from the run's searched query `start`) that holds a query whose id
 /// a report of a batch before looked up for one of the found `-subject` records `records`
@@ -5415,17 +5598,21 @@ pub(crate) fn check_replaced_queries<'s>(
         let reports = &seen.first_reports;
         let twin = matches!(named, Named::Twin(_));
         // Whether the report of the query `first` looked an id up for which a later batch's query
-        // has the id itself (the keys `own`), and took another Bioseq.
-        let replaced = |first: usize, own: &[u64], weak: &[u64]| {
+        // has the id itself (the keys `own`, and the handle of `id`), and took another Bioseq.
+        let replaced = |first: usize, own: &[u64], weak: &[u64], id: &crate::seqid::ParsedSeqId| {
             first < start
                 && scopes.later_searched_holds(start, own)
                 && scopes.taken_at(first, own, weak).unwrap_or(!twin)
+                && is_looked_up_from(start, id, run)
         };
-        let own =
-            || (reports.reported(keys)).is_some_and(|first| replaced(first, &keys.own, &keys.weak));
+        let own = || {
+            let id = subject.alignment_id();
+            (reports.reported(keys)).is_some_and(|first| replaced(first, &keys.own, &keys.weak, id))
+        };
         let display = |lookup: DisplayLookup| {
             let first = reports.described(keys, start, lookup).possible;
-            replaced(first, &keys.display, &keys.display_weak)
+            let id = subject.display_other_id();
+            id.is_some_and(|id| replaced(first, &keys.display, &keys.display_weak, id))
                 && match lookup {
                     DisplayLookup::Lines => !(twin && repeats_alone(scopes, start, keys)),
                     DisplayLookup::Rows => matches!(subject.sam_lookup(), SamLookup::Display),
@@ -5434,7 +5621,6 @@ pub(crate) fn check_replaced_queries<'s>(
         if looks_own_up && own()
             || writers.display_lookups().any(display)
                 && (twin || scopes.of_query(start).found(keys).is_none())
-                && subject.display_other_id().is_some()
         {
             return Err(named.generated_refusal(subject, program, ""));
         }

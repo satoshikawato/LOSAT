@@ -43,9 +43,23 @@ pub(crate) enum Apart {
     #[default]
     No,
     Yes,
-    /// Yes, with the letters of the earlier record, so that a report that shows neither title nor
-    /// id tells the two not apart.
+    /// Yes, with the letters of the earlier record.
     SameLetters,
+    /// Yes, with the letters and the title of the earlier record: the record holds all of the query's
+    /// own Bioseq.
+    SameRecord,
+}
+
+impl Apart {
+    /// Of a repeated query that NCBI keeps apart, by whether it has the letters and the title of the
+    /// earlier record.
+    pub(crate) fn of(same_letters: bool, same_title: bool) -> Self {
+        match (same_letters, same_title) {
+            (false, _) => Apart::Yes,
+            (true, false) => Apart::SameLetters,
+            (true, true) => Apart::SameRecord,
+        }
+    }
 }
 
 /// The Seq-ids of a record that `-parse_deflines` read.

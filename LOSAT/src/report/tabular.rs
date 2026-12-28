@@ -479,14 +479,15 @@ impl TabularSpec {
     /// and the other programs with their own writers. For blastn a text that names a score
     /// (`std -qcovs`, `InsertedScores`) is not the default: the score can throw there, for an HSP
     /// that starts left of its record (`left_of_query.rs`), which the other programs never report.
-    /// The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
-    /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
-    /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
-    /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a
-    /// `delim=` with the `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=`
-    /// is still checked against the fields (`custom_delimiter_conflict`). The one reading of a
-    /// tabular `-outfmt` value, of the command line and the library, for every program: no other
-    /// function makes a spec of a format choice.
+    /// The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and tblastx hand
+    /// `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`, blastn_app.cpp:254,
+    /// blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169); psiblast's, deltablast's,
+    /// rpsblast's and rpstblastn's never do, so their reports keep the format's own delimiter, the
+    /// tab or the comma (blast_format.cpp:783-785 above), and a `delim=` with the `std` fields
+    /// leaves the default outfmt 6 and 7 (`None`). Their `delim=` is still checked against the
+    /// fields (`custom_delimiter_conflict`). The one reading of a tabular `-outfmt` value, of the
+    /// command line and the library, for every program: no other function makes a spec of a format
+    /// choice.
     pub fn of_app(
         format: ReportFormat,
         choice: &FormatChoice,

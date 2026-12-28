@@ -9,8 +9,8 @@
 # its --make-in-d5b2, gen2.py and gen_d5b2.py), the D5b-3 rows by ad-RG-D5-9 with freeze_d5b2.py --only, 2026-11-22 (in/qst1.fa
 # and qst2.fa: two random queries each from that session's probe). Rows on databases made in the setup print no database date (outfmt 6).
 # A row with a refusal is one where NCBI reads an index in an
-# undefined way (or crashes): LOSAT refuses with "-use_index true with <refusal> is not supported by LOSAT's BLASTN", after the
-# output of the query batches before; NCBI's output stays for the lines that take them. A fourth field "batch NAME" compares
+# undefined way (or crashes): LOSAT refuses with "-use_index true with <refusal> is not supported by LOSAT's BLASTN" and writes
+# nothing; NCBI's output stays for the lines that take them. A fourth field "batch NAME" compares
 # the row with row NAME's files: NCBI's search with the index of the same queries as one query batch (BATCH_SIZE=1000000000),
 # a first search, at any -num_threads; LOSAT searches every query batch of an index of only some volumes with the index
 # (the Owner's answer C to Q-MIXIDX, approved exception 30 of PD-LOSAT-NCBI-DEFECTS; the D5c rows below).

@@ -9,12 +9,8 @@
 //! first `NAME=value` words are variables of its run (`masker_fixtures::take_variables`).
 //!
 //! A row with a refusal is one where NCBI reads the index in a way that leaves the search
-//! undefined or fails:
-//! LOSAT refuses it with that text, and NCBI's output is kept for the lines that take these
-//! searches. Where NCBI exits with its error, crashes or never ends in a later query batch, LOSAT
-//! writes what NCBI wrote before (its output of the batches before) and refuses there; where
-//! NCBI's run succeeds, LOSAT writes nothing, or the batches before for a refusal of a later query
-//! batch or query chunk (its text names one).
+//! undefined, crashes or never ends: LOSAT refuses it with that text before the search and writes
+//! nothing, and NCBI's output is kept for the lines that take these searches.
 //!
 //! A row whose fourth field is `batch NAME` (row NAME's search with the index, in several query
 //! batches, at any `-num_threads`; row NAME has `BATCH_SIZE=1000000000`) is compared with row
@@ -379,35 +375,9 @@ fn rows_that_differ() -> Vec<String> {
                     "-use_index true with {} is not supported by LOSAT's BLASTN",
                     here(refusal, &dir)
                 );
-                // Where NCBI exits with its error (its search of a later query batch), LOSAT
-                // writes NCBI's output of the batches before and refuses there.
-                let ncbi = |extension: &str| {
-                    fs::read(
-                        fixtures()
-                            .join(case.files)
-                            .join(format!("{}.{extension}", case.ncbi)),
-                    )
-                    .unwrap()
-                };
-                let ncbi_rc: i32 = String::from_utf8(ncbi("rc"))
-                    .unwrap()
-                    .trim()
-                    .parse()
-                    .unwrap();
-                let want_out = {
-                    let out = here(&String::from_utf8(ncbi("out")).unwrap(), &dir);
-                    losat::wording::losat_output_bytes(out.as_bytes()).into_owned()
-                };
-                // NCBI's run succeeded: LOSAT refuses before the search (nothing written), or a
-                // later query batch or query chunk after the batches before. Elsewhere (NCBI's
-                // error, its crash or its time limit, 124) what NCBI wrote before.
-                let later = refusal.contains("query batch or query chunk");
-                let out_ok = match ncbi_rc {
-                    0 if later => want_out.starts_with(&output.stdout),
-                    0 => output.stdout.is_empty(),
-                    _ => output.stdout == want_out,
-                };
-                output.status.code() == Some(1) && out_ok && stderr.contains(&line)
+                output.status.code() == Some(1)
+                    && output.stdout.is_empty()
+                    && stderr.contains(&line)
             }
             None => {
                 let file = |extension: &str| {

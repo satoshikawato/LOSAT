@@ -253,7 +253,11 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         on_host(&[text], 5, None);
         let whole = register();
         let asked = reads();
-        assert!(asked > 2);
+        // Several windows and passes, but for the Seq-id that the scan refuses in the first window.
+        match text == id {
+            true => assert_eq!(asked, 1),
+            false => assert!(asked > 2 * text.len() / 5, "{role} {asked}"),
+        }
         for answers in 0..asked {
             on_host(&[text], 5, Some(answers));
             captured::take();

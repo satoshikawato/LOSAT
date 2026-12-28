@@ -1784,18 +1784,19 @@ impl<'a> QueryWarnings<'a> {
         let archive = self.archive;
         let shared_posts = self.shared_posts;
         let sink = &mut *self.sink;
-        let write = || -> io::Result<()> {
-            let Some(posts) = placed else {
-                return Ok(());
-            };
-            // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
+        // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
+        let mut write = |posts: Posts| -> io::Result<()> {
             write_tied(&posts, &mut || report.flush(), sink, archive, shared_posts)
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
-        // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
-        match archive {
-            Some(archive) => archive.at_query(index, write)?,
-            None => write()?,
+        // saves them: where the archive reaches the query (`ArchiveHandle::at_query`). Without an
+        // archive a query that posts nothing, as most do, ends here.
+        match (archive, placed) {
+            (Some(archive), placed) => {
+                archive.at_query(index, || placed.map_or(Ok(()), write))?;
+            }
+            (None, Some(posts)) if !posts.is_empty() => write(posts)?,
+            (None, _) => {}
         }
         // The query's result warnings of a later format (`with_later`), with the texts of its own
         // reads among the query's posts where it writes them (`with_own_lines`).

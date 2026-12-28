@@ -2055,8 +2055,13 @@ impl ReportOutputs<'_> {
     /// matching one repeat in the other (`new_posts`). The posts of either search without a match
     /// go to the receiver of each of that search's formats, whose runs alone all write them, and
     /// the other's formats' do not; the first search's, which the call's diagnostics hold, are a
-    /// copy in its first format's (`LaterPosts::copy`). A line that one format's run wrote in the
-    /// first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's warning of
+    /// copy in its first format's (`LaterPosts::copy`). Not where the other search's first written
+    /// format (`FormatRefusal::first_written`) stopped in it: that search then lacks the lines that
+    /// every format's run writes at the queries after the stop. The posts without a match are then
+    /// in the call's diagnostics, as lines of every format's run, so the other search's formats
+    /// lack none of those lines, but have the posts of this search's formats alone too (finding L1
+    /// of round 9 of PR #2426's review). A line that one format's run wrote in the first search
+    /// (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's warning of
     /// a UTF8String header at outfmt 5's prefetch, which the later search's formats post at its
     /// read); the later search's diagnostics hold no such line where the caller has receivers
     /// (`later_receivers`). Where it has none the later search's posts without a match (also a
@@ -2098,6 +2103,8 @@ impl ReportOutputs<'_> {
         let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
         // The first search's error, which a format of the later search may come before.
         let mut held: Option<(usize, anyhow::Error)> = None;
+        // Whether the first written format of the first search, and of the later one, stopped in it.
+        let mut stopped = [false; 2];
         for later in [false, true] {
             // The formats of this search: those of the first format's span, then the others.
             let span = run_span[0] != later;
@@ -2118,6 +2125,7 @@ impl ReportOutputs<'_> {
                         .filter_map(|(format, _)| std::str::from_utf8(format.outfmt).ok()),
                 )
                 .collect();
+            let lead = FormatRefusal::first_written(places.iter().map(|&at| &formats[at].refusal));
             // What the search gives the receivers: its formats' own lines (`LaterPosts::own`; the
             // formats' runs alone come after the call's searches, `search_formats_alone`).
             let mut warnings = vec![LaterPosts::default(); places.len()];
@@ -2178,6 +2186,9 @@ impl ReportOutputs<'_> {
             for (&at, refusal) in places.iter().zip(refusals) {
                 formats[at].refusal = SpanCalls::given_back(calls.as_ref(), refusal);
             }
+            stopped[usize::from(later)] =
+                lead.is_some_and(|lead| formats[places[lead]].refusal.refused());
+            let [first_stopped, later_stopped] = stopped;
             // The later search's lines, after its search and before its error.
             let mut new = match later {
                 false => Vec::new(),
@@ -2186,12 +2197,16 @@ impl ReportOutputs<'_> {
             if let Some(receivers) = later_warnings.as_deref_mut() {
                 for (&at, posts) in places.iter().zip(&warnings) {
                     if let Some(receiver) = receivers.get_mut(at) {
-                        receiver.own.extend_from_slice(&new);
+                        if !first_stopped {
+                            receiver.own.extend_from_slice(&new);
+                        }
                         receiver.append(posts);
                     }
                 }
-                new.clear();
-                if later {
+                if !first_stopped {
+                    new.clear();
+                }
+                if later && !later_stopped {
                     let of_first = new_posts(&later_lines, &first_copy);
                     for (at, receiver) in receivers.iter_mut().enumerate().take(run_span.len()) {
                         match at {
@@ -2218,8 +2233,8 @@ impl ReportOutputs<'_> {
 
     /// The later search's posts that the call's diagnostics take after the first search's: `new`,
     /// those that do not repeat one of the first's (`new_posts`; none where its formats' receivers
-    /// have them), then its `-html` posts `posts`, which go to the call's receiver of them where it
-    /// has one (`html_posts`).
+    /// have them, `search_apart`), then its `-html` posts `posts`, which go to the call's receiver
+    /// of them where it has one (`html_posts`).
     fn later_lines(
         diagnostics: &mut (dyn Write + Send),
         html_posts: &mut Option<&mut (dyn Write + Send)>,

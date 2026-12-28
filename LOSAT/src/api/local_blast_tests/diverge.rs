@@ -1718,6 +1718,56 @@ fn a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// Where outfmt 6, the first written format of its search, stops at the first batch's prefetch, the
+/// formats served after it have the reader's warnings of the later queries, which the other search
+/// holds: in the later search, and in the first one (finding L1 of round 9 of PR #2426's review:
+/// outfmt 8 had none).
+#[test]
+fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
+    let test = "a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let protein = "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 \
+                   tests/db_search/t5/ppig1 tests/db_search/t5/pdo5b_same";
+    let nucleotide = "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 \
+                      tests/db_search/t5/npig1";
+    let (amino, bases) = ("tests/db_search/t5/hd_q.faa", "tests/db_search/t5/hd_q.fna");
+    for (program, db, file) in [
+        ("blastp", protein, amino),
+        ("blastn", nucleotide, bases),
+        ("tblastn", nucleotide, amino),
+        ("tblastx", nucleotide, bases),
+    ] {
+        let repeated = repeated_query("stopped_repeated.fa", file, &["q0", "q1", "q2"]);
+        let text = std::fs::read(&repeated.0).expect("the repeated query");
+        let query = hyphened_query("stopped_hyphened.fa", &text);
+        let query = query.0.display().to_string();
+        let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
+        argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
+        argv.push("-parse_deflines");
+        // Outfmt 6 alone ends in the first query's batch, the others read the four queries.
+        for (outfmt, count) in [("5", 4), ("6", 1), ("8", 4)] {
+            let posts = alone(&argv, &[outfmt]).remove(0).1;
+            assert_eq!(
+                String::from_utf8_lossy(&posts)
+                    .matches("Hyphens are invalid")
+                    .count(),
+                count,
+                "{program}: outfmt {outfmt} alone"
+            );
+        }
+        for (formats, web) in [
+            (["5", "6", "8"], true),
+            (["5", "6", "8"], false),
+            (["6", "5", "8"], false),
+        ] {
+            ended_alone(&argv, &formats, web);
+        }
+    }
+}
+
 /// Each of `lists`, of `argv` with the repeated query `query` ([`repeated_query`]), which searches
 /// outfmt 5 apart: each format has its run alone's bytes and text, which hold `message` as often as
 /// `counts` says, as NCBI BLAST+ 2.17.0's run of that format does.

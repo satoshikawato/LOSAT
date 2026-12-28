@@ -80,9 +80,11 @@ test('the form and a run say how much of the engine came; a download that stops 
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
-  const [phase, cancel, came] = [await box('run-status-phase'), await box('run-status-cancel'), await box('run-status-download')];
-  expect(cancel.y).toBeLessThan(phase.y + phase.height);
-  expect(came.y).toBeGreaterThanOrEqual(cancel.y + cancel.height);
+  await expect(async () => {
+    const [phase, cancel, came] = [await box('run-status-phase'), await box('run-status-cancel'), await box('run-status-download')];
+    expect(cancel.y).toBeLessThan(phase.y + phase.height);
+    expect(came.y).toBeGreaterThanOrEqual(cancel.y + cancel.height);
+  }).toPass({ timeout: 20_000 });
   await page.setViewportSize(wide);
   site.release(threads.path);
   await waitStatus(page, 1, 'completed');

@@ -83,9 +83,6 @@ fn read_masks(bytes: &[u8], trace: &mut Trace) {
                 info.is_some_and(|info| {
                     more = info.masks.more;
                     trace.note(&info);
-                    for mask in &info.masks.masks {
-                        trace.note(&mask.intervals());
-                    }
                     true
                 })
             })

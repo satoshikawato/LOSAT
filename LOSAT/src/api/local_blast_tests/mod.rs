@@ -21,6 +21,7 @@ mod stop_blastp;
 mod stop_blastx;
 mod stop_psiblast;
 mod stop_support;
+mod stop_tblastn;
 mod support;
 mod tblastn;
 mod tblastx;

@@ -26,6 +26,7 @@ use crate::algorithm::blastx::query_setup::{
 };
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
+use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
@@ -564,6 +565,7 @@ impl TranslatedRpsSearch {
                         .as_deref()
                         .expect("a searching batch has its score blocks"),
                     masked,
+                    &state.segs,
                     !crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt))
                         .is_some_and(crate::blastinput::app::ReportFormat::writes_seqaligns),
                 ));
@@ -817,6 +819,8 @@ fn replay<T>(
 /// NCBI's search of the batch alone holds (`search_window`).
 struct WindowBatch {
     prepared: PreparedQueryBatch,
+    /// The SEG intervals of the queries' frames, by context (`RpsQuery::segs`).
+    segs: Vec<FrameSeg>,
     /// The frames' score blocks (`score_block`, after the first volume's files open) and search
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
@@ -844,6 +848,7 @@ struct WindowBatch {
 impl WindowBatch {
     fn new(prepared: PreparedQueryBatch, queries: usize) -> Self {
         Self {
+            segs: FrameSeg::for_contexts(prepared.contexts.len()),
             prepared,
             parameters: None,
             reported: None,
@@ -1016,7 +1021,7 @@ fn unsearched_batch(
 /// statistics of their contexts (`score_block`, `effective_lengths`): BLASTX's layout of
 /// `sequence_start` holds each frame with letters between two sentinels at its context's offset;
 /// `masked` holds a frame's letters where a 26-column database masks some
-/// (`mask_unsupported_letters`). `-qcov_hsp_perc` reads the batch's first query's frames.
+/// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads the batch's first query's frames.
 /// `recount_identities` is false for the Seq-aligns as they are (outfmt 8, 9, 11, 12:
 /// `ReportFormat::writes_seqaligns`), which show the traceback's counts on the searched letters,
 /// not the formatter's counts on the letters as read (`traceback::formatter_identities`).
@@ -1024,6 +1029,7 @@ pub(crate) fn frame_queries<'a>(
     prepared: &'a PreparedQueryBatch,
     parameters: &[ContextParameters],
     masked: &'a [Option<Vec<u8>>],
+    segs: &'a [FrameSeg],
     recount_identities: bool,
 ) -> Vec<RpsQuery<'a>> {
     let frame = |context: usize| -> RpsFrame<'a> {
@@ -1059,6 +1065,7 @@ pub(crate) fn frame_queries<'a>(
                 .map(|i| frame(query * NUM_FRAMES + i))
                 .collect(),
             batch_kbp,
+            segs: &segs[query * NUM_FRAMES..][..NUM_FRAMES],
         })
         .collect()
 }

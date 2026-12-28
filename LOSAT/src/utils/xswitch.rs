@@ -148,8 +148,9 @@ use std::ops::RangeInclusive;
 /// only where `LOSAT_X_BPCLUT` builds the table on the pool, `tblastx/lookup/x_clut_par.rs`) were
 /// added after the change as switches that are off unless set and joined the set together once
 /// they were verified and timed with them on.
-/// `LOSAT_X_BPDEFER` (the candidates of a lookup cell's AVX2 batches called after its last batch
-/// of eight, `blastp/x_seed_fused.rs`) joined after a third run of the same jobs with it on as well.
+/// `LOSAT_X_BPDEFER` (the candidates of a lookup cell called after all its hits are tested, on
+/// CPUs with AVX2, `blastp/x_seed_fused.rs`) joined after a third run of the same jobs with it on
+/// as well.
 /// `LOSAT_X_TBNOWNPOOLS` (the query batches `LOSAT_X_TBNBATCHRULE` leaves one after another
 /// searched at the same time, each on a pool of its own, `tblastn/stage_d_pipeline.rs`) was added
 /// after the change as a switch that is off unless set and joined the set once it was verified
@@ -379,7 +380,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPLKPAHEAD",
     "LOSAT_X_BPLKPFLAT",
     "LOSAT_X_BPLKREUSE",
-    "LOSAT_X_BPMASKED",
     "LOSAT_X_BPQBLOCK",
     "LOSAT_X_BPRECOUNTO",
     "LOSAT_X_BPREDOLPT",

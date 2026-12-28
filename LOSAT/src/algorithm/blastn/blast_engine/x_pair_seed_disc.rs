@@ -712,7 +712,7 @@ fn x_csr_run_ref<O: SeedOut>(
 ///   (`word_length > lut_word_length`) never runs, and the seed is the pair itself (`q_off0`,
 ///   `kmer_start`), as there. `new` checks the two lengths once.
 /// - the bounds test is `seed_of_pair`'s `||` of two tests without side effects; the subject's
-///   (`kmer_start + word > s_len`) depends on the word alone and is made once per word, before any
+///   (`kmer_start + word > s_range`) depends on the word alone and is made once per word, before any
 ///   pair of it (`run_with`).
 /// - the context is `context_for_offset`'s (`QueryContextIndex::x_context_with` with the form made
 ///   once per strip: the same answer for every offset), and `contexts[context]` is read with the
@@ -721,7 +721,6 @@ fn x_csr_run_ref<O: SeedOut>(
 #[derive(Clone, Copy)]
 struct DcPairs<'a> {
     word: usize,
-    s_len: usize,
     s_range: u32,
     contexts: &'a [QueryContext],
     index: &'a QueryContextIndex,
@@ -734,7 +733,6 @@ impl<'a> DcPairs<'a> {
         assert_eq!(word, x.two_stage.word_length(), "a discontiguous word");
         DcPairs {
             word,
-            s_len: x.s_len,
             s_range: s_range as u32,
             contexts: x.query_contexts,
             index: x.query_context_index,
@@ -766,7 +764,7 @@ impl<'a> DcPairs<'a> {
     ) {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         // (the subject's half of the bounds test, the same for every pair of the word)
-        if kmer_start + self.word > self.s_len {
+        if kmer_start + self.word > self.s_range as usize {
             return;
         }
         self.seeds(form, run, kmer_start, out);
@@ -1154,7 +1152,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -1511,7 +1509,7 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -2270,7 +2268,7 @@ fn fold_two_hit_array<const LEAN: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(

@@ -393,7 +393,7 @@ pub(super) fn write_tblastx_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            warnings.archive_post_sink(),
+            &mut *warnings.sink,
         )
     })
 }

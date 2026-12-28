@@ -932,7 +932,10 @@ fn x_scan_tiled<H: ScanHook, E: FnMut((usize, usize, u64), usize)>(
         |start, end, range_end| {
             // (the range's end is the same for all of its words)
             let s_range = range_end + lut_word_length;
-            debug_assert!(s_range <= s_len);
+            // (a stored mask's range may end past the sequence, inside its last packed byte)
+            debug_assert!(
+                s_range <= s_len || subject_masked && s_range <= packed.len() * COMPRESSION_RATIO
+            );
             let words = (end - start) / scan_step + 1;
             *total += words;
             x_tiles(head, &mut hits, start, words, s_range, || true);
@@ -979,29 +982,30 @@ pub(super) fn x_scan_tiled_part<E: FnMut((usize, usize, u64), usize)>(
 }
 
 /// The tiles of `words` words of one scan range from `pos` (`x_scan_tiled`), while `go` holds after
-/// a tile that handed words on.
+/// a full tile that handed words on.
 #[inline(always)]
 fn x_tiles<E: FnMut((usize, usize, u64), usize)>(
     head: x_dc_csr::XPacked<'_>,
     hits: &mut XTileHits<'_, '_, E>,
     mut pos: usize,
-    mut words: usize,
+    words: usize,
     s_range: usize,
     go: impl Fn() -> bool,
 ) {
-    let (packed, scan_step) = (hits.packed, hits.scan_step);
-    let reads = XTileReads::new(pos, scan_step, hits.lut_word_length);
-    while words > 0 {
-        let n = words.min(X_TILE);
-        let mask = reads.bits(head.x_bits(), packed, pos, n);
+    let tiles = words / X_TILE;
+    if tiles > 0 {
+        if !hits.full_tiles(head.x_bits(), pos, tiles, s_range, go) {
+            return;
+        }
+        pos += tiles * X_TILE * hits.scan_step;
+    }
+    let rest = words % X_TILE;
+    if rest > 0 {
+        let reads = XTileReads::new(pos, hits.scan_step, hits.lut_word_length);
+        let mask = reads.bits(head.x_bits(), hits.packed, pos, rest);
         if mask != 0 {
             hits.hand_on(mask, pos, s_range);
-            if !go() {
-                return;
-            }
         }
-        pos += n * scan_step;
-        words -= n;
     }
 }
 
@@ -1126,6 +1130,34 @@ struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
 }
 
 impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
+    /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`,
+    /// while `go` holds, asked after each tile that handed words on; whether it held to the end.
+    /// Out of line, once per range: inlined in `prelim_chunk_hits`, the loop shared its registers
+    /// with that function's values. It makes its own `XTileReads`: one passed in lies in memory,
+    /// and the loop then reads `byte[0]`, which is always 0.
+    #[inline(never)]
+    fn full_tiles(
+        &mut self,
+        bits: &[u64],
+        mut pos: usize,
+        tiles: usize,
+        s_range: usize,
+        go: impl Fn() -> bool,
+    ) -> bool {
+        let reads = XTileReads::new(pos, self.scan_step, self.lut_word_length);
+        for _ in 0..tiles {
+            let mask = reads.bits(bits, self.packed, pos, X_TILE);
+            if mask != 0 {
+                self.hand_on(mask, pos, s_range);
+                if !go() {
+                    return false;
+                }
+            }
+            pos += X_TILE * self.scan_step;
+        }
+        true
+    }
+
     /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)
     /// to the ring, in the scan's order. Out of line: once per tile.
     #[inline(never)]

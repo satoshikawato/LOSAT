@@ -1028,7 +1028,6 @@ class AggregateTests(unittest.TestCase):
                 self.run_aggregate(contract, root / "inputs", root / "outputs")
 
 
-# A module with an imported shared memory and one memory.fill (WebAssembly Core binary format).
 def load_artifact_builder():
     spec = importlib.util.spec_from_file_location("build_wasi_artifacts", REPO_ROOT / "LOSAT/tests/build_wasi_artifacts.py")
     module = importlib.util.module_from_spec(spec)
@@ -1036,6 +1035,7 @@ def load_artifact_builder():
     return module
 
 
+# A module with an imported shared memory and one memory.fill (WebAssembly Core binary format).
 def _section(section_id: int, payload: bytes) -> bytes:
     return bytes([section_id, len(payload)]) + payload
 

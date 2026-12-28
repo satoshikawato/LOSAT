@@ -5,7 +5,7 @@ target-dir = "target"
 [alias]
 # The ABI v1 reactors have no alias: they link the toolchain's reactor start-up object, whose path
 # tests/build_wasi_artifacts.py asks rustc for (`--kind serial-reactor`, `--kind threaded-reactor`).
-build-web-unknown = "rustc --release --lib --crate-type cdylib --target wasm32-unknown-unknown --no-default-features"
+build-web-unknown = "rustc --release --lib --crate-type rlib,cdylib --target wasm32-unknown-unknown --no-default-features"
 # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 # Command and reactor link different CRT entry points and use separate outputs; a command leaves

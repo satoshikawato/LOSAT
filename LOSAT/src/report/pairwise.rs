@@ -1522,11 +1522,20 @@ impl<'a> RecordTitle<'a> {
     /// The record of subject `s_idx` with the title `title`, and its Bioseq's titles where its
     /// parsed record (`parsed`) has them.
     fn of(title: &'a [u8], parsed: ParsedSubjects<'a>, s_idx: u32) -> Self {
-        let record = parsed.get(s_idx as usize).and_then(Option::as_deref);
+        Self::of_record(title, parsed.get(s_idx as usize).and_then(Option::as_deref))
+    }
+
+    /// [`Self::of`] of the parsed record `record` in the subject's place (`None`: it has none).
+    fn of_record(
+        title: &'a [u8],
+        record: Option<&'a crate::report::db_subject::ParsedSubject>,
+    ) -> Self {
         RecordTitle {
             title,
             bioseq: record.and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
-            headed: titled_record(parsed, s_idx).is_none_or(|record| record.heading_shown(true)),
+            headed: record
+                .filter(|record| record.shown_as_record())
+                .is_none_or(|record| record.heading_shown(true)),
         }
     }
 
@@ -1705,10 +1714,9 @@ fn group_heading<'g>(
 ) -> SubjectHeading<'g> {
     let title = &group.subject_titles[&s_idx];
     match found.record_in(parsed, group, s_idx) {
-        Some(record) if record.shown_as_record() => SubjectHeading::Record(RecordTitle {
-            title: record.first_title(),
-            bioseq: record.bioseq_titles(),
-        }),
+        Some(record) if record.shown_as_record() => {
+            SubjectHeading::Record(RecordTitle::of_record(record.first_title(), Some(record)))
+        }
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
             gapped,
@@ -1718,10 +1726,7 @@ fn group_heading<'g>(
         None if database => {
             SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
         }
-        None => SubjectHeading::Record(RecordTitle {
-            title,
-            bioseq: None,
-        }),
+        None => SubjectHeading::Record(RecordTitle::of_record(title, None)),
     }
 }
 

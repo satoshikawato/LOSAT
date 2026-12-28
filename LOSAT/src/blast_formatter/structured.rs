@@ -3447,7 +3447,7 @@ fn group_set<'a, 'r, 'db>(
         let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid, number)? {
             None
         } else if later {
-            Some(subjects.index_of_later(inputs, scope, sid)?)
+            Some(subjects.index_of(inputs, scope, sid)?)
         } else {
             Some(subjects.index_of(inputs, scope, sid)?)
         };

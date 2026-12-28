@@ -141,7 +141,7 @@ fn a_prepare_read_that_throws_ends_the_display_before_its_lines() {
         matches!(read, DisplayRead::Prepare { row: 1, .. })
     });
     assert_eq!(asked, PREPARE_ANCHORED[..3].to_vec());
-    assert_eq!(end, Some(GroupEnd::Prepare));
+    assert_eq!(end, Some(GroupEnd::Prepare(1)));
 }
 
 // The flat views' map reads every segment of each row in `x_PrepareRowData`, the insertion's

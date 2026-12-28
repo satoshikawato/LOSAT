@@ -1,3 +1,4 @@
-# Row wkfl3_WF1 (item WKF-L3, line RG-F3, ad-RG-F3-138, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, run eight times (twice in each of four glibc malloc settings) with identical bytes (cell c2t_l31_19 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s138/rows/rowsF.py), blastp, -subject Bioseqs, query locations, without a prefetch.
-# Two -subject Bioseqs hold gb|ab000007|, the first added without a title, and both are query locations: a hit of gb|AB000007| is the Bioseq of the first location (ref|AB000007.1|), which NCBI found first, not the first added (gb|GH000004.1|).
-wkfl3_WF1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WF1.asn -outfmt 0
+# Rows wkfl3_WF1 and wkfl3_WF2 (item WKF-L3, line RG-F3, ad-RG-F3-139, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, each run eight times (twice in each of four glibc malloc settings) with identical bytes (cells c2t_l31_19 and r21_frab1 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s139/rows/rowsF.py), blastp, -subject Bioseqs, query locations, without a prefetch.
+# WF1: two -subject Bioseqs hold gb|ab000007|, the first added without a title, and both are query locations: a hit of gb|AB000007| is the Bioseq of the first location (ref|AB000007.1|), which NCBI found first, not the first added (gb|GH000004.1|). WF2: the hit is one of the second result set, by which both locations were found: the first added of the two.
+wkfl3_WF1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WF1.asn -outfmt 6
+wkfl3_WF2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WF2.asn -outfmt 6

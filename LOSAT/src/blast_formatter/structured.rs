@@ -1116,6 +1116,10 @@ impl Document {
         if let Some(obj1) = &self.obj1_queries {
             args.run.loaders.keep_first_ranks(obj1, &subject_bioseqs);
         }
+        if !is_xml2 {
+            let bioseqs = request_queries.bioseqs().into_iter();
+            (args.run.loaders).note_packed_types(bioseqs.chain(subject_bioseqs.iter().copied()));
+        }
         let inputs = self
             .head
             .object_inputs(args.run, matches!(request_queries, Queries::SeqLocList(_)));

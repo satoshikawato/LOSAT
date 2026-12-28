@@ -1662,6 +1662,7 @@ impl IdMatch {
                     ..id.traits
                 },
                 rank: None,
+                at_most: false,
                 item: at,
                 sure: id.definite,
             })

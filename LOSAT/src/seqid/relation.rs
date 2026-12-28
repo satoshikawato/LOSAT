@@ -633,7 +633,10 @@ fn weak_match_walk<T>(held: &[(&ParsedSeqId, T)], ranks: &HandleRanks) -> Vec<Op
     let mut handles: Vec<WeakHandle> = held
         .iter()
         .enumerate()
-        .map(|(at, (id, _))| WeakHandle::of(id, ranks.rank(id), at))
+        .map(|(at, (id, _))| WeakHandle {
+            at_most: ranks.at_most(id),
+            ..WeakHandle::of(id, ranks.rank(id), at)
+        })
         .collect();
     weak_ends(&mut handles)
 }
@@ -1766,6 +1769,7 @@ impl AddedHandles {
                 seen.push((key, held));
                 handles.push(WeakHandle {
                     sure: matched.is_some(),
+                    at_most: ranks.at_most(held),
                     ..WeakHandle::of(held, ranks.rank(held), item)
                 });
             }
@@ -1814,6 +1818,8 @@ pub(crate) struct WeakHandle {
     /// The rank of its record's creation among the run's ([`HandleRanks`]), which orders handles
     /// of one `m_Packed`; `None` where it is not known.
     pub(crate) rank: Option<u64>,
+    /// Whether its record may lie below those made before it too ([`HandleRanks::at_most`]).
+    pub(crate) at_most: bool,
     /// What the data source gives for it (its first Bioseq, a loaded sequence).
     pub(crate) item: usize,
     /// Whether NCBI's set of matching handles surely holds it (`weak_match_with`): `false` where
@@ -1827,6 +1833,7 @@ impl WeakHandle {
         Self {
             traits: HandleTraits::of(id),
             rank,
+            at_most: false,
             item,
             sure: true,
         }
@@ -1884,7 +1891,33 @@ pub(crate) fn weak_ends(handles: &mut [WeakHandle]) -> Vec<Option<usize>> {
             .all(|pair| pair[0].rank.is_some() && pair[0].rank != pair[1].rank)
             && handles[end - 1].rank.is_some();
         if ranked {
-            for at in start..end {
+            // Those up to the last one of a rank at most: that one alone at each of its places,
+            // several in any order.
+            let unsure = (start..end).filter(|&at| handles[at].at_most);
+            let settled = unsure.clone().next_back().map_or(start, |last| last + 1);
+            match unsure.count() {
+                0 => {}
+                1 => {
+                    let mut ends = Vec::new();
+                    for to in start..settled {
+                        let mut order: Vec<usize> = (start..settled - 1).collect();
+                        order.insert(to - start, settled - 1);
+                        let mut walked = picks.clone();
+                        for at in order {
+                            group_picks(handles, at..at + 1, &walked, &mut next);
+                            std::mem::swap(&mut walked, &mut next);
+                        }
+                        walked.retain(|pick| !ends.contains(pick));
+                        ends.append(&mut walked);
+                    }
+                    picks = ends;
+                }
+                _ => {
+                    group_picks(handles, start..settled, &picks, &mut next);
+                    std::mem::swap(&mut picks, &mut next);
+                }
+            }
+            for at in settled..end {
                 group_picks(handles, at..at + 1, &picks, &mut next);
                 std::mem::swap(&mut picks, &mut next);
             }
@@ -1972,14 +2005,14 @@ fn group_picks(
 /// its family's), and those made in the run's first archive object lie in memory in the order
 /// made (rule 2 of line RG-F3 item WKF-L3); where a later object's scope keeps them (XML2/JSON's
 /// one scope, decision D93-4), a handle of that object that takes one of those records has its
-/// rank there too. A record that a later archive object makes has none, nor has one that may lie
-/// in memory that NCBI freed before ([`takes_outgrown_list`]), nor one that no Bioseq's add makes
+/// rank there too. A record that a later archive object makes has none; one that may lie in
+/// memory that NCBI freed before has its place at most ([`takes_outgrown_list`]); nor has one that no Bioseq's add makes
 /// (a query location's Seq-id alone: no Bioseq holds it, so it is never the handle a lookup
 /// takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
-    /// The rank of each info key; `None` for a record whose place in memory LOSAT does not know.
-    ranks: FxHashMap<Box<[u8]>, Option<u64>>,
+    /// The rank of each info key, and whether the record may lie below that place too.
+    ranks: FxHashMap<Box<[u8]>, (u64, bool)>,
 }
 
 impl HandleRanks {
@@ -1997,46 +2030,52 @@ impl HandleRanks {
     }
 
     /// Records the records that the Seq-ids `ids` of one Bioseq make, in that order: each of the
-    /// next rank ([`add`](Self::add)), or of none where `known` is false.
+    /// next rank ([`add`](Self::add)), which it has at most where `known` is false.
     pub(crate) fn add_bioseq<'i>(
         &mut self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
         known: bool,
     ) {
         for id in ids {
-            if known {
-                self.add(id);
-            } else {
-                self.insert(id, None);
-            }
+            self.insert(id, !known);
         }
     }
 
     /// Records the record of the text id `id` (no other), of the next rank, where it is the first
     /// of its info.
     pub(crate) fn add(&mut self, id: &ParsedSeqId) {
-        self.insert(id, Some(self.ranks.len() as u64));
+        self.insert(id, false);
     }
 
-    /// Records the record of the text id `id` (no other), of the rank `rank`, where it is the
-    /// first of its info.
-    fn insert(&mut self, id: &ParsedSeqId, rank: Option<u64>) {
+    /// [`add`](Self::add), of the next rank at most where `at_most`.
+    fn insert(&mut self, id: &ParsedSeqId, at_most: bool) {
         if id.textseq().is_none() {
             return;
         }
         let Ok(Some(key)) = mask_info_key(id) else {
             return;
         };
+        let rank = (self.ranks.len() as u64, at_most);
         self.ranks.entry(key.into_boxed_slice()).or_insert(rank);
     }
 
     /// The rank of the record of the id `id`, `None` where not known.
     pub(crate) fn rank(&self, id: &ParsedSeqId) -> Option<u64> {
+        self.held(id).map(|(rank, _)| rank)
+    }
+
+    /// Whether the record of the id `id` may lie below its place in the order made
+    /// ([`takes_outgrown_list`]): never above it, so before each record made after it.
+    pub(crate) fn at_most(&self, id: &ParsedSeqId) -> bool {
+        self.held(id).is_some_and(|(_, at_most)| at_most)
+    }
+
+    fn held(&self, id: &ParsedSeqId) -> Option<(u64, bool)> {
         if self.ranks.is_empty() {
             return None;
         }
         let key = mask_info_key(id).ok()??;
-        self.ranks.get(key.as_slice()).copied().flatten()
+        self.ranks.get(key.as_slice()).copied()
     }
 }
 

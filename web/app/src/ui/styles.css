@@ -2874,10 +2874,11 @@ pre.range-text > .output-chunk {
   overflow-wrap: anywhere;
 }
 
-/* Below 480 px each label of the lists of labels and values (the header block, Run details, the runs of the candidates) is above its
-   value, which then has the whole width: beside a column of labels such as "Threads requested", the values of a
-   320 px window had 114 to 134 px, and option names such as -min_raw_gapped_score broke inside (line WQA's sweep 2,
-   S2-1 round 2, 2026-11-20). OptionName's break at the line's end stays for a name longer than the whole line. */
+/* Below 480 px each label of the lists of labels and values (the header block, Run details, the runs of the
+   candidates) is above its value, which then has the whole width: beside a column of labels such as "Threads
+   requested", the values of a 320 px window had 114 to 134 px, and option names such as -min_raw_gapped_score broke
+   inside (line WQA's sweep 2, S2-1 round 2, 2026-11-20). OptionName's break at the line's end stays for a name
+   longer than the whole line. */
 @media (max-width: 479px) {
   .results-summary {
     grid-template-columns: minmax(0, 1fr);

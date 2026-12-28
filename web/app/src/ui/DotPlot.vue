@@ -125,8 +125,8 @@ if (measuring !== null) measuring.font = TITLE_FONT;
 /** The query's axis title in the unit of the whole query (the longest it gets), its ID whole. */
 const wholeXTitle = computed(() => `Query ${queryId.value} (${axisUnit(extent.value.x, units.value.query).name}${scaleNote(weights.value?.x ?? 1)})`);
 /**
- * The title's width as the canvas itself measured it when it was drawn, which takes the place of `measuring`'s: Firefox
- * can give the same title another width there (it cut the ID of a title that had been measured as fitting).
+ * The title's width as the plot's own canvas measures it (`measureXTitle`), which takes the place of `measuring`'s:
+ * Firefox can give the same title another width there (it cut the ID of a title that had been measured as fitting).
  */
 const drawnXTitle = shallowRef<{ readonly title: string; readonly width: number }>();
 /**
@@ -282,7 +282,17 @@ function prepare(canvas: HTMLCanvasElement | undefined): CanvasRenderingContext2
 
 // --- drawing -------------------------------------------------------------------------------------
 
+/** Measures the query's axis title with the canvas that draws it, before that canvas gets its size. */
+function measureXTitle(): void {
+  const context = base.value?.getContext('2d');
+  if (context == null) return;
+  context.font = TITLE_FONT;
+  const [title, { width }] = [wholeXTitle.value, context.measureText(wholeXTitle.value)];
+  if (drawnXTitle.value?.title !== title || drawnXTitle.value.width !== width) drawnXTitle.value = { title, width };
+}
+
 function drawBase(): void {
+  measureXTitle();
   const context = prepare(base.value);
   if (context === null) return;
   const [W, H] = [canvasWidth.value, canvasHeight.value];
@@ -399,9 +409,6 @@ function drawBase(): void {
 
   context.font = TITLE_FONT;
   context.textBaseline = 'top';
-  // Another width than the canvas was sized for sizes it again, and the watch of `canvasWidth` draws it.
-  const whole = { title: wholeXTitle.value, width: context.measureText(wholeXTitle.value).width };
-  if (drawnXTitle.value?.title !== whole.title || drawnXTitle.value.width !== whole.width) drawnXTitle.value = whole;
   const xTitle = axisTitle(context, 'Query', queryId.value, xTicks.unit.name, weights.value?.x ?? 1, W - 2 * PAD);
   context.fillText(xTitle, within(b.left + b.width / 2, context.measureText(xTitle).width, W), PAD);
   const yTitle = axisTitle(context, 'Subject', subjectId.value, yTicks.unit.name, weights.value?.y ?? 1, H - 2 * PAD);

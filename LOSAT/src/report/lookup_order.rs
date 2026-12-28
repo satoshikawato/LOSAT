@@ -146,6 +146,11 @@ impl Lookups {
         }
     }
 
+    /// Whether the reports look every `-subject` record up, hit or not.
+    pub(crate) fn asks_every_record(self) -> bool {
+        self.order == Order::Records
+    }
+
     /// Whether the reports look a query with a hit up by another id than its Seq-loc's.
     pub(crate) fn names_queries(self) -> bool {
         self.order == Order::Sam

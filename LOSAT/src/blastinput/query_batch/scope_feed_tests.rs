@@ -47,15 +47,12 @@ fn masks(letters: &[u8]) -> bool {
     letters.windows(4).any(|four| four == b"AAAA")
 }
 
-/// The records `cases`, each with a title of its own.
-fn records(cases: &[Case], title: &str) -> Vec<FastaRecord> {
+/// The records `cases`.
+fn records(cases: &[Case]) -> Vec<FastaRecord> {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     let mut fasta = String::new();
-    for (at, case) in cases.iter().enumerate() {
-        let title = match case.titled {
-            true => format!(" {title}{at}"),
-            false => String::new(),
-        };
+    for case in cases {
+        let title = if case.titled { " title" } else { "" };
         let letters = if case.masked { "AAAA" } else { "ACGT" };
         let letters = &letters.repeat(case.length / 4 + 1)[..case.length];
         fasta.push_str(&format!(">{}{title}\n{letters}\n", case.ids));
@@ -86,8 +83,8 @@ struct Read {
 }
 
 fn read(run: &Run<'_>) -> Read {
-    let queries = records(run.queries, "q");
-    let subjects = records(run.subjects, "s");
+    let queries = records(run.queries);
+    let subjects = records(run.subjects);
     let id_scope = IdScope::new();
     let of_role = |record: &FastaRecord, role: &str| {
         let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
@@ -132,7 +129,10 @@ fn read(run: &Run<'_>) -> Read {
     // BLASTN reads an accession alone beside a version of it as no other program does.
     let program = if run.dust { "BLASTN" } else { "TBLASTX" };
     let mut scopes = QueryScopes::new(span, program)
-        .with_subject_types(crate::seqid::mask_handle::TypesWritten::None, [])
+        .with_subject_types(
+            crate::seqid::mask_handle::TypesWritten::None,
+            (subjects.iter().filter(|_| run.subject)).map(FastaRecord::believed),
+        )
         .with_batch_starts(true)
         .with_query_range(range);
     if !run.subject {
@@ -465,4 +465,70 @@ fn a_title_warns_of_the_id_of_a_sequence_found_as_a_query() {
     assert_eq!(warnings(&[]), bare.repeat(2));
     let named = line("gb|KCW99999.1|KCNB");
     assert_eq!(warnings(&[0]), format!("{bare}{named}{bare}"));
+}
+
+// Review RVS2 W7: the archive's list looks every `-subject` record up at the run's first archive, in
+// order; an accession alone behind records of it is the one of the highest version
+// (`report::db_subject::archive_listed`), and DUST's synonyms of a later batch's query warn of it.
+#[test]
+fn an_archives_list_resolves_an_accession_alone() {
+    let masked = |version: i32| Case {
+        masked: true,
+        ..titled(&format!("gb|KCW99999.{version}|"), 60, &[])
+    };
+    let plain = |version: i32| titled(&format!("gb|KCW99999.{version}|"), 60, &[]);
+    let alone = || titled("gb|KCW99999|", 70, &[]);
+    let line = |id: &str, held: &str| {
+        format!(
+            "Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[{id}]: id gb|KCW99999| is resolved \
+             to another Bioseq[{held}]\n"
+        )
+    };
+    let (one, two) = ("gb|KCW99999.1|", "gb|KCW99999.2|");
+    for (queries, subjects, warnings) in [
+        (
+            [masked(1), plain(2)],
+            [plain(1), plain(2), alone()],
+            line(one, two),
+        ),
+        (
+            [plain(1), masked(2)],
+            [plain(1), plain(2), alone()],
+            String::new(),
+        ),
+        (
+            [masked(1), plain(2)],
+            [alone(), plain(1), plain(2)],
+            line(one, "gb|KCW99999|"),
+        ),
+        (
+            [masked(1), plain(2)],
+            [plain(1), alone(), plain(2)],
+            String::new(),
+        ),
+    ] {
+        // A record is a query's own where it has its letters.
+        let own = |case: &Case| {
+            let same = |query: &&Case| query.ids == case.ids;
+            queries.iter().find(same).unwrap_or(case).clone()
+        };
+        let subjects = subjects.each_ref().map(own);
+        let [first, second] = queries.clone();
+        let found = read(&Run {
+            outfmts: &[11],
+            subject: true,
+            dust: true,
+            batch_size: 100,
+            range: None,
+            queries: &[
+                titled("lcl|a", 70, &[]),
+                titled("lcl|b", 55, &[]),
+                first,
+                second,
+            ],
+            subjects: &subjects,
+        });
+        assert_eq!((found.queries, found.refused), (vec![0, 1, 2, 3], None));
+        assert_eq!(found.warnings, warnings);
+    }
 }

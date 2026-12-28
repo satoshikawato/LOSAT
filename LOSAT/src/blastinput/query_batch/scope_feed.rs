@@ -11,6 +11,9 @@
 //! - a `-subject` record that the scope finds as a query with other contents (`IdScope::differs`);
 //! - one without a title of an accession that a query has without a version
 //!   (`IdScope::binds_query`);
+//! - with the BLAST archive, whose list looks every record up: two records of an accession with
+//!   and without a version, of which the one read later is the other
+//!   (`report::db_subject::archive_listed`);
 //! - two queries of a database search in outfmt 5 of one accession in two forms or versions
 //!   (`QueryScopes::with_whole_run_of`).
 //!
@@ -159,8 +162,11 @@ impl QueryScopes {
                 Some((&ids.ids[..], !super::dust_binds::is_untitled(record, ids)))
             })
         };
-        let of_records =
-            (asks.id_scope).is_some_and(|scope| scope.differs() || scope.binds_query(records()));
+        let both = crate::seqid::id_scope::MATCH_FORMS_ACCESSION;
+        let of_records = (asks.id_scope)
+            .is_some_and(|scope| scope.differs() || scope.binds_query(records()))
+            || (asks.orders.iter()).any(|order| order.asks_every_record())
+                && self.subject_forms & both == both;
         if !(of_records || self.logs_from_start) {
             return;
         }

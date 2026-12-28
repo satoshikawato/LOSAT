@@ -4,9 +4,11 @@
 //!
 //! - RESOLVE ([`ScopeLog::look_up`]): the first lookup of a handle picks a Bioseq among those held
 //!   then, and the map keeps it: a record added later does not change it. The pick: the queries,
-//!   then the `-subject` records; in each, a Bioseq with the handle itself, else NCBI's walk of the
-//!   handles that the id matches weakly (`relation::weak_match_choice_of`). Of several Bioseqs with
-//!   one handle, one that a lookup resolved before goes first, then the first added.
+//!   then the `-subject` records that a lookup resolved before (NCBI's scope has read those alone;
+//!   `report::db_subject::archive_listed`), then the others; in each, a Bioseq with the handle
+//!   itself, else NCBI's walk of the handles that the id matches weakly
+//!   (`relation::weak_match_choice_of`). Of several queries with one handle, one that a lookup
+//!   resolved before goes first, then the first added.
 //! - PEEK ([`ScopeLog::peek`]): the same answer, nothing kept.
 //! - SYNONYMS ([`ScopeLog::ask_synonyms`]), asked once a Bioseq: each handle that exists and that
 //!   an id of the Bioseq reverse-matches (the tree, the accession, the version or none, any name),
@@ -48,11 +50,14 @@ pub(crate) enum Taken {
     Sequence(u32),
 }
 
-/// The sources of a scope's records in the order in which a lookup asks them.
-const SOURCES: [fn(Taken) -> bool; 3] = [
-    |taken| matches!(taken, Taken::Query(_)),
-    |taken| matches!(taken, Taken::Record(_)),
-    |taken| matches!(taken, Taken::Sequence(_)),
+/// A source of a scope's records, in the order in which a lookup asks them ([`SOURCES`]).
+type Source = fn(&Peer) -> bool;
+
+const SOURCES: [Source; 4] = [
+    |peer| matches!(peer.taken, Taken::Query(_)),
+    |peer| matches!(peer.taken, Taken::Record(_)) && peer.looked_up,
+    |peer| matches!(peer.taken, Taken::Record(_)),
+    |peer| matches!(peer.taken, Taken::Sequence(_)),
 ];
 
 /// What a lookup of a Seq-id finds.
@@ -410,9 +415,9 @@ impl ScopeLog {
     }
 
     /// The first record of `source` with the handle `form`: one that a lookup resolved before.
-    fn holder(&self, form: &[u8], source: fn(Taken) -> bool) -> Option<usize> {
+    fn holder(&self, form: &[u8], source: Source) -> Option<usize> {
         let mut holders =
-            (self.holders.get(form)?.iter().copied()).filter(|&at| source(self.peers[at].taken));
+            (self.holders.get(form)?.iter().copied()).filter(|&at| source(&self.peers[at]));
         let first = holders.next()?;
         if self.peers[first].looked_up {
             return Some(first);
@@ -429,7 +434,7 @@ impl ScopeLog {
     }
 
     /// The pick among the records of `source` with a handle that `id` matches weakly.
-    fn weak_pick(&self, id: &ParsedSeqId, source: fn(Taken) -> bool) -> Option<Answer> {
+    fn weak_pick(&self, id: &ParsedSeqId, source: Source) -> Option<Answer> {
         if let Some(other) = other_form_id(id) {
             let holder = form_of(&other).and_then(|form| self.holder(&form, source));
             return holder.map(|at| Answer::Of(self.peers[at].taken));
@@ -438,7 +443,7 @@ impl ScopeLog {
         let mut peers: Vec<usize> = classes.flatten().copied().collect();
         peers.sort_unstable();
         peers.dedup();
-        peers.retain(|&at| source(self.peers[at].taken));
+        peers.retain(|&at| source(&self.peers[at]));
         if peers.iter().any(|&at| self.peers[at].ids.is_none()) {
             return Some(Answer::Untold);
         }

@@ -4576,7 +4576,7 @@ result for each pattern occurrence, so its alignments join within one occurrence
 has `one` alone and the second `two` and `other`: the two ids follow each other in the round's hit list, and NCBI
 writes two hits (rows `db.sh1ids.psiblast.phi.apart.*`). In `pho` the first has `one` and `two`, the second `other`,
 whose E-value is between theirs: NCBI writes one hit for the two, which LOSAT refuses (rows
-`db.sh1ids.psiblast.phi.join.*`). Rows in `tests/db_search_manifest/psiblast.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0
+`db.sh1ids.psiblast.phi.join.*`; `.qcovus`, which NCBI counts for `blastn` alone, is written). Rows in `tests/db_search_manifest/psiblast.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0
 from `LOSAT/tests/db_search/sh1_ids`:
 
     for d in phc pho; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done

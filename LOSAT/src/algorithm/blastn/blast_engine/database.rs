@@ -2252,9 +2252,10 @@ pub(super) fn parsed_shown(
         joined: pairwise
             || output_formats.iter().any(|format| {
                 format.is_structured_xml()
-                    || format
-                        .tabular_spec()
-                        .is_some_and(|spec| spec.needs().joins_subjects())
+                    || format.tabular_spec().is_some_and(|spec| {
+                        spec.needs()
+                            .joins_subjects(crate::blastinput::app::Program::Blastn)
+                    })
             }),
         sam: output_formats
             .iter()

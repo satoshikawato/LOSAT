@@ -1218,9 +1218,10 @@ impl ReportedAsks {
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
             joined: matches!(options.outfmt, 0..=5 | 13..=16)
-                || options
-                    .tabular
-                    .is_some_and(|spec| spec.needs().joins_subjects()),
+                || options.tabular.is_some_and(|spec| {
+                    spec.needs()
+                        .joins_subjects(crate::blastinput::app::Program::Blastx)
+                }),
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             every_list: options.outfmt == 18,

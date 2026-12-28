@@ -4680,7 +4680,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   shows the first in both reports (rows `db.qlo.{bp,dl,tx}.apart.b1.f5`, `db.qlo.ps.apart.f5`). `qnn_apart_same.fna`: the
   same letters twice, which SAM does not tell apart. `qnn_apart_dust.fna`: the first with 60 bases of `AT`, which DUST
   masks, so that it takes the ids of both; `qnn_apart_dust_names.fna`: so with the names `KCNB` and `KCNA`;
-  `qnn_apart_dust_disp.fna`: so for the display ID of `sn_sevd.fa` (`gb|AAQ00004.1|NMX`, then `gb|AAQ00004.1|`).
+  `qnn_apart_dust_disp.fna`: so for the display ID of `sn_sevd.fa` (`gb|AAQ00004.1|NMX`, then `gb|AAQ00004.1|`), as a
+  `-subject` record and as a database sequence (rows `db.qlo.bn.sub.apart.dust.f17sq`, `db.qlo.bn.apart.dust.disp.{f0,f17sq}`).
   `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
   letters of `lcl|kcb5`: NCBI's third section is the second query's, LOSAT refuses the run (rows
   `db.qlo.{bp,tx}.apart.loc.f6.reject`, `db.qlo.bn.sub.apart.after.f6.reject`, there after the first batch).
@@ -4689,6 +4690,12 @@ reported sequence found as a query by its own or weak id shows that query's whol
   one title (row `db.qlo.bp.apart.record.f0`). `qpn_apart.fna`: `gi|7|gb|KCW91010.1|KCNA first` (bases of 90 random residues),
   `gi|7|gb|KCW91010.1| second` and `lcl|rep reports` (of residues 21-80 and 1-90): the organism report lists none of them
   (row `db.qlo.bx.apart.f18`).
+- `qpp_latepair.faa`: `gb|KCW91004| skipped` (the first 20 residues of `sp_sevd.fa`, whose display ID it has; `-query_loc 31-120`
+  skips it), `gb|KCW91004.1|KCNA first` (all of them), `gb|KCW91004.1| second` (40 random residues, then residues 41-120) and
+  `lcl|o other`, in query batches of one: every description line writes the first record's title, and LOSAT would show the
+  second query of the accession as the first (row `db.qlo.bp.sub.latepair.f2.reject`).
+- `qnn_girep.fna`: `gi|91011|gb|AAQ00004.1| first` and `gi|91011| second` (bases 1-260 and 1-200 of `sn_sevd.fa`): NCBI finds
+  the first for the ID of the second, so SAM names both queries `AAQ00004.1` (row `db.qlo.bn.sam.girep.f17`).
 - `sn_ver.fa`: the letters of `sn_sevd.fa` as `>gi|91011|gb|AAQ00004.1| subject with a version`. `qnn_names_bound.fna`:
   `gb|AAQ00004.1|NMX first` (100 random bases, then bases 1-200 of the record), `lcl|rep reports` and `gb|AAQ00004.1| second`
   (90 random bases), in query batches of one: the first batch's description line binds the record's display ID to the first

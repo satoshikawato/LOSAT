@@ -24,6 +24,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -1635,6 +1636,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// Which of tied `-subject` Bioseqs a lookup finds, also after the replay
     /// ([`Self::of_object`], `SubjectScope::tied`).
     tied: TiedSubjects,
+    /// The run's ([`LoaderRun`]), and whether the archive file has more than one object.
+    title_risk: Rc<std::cell::Cell<RunRisk>>,
+    several: bool,
     /// The handles of the text ids of the Bioseqs of each [`QueryDataSource`] (`obj1_ids`,
     /// `query_ids`, `location_ids`), each made by the first lookup whose keys find several of
     /// them (`source_holding`).
@@ -2121,6 +2125,8 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             query_of,
             subjects,
             subject_ids,
+            title_risk: Rc::clone(&loaders.title_risk),
+            several: loaders.several_objects(),
             tied: TiedSubjects::default(),
             added_handles: Default::default(),
             ranks: (loaders.object_ranks()).map_or_else(OnceCell::new, OnceCell::from),
@@ -2945,9 +2951,18 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// NCBI's lookups find ([`SubjectScope::note_risk`]) and its input alone, without the order of
     /// those lookups, does not tell which Bioseq each Seq-id names ([`Self::finds_alike`]). Line
     /// RG-F3 item WKF-L3, review 18 H-2.
+    ///
+    /// Both can be of two objects of the archive file, of which LOSAT refuses the later one (cells
+    /// `c2t_22_77` and `c2t_232_48`, NCBI BLAST+ 2.17.0 rc 0, each twice).
     pub(super) fn refused_binds(&self) -> Option<&'static str> {
         let risk = self.subject_scope()?.risk.as_ref()?;
-        self.finds_alike(risk).then_some(risk.why)
+        let before = self.title_risk.get();
+        let now = RunRisk {
+            why: before.why.or(risk.why),
+            alike: before.alike || self.finds_alike(risk),
+        };
+        self.title_risk.set(now);
+        now.why.filter(|_| now.alike)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
@@ -2956,8 +2971,10 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// Whether a query location or a subject id of the object names several Bioseqs of the request
     /// alike ([`Self::holders_alike`]), or a hit list of `risk` joins Seq-aligns by their ids
     /// otherwise than by the best ids of the Bioseqs found: in a pairwise report two hits that
-    /// follow each other, of a query none of whose hits shares a Bioseq with another, or under a
-    /// sort any two hits that share one; in the organism report any two, also those of one Bioseq under ids that do not match.
+    /// follow each other (an id that no Bioseq holds is a hit between them), of a query none of
+    /// whose hits shares a Bioseq with another, or under a sort or in a query-anchored report any
+    /// two hits that share one, also past the report's limits; in the organism report any two,
+    /// also those of one Bioseq under ids that do not match.
     fn finds_alike(&self, risk: &TitleRisk) -> bool {
         let several = Some(Finds::Several);
         let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
@@ -2975,33 +2992,46 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             for id in ids {
                 match self.holders_alike(id) {
                     Some(Finds::Several) => return true,
-                    Some(Finds::One(place)) => found.push((id, place)),
-                    None => {}
+                    Some(Finds::One(place)) => found.push((id, Some(place))),
+                    None => found.push((id, None)),
                 }
             }
             let differs = match risk.joins {
                 HitJoins::None => false,
                 HitJoins::Following { sorted } => {
-                    let mut hit = 0;
+                    // Each Bioseq with the runs of ids that find it.
                     let mut hits: Vec<(usize, usize)> = Vec::with_capacity(found.len());
+                    let (mut hit, mut next_joins) = (0, false);
                     for (at, &(id, place)) in found.iter().enumerate() {
-                        hit += usize::from(at > 0 && !matches(found[at - 1].0, id));
-                        hits.push((place, hit));
+                        if let Some(&(before, of)) = at.checked_sub(1).and_then(|at| found.get(at))
+                        {
+                            if !matches(before, id) {
+                                hit += 1;
+                                next_joins |= matches!((of, place), (Some(a), Some(b))
+                                    if best_match(a, b));
+                            }
+                        }
+                        hits.extend(place.map(|place| (place, hit)));
                     }
-                    let next_joins = hits
-                        .windows(2)
-                        .any(|two| two[0].1 != two[1].1 && best_match(two[0].0, two[1].0));
                     hits.sort_unstable();
                     hits.dedup();
                     let shared = hits.windows(2).any(|two| two[0].0 == two[1].0);
                     // One Bioseq a hit, else the hits are the runs of ids, which a sort can join.
-                    (sorted && shared) || (next_joins && !shared && hits.len() == hit + 1)
+                    let mut held: Vec<usize> = hits.iter().map(|&(_, hit)| hit).collect();
+                    held.sort_unstable();
+                    let joined = held.windows(2).any(|two| two[0] == two[1]);
+                    (sorted && shared) || (next_joins && !shared && !joined)
                 }
-                HitJoins::Any => found.iter().enumerate().any(|(at, &(a, of_a))| {
-                    found[at + 1..]
-                        .iter()
-                        .any(|&(b, of_b)| matches(a, b) != (of_a == of_b || best_match(of_a, of_b)))
-                }),
+                HitJoins::Any => {
+                    let held: Vec<_> = (found.iter())
+                        .filter_map(|&(id, place)| Some((id, place?)))
+                        .collect();
+                    held.iter().enumerate().any(|(at, &(a, of_a))| {
+                        held[at + 1..].iter().any(|&(b, of_b)| {
+                            matches(a, b) != (of_a == of_b || best_match(of_a, of_b))
+                        })
+                    })
+                }
             };
             if differs {
                 return true;
@@ -3246,6 +3276,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             handles,
         );
         scope.tied = self.tied;
+        scope.several = self.several;
         if let Some(kept) = kept {
             scope.seed(kept);
         }
@@ -4142,6 +4173,10 @@ pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
     /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
     objects: std::cell::Cell<u64>,
+    /// Whether an archive object follows the one begun last ([`Self::note_last`]).
+    follows: std::cell::Cell<bool>,
+    /// What the objects so far say of titles that can change NCBI's lookups.
+    title_risk: Rc<std::cell::Cell<RunRisk>>,
     /// The ranks of the records that the first object's request made, which XML2/JSON's one
     /// scope keeps for the objects after it (`keep_first_ranks`).
     first_ranks: OnceCell<Arc<HandleRanks>>,
@@ -4165,6 +4200,16 @@ impl LoaderRun {
         self.objects.set(self.objects.get() + 1);
         self.subjects_read.set(false);
         self.reads_noted.set(false);
+    }
+
+    /// Notes whether the object begun last is the archive's last one.
+    pub(super) fn note_last(&self, last: bool) {
+        self.follows.set(!last);
+    }
+
+    /// Whether the archive has more than one object.
+    fn several_objects(&self) -> bool {
+        self.follows.get() || !self.first_object()
     }
 
     /// The database sequences `oids` of the current object whose loads NCBI may not have made for
@@ -8664,6 +8709,7 @@ fn located_in<'r>(
             // Object 1's locations looked up again (`structured`).
             None => TiedSubjects::FirstAdded,
         };
+        scope.several = inputs.loaders.several_objects();
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
         // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
         if let Some(kept) = plan.and_then(|(plan, _)| plan.kept) {
@@ -9033,6 +9079,8 @@ pub(super) struct SubjectScope {
     titled: Vec<bool>,
     /// What those titles can change ([`Self::note_risk`]).
     risk: Option<TitleRisk>,
+    /// Whether the archive file has more than one object ([`RunRisk`]).
+    several: bool,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
@@ -9076,19 +9124,28 @@ impl HandleState {
 enum HitJoins {
     /// By each Seq-align's own lookup.
     None,
-    /// Those that follow each other (the pairwise and query-anchored reports), here in the sorted
-    /// order where `sorted` (`-sorthits`, `-sorthsps`).
+    /// Those that follow each other (the pairwise and query-anchored reports); `sorted` where two
+    /// hits of one Bioseq do not stay apart in it (`-sorthits`, `-sorthsps`, `-outfmt 1` to `4`).
     Following { sorted: bool },
     /// Each with the last one taken (the organism report).
     Any,
 }
 
+/// Of the objects of an archive file so far ([`ScopeBioseqs::refused_binds`]): LOSAT's words for
+/// titles that can change what NCBI's lookups find, and whether the ids of one object name
+/// several Bioseqs alike.
+#[derive(Clone, Copy, Default)]
+struct RunRisk {
+    why: Option<&'static str>,
+    alike: bool,
+}
+
 /// Titles of an object that can change what NCBI's lookups find ([`SubjectScope::note_risk`]).
 struct TitleRisk {
-    /// LOSAT's words for them.
-    why: &'static str,
-    /// The subject ids of each result set's Seq-aligns that the report looks up, in the archive's
-    /// order, equal ones that follow each other once; a list ends at one not looked up.
+    /// LOSAT's words for them; none in an archive of several objects, whose others can have some.
+    why: Option<&'static str>,
+    /// The subject ids of each result set's Seq-aligns, in the archive's order, equal ones that
+    /// follow each other once, also those that the report does not look up.
     hits: Vec<Vec<ParsedSeqId>>,
     joins: HitJoins,
 }
@@ -9159,6 +9216,8 @@ pub(super) enum RowIds<'s> {
         descriptions: usize,
         alignments: usize,
         order: super::pairwise::ReportOrder,
+        /// Whether the report is a query-anchored one (`-outfmt 1` to `4`).
+        anchored: bool,
     },
 }
 
@@ -9166,8 +9225,10 @@ impl RowIds<'_> {
     /// How the report of these rows joins Seq-aligns into hits.
     fn hit_joins(self) -> HitJoins {
         match self {
-            RowIds::Pairwise { order, .. } => HitJoins::Following {
-                sorted: order.sort.sorts(),
+            RowIds::Pairwise {
+                order, anchored, ..
+            } => HitJoins::Following {
+                sorted: order.sort.sorts() || anchored,
             },
             RowIds::TaxSubjects(_) => HitJoins::Any,
             _ => HitJoins::None,
@@ -9520,6 +9581,7 @@ impl SubjectScope {
             turn: 0,
             titled: Vec::new(),
             risk: None,
+            several: false,
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
@@ -9665,21 +9727,29 @@ impl SubjectScope {
 
     /// Notes, after the lookups of the plan `plan`, whether the titles that the report makes can
     /// change what they find in NCBI's scope ([`Self::titles_bind`], [`Self::dates_mix`]), with
-    /// the subject ids looked up, of which [`ScopeBioseqs::refused_binds`] then judges.
+    /// the subject ids of the result sets (of the first `cut` subjects where `PruneSeqalign` ends
+    /// a set), of which [`ScopeBioseqs::refused_binds`] then judges. SAM makes no title.
     fn note_risk(&mut self, held: ScopeHeld<'_, '_>, plan: &PrefetchAligns<'_, '_>) {
-        let Some(why) = self.risk_of((held.subjects, held.queries)) else {
-            return;
+        let whole = match plan.rows {
+            RowIds::RefTarget { .. } => return,
+            RowIds::Pairwise { .. } | RowIds::TaxSubjects(_) => true,
+            RowIds::QuerySubject | RowIds::Fields(_) => false,
         };
+        let why = self.risk_of((held.subjects, held.queries));
+        if why.is_none() && !self.several {
+            return;
+        }
         let mut hits = Vec::with_capacity(plan.sets.len());
         for set in plan.sets {
+            let set = &plan.alignments[set.clone()];
+            let pruned = || super::archive::prune_seqalign_len(set, plan.cut, |_, _| {});
+            let kept = if whole { Ok(set.len()) } else { pruned() };
             let mut ids: Vec<ParsedSeqId> = Vec::new();
-            for align in iter_set(&plan.alignments[set.clone()], false) {
+            for align in iter_set(&set[..kept.unwrap_or(set.len())], false) {
                 let Ok(id) = align.seq_id(1) else {
                     break;
                 };
-                if !(self.state(self.ids.read(id).handle)).is_some_and(HandleState::is_bound) {
-                    hits.push(std::mem::take(&mut ids));
-                } else if ids.last() != Some(id) {
+                if ids.last() != Some(id) {
                     ids.push(id.clone());
                 }
             }
@@ -9690,6 +9760,51 @@ impl SubjectScope {
             hits,
             joins: plan.rows.hit_joins(),
         });
+    }
+
+    /// Gives up the order of the object's lookups where its titles can change what they find
+    /// (`risk`): each handle that the prefetch did not bind then gives the Bioseq that the Seq-id
+    /// names by the data sources alone, of the query Bioseqs, the Bioseqs of the query locations
+    /// `locations`, then the others ([`ScopeBioseqs::holders_alike`], which refuses several
+    /// alike), a description line its own Bioseq. Returns the locations' answers. Line RG-F3 item
+    /// WKF-L3, review 20 H-3: cells `r20_d1` and `c2t_31_26` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    fn answer_by_ids(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        plan: &PrefetchAligns<'_, '_>,
+        locations: &[&ParsedSeqId],
+    ) -> Vec<ScopeAnswer> {
+        for state in &mut self.states {
+            state.resolved.take_if(|(_, turn)| *turn > 0);
+        }
+        drop(std::mem::take(&mut self.before));
+        self.found.fill(false);
+        self.shows_other = false;
+        let mut answers = Vec::with_capacity(locations.len());
+        for id in locations {
+            let entry = self.ids.entry(id);
+            let state = self.state(entry.handle);
+            answers.push(if state.is_some_and(|state| state.queries.is_some()) {
+                Ok(None)
+            } else {
+                self.lookup(held, &entry, id, self.blockers())
+            });
+        }
+        for (id, answer) in locations.iter().zip(&answers) {
+            let handle = self.ids.entry(id).handle;
+            let bound = self.state(handle).is_some_and(HandleState::is_bound);
+            self.keep(held.subjects, handle.filter(|_| !bound), answer);
+        }
+        let mut headers = std::mem::take(&mut self.headers);
+        let mut index = plan.headers;
+        for answer in &mut headers {
+            let subject = (index.as_mut()).and_then(|at| next_header_subject(at, self.found.len()));
+            if let Some(id) = subject.and_then(|at| held.subjects[at].best_id()) {
+                *answer = self.lookup(held, &self.id_entry(id), id, self.blockers());
+            }
+        }
+        self.headers = headers;
+        answers
     }
 
     /// LOSAT's words for what the titles made can change; `None` where they change nothing.
@@ -10124,6 +10239,7 @@ impl SubjectScope {
                     descriptions,
                     alignments,
                     order,
+                    ..
                 } => self.pairwise_rows(held, set, order, (descriptions, alignments)),
                 RowIds::TaxSubjects(steps) => self.tax_rows(held, set, steps),
                 RowIds::RefTarget { subject_reference } => {
@@ -10137,7 +10253,9 @@ impl SubjectScope {
             stopped = !read;
         }
         self.note_risk(held, plan);
-        if !plan.locations {
+        if self.risk.as_ref().is_some_and(|risk| risk.why.is_some()) {
+            answers = self.answer_by_ids(held, plan, locations);
+        } else if !plan.locations {
             answers = (locations.iter())
                 .map(|id| self.lookup(held, &self.id_entry(id), id, self.blockers()))
                 .collect();
@@ -10433,6 +10551,7 @@ impl SubjectScope {
             descriptions,
             alignments,
             order,
+            anchored: false,
         };
         let mut headings = HitTitles {
             headings: true,

@@ -2511,7 +2511,10 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
 /// up, before or after it, a Seq-id that the title binds and that gives another Bioseq
 /// (`SubjectScope::titles_bind`), not of a Bioseq with a title; the object is refused only where
 /// one of its subject ids names several Bioseqs alike, or its hits are joined by ids otherwise than
-/// by the Bioseqs found (`ScopeBioseqs::finds_alike`).
+/// by the Bioseqs found (`ScopeBioseqs::finds_alike`). The lookups are the prefetch's, each by the
+/// data source; without it the second one gives the untitled Bioseq by itself, with a title too
+/// (cells `a135_ub` and `a135_tb`, NCBI BLAST+ 2.17.0 rc 0, `-outfmt 6`), so the title binds
+/// nothing else.
 #[test]
 fn a_title_that_binds_another_bioseqs_id_is_refused() {
     use crate::report::serial::asn_input::Names;
@@ -2530,38 +2533,48 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
         seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
     };
-    // The words of the risk of the lookups `lookups`, each with the title of the Bioseq found, and
-    // whether the object is refused where a pairwise report, `sorted` or not, shows them as one
-    // query's hits; the Bioseqs are `own` and `other` (ids, title).
-    let judge = |own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
-        let values = [read(own.0, own.1), read(other.0, other.1)];
-        let subjects: Vec<Bioseq<'_>> = (values.iter())
-            .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
-            .collect();
-        let deflines = RefCell::default();
-        let held = ScopeHeld {
-            subjects: &subjects,
-            queries: &[],
-            queries_hold: None,
-            deflines: &deflines,
+    // The words of the risk of the lookups `lookups` (the prefetch's or not), each with the title
+    // of the Bioseq found, and whether the object is refused where a pairwise report, `sorted` or
+    // not, shows them as one query's hits; the Bioseqs are `own` and `other` (ids, title).
+    let judge_of =
+        |prefetch: bool, own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
+            let values = [read(own.0, own.1), read(other.0, other.1)];
+            let subjects: Vec<Bioseq<'_>> = (values.iter())
+                .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+                .collect();
+            let deflines = RefCell::default();
+            let held = ScopeHeld {
+                subjects: &subjects,
+                queries: &[],
+                queries_hold: None,
+                deflines: &deflines,
+            };
+            let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+            for lookup in lookups {
+                let missed = if prefetch {
+                    scope.find_by_source(held, &id(lookup))
+                } else {
+                    matches!(scope.find(held, &id(lookup)), Ok(None))
+                };
+                assert!(!missed, "{lookup}");
+            }
+            for lookup in lookups {
+                scope.hit_title(held, &id(lookup));
+            }
+            let why = scope.risk_of((&subjects, &[]));
+            scope.risk = why.map(|_| TitleRisk {
+                why,
+                hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
+                joins: HitJoins::Following { sorted },
+            });
+            let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+            assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
+            let refused = of.refused_binds();
+            assert!(refused.is_none() || refused == why);
+            (why, refused.is_some())
         };
-        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-        for lookup in lookups {
-            let found = scope.find(held, &id(lookup));
-            assert!(!matches!(found, Ok(None)), "{lookup}");
-            scope.hit_title(held, &id(lookup));
-        }
-        let why = scope.risk_of((&subjects, &[]));
-        scope.risk = why.map(|why| TitleRisk {
-            why,
-            hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
-            joins: HitJoins::Following { sorted },
-        });
-        let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
-        assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
-        let refused = of.refused_binds();
-        assert!(refused.is_none() || refused == why);
-        (why, refused.is_some())
+    let judge = |own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
+        judge_of(true, own, other, lookups, sorted)
     };
     let judged = |own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
         judge(own, other, lookups, false)
@@ -2581,6 +2594,13 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         assert!(binds(own, bare, &[second, first]));
         assert!(binds(own, named, &[first, "gb|ABCDE7|NAMEX"]));
         assert!(!binds(own, bare, &[first]));
+        // Without the prefetch.
+        for (lookups, why) in [
+            ([first, second], None),
+            ([second, first], Some(UNTITLED_BINDS)),
+        ] {
+            assert_eq!(judge_of(false, own, (bare, "two"), &lookups, false).0, why);
+        }
     }
     let own = (versioned, "");
     // The title of a PDB id is made of the id.

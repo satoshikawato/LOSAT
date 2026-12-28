@@ -1601,7 +1601,8 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
 /// The lookups of the report of the Seq-aligns `alignments` in the result sets `sets`, as the
 /// object's scope makes them before the report ([`ScopeBioseqs::replay_subjects`]) after the
 /// prefetch's: for each query the hits that the description table and the alignments show,
-/// at most `descriptions` and `shown` of them, in the order `order` in which the report reads them.
+/// at most `descriptions` and `shown` of them, in the order `order` in which the report reads them,
+/// a query-anchored one where `anchored`.
 fn report_aligns<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     (sets, alignments): (
@@ -1609,7 +1610,7 @@ fn report_aligns<'p, 'a>(
         &'p [crate::report::serial::asn_types::view::V<'a>],
     ),
     (descriptions, shown): (usize, usize),
-    order: ReportOrder,
+    (order, anchored): (ReportOrder, bool),
 ) -> super::tabular::PrefetchAligns<'p, 'a> {
     super::tabular::PrefetchAligns {
         sets,
@@ -1620,6 +1621,7 @@ fn report_aligns<'p, 'a>(
             descriptions,
             alignments: shown,
             order,
+            anchored,
         },
         cut: inputs.hitlist,
         headers: None,
@@ -1781,14 +1783,15 @@ pub(super) fn print_object(
         sort,
         tblastx,
     };
-    let shown = match matrix_only {
-        true => (0, formatting.counts.num_alignments),
-        false => (
-            formatting.counts.num_descriptions,
-            formatting.counts.num_alignments,
-        ),
+    let counts = &formatting.counts;
+    let descriptions = if matrix_only {
+        0
+    } else {
+        counts.num_descriptions
     };
-    let aligns = report_aligns(inputs, (sets, alignments), shown, order);
+    let shown = (descriptions, counts.num_alignments);
+    let read = (order, view != PairwiseView::Pairwise);
+    let aligns = report_aligns(inputs, (sets, alignments), shown, read);
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
@@ -2225,9 +2228,9 @@ pub(super) fn print_object(
             may_list: AtomicBool::new(false),
             lists_in_scores: AtomicBool::new(false),
         };
-        if held_in_hits && view != PairwiseView::Pairwise {
+        if held_in_hits {
             let count = if psi_task { usize::MAX } else { num_alignments };
-            refuse_bioseq_in_rows(&pq, &subjects.sources, (sort, tblastx, count))?;
+            refuse_bioseq_in_hits(&pq, &subjects.sources, inputs, (view, sort, tblastx, count))?;
         }
         planned.push(pq);
         // NCBI's display throws in this query's report: no later query's is made.
@@ -4414,6 +4417,50 @@ fn refuse_bioseq_in_rows(
         return Err(refused(
             "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
              makes per Bioseq",
+        ));
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
+/// Refuses a query `pq` of the object `inputs` with one Bioseq in two hits where LOSAT does not
+/// show them as NCBI does: with a database [`refuse_database_hits`], and in a query-anchored view
+/// [`refuse_bioseq_in_rows`].
+fn refuse_bioseq_in_hits(
+    pq: &PlannedQuery<'_>,
+    sources: &[SubjectSource],
+    inputs: &ObjectInputs<'_>,
+    (view, sort, tblastx, count): (PairwiseView, ReportSort, bool, usize),
+) -> Result<()> {
+    let anchored = view != PairwiseView::Pairwise;
+    if inputs.database.is_some() {
+        refuse_database_hits(anchored, sort)?;
+    }
+    if anchored {
+        refuse_bioseq_in_rows(pq, sources, (sort, tblastx, count))?;
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
+/// Refuses, of a run with a database, a query with one Bioseq in two hits in a query-anchored
+/// report (`anchored`, whatever hits it shows) or under `sort`: the hits' Seq-ids are then not
+/// the sequence's own, and LOSAT does not follow which sequence NCBI's scope gives each after it
+/// made a title (`ScopeBioseqs::refused_binds` judges a run without a database). Line
+/// RG-F3 item WKF-L3, review 20: a sequence of `-num_alignments 1` whose rows NCBI writes in
+/// another order (its real archive `a135`), a query location of another sequence (`a70`).
+fn refuse_database_hits(anchored: bool, sort: ReportSort) -> Result<()> {
+    if anchored {
+        return Err(refused(
+            "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
+             makes per Bioseq",
+        ));
+    }
+    if sort.sorts() {
+        return Err(refused(
+            "a query with one database sequence in two hits under a sort of -sorthits or \
+             -sorthsps (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids \
+             that follow each other",
         ));
     }
     Ok(())

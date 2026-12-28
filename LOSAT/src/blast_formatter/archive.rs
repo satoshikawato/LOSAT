@@ -1035,6 +1035,7 @@ impl<'r, 'o> Run<'r, 'o> {
         diag: &mut Diag,
     ) -> anyhow::Result<ClassSet> {
         self.loaders.next_object();
+        self.loaders.note_last(last);
         let search = search.map_err(stop_error)?;
         if let Some(search) = &search {
             self.read_psi_step(&search.request);
@@ -1194,6 +1195,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// held report at its end (`structured::Document::object`).
     fn print(&mut self, search: Search, last: bool, diag: &mut Diag) -> anyhow::Result<()> {
         self.loaders.next_object();
+        self.loaders.note_last(last);
         self.output.open(&self.options.out, diag.is_cerr())?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and

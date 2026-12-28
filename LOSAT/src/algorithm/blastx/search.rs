@@ -12,6 +12,7 @@ use super::{
     split::{self, split_queries, split_sizes, QueryChunk},
     subjects::Subjects,
 };
+use crate::utils::stop::{Stop, Stopped};
 use anyhow::{ensure, Result};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:235-271
@@ -160,7 +161,8 @@ pub(crate) fn search_core(
         records, subjects, options, sink, pool, prep, scan_end, &past_head,
     )
     .map_err(|error| {
-        if past_head.get() {
+        // A stopped search does not read the database on for its first error.
+        if past_head.get() && !error.is::<Stopped>() {
             subjects.x_past_head(error)
         } else {
             error
@@ -394,6 +396,12 @@ fn x_search_core(
             // their tables on the threads the cap leaves each (x_bx_mem.rs).
             let x_parts =
                 x_bx_mem::build_parts(pool, options, x_cap.is_some(), subjects.len(), false, None);
+            #[cfg(test)]
+            pool.stop().note(if x_cap.is_some() {
+                "blastx capped chunk tasks"
+            } else {
+                "blastx chunk waves"
+            });
             let mut x_next = 0;
             while x_next < chunks.len() {
                 let x_wave = x_cap.map(|(k, _)| x_bx_mem::chunk_wave(pool, k));
@@ -416,6 +424,7 @@ fn x_search_core(
                                 x_containment,
                                 x_cap.map(|(_, per_task)| per_task),
                                 x_parts,
+                                pool.stop(),
                             )
                         })
                         .collect()
@@ -505,6 +514,7 @@ fn x_search_core(
                     x_containment,
                     x_bx_mem::in_capped_batch(pool),
                     is_split,
+                    pool.stop(),
                     sink,
                 )?;
                 super::x_timing::batch(XBatch::ScanPar, x_t);
@@ -645,6 +655,7 @@ fn x_search_core(
                     xdrop,
                     x_containment,
                     x_bx_mem::in_capped_batch(pool) || x_whole.is_some(),
+                    pool.stop(),
                     sink,
                 )?;
                 super::x_timing::batch(XBatch::ScanPar, x_t);
@@ -776,6 +787,7 @@ fn x_subject_waves(
                                                 xdrop,
                                                 oid,
                                                 x_containment,
+                                                pool.stop(),
                                             )
                                         })
                                         .collect::<Vec<_>>()
@@ -816,6 +828,7 @@ fn x_subject_waves(
                     xdrop,
                     oid,
                     x_containment,
+                    pool.stop(),
                 );
                 super::x_timing::batch(XBatch::ScanInline, x_t);
                 computed?
@@ -860,6 +873,7 @@ fn x_compute_chunk(
     x_containment: bool,
     x_par: Option<usize>,
     x_parts: usize,
+    stop: Stop<'_>,
 ) -> Result<Option<(Vec<ContextParameters>, Vec<(usize, SubjectComputation)>)>> {
     let batch = &chunk.prepared;
     let mut params = score_block_for(batch, options.scoring);
@@ -879,6 +893,7 @@ fn x_compute_chunk(
             &lookup,
             xdrop,
             x_containment,
+            stop,
         )?;
         return Ok(Some((params, results)));
     }
@@ -902,6 +917,7 @@ fn x_compute_chunk(
             xdrop,
             oid,
             x_containment,
+            stop,
         )?;
         if !computed.is_empty() {
             results.push((oid, computed));
@@ -1032,7 +1048,12 @@ fn compute_subject_any(
     xdrop: i32,
     oid: usize,
     x_containment: bool,
+    stop: Stop<'_>,
 ) -> Result<SubjectComputation> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413, 1571-1574
+    // A stopped subject is an error, as a refused one: every schedule hands the subjects before
+    // it to the sink and returns the error, so none reads a skipped subject as one without hits.
+    stop.check()?;
     if let Some(option_spaces) = batch.subject_option_spaces.as_deref() {
         return compute_own_subject(
             subjects,

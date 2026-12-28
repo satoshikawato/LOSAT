@@ -3,6 +3,7 @@ import { recordId, recordIds, recordKeys, recordMismatch } from 'losat/domain';
 import {
   duplicateMarks,
   excludedIndicesFor,
+  foundQueries,
   forEachIncluded,
   includedIndex,
   includedLetters,
@@ -214,6 +215,32 @@ describe('record names in the results', () => {
     expect(recordName('gb|AB000001.1|', 'query', 0, shown)).toBe('AB000001.1');
     expect(recordName('gi|6|ref|NP_000006.1|', 'subject', 1, shown)).toBe('NP_000006.1');
     expect(recordName('gb|AB000001.1|', 'query', 0)).toBe('gb|AB000001.1|');
+  });
+
+  it('finds the query that a subject is shown as by its shown ID and length, and does not choose between several', () => {
+    const queries = recordKeys([
+      { id: 'q1', length: 100 },
+      { id: 'q2', length: 200 },
+      { id: 'q2', length: 300 },
+      { id: 'q2', length: 300 },
+    ]);
+    const shown = {
+      query: recordIds(['q1', 'q2', 'q2', 'q2']),
+      subject: recordIds(['s1', 's2', 's3', 's4', 's5']),
+      foundIds: { 1: 'q2', 2: 'q2', 3: 'q9', 4: 'q1' },
+      subjectLengths: { 1: 200, 2: 300, 3: 100, 4: 200 },
+    };
+    expect([0, 1, 2, 3, 4].map(foundQueries(queries, shown))).toEqual([
+      undefined, // Not found as a query: its own record.
+      1, // One query of this ID and length.
+      null, // Two of them.
+      null, // No query of this ID.
+      null, // The ID, with another length.
+    ]);
+    expect(foundQueries(queries, undefined)(0)).toBeUndefined();
+    expect(foundQueries(queries, { query: shown.query, subject: shown.subject })(1)).toBeUndefined();
+    // The shown ID, not the ID of the record table, which can be another with -parse_deflines.
+    expect(foundQueries(recordKeys([{ id: 'gb|A1.1|', length: 9 }]), { query: recordIds(['A1.1']), subject: recordIds(['s1']), foundIds: { 0: 'A1.1' }, subjectLengths: { 0: 9 } })(0)).toBe(0);
   });
 });
 

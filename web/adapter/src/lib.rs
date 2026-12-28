@@ -92,7 +92,9 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// The version of ABI v2 (docs/web/abi_v2.md §10): 23 since the *scan*, *register* and *inputs*
 /// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
 /// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
-/// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 21 since a run gives the values of NCBI's
+/// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 22 since a run of `-db` ends with the *database* response, which says
+/// whether the run's list (`-seqidlist`, `-taxids`, ...) restricted the database (line WPUB-SEQDL item SEQDL-DB,
+/// 2026-12-22); 21 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 20 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14

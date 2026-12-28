@@ -1,6 +1,6 @@
 // Run records (plan §5.2). A RunSnapshot is fixed when a job is queued and never
 // changes; what actually happened is appended to the RunRecord.
-import { recordKeyAt, type CountsFile, type CountsUse, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
+import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
 import type { ToolId, ToolStage } from './tools';
 
@@ -54,6 +54,14 @@ export interface InputSnapshot {
   readonly revisionIds: readonly string[];
   /** ID and length of each record from the per-file record tables, as columns; the engine checks them at `register`. */
   readonly records: RecordKeys;
+  /**
+   * Where each of `records` starts and ends in `bytes` (`header_offset` and `end_offset` of the index scan, in `bytes`),
+   * to read its letters after the run (domain/extraction.ts). Absent for an input without FASTA records.
+   */
+  readonly recordStarts?: Float64Array;
+  readonly recordEnds?: Float64Array;
+  /** The engine's reader of the input in this run, which reads those letters. Absent as they are. */
+  readonly reader?: FastaReader;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
@@ -242,6 +250,13 @@ export interface RunRecord {
     readonly query?: RecordKeys;
     readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it said (ABI v2 §9 *database*; `RuntimeInfo.databaseListApplied`). It decides which definition line of a
+   * database sequence gives the title that the run's outputs show, and so the title that the files written from the run
+   * give it. Absent for a run of `-subject` and for a run saved before the engine said it.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /**

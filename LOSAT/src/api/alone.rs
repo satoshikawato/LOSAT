@@ -518,9 +518,9 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
         self.shared += 1;
-        self.observer.database_subjects(subjects);
+        self.observer.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
@@ -653,9 +653,9 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
         if self.after_given() {
-            self.observer.database_subjects(subjects);
+            self.observer.database_subjects(subjects, listed);
         }
     }
 
@@ -1968,8 +1968,8 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.observer.database_subjects(subjects);
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
+        self.observer.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {

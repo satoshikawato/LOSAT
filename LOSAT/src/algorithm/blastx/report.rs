@@ -340,6 +340,17 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The `-subject` records `parsed` of the file `path`, before any batch (each batch's finds:
+    /// `native::check_subject_finds`, `with_seen`; its titles: `with_titles`).
+    pub(crate) fn of_records(path: &'a Path, parsed: &'a RecordsParsed) -> Self {
+        Self::Fasta {
+            path,
+            parsed,
+            seen: Default::default(),
+            titles: None,
+        }
+    }
+
     /// The `-subject` records of the query batch whose finds are `seen` (`ShownSubjects::Fasta`);
     /// a database's subjects as they are.
     pub(crate) fn with_seen(self, seen: crate::report::query_bioseq::FoundFrom<'a>) -> Self {

@@ -717,13 +717,10 @@ fn run_inner(
             reported: &no_reported,
         },
         // An imported strategy's subjects have no input file (an empty tag).
-        _ => ShownSubjects::Fasta {
-            path: subject_path.unwrap_or(std::path::Path::new("")),
-            parsed: &records_parsed,
-            // Each batch's finds: `check_subject_finds`.
-            seen: Default::default(),
-            titles: None,
-        },
+        _ => ShownSubjects::of_records(
+            subject_path.unwrap_or(std::path::Path::new("")),
+            &records_parsed,
+        ),
     };
     super::x_timing::run(XRun::Startup, x_t_run);
     let x_t = super::x_timing::lap();

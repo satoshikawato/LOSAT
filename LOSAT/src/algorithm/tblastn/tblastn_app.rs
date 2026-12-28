@@ -2679,11 +2679,9 @@ fn checked_records(
         &[super::stage_d_results::KappaResultHitList],
         &[std::ops::Range<usize>],
     ),
-    (outputs, query_bioseqs): (
+    (outputs, query_bioseqs, lines, reads, epilog): (
         &mut ReportOutputs<'_>,
         &mut crate::report::query_bioseq::FoundShown,
-    ),
-    (lines, reads, epilog): (
         &mut [Vec<u8>],
         &mut crate::report::query_warnings::SubjectReads,
         bool,
@@ -4159,7 +4157,6 @@ fn search(
             is_html: args.html,
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
-        // The records of a subject set whose ids `-parse_deflines` read, by subject index.
         let epilog = batches.stop.is_none() && failed.is_none();
         let (records_parsed, held_arrivals) = checked_records(
             (args, &resolved),
@@ -4167,8 +4164,13 @@ fn search(
             (subjects, subject_letters, queries),
             &listing,
             (&results, &batch_spans),
-            (outputs, &mut query_bioseqs),
-            (&mut query_warning_lines, &mut subject_reads, epilog),
+            (
+                outputs,
+                &mut query_bioseqs,
+                &mut query_warning_lines,
+                &mut subject_reads,
+                epilog,
+            ),
         )?;
         let (report_records, report_letters, shown) = match (&reported, database) {
             (Some(reported), Some(database)) => (

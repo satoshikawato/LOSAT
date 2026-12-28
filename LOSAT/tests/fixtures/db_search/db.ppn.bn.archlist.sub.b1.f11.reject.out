@@ -1,0 +1,323 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "a"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|a reports"
+                  }
+                }
+              },
+              title "reports"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 360,
+              seq-data ncbi2na '674342DF82FCC63B9F625076926FB1113590384F6D6FD6
+C121EFC45ECE582B002E432CC76537D00297A61AB05F23136F2DB9F00A0805B39DDB2450195EB4
+50F1546E88473CC3D6E85135E09FC81441954A0053B753608112804C'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW91005",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91005.1| version 1"
+                }
+              }
+            },
+            title "version 1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 228,
+            seq-data ncbi2na '674342DF82FCC63B9F625076926FB1113590384F6D6FD6C1
+21EFC45ECE582B002E432CC76537D00297A61AB05F333333333333333333333333'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91005",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91005.2| version 2"
+                }
+              }
+            },
+            title "version 2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 240,
+            seq-data ncbi2na '674342DF82FCC63B9F625076926FB1113590384F6D6FD6C1
+21EFC45ECE582B002E432CC76537D00297A61AB05F23136F2DB9F00A0805B39DDB245019'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91005",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91005.2| version 2"
+                }
+              }
+            },
+            title "version 2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 240,
+            seq-data ncbi2na '674342DF82FCC63B9F625076926FB1113590384F6D6FD6C1
+21EFC45ECE582B002E432CC76537D00297A61AB05F23136F2DB9F00A0805B39DDB245019'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 277455
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 360
+          },
+          {
+            id str "blast_score",
+            value int 360
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 665914169075352, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 360
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "a",
+            genbank {
+              accession "KCW91005"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            360
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 240
+          },
+          {
+            id str "blast_score",
+            value int 240
+          },
+          {
+            id str "e_value",
+            value real { 490552560171623, 10, -143 }
+          },
+          {
+            id str "bit_score",
+            value real { 444316210794807, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 240
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 671666666666667, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "a",
+            genbank {
+              accession "KCW91005",
+              version 2
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            240
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 182
+          },
+          {
+            id str "blast_score",
+            value int 182
+          },
+          {
+            id str "e_value",
+            value real { 856461574849473, 10, -111 }
+          },
+          {
+            id str "bit_score",
+            value real { 337210530959211, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 184
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 518888888888889, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "a",
+            genbank {
+              accession "KCW91005",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            185
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 277455",
+      "Effective search space used: 277455",
+      "Length adjustment: 11"
+    }
+  }
+}

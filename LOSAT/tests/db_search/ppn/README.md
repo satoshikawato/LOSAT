@@ -183,3 +183,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   the sequence `gb|KCW91004|` of `kb12c/kcn`, then those of `ntoff` as `gb|X.1|KCNA` without a title and `gb|X|`; `ntloadctl`
   (`qn_ntloadctl.fna`) with 120 random bases for `lcl|z`. `dustversld` (`qn_dustversld.fna`) `lcl|z` of `ntload`, then the second
   and third records of `dustvers`.
+- Added 2026-12-29 (review RVS2 W7): `archlist` (`qn_archlist.fna`) `lcl|a`, 360 random bases, `gb|KCW91005.1|`, its first
+  180 and twenty-four `AT`, and `gb|KCW91005.2|`, its first 240, for the `-subject` records of `sn_archlist.fna`: the last two
+  queries and `gb|KCW91005|`, `lcl|a`'s bases; `archlistctl` (`qn_archlistctl.fna`, `sn_archlistctl.fna`) with the `AT` on
+  `gb|KCW91005.2|` instead.

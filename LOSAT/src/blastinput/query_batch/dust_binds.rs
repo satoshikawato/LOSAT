@@ -16,7 +16,7 @@
 //! then made from the records of the batches before (`QueryScopes::catch_up`): those of one
 //! accession, asked for again once, played batch by batch. The reader needs it before its count of
 //! the batch, which reads a later query by the letters of the one that it is: a count that meets
-//! such a record is made again with the log (`QueryScopes::next_dusted_batch`).
+//! such a record is made again with the log (`BatchCount::next_dusted_batch`).
 //!
 //! No other program filters its queries so: `tblastx`, `blastx` and the protein programs mask in
 //! the core, and WindowMasker's and the repeat filter's masks are made without such a map.
@@ -42,7 +42,7 @@ use crate::seqid::ParsedSeqId;
 mod scope_warnings;
 
 /// What the scopes ask of the caller whose queries DUST reads (`QueryScopes::bind_dusted`,
-/// `QueryScopes::next_dusted_batch`).
+/// `BatchCount::next_dusted_batch`).
 pub(crate) struct DustAsks<'r> {
     /// Whether DUST masks a letter of a query's searched interval.
     pub(crate) masks: &'r dyn Fn(&[u8]) -> bool,
@@ -145,94 +145,16 @@ pub(super) fn note_unfollowed(
     }
 }
 
-/// Where a count of the run's scope was before it read a batch (`BatchCount::mark`).
-struct CountMark {
-    first: usize,
-    keyed: bool,
-    key_letters: usize,
-    key_cut: bool,
-    key_ends_here: bool,
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    met: bool,
-    met_before: bool,
-}
-
-impl BatchCount {
-    /// The state of a count that keeps no record of the run itself before it reads a batch.
-    fn mark(&self) -> CountMark {
-        CountMark {
-            first: self.scope.next_record(),
-            keyed: self.keyed.is_some(),
-            key_letters: self.key_letters,
-            key_cut: self.key_cut,
-            key_ends_here: self.key_ends_here,
-            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-            met: self.met,
-            met_before: self.met_before,
-        }
-    }
-
-    /// Takes the batch read since `mark` back, to read it again.
-    fn back_to(&mut self, mark: CountMark) {
-        debug_assert!(self.span == QueryScopeSpan::Run && !self.alone);
-        self.scope = QueryScope::starting_at(mark.first);
-        self.batch = CountedBatch::default();
-        // Of the run's span it holds nothing (`BatchCount::note_keyed`).
-        self.keyed = mark.keyed.then(Default::default);
-        self.key_letters = mark.key_letters;
-        self.key_cut = mark.key_cut;
-        self.key_ends_here = mark.key_ends_here;
-        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-        {
-            self.met = mark.met;
-        }
-        self.met_before = mark.met_before;
-    }
-}
-
 impl QueryScopes {
     /// Whether the log of the scopes follows the batches: a scope of the run that no read before
     /// the search filled.
-    fn follows_batches(&self) -> bool {
+    pub(super) fn follows_batches(&self) -> bool {
         self.span == QueryScopeSpan::Run && !self.read_ahead
-    }
-
-    /// `BatchCount::next_batch` of a loop whose queries DUST reads (`asks`; `None`: no DUST), each
-    /// batch after the reports of the one before: `count` reads a query that DUST bound to one of
-    /// a batch before by that one's letters.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn next_dusted_batch(
-        scopes: Option<&mut Self>,
-        count: Option<&mut BatchCount>,
-        believed: &dyn Fn(usize) -> Option<Arc<BelievedIds>>,
-        (input_lengths, skipped): (&[usize], &[bool]),
-        start: usize,
-        batch_size: u32,
-        asks: Option<&DustAsks<'_>>,
-    ) -> (usize, bool) {
-        let next = |count: Option<&mut BatchCount>, scopes: Option<&Self>| {
-            BatchCount::next_batch(
-                count,
-                believed,
-                input_lengths,
-                skipped,
-                start,
-                batch_size,
-                scopes,
-            )
-        };
-        if !scopes.as_deref().is_some_and(Self::follows_batches) || asks.is_none() {
-            return next(count, scopes.as_deref());
-        }
-        let (Some(count), Some(scopes), Some(asks)) = (count, scopes, asks) else {
-            unreachable!("scopes of the queries' ids come with a count");
-        };
-        scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)))
     }
 
     /// What `read` gives of `count` once it has counted a batch, whose log knows then what DUST did
     /// in every batch before with the accessions that the batch's records share.
-    fn count_dusted<T>(
+    pub(super) fn count_dusted<T>(
         &mut self,
         count: &mut BatchCount,
         asks: &DustAsks<'_>,
@@ -271,8 +193,8 @@ impl QueryScopes {
             return;
         }
         let mut feed = LogFeed::default();
-        let QueryScope { log, handles, .. } = &mut self.adding;
-        let log = log.get_or_insert_with(Default::default);
+        let adding = &mut self.adding;
+        let log = adding.log.get_or_insert_with(Default::default);
         log.of_run(self.after_calls, asks.database);
         let mut form = Vec::new();
         for (index, record) in (0u32..).zip(asks.subjects) {
@@ -292,7 +214,7 @@ impl QueryScopes {
                 }
             }
         }
-        for (record, form) in handles.each() {
+        for (record, form) in adding.handles.each() {
             let batch = (self.batch_starts).partition_point(|&(_, first)| first <= record);
             log.note_made(form, batch);
         }

@@ -11047,7 +11047,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
                 let ids = &record.believed().unwrap().ids;
                 scope.add_record(ids, mark(record.seq()), "query");
             }
-            let read = QueryScopes::next_dusted_batch(
+            let read = BatchCount::next_dusted_batch(
                 Some(&mut scopes),
                 count.as_mut(),
                 &|item| queries[item].believed_shared(),

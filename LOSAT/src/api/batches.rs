@@ -626,7 +626,7 @@ impl Batches<'_> {
         let query = self.inputs.query;
         // The count asks the run's scope of the batches before (`run_scopes`).
         let (end, reached) = with_dust(self.dust, self.inputs, |asks| {
-            crate::blastinput::query_batch::QueryScopes::next_dusted_batch(
+            BatchCount::next_dusted_batch(
                 self.run_scopes.as_mut(),
                 self.count.as_mut(),
                 &|record| query.get(record)?.believed_shared(),

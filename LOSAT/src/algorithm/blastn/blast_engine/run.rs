@@ -9369,7 +9369,7 @@ fn next_loop_batch<'a>(
             last: live.last,
         });
     }
-    let (input_end, reached_size) = crate::blastinput::query_batch::QueryScopes::next_dusted_batch(
+    let (input_end, reached_size) = BatchCount::next_dusted_batch(
         scopes,
         batch_count.as_mut(),
         &|record| queries.believed(record),

@@ -95,7 +95,7 @@ Families (key: what is counted):
     in any file under `LOSAT/src` (the owners' included), stops the check (exit 2): the names
     above are how it counts.
   - `reader`: a mention of an entry point that reads the batches, other than its `fn` line:
-    `read_query_batches`, `QueryBatches::`, `BatchCount::next_batch`, `read_batches` (blastx's
+    `read_query_batches`, `QueryBatches::`, `BatchCount::next_batch` (and `next_dusted_batch`), `read_batches` (blastx's
     `QueryStream::read_batches` and the reader's own), `read_source_batches`, `QueryBatchReader`
     (the type of the reader that blastx and rpstblastn pass to their loop), and a call
     `.batches(n)` of the planner `QueryInput::batches` (an argument that does not start with `&`:
@@ -879,7 +879,7 @@ PROLOG_NAMES = (
 PROLOG_RE = re.compile(r"(?:" + "|".join(PROLOG_NAMES) + r")\b")
 BLASTX_PROLOG_RE = re.compile(r"report\s*::\s*write_prolog\b")
 READER_RE = re.compile(
-    r"read_query_batches\b|QueryBatches\s*::|BatchCount\s*::\s*next_batch\b"
+    r"read_query_batches\b|QueryBatches\s*::|BatchCount\s*::\s*next_(?:dusted_)?batch\b"
     r"|read_batches\b|read_source_batches\b|QueryBatchReader\b"
 )
 PLANNER_RE = re.compile(r"\.\s*batches\s*\(\s*[^&\s)]")

@@ -822,6 +822,70 @@ impl BatchCount {
         batch
     }
 
+    /// `next_batch` of a loop whose queries DUST reads (`asks`; `None`: no DUST), each batch after
+    /// the reports of the one before: `count` reads a query that DUST bound to one of a batch
+    /// before by that one's letters (`QueryScopes::count_dusted`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn next_dusted_batch(
+        scopes: Option<&mut QueryScopes>,
+        count: Option<&mut Self>,
+        believed: &dyn Fn(usize) -> Option<std::sync::Arc<BelievedIds>>,
+        (input_lengths, skipped): (&[usize], &[bool]),
+        start: usize,
+        batch_size: u32,
+        asks: Option<&DustAsks<'_>>,
+    ) -> (usize, bool) {
+        let next = |count: Option<&mut Self>, scopes: Option<&QueryScopes>| {
+            Self::next_batch(
+                count,
+                believed,
+                input_lengths,
+                skipped,
+                start,
+                batch_size,
+                scopes,
+            )
+        };
+        if !scopes.as_deref().is_some_and(QueryScopes::follows_batches) || asks.is_none() {
+            return next(count, scopes.as_deref());
+        }
+        let (Some(count), Some(scopes), Some(asks)) = (count, scopes, asks) else {
+            unreachable!("scopes of the queries' ids come with a count");
+        };
+        scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)))
+    }
+
+    /// The state of a count that keeps no record of the run itself before it reads a batch.
+    fn mark(&self) -> CountMark {
+        CountMark {
+            first: self.scope.next_record(),
+            keyed: self.keyed.is_some(),
+            key_letters: self.key_letters,
+            key_cut: self.key_cut,
+            key_ends_here: self.key_ends_here,
+            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+            met: self.met,
+            met_before: self.met_before,
+        }
+    }
+
+    /// Takes the batch read since `mark` back, to read it again.
+    fn back_to(&mut self, mark: CountMark) {
+        debug_assert!(self.span == QueryScopeSpan::Run && !self.alone);
+        self.scope = QueryScope::starting_at(mark.first);
+        self.batch = CountedBatch::default();
+        // Of the run's span it holds nothing (`BatchCount::note_keyed`).
+        self.keyed = mark.keyed.then(Default::default);
+        self.key_letters = mark.key_letters;
+        self.key_cut = mark.key_cut;
+        self.key_ends_here = mark.key_ends_here;
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            self.met = mark.met;
+        }
+        self.met_before = mark.met_before;
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
     // `QueryScopeSpan`: the formatter empties its scope after each batch, but in outfmt 5)
     /// Whether NCBI's reader of the query records `records` of a database search of `program`
@@ -927,6 +991,18 @@ impl BatchCount {
         }
         count.met_before
     }
+}
+
+/// Where a count of the run's scope was before it read a batch (`BatchCount::mark`).
+struct CountMark {
+    first: usize,
+    keyed: bool,
+    key_letters: usize,
+    key_cut: bool,
+    key_ends_here: bool,
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    met: bool,
+    met_before: bool,
 }
 
 /// The ids of the query records of one scope (`QueryScopes`) as NCBI's reader meets them, in one

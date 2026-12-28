@@ -438,12 +438,18 @@ impl ScopeLog {
                 (self.covered.get_mut(&accession)).expect("the log covers its records' accessions"),
             );
             self.make_versionless(&id, &mut handles);
+            let nameless = id.nameless();
             for held in &handles {
+                // Where nothing resolved it, the id without its name is bound as that, below.
+                if nameless.as_ref() == Some(&held.form) && !self.resolved.contains_key(&held.form)
+                {
+                    continue;
+                }
                 if AccessionForm::of(&held.form).is_some_and(|other| id.reverse_matches(&other)) {
                     self.bind(held, of, Synonyms::Matching(place));
                 }
             }
-            if let Some(nameless) = id.nameless() {
+            if let Some(nameless) = nameless {
                 if let Taken::Query(query) = of {
                     self.asked.nameless.push((query, place));
                 }

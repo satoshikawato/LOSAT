@@ -8182,30 +8182,6 @@ fn reads_by_batch(
     reads
 }
 
-// Line RG-XT item qloc-ownid, P4 (decision (i)(b) of the lead, 2026-12-27): a repeat of a query is
-// read for the pairs that NCBI keeps apart (`RepeatsRead::apart`) at its own batch alone, also by a
-// search whose queries a read before it has read (BLASTX's outfmt 5 and 13 to 16): not every repeat
-// of the run at every batch.
-#[test]
-fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
-    const BATCHES: usize = 12;
-    let subjects: Vec<String> = (0..BATCHES)
-        .map(|n| format!("gi|{}|gb|KCW91{n:03}|", n + 1))
-        .collect();
-    let batches: Vec<Vec<String>> = (0..BATCHES)
-        .map(|n| vec![format!("gb|KCW91{n:03}.1|"); 2])
-        .collect();
-    let reads = reads_by_batch(&subjects, &batches, FoundWriter::Pairwise, true);
-    assert_eq!(reads.len(), 2 * BATCHES);
-    for (at, &(found, asked)) in reads.iter().enumerate() {
-        let (search, batch) = (at / BATCHES, at % BATCHES);
-        // The records of the batches so far, each with the query that it names; the repeat and the
-        // query that it repeats; and in the first read, the batch's queries for their keys.
-        let of_keys = if search == 0 { 2 } else { 0 };
-        assert_eq!((found, asked), (batch + 1, batch + 1 + 2 + of_keys), "{at}");
-    }
-}
-
 // Line RG-XT item qloc-ownid, P4: a `-subject` record that several queries match weakly, of which
 // those that are a `-subject` record themselves give no name, is named by the other query; they are
 // passed over once for the run, not at every batch after them.

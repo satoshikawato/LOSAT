@@ -311,7 +311,8 @@ impl RecordSource {
     }
 
     /// Marks a repeated query's own ids where NCBI keeps them apart from the earlier record's that
-    /// `believed` holds (`BelievedIds::apart`), as `mark` says of the two records' contents.
+    /// `believed` holds (`BelievedIds::apart`), as `mark` says of the two records' contents; a record
+    /// already marked, whose contents are the earlier one's now, keeps its mark.
     pub(crate) fn mark_apart(&mut self, mark: believed::Apart) {
         let apart = match (self.own_ids(), self.believed.as_deref()) {
             (Some(Some(own)), Some(first)) => own.is_apart_from(first),
@@ -322,7 +323,9 @@ impl RecordSource {
             let uncut = std::sync::Arc::make_mut(uncut);
             uncut.own_ids.as_mut()
         }) {
-            std::sync::Arc::make_mut(own).apart = mark;
+            if own.apart == believed::Apart::No {
+                std::sync::Arc::make_mut(own).apart = mark;
+            }
         }
     }
 

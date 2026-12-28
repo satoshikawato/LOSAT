@@ -182,14 +182,38 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
     assert_eq!(oids(batch.cut_lists(0, 2)), [0, 1, 2, 3]);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
-// A sequence with a query's id past the formatter's cut is read by the batch's prefetch alone,
-// which leaves it out: no refusal of the find, and nothing of it is loaded (`BatchFinds::unread`).
-// Within the cut, or where the reports read every list, the find is refused (`can_show` off).
-#[test]
-fn a_query_found_past_the_cut_is_not_refused() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+/// The run's scopes `span` of the query batches `batches`, one query each, whose Seq-id
+/// `-parse_deflines` reads.
+fn scopes_of_queries(
+    span: crate::blastinput::query_batch::QueryScopeSpan,
+    batches: &[&str],
+) -> crate::blastinput::query_batch::QueryScopes {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let mut scopes = crate::blastinput::query_batch::QueryScopes::new(span, "BLASTX");
+    for (first, id) in batches.iter().enumerate() {
+        let config = ReaderConfig::query("BLASTX", false, false).with_parse_deflines(true);
+        let fasta = format!(">{id} q\n{}\n", "ACGT".repeat(15));
+        let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        scopes.add_batch(&records, &[false], first).unwrap();
+    }
+    scopes
+}
+
+/// `BatchTitles::refuse_ids_of_queries` of the batch of the run's query `first`, which reports
+/// `ref|XX_000001.1|` (ordinal id 0) and `ref|XX_000009.1|` (1, with a tax id), whose formatter
+/// keeps `cut` lists (`every_list`: its reports read all the same): whether nothing is refused,
+/// the sequences that no report reads and those of them that NCBI does not load.
+fn checked_past_cut(
+    database: &BlastxDatabase,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    first: usize,
+    (cut, every_list): (usize, bool),
+) -> (
+    bool,
+    std::collections::BTreeSet<usize>,
+    std::collections::BTreeSet<u32>,
+) {
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
     let subject = |accession: &[u8]| {
@@ -201,6 +225,7 @@ fn a_query_found_past_the_cut_is_not_refused() {
         let line = BlastDefline {
             title: Some(b"t".to_vec()),
             ids: vec![id],
+            taxid: Some(9606),
             ..BlastDefline::default()
         };
         let set = DeflineSet {
@@ -209,15 +234,6 @@ fn a_query_found_past_the_cut_is_not_refused() {
         };
         Arc::new(ParsedSubject::new(set).unwrap())
     };
-    let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTX", false, false)
-        .with_parse_deflines(true);
-    let fasta = format!(">ref|XX_000009.1| q\n{}\n", "ACGT".repeat(15));
-    let mut source =
-        crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
-    let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
-    scopes.add_batch(&records, &[false], 0).unwrap();
-    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
     let titles = BatchTitles {
         listed: (0..2)
             .map(|oid| (oid, Some(Arc::from(&b"t"[..]))))
@@ -226,35 +242,63 @@ fn a_query_found_past_the_cut_is_not_refused() {
         sources: BTreeMap::new(),
         utf8: None,
     };
-    let check = |cut: usize, every_list: bool| {
-        let mut batches = one_query(&[(0, 90), (1, 80)]);
-        let shown = titles.cut_to_shown(&database, &mut batches, (cut, every_list));
-        let mut finds = BatchFinds::of_batch(0, 1);
-        let run = crate::report::query_bioseq::SeenRun {
-            can_show: false,
-            known: 0..usize::MAX,
-            record: &|_| None,
-            skipped: &crate::report::query_bioseq::no_skipped,
-            protein: false,
-            writers: None,
-            shown: Default::default(),
-            taxdb: false,
-            found: crate::report::query_bioseq::NOT_COMPARED,
-            other_batches: None,
-        };
-        let checked = titles.refuse_ids_of_queries(
-            &database,
-            (&batches, true, &shown),
-            &BatchQueries::Shown(&scopes),
-            &mut finds,
-            &run,
-            "BLASTX",
-        );
-        (checked.is_ok(), shown.past, finds.unread)
+    let mut batches = one_query(&[(0, 90), (1, 80)]);
+    let shown = titles.cut_to_shown(database, &mut batches, (cut, every_list));
+    let mut finds = BatchFinds::of_batch(first, 1);
+    let run = crate::report::query_bioseq::SeenRun {
+        can_show: false,
+        known: 0..usize::MAX,
+        record: &|_| None,
+        skipped: &crate::report::query_bioseq::no_skipped,
+        protein: false,
+        writers: None,
+        shown: Default::default(),
+        taxdb: false,
+        found: crate::report::query_bioseq::NOT_COMPARED,
+        other_batches: None,
     };
+    let checked = titles.refuse_ids_of_queries(
+        database,
+        (&batches, true, &shown),
+        &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
+        &mut finds,
+        &run,
+        "BLASTX",
+    );
+    (checked.is_ok(), shown.past, finds.unread)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
+// A sequence with a query's id past the formatter's cut is read by the batch's prefetch alone,
+// which leaves it out: no refusal of the find, and nothing of it is loaded (`BatchFinds::unread`).
+// Within the cut, or where the reports read every list, the find is refused (`can_show` off).
+#[test]
+fn a_query_found_past_the_cut_is_not_refused() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let scopes = scopes_of_queries(QueryScopeSpan::Batch, &["ref|XX_000009.1|"]);
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let check = |cut, every_list| checked_past_cut(&database, &scopes, 0, (cut, every_list));
     assert_eq!(check(1, false), (true, [1].into(), [1].into()));
     assert_eq!(check(1, true), (false, [].into(), [].into()));
     assert_eq!(check(usize::MAX, false), (false, [].into(), [].into()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// In outfmt 5, whose scope NCBI keeps for the run, a sequence past the cut whose id only a later
+// batch's query has: the scope does not hold that query at the batch's prefetch, which loads the
+// sequence. At the later batch, and at one after it, the scope finds the query.
+#[test]
+fn a_later_batchs_query_leaves_the_sequence_past_the_cut_loaded() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|", "ref|XX_000006.1|"];
+    let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let check = |first| checked_past_cut(&database, &scopes, first, (1, false));
+    assert_eq!(check(0), (true, [1].into(), [].into()));
+    assert_eq!(check(1), (true, [1].into(), [1].into()));
+    assert_eq!(check(2), (true, [1].into(), [1].into()));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766

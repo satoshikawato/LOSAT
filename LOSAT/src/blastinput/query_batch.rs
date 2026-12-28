@@ -1144,6 +1144,48 @@ impl<'a> BatchQueries<'a> {
             (BatchQueries::Shown(_), Err(refusal)) => Err(refusal),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+    /// What NCBI's scope finds for `subject` by its Seq-align id at the prefetch of the batch of
+    /// the run's searched query `query`: a query of the batch or, in outfmt 5, of a batch before
+    /// it, not a later batch's, which NCBI's reader has not read yet (`QueryScopes::at_prefetch`,
+    /// `GeneratedQueries::held_at_prefetch`; a generated id has no weak keys).
+    pub(crate) fn at_prefetch(
+        &self,
+        query: usize,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> PrefetchFind {
+        match self {
+            BatchQueries::Shown(scopes) => {
+                let keys = subject.reported_keys();
+                match scopes.at_prefetch(query) {
+                    Some(finds) if finds.surely_finds(keys) => PrefetchFind::Query,
+                    Some(finds) if !finds.finds(keys) => PrefetchFind::Nothing,
+                    _ => PrefetchFind::Unsure,
+                }
+            }
+            BatchQueries::Generated(generated) => {
+                if generated.held_at_prefetch(subject) && generated.found(subject).is_some() {
+                    PrefetchFind::Query
+                } else {
+                    PrefetchFind::Nothing
+                }
+            }
+        }
+    }
+}
+
+/// What NCBI's scope finds for a reported sequence at its batch's prefetch
+/// (`BatchQueries::at_prefetch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrefetchFind {
+    /// No query: the BLAST database data loader looks the sequence up and loads it.
+    Nothing,
+    /// A query, surely: the loader loads nothing of the sequence.
+    Query,
+    /// A query by a key that is wider than NCBI's weak match, or a scope that holds no ids of the
+    /// batch: LOSAT does not know which of the two.
+    Unsure,
 }
 
 /// The generated local ids that NCBI's scope holds for a batch's reports (`BatchQueries`), made

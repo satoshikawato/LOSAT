@@ -721,10 +721,12 @@ impl BatchTitles {
     ///
     /// A sequence past the lists that a query's report reads (`shown`, `BatchResults::read_lists`),
     /// which no report of that query writes, is read by the batch's prefetch alone: where the scope
-    /// finds a query for it, NCBI's prefetch loads nothing of it (`BatchFinds::unread`), so what
-    /// LOSAT does not write of the find is no refusal. Refused is only a find that is not noted
-    /// (whose sequence LOSAT's prefetch may then load) of a sequence whose load writes a text
-    /// (`ParsedSubject::load_writes_text`).
+    /// finds a query for it there (`BatchQueries::at_prefetch`), NCBI's prefetch loads nothing of
+    /// it (`BatchFinds::unread`); where only a later batch's query has its id (outfmt 5), the scope
+    /// does not hold that query yet, and NCBI loads the sequence, whose ids its data loader then
+    /// keeps. Either way what LOSAT does not write of the find is no refusal. Refused is only a
+    /// find that is not noted (whose sequence LOSAT's prefetch may then load) of a sequence whose
+    /// load writes a text (`ParsedSubject::load_writes_text`).
     pub(crate) fn refuse_ids_of_queries(
         &self,
         database: &BlastxDatabase,
@@ -774,7 +776,11 @@ impl BatchTitles {
                 && subject.load_writes_text(database.taxdb.loads_write_texts(&database.db))
             {
                 checked?;
-            } else if noted || checked.is_err() {
+            } else if noted
+                || checked.is_err()
+                    && queries.at_prefetch(query, subject)
+                        != crate::blastinput::query_batch::PrefetchFind::Nothing
+            {
                 finds.unread.insert(ordinal);
             }
         }
@@ -814,8 +820,9 @@ impl ReportCut {
 pub(crate) struct BatchFinds {
     /// By the run's searched query and the ordinal id (`report::query_bioseq`).
     seen: crate::report::query_bioseq::FoundShown,
-    /// The ordinal ids past the lists that a query's report reads for which the batch's scope
-    /// finds a query, noted in `seen` or not: NCBI's data loader loads none of them
+    /// The ordinal ids past the lists that a query's report reads for which the scope finds a
+    /// query at the batch's prefetch, noted in `seen` or not (`BatchQueries::at_prefetch`; not
+    /// where only a later batch's query has the id): NCBI's data loader loads none of them there
     /// (`ReportedSubjects::note_loaded`).
     unread: std::collections::BTreeSet<u32>,
     /// The run's searched query of the reader batch's first query.

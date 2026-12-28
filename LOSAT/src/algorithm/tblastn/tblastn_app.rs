@@ -2228,8 +2228,10 @@ impl FoundCheck<'_> {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
-                // stays where that load writes a text (`check`, line RG item X7-3).
+                // The texts of a found sequence's load are made as another's
+                // (`TblastnDatabase::subject_read_texts`, the batch's prefetch), though NCBI loads
+                // nothing of it: LOSAT's refusal stays where that load writes a text (`check`, line
+                // RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
@@ -3615,15 +3617,7 @@ fn search(
             ),
             None => None,
         };
-        // The library's records name a database's sequences through this event.
-        if let (Some(reported), Some(database), true, Some(observer)) = (
-            &reported,
-            database,
-            outputs.hits.is_some(),
-            outputs.observer.as_deref_mut(),
-        ) {
-            observer.database_subjects(reported.library_subjects(database)?);
-        }
+        report_database_subjects(reported.as_ref(), database, outputs)?;
         drop(database_stores);
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
         // `db_subject::RunLoads`)
@@ -4135,6 +4129,28 @@ fn search(
             strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         return Err(error);
+    }
+    Ok(())
+}
+
+/// The library's records name a database's sequences through this event.
+///
+/// No NCBI counterpart: it is LOSAT's own event to its library's observer.
+fn report_database_subjects(
+    reported: Option<&super::database::ReportedSubjects>,
+    database: Option<&TblastnDatabase>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if let (Some(reported), Some(database), true, Some(observer)) = (
+        reported,
+        database,
+        outputs.hits.is_some(),
+        outputs.observer.as_deref_mut(),
+    ) {
+        observer.database_subjects(
+            reported.library_subjects(database)?,
+            database.db.is_restricted(),
+        );
     }
     Ok(())
 }

@@ -14,7 +14,7 @@ import {
   type ToolRunOptions,
   type ToolRunResult,
 } from 'losat/ports';
-import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { Coordinator, type CoordinatorDeps, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { CountsLoader, type CountsListRead } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
@@ -47,9 +47,8 @@ import {
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
-import type { Downloader } from '../../src/ports/download';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml, shownField } from './support/ssr';
@@ -96,6 +95,7 @@ function makeData(store = new MemoryBlockStore()) {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `t-${++tok}`,
   });
@@ -109,7 +109,7 @@ function makeCoordinator(
 ) {
   const { data, store } = makeData();
   const saved: Array<{ readonly fileName: string; readonly bytes: Uint8Array }> = [];
-  const downloader: Downloader = {
+  const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes) => saved.push({ fileName, bytes }),
     saveBlob: (fileName, blob) => {
       void blob.arrayBuffer().then((buf) => saved.push({ fileName, bytes: new Uint8Array(buf) }));

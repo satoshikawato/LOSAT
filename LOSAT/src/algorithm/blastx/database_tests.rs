@@ -258,7 +258,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
                 prefetch_fails: false,
             },
             (usize::MAX, false),
-            (crate::report::db_subject::FormatThrow::Unread, None),
+            (crate::report::db_subject::FormatThrow::Unread, None, None),
             crate::algorithm::common::database::HolderTables::default(),
             &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )
@@ -346,7 +346,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 prefetch_fails: false,
             },
             (usize::MAX, false),
-            (crate::report::db_subject::FormatThrow::Unread, None),
+            (crate::report::db_subject::FormatThrow::Unread, None, None),
             crate::algorithm::common::database::HolderTables::default(),
             &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )

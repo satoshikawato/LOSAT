@@ -464,6 +464,251 @@ pub(super) fn search_refusing_posts_with(
     (called.result, called.sinks, called.refused, called.posts)
 }
 
+/// [`assert_receivers_as_alone`] of a call that writes every format, whose second format's run
+/// alone writes a line beside the first format's (the case is pinned). Gives each format's
+/// receiver.
+pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
+    let (refused, later) = assert_receivers_as_alone(argv, formats);
+    assert_eq!(
+        refused,
+        vec![None; formats.len()],
+        "outfmt {formats:?}: the call refuses nothing"
+    );
+    assert!(
+        formats.len() < 2 || !later[1].is_empty(),
+        "outfmt {formats:?}: outfmt {} gives a line of its own",
+        formats[1]
+    );
+    later
+}
+
+/// The library call of `argv` with `formats` (the first one the argv's, each later one failing
+/// alone, as LOSAT Web's calls are), whose receivers take each format's lines
+/// (`ReportOutputs::later_warnings`): the call's diagnostics hold the lines that a receiver notes
+/// as copies (`LaterPosts::copies`); those without them are the lines that the run of every format
+/// writes, and those with a format's receiver are the lines of that format's run alone (multisets
+/// of lines), which ends as the call ends that format. Gives each format's refusal and receiver.
+pub(super) fn assert_receivers_as_alone(
+    argv: &[&str],
+    formats: &[&str],
+) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
+    let marked: Vec<(&str, bool)> = formats
+        .iter()
+        .enumerate()
+        .map(|(at, &outfmt)| (outfmt, at > 0))
+        .collect();
+    assert_marked_receivers_as_alone(argv, &marked)
+}
+
+/// [`assert_receivers_as_alone`] of the formats `marked`, each with whether it fails alone. Where
+/// the first ones do, the call's diagnostics hold what the first written format's receiver and
+/// those before it note as copies (LOSAT Web's count, `Diagnostics::shared`). The call goes through
+/// the owner of a format's run alone ([`search_owned`]), as LOSAT Web's: a format that ended in a
+/// run of its own has that run's whole text (`LaterPosts::alone`) in place of those lines and its
+/// receiver.
+pub(super) fn assert_marked_receivers_as_alone(
+    argv: &[&str],
+    marked: &[(&str, bool)],
+) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
+    let (called, later) = call_with_receivers_as_alone(argv, marked);
+    (called.refused, later)
+}
+
+/// The call that [`assert_marked_receivers_as_alone`] checks, with each format's receiver. The
+/// bytes of each format that the call does not refuse are those of its run alone too.
+pub(super) fn call_with_receivers_as_alone(
+    argv: &[&str],
+    marked: &[(&str, bool)],
+) -> (Called, Vec<Vec<u8>>) {
+    let formats: Vec<&str> = marked.iter().map(|&(outfmt, _)| outfmt).collect();
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_owned(argv, marked, false, Some(&mut later), None);
+    let what = format!("outfmt {formats:?}");
+    assert_eq!(called.result, Ok(()), "{what}: the call");
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        let mut lines: Vec<String> = bytes
+            .split_inclusive(|&byte| byte == b'\n')
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        lines.sort();
+        lines
+    };
+    let mut shared = lines(&called.posts);
+    for (at, posts) in called.received.iter().enumerate() {
+        for line in posts.copies().flat_map(lines) {
+            let held = shared.iter().position(|held| *held == line);
+            shared.remove(held.unwrap_or_else(|| {
+                panic!("{what}: the copied line {line:?} of format {at} in the posts")
+            }));
+        }
+    }
+    for (at, &outfmt) in formats.iter().enumerate() {
+        let (result, sinks, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        assert_eq!(
+            called.refused[at],
+            result.err(),
+            "{what}: outfmt {outfmt} refused as its run alone"
+        );
+        if called.refused[at].is_none() && called.sinks[at] != sinks[0] {
+            let (call, alone) = (&called.sinks[at], &sinks[0]);
+            let same = call.iter().zip(alone).take_while(|(a, b)| a == b).count();
+            let text = |bytes: &[u8]| {
+                let end = bytes.len().min(same + 80);
+                String::from_utf8_lossy(&bytes[same.saturating_sub(80)..end]).into_owned()
+            };
+            panic!(
+                "{what}: the bytes of outfmt {outfmt} differ from its run alone at {same}: \
+                 {:?} of {} for {:?} of {}",
+                text(call),
+                call.len(),
+                text(alone),
+                alone.len()
+            );
+        }
+        let mut expected = match called.received[at].alone {
+            Some(_) => Vec::new(),
+            None => shared.clone(),
+        };
+        expected.extend(lines(&later[at]));
+        expected.sort();
+        assert_eq!(
+            lines(&alone),
+            expected,
+            "{what}: outfmt {outfmt} alone as the call's text of it"
+        );
+    }
+    (called, later)
+}
+
+/// The call of `argv` whose first batch's query hits a sequence that outfmt 6's and 0's prefetch
+/// posts NCBI's (803.10) warning of a UTF8String header at, and whose later batch's query one that
+/// the search's own read posts it at (`later_batch`; else the later batch comes first, and the
+/// read is the first of every format's run): each format's receiver, with the lines of the run of
+/// every format, holds that warning once, as its run alone writes it.
+pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batch: bool) {
+    let posts = |receiver: &[u8]| {
+        String::from_utf8_lossy(receiver)
+            .matches("Warning: (803.10)")
+            .count()
+    };
+    for formats in [&["8", "6"][..], &["8", "0"], &["8", "6", "11"]] {
+        let (refused, receivers) = assert_receivers_as_alone(argv, formats);
+        assert_eq!(
+            refused,
+            vec![None; formats.len()],
+            "{argv:?}, outfmt {formats:?}: the call refuses nothing"
+        );
+        for (outfmt, receiver) in formats.iter().zip(&receivers) {
+            assert_eq!(
+                posts(receiver),
+                usize::from(later_batch),
+                "{argv:?}, outfmt {formats:?}: the receiver of outfmt {outfmt}"
+            );
+        }
+        let (.., alone) = search_refusing_posts(argv, &[(formats[1], false)]);
+        assert_eq!(posts(&alone), 1, "{argv:?}: outfmt {} alone", formats[1]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+/// The prefetch of a format after one that makes none (outfmt 8), against `database`, whose lookup
+/// of `gnl|PIG|x001` throws on the id (`-parse_deflines`, one query a batch: `BATCH_SIZE=1`): it
+/// does not fail in a batch whose scope finds that subject as its query, the last record of the
+/// file `queries` (the second batch, after a query without hits), so the format's receiver holds
+/// nothing and its report is its run's alone; it fails in a later batch of another query, whose
+/// warning the receiver holds, and the format stops as its run alone. There outfmt 0 and 1 beside
+/// outfmt 8 refuse the whole call in the programs whose formats take one throw answer
+/// (`FormatThrow::and`, `ThrowRefusal::Mixed`; of this helper's programs BLASTN, not BLASTP): the
+/// run of outfmt 8 alone goes on, theirs stop (exit status 255 in NCBI BLAST+ 2.17.0).
+pub(super) fn assert_later_prefetch_leaves_found_queries_out(
+    program: &str,
+    database: &str,
+    queries: &str,
+) {
+    let records = read_records(&Path::new(env!("CARGO_MANIFEST_DIR")).join(queries));
+    let hit = records.last().expect("a query").seq().to_vec();
+    let unlike: Vec<u8> = hit.iter().rev().copied().collect();
+    let own = ("gnl|PIG|x001", hit.as_slice());
+    for (name, records, fails) in [
+        ("found_second", [("lcl|qr", unlike.as_slice()), own], false),
+        ("found_first", [own, ("lcl|qb", hit.as_slice())], true),
+    ] {
+        let query = TempFasta::new(&format!("{program}_{name}.fa"), &records);
+        let path = query.0.to_str().expect("a UTF-8 path");
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            path,
+            "-db",
+            database,
+            "-parse_deflines",
+            "-evalue",
+            "1e-5",
+        ];
+        for outfmt in ["0", "1", "6"] {
+            if program == "blastn" && fails && outfmt != "6" {
+                let (called, ..) = search_refusing_posts(&argv, &[("8", false), (outfmt, true)]);
+                let why = called.expect_err("the formats of one answer refuse the call");
+                assert!(
+                    why.contains("the Seq-align id gnl|PIG|x001, whose lookup in the database")
+                        && why.contains("whose formats NCBI BLAST+ stops at different places"),
+                    "{program}, {name}, outfmt {outfmt}: {why}"
+                );
+                continue;
+            }
+            let (refused, later) = assert_receivers_as_alone(&argv, &["8", outfmt]);
+            let what = format!("{program}, {name}, outfmt {outfmt}: {refused:?}");
+            assert!(
+                refused[0].is_none() && refused[1].is_some() == fails,
+                "{what}"
+            );
+            let warning = format!("Warning: [{program}] Error pre-fetching sequence data\n");
+            assert_eq!(
+                String::from_utf8_lossy(&later[1]),
+                if fails { warning.as_str() } else { "" },
+                "{what}"
+            );
+            assert_formats_as_alone(&argv, &[("8", false), (outfmt, fails)]);
+        }
+    }
+}
+
+/// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their
+/// receivers, a later format's refusal its own) refuses each format as the format's run alone
+/// refuses it (`None`: writes it); the call's refusals. The run alone is the command line's, whose
+/// one format fails the call: a refusal of the reads that its batches share is the call's error.
+pub(super) fn assert_refusals_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Option<String>> {
+    let marked: Vec<(&str, bool)> = formats
+        .iter()
+        .enumerate()
+        .map(|(at, &outfmt)| (outfmt, at > 0))
+        .collect();
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(argv, &marked, false, Some(&mut later), None);
+    let what = format!("outfmt {formats:?}");
+    assert_eq!(called.result, Ok(()), "{what}: the call");
+    for (at, &outfmt) in formats.iter().enumerate() {
+        let (alone, ..) = search_refusing_posts(argv, &[(outfmt, false)]);
+        assert_eq!(
+            called.refused[at],
+            alone.err(),
+            "{what}: outfmt {outfmt} refused as its run alone"
+        );
+    }
+    called.refused
+}
+
+/// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
+pub(super) fn db_search_volumes(names: &[&str]) -> String {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let volumes: Vec<String> = names
+        .iter()
+        .map(|name| directory.join(name).display().to_string())
+        .collect();
+    volumes.join(" ")
+}
+
 /// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
 /// format that failed alone, the call's posts, the hit lists it handed over and their hits.
 pub(super) struct Called {
@@ -473,10 +718,14 @@ pub(super) struct Called {
     pub(super) posts: Vec<u8>,
     pub(super) hit_lists: usize,
     pub(super) hit_records: Vec<PairwiseHit>,
+    /// The receivers of the first search's formats (none without `later`).
+    pub(super) received: Vec<crate::api::local_blast::LaterPosts>,
 }
 
 /// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
-/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) and its events to `observer`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do: `LaterPosts::own`, and the whole
+/// standard error of a format whose text the call's diagnostics hold no line of,
+/// `LaterPosts::alone`) and its events to `observer`
 /// (`ReportOutputs::observer`) where they are given.
 pub(super) fn search_called(
     argv: &[&str],
@@ -659,6 +908,7 @@ fn search_grouped(
         posts: Vec::new(),
         hit_lists: 0,
         hit_records: Vec::new(),
+        received: Vec::new(),
     };
     for (ordinal, group) in groups.iter().enumerate() {
         let own: Vec<(&str, bool)> = group.iter().map(|&at| formats[at]).collect();
@@ -684,6 +934,7 @@ fn search_grouped(
                 called.posts = searched.posts;
                 called.hit_lists = searched.hit_lists;
                 called.hit_records = searched.hit_records;
+                called.received = searched.received;
             }
             false => called.posts.extend_from_slice(&searched.posts),
         }
@@ -744,6 +995,9 @@ fn search_group(
     .expect("records");
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut received = later
+        .as_ref()
+        .map(|later| vec![crate::api::local_blast::LaterPosts::default(); later.len()]);
     let mut diagnostics = Vec::new();
     // A later search's diagnostics, which repeat the first's, and its `-html` posts.
     let (mut repeated, mut later_posts) = (Vec::new(), Vec::new());
@@ -781,7 +1035,7 @@ fn search_group(
             true => &mut repeated as &mut (dyn Write + Send),
             false => &mut diagnostics,
         },
-        later_warnings: later,
+        later_warnings: received.as_deref_mut(),
         hits: match hits {
             true => Some(&mut on_hits),
             false => None,
@@ -816,6 +1070,13 @@ fn search_group(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
+    let received = received.unwrap_or_default();
+    for (later, posts) in later.into_iter().flatten().zip(&received) {
+        *later = match &posts.alone {
+            Some(alone) => alone.whole.clone(),
+            None => posts.own.clone(),
+        };
+    }
     Called {
         result: result.map_err(|error| error.to_string()),
         sinks,
@@ -826,6 +1087,7 @@ fn search_group(
         },
         hit_lists,
         hit_records,
+        received,
     }
 }
 
@@ -1587,5 +1849,54 @@ pub(super) fn assert_hit_records_as_table(
         rows.sort();
         shown.sort();
         assert_eq!(shown, rows, "{query} under -subject_loc {loc}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The calls of outfmt 8, which prefetches nothing, and a later format on `tests/db_search/kb12i`'s
+/// `database`, at one query a batch and with a damaged taxonomy database: the lookup of
+/// `pdb|1ABC|` gives another sequence, whose load posts the offset error and the (803.10) warning,
+/// only where no batch that the later format's own run prefetched before loaded the sequence of
+/// `pdb|1ABC|`. In `pq6_bib` the first batch hits it (one of each post); in `pq6_ybi` a batch before
+/// loaded it by `gb|AAA00002|` (none). Each format's report and posts are those of NCBI BLAST+
+/// 2.17.0's run of it alone (rows `db.walkf2.<program>.hist.*`), outfmt 0's report and posts those
+/// of LOSAT's run of it alone. BLASTN writes the reports of a call of several formats after its last
+/// batch, where LOSAT refuses three of the four (`report::db_subject::ParsedSubject::shown_reason`),
+/// though not a run of the format alone.
+pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, extension: &str) {
+    const SUBJECTS: &str = "6 qseqid sseqid sallseqid stitle slen evalue";
+    let database = format!("tests/db_search/kb12i/{database}");
+    for (queries, posts) in [("bib", 1), ("ybi", 0)] {
+        let query = format!("tests/db_search/kb12i/pq6_{queries}.{extension}");
+        let argv = [
+            "losat", program, "-query", &query, "-db", &database, "-evalue", "1e-5",
+        ];
+        for (later, row) in [(SUBJECTS, Some("6s")), ("0", None)] {
+            let what = format!("{program}, {queries}, outfmt 8 and {later}");
+            if program == "blastn" && (queries, later) != ("ybi", SUBJECTS) {
+                let (call, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
+                let refusal = call.expect_err(&what);
+                assert!(
+                    refusal.contains(" has the Seq-align id "),
+                    "{what}: {refusal}"
+                );
+                continue;
+            }
+            let (refused, receivers) = assert_receivers_as_alone(&argv, &["8", later]);
+            assert_eq!(refused, [None, None], "{what}: the call refuses nothing");
+            let own = String::from_utf8_lossy(&receivers[1]);
+            for post in ["Offset error at end of taxdb file", "Warning: (803.10)"] {
+                assert_eq!(own.matches(post).count(), posts, "{what}: {post}");
+            }
+            assert!(receivers[0].is_empty(), "{what}: outfmt 8 posts nothing");
+            assert_formats_as_alone(&argv, &[("8", false), (later, false)]);
+            let (_, sinks, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
+            for (sink, row) in sinks.iter().zip([Some("8"), row]) {
+                let Some(row) = row else { continue };
+                let row = format!("db.walkf2.{program}.hist.{queries}.{row}.out");
+                let ncbi = std::fs::read(format!("tests/fixtures/db_search/{row}")).unwrap();
+                assert!(*sink == ncbi, "{what}: NCBI's bytes of {row}");
+            }
+        }
     }
 }

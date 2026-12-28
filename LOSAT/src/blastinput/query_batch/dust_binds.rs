@@ -613,6 +613,17 @@ impl QueryScopes {
         });
         bound.map(|record| self.holder_of(record))
     }
+
+    /// `dust_bound` of the id `id` to a query of the batch of the searched query `query`, which that
+    /// batch's DUST bound before its reports.
+    pub(crate) fn dust_bound_in_batch(
+        &self,
+        query: usize,
+        id: &crate::seqid::ParsedSeqId,
+    ) -> Option<HolderRecord> {
+        self.dust_bound((query, query), id)
+            .filter(|&bound| self.in_batch_of(query, bound))
+    }
 }
 
 /// Whether the synonyms of a Bioseq with the id `id` hold another id, without its name and

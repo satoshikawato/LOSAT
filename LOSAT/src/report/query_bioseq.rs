@@ -5518,6 +5518,23 @@ fn check_display_find(
         // for outfmt 5 holds others that the display id matches: none for a later batch's query,
         // which the writer's scope does not hold.
         let span = scopes.batch_span_of(query);
+        // An id that BLASTN's DUST resolved to a query of the batch before its reports is that
+        // query's, whichever others hold it.
+        if let Some(bound) = scopes.dust_bound_in_batch(query, display_id) {
+            let record = |holder| holder_record(holder, span.start, &run.record, run.skipped);
+            let holder = ((bound.number(), false), display_id);
+            let noted = seen.note_display_holder(
+                (query, ordinal),
+                holder,
+                &record,
+                run.protein,
+                (lookup, to),
+            );
+            if let (DisplayLookup::Rows, Err(_)) = (lookup, noted) {
+                return Err(sam_find_refusal(subject, named, display_id, program));
+            }
+            continue;
+        }
         match lookup {
             DisplayLookup::Lines => {
                 // Beside outfmt 5, the batch of the find as the tables' refusal asks it

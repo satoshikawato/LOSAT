@@ -7582,6 +7582,65 @@ fn a_query_that_is_not_looked_up_by_a_reported_id_is_not_replaced() {
     }
 }
 
+// Line RG-XT item qloc-ownid: BLASTX's record cannot be read as the later query that has its id, which
+// then has no hits in NCBI (BLAST+ 2.17.0, probe `bxl.py` of h/lead150/QLX: a table without the two
+// queries, exit status 0, and a failure of the run where the batch holds no other query): written by a
+// table where LOSAT finds none either, refused in every other case.
+#[test]
+fn a_later_query_that_blastx_cannot_read_as_the_record_is_written_without_rows() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
+    let sequence = subject("gb|KCW91010.1|");
+    let named = id("gb|KCW91010.1|");
+    let record_name = || [(Named::Record(&named), &sequence)];
+    let check = |later: [&str; 3], format: &str, rows: &[usize], molecule: bool| {
+        let fasta = [["lcl|r"].as_slice(), &later].concat();
+        let fasta: String = fasta.iter().map(|id| format!(">{id} q\nACGT\n")).collect();
+        let read = parsed_queries(fasta.as_bytes());
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTX");
+        scopes.add_batch(&read[..1], &[false], 0).unwrap();
+        scopes.add_batch(&read[1..], &[false; 3], 1).unwrap();
+        let choice = crate::blastinput::app::parse_formatting_string(format).unwrap();
+        let spec = crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastx,
+        );
+        let writers = FoundWriters {
+            program: crate::blastinput::app::Program::Blastx,
+            ..blastn_writers(FoundWriter::Table(spec.as_ref()))
+        };
+        let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+        let run = SeenRun {
+            known: 1..4,
+            protein: false,
+            ..one_batch_run(&record, &writers)
+        };
+        let mut seen = FoundShown::default();
+        seen.first_report(sequence.reported_keys(), 0);
+        let has_rows = |query: usize| rows.contains(&query);
+        let has_letters = |query: usize| later[query - 1] != "lcl|n";
+        let molecule: Option<&dyn Fn(usize) -> bool> = molecule.then_some(&has_letters);
+        let batch = (&scopes, 1);
+        check_replaced_queries(
+            &seen,
+            record_name(),
+            batch,
+            (&has_rows, molecule),
+            &run,
+            "BLASTX",
+        )
+        .is_ok()
+    };
+    let two = ["gb|KCW91010.1|", "gb|KCW91010.1|", "lcl|o"];
+    assert!(check(two, "6 qseqid sseqid", &[], true));
+    assert!(check(two, "10", &[3], true));
+    assert!(!check(two, "6 qseqid sseqid", &[2], true));
+    assert!(!check(two, "7 qseqid sseqid", &[], true));
+    assert!(!check(two, "6 qseqid sseqid", &[], false));
+    let alone = ["gb|KCW91010.1|", "gb|KCW91010.1|", "lcl|n"];
+    assert!(!check(alone, "6 qseqid sseqid", &[], true));
+}
+
 /// Of `the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run`: the run of
 /// `batches` shows `wanted` ([`described_over_batches`]) in both kinds of program.
 fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {

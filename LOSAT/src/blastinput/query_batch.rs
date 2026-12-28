@@ -2351,13 +2351,15 @@ impl SubjectFinds {
             // The first query of the own key of a record's id that a later batch's query has: a
             // report of its batch may show the record.
             let first_with = |id: &crate::seqid::ParsedSeqId| {
-                scopes?.later_own_handle(id, &best_of)?;
+                scopes?.later_read_by_report(id, &best_of)?;
                 scopes?.first_with_own_key(id)
             };
-            // DUST looks no record up: it binds each id of the record that a masked query's match.
+            // DUST looks no record up: it binds each id of the record that a masked query's match,
+            // also one that no report looks up.
             let bound = ids.iter().find_map(|id| {
-                scopes.filter(|scopes| scopes.dust_may_bind(id))?;
-                first_with(id)
+                let scopes = scopes.filter(|scopes| scopes.dust_may_bind(id))?;
+                scopes.later_own_handle(id, &best_of)?;
+                scopes.first_with_own_key(id)
             });
             if unseen && read.start > 0 && bound.is_none() && sam_other.is_none() {
                 continue;
@@ -5433,17 +5435,33 @@ impl QueryScopes {
     /// whose Seq-loc id has the handle of the Seq-id `id` (`best(item)`: that id of each query
     /// at hand), where an earlier query holds the own key of `id` by another handle and the scope
     /// does not keep the find of `id` (`SubjectFinds::resolve`): what a report found for `id`
-    /// decides how NCBI reads it. Also where the scope keeps DUST's find of `id` in a run whose
-    /// reports look records up and tell no find (`follows_record_finds`): a report before DUST may
-    /// have resolved `id` to another query. A query that has the handle by another id only is read
-    /// by its Seq-loc id (`gi|5|gb|X.1|` by the gi).
+    /// decides how NCBI reads it. A query that has the handle by another id only is read by its
+    /// Seq-loc id (`gi|5|gb|X.1|` by the gi).
     pub(crate) fn later_own_handle<'r>(
         &self,
         id: &crate::seqid::ParsedSeqId,
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Option<usize> {
-        let keeps = self.keeps(id) && (!self.record_finds || self.follows_record_finds());
-        (!keeps).then(|| self.first_read_by(id, best)).flatten()
+        (!self.keeps(id))
+            .then(|| self.first_read_by(id, best))
+            .flatten()
+    }
+
+    /// `later_own_handle` of an id `id` that the run's reports look up. Also where the scope keeps
+    /// DUST's find of `id` and the reports tell no find (`follows_record_finds`): a report before
+    /// DUST may have resolved `id` to another query, as which NCBI then reads each later one. A
+    /// record that a `-query_loc` range skips is not read.
+    pub(crate) fn later_read_by_report<'r>(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
+    ) -> Option<usize> {
+        if !self.keeps(id) || !self.record_finds || self.follows_record_finds() {
+            return self.later_own_handle(id, best);
+        }
+        self.first_read_by(id, &|item| {
+            best(item).filter(|_| matches!(self.holder_of(item), HolderRecord::Searched(_)))
+        })
     }
 
     /// `later_own_handle`, whether or not the scope keeps the find of `id`.

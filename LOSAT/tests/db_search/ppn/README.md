@@ -163,3 +163,9 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   (`qn_dustgi.fna`) `gi|77|gb|X.1|`, then `gb|X.1|KCNB`, both with the masked letters; `dustrec` (`qn_dustrec.fna`)
   `gb|X.1|KCNA`, then `gb|X.1|KCNC` with the masked letters, for the `-subject` record `gb|X.1|KCNB` of
   `sn_dustrec.fna` (record 1's letters), whose handle exists before the queries.
+- Added 2026-12-28 (fuzz case dust1 223), for the sequence of `kb12e/dust_gbgi`: `dustline` (`qn_dustline.fna`)
+  `gb|AB123456.1|NMX`, its bases 181-380 and thirty `AT`, and `gb|AB123456.1|`, its bases 421-620; `dustline.skip`
+  (`qn_dustline_skip.fna`) `gb|AB123456.1|`, 10 bases, which `-query_loc 15-500` skips, the first of `dustline`, and
+  `lcl|rep`, the sequence's bases 481-660. `dustlinegi` (`qn_dustlinegi.fna`) `dustline` with `gi|1234|` before the
+  second Seq-id; `dustlineonlygi` (`qn_dustlineonlygi.fna`) `dustline` with the second record as `gi|1234`, then
+  `gb|AB123456.1|`, the sequence's bases 481-660.

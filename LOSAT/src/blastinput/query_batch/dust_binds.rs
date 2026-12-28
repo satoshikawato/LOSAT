@@ -686,6 +686,12 @@ impl QueryScopes {
         Some(walked)
     }
 
+    /// Whether DUST may have bound an id to a query (`dust_bound`).
+    #[inline]
+    pub(crate) fn dust_binds(&self) -> bool {
+        !self.batch_logs.is_empty() || self.adding.log.as_deref().is_some_and(ScopeLog::binds)
+    }
+
     /// The query that DUST bound the reported Seq-id `id` to in the scope of the searched query
     /// `query` before the report of the searched query `first`, the first to look `id` up
     /// (`report::query_bioseq::FirstReports`), or that the set-up of its batch found for it. `None`
@@ -716,6 +722,17 @@ impl QueryScopes {
         }
         let record = log.resolved_by(&form, batch)?;
         Some(self.holder_of(start + record))
+    }
+
+    /// `dust_bound` of the id `id` to a query of the batch of the searched query `query`, which that
+    /// batch's DUST bound before its reports.
+    pub(crate) fn dust_bound_in_batch(
+        &self,
+        query: usize,
+        id: &ParsedSeqId,
+    ) -> Option<HolderRecord> {
+        self.dust_bound((query, query), id)
+            .filter(|&bound| self.in_batch_of(query, bound))
     }
 }
 

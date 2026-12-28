@@ -5298,6 +5298,16 @@ pub(crate) fn check(
             )
             .and_then(|own| seen.note_bound(pair, (holder, own), &held, run.protein, to));
         if noted.is_ok() {
+            if scopes.dust_binds() {
+                refuse_display_bound_apart(
+                    seen,
+                    (subject, named),
+                    (query, ordinal, holder),
+                    scopes,
+                    (run, to),
+                    program,
+                )?;
+            }
             // The query that the report before took for a `-subject` record may be one like it.
             let own = seen.joined.own == Some(holder) && matches!(named, Named::Record(_));
             if own && scopes.record_shown_like(ordinal) {
@@ -5377,6 +5387,16 @@ pub(crate) fn check(
             }
         })
     });
+    if let (Some(Ok(holder)), true) = (&noted, scopes.dust_binds()) {
+        refuse_display_bound_apart(
+            seen,
+            (subject, named),
+            (query, ordinal, *holder),
+            scopes,
+            (run, to),
+            program,
+        )?;
+    }
     let find = match noted {
         Some(Ok(holder)) if later_handle => {
             scopes.find_to_keep(first, subject.alignment_id(), HolderRecord::of(holder))
@@ -5558,6 +5578,23 @@ fn check_display_find(
         // for outfmt 5 holds others that the display id matches: none for a later batch's query,
         // which the writer's scope does not hold.
         let span = scopes.batch_span_of(query);
+        // An id that BLASTN's DUST resolved to a query of the batch before its reports is that
+        // query's, whichever others hold it.
+        if let Some(bound) = scopes.dust_bound_in_batch(query, display_id) {
+            let record = |holder| holder_record(holder, span.start, &run.record, run.skipped);
+            let holder = ((bound.number(), false), display_id);
+            let noted = seen.note_display_holder(
+                (query, ordinal),
+                holder,
+                &record,
+                run.protein,
+                (lookup, to),
+            );
+            if let (DisplayLookup::Rows, Err(_)) = (lookup, noted) {
+                return Err(sam_find_refusal(subject, named, display_id, program));
+            }
+            continue;
+        }
         match lookup {
             DisplayLookup::Lines => {
                 // Beside outfmt 5, the batch of the find as the tables' refusal asks it
@@ -5620,6 +5657,51 @@ fn check_display_find(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187
+/// LOSAT's refusal of the database sequence `subject` that the scope finds as the query `holder`
+/// (noted, `seen`) by its Seq-align id, in the report of the searched query `query`, where a report
+/// looks that query's Bioseq up again by another id of it ([`FoundWriter::display_lookup`]: the
+/// description line by its display id, SAM by the id that names the sequence) which BLASTN's DUST
+/// bound to another query of the batch (`QueryScopes::dust_bound_in_batch`; `gb|X.1|KCNA`, masked,
+/// and `gi|5|gb|X.1|` for the sequence `gi|5|gb|X.1|`): NCBI writes that other's title, or its
+/// length and letters, and LOSAT the found query's. For a scope that binds ids so
+/// (`QueryScopes::dust_binds`), which no ordinary run has.
+#[cold]
+#[inline(never)]
+fn refuse_display_bound_apart(
+    seen: &FoundShown,
+    (subject, named): (&ParsedSubject, Named<'_>),
+    (query, ordinal, holder): (usize, u32, usize),
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (run, to): (&SeenRun<'_, '_>, NoteTo),
+    program: &str,
+) -> anyhow::Result<()> {
+    let Named::Database(oid) = named else {
+        return Ok(());
+    };
+    let (Some(writers), Some(found)) = (run.writers, seen.notes_at(to).of(query, ordinal)) else {
+        return Ok(());
+    };
+    let looked_up = |lookup| match lookup {
+        DisplayLookup::Lines => found.record.display_id(),
+        DisplayLookup::Rows => Some(subject.sam_id_found_as(&found.record)),
+    };
+    let apart = |id| {
+        let bound = scopes.dust_bound_in_batch(query, id);
+        bound.is_some_and(|bound| bound.number() != holder)
+    };
+    if !writers.display_lookups().filter_map(looked_up).any(apart) {
+        return Ok(());
+    }
+    let found = crate::seqid::relation::Found::Query {
+        item: holder,
+        weak: false,
+    };
+    let effect = "takes another query for its other Seq-id";
+    refuse_found(subject, oid, found, program, Some(effect))
 }
 
 /// LOSAT's refusal of a sequence that SAM (outfmt 17) names by the id `id`, which finds a query

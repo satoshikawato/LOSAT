@@ -1,0 +1,8 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:AB123456.1	LN:260
+@SQ	SN:1234	LN:200
+@SQ	SN:AB123456.1	LN:260
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/kb12e/dust_gbgi -query tests/db_search/ppn/qn_dustlineonlygi.fna -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+1234	0	AB123456.1	1	255	180H200M	*	0	0	*	*	AS:i:200	EV:f:6.2066e-107	NM:i:0	PI:f:100.00	BS:f:370.45
+1234	0	1234	1	255	420H200M	*	0	0	*	*	AS:i:200	EV:f:4.71103e-107	NM:i:0	PI:f:100.00	BS:f:370.45
+1234	0	AB123456.1	1	255	180H180M	*	0	0	*	*	AS:i:180	EV:f:5.56637e-96	NM:i:0	PI:f:100.00	BS:f:333.517

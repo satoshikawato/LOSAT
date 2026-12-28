@@ -2563,7 +2563,9 @@ fn refuse_parsed_records(
                     let titled = by.records(batch.clone(), loads(batch.clone()), |query| {
                         read_order(query, reading.expect("a pairwise report has its reading"))
                     });
-                    let queries = queries.get(batch.clone()).unwrap_or_default();
+                    let Some(queries) = queries.get(batch.clone()) else {
+                        anyhow::bail!("a TBLASTN query batch is past the searched queries");
+                    };
                     format.refusal.check(titled.and_then(|titled| {
                         titles.refuse_batch(
                             queries
@@ -4020,7 +4022,7 @@ fn search(
             refuse_parsed_records(
                 &records_parsed,
                 (subjects, subject_letters),
-                input_records,
+                queries,
                 &listing,
                 &results,
                 &batch_spans,

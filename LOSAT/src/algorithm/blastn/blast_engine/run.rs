@@ -12636,7 +12636,7 @@ fn write_reports_untimed(
                                     },
                                 ))
                             });
-                        let queries = &query_records.searched[batch.clone()];
+                        let queries = &query_records[batch.clone()];
                         format.refusal.check(titled.and_then(|titled| {
                             titles.refuse_batch(
                                 queries

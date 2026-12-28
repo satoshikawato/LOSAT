@@ -552,7 +552,9 @@ impl RecordsParsed {
         if let (Some(by), Some(titles)) = (
             crate::report::made_titles::TitledBy::of(i32::from(options.outfmt)),
             hits.titles.format(0, || {
-                crate::report::made_titles::MadeTitles::of_records(subjects)
+                crate::report::made_titles::MadeTitles::of(
+                    subjects.iter().map(FastaRecord::ids_and_title),
+                )
             }),
         ) {
             let titled = by.records(0..queries.len(), with_hits(), |at| {
@@ -560,9 +562,7 @@ impl RecordsParsed {
                 read_order(at, reading.expect("a pairwise report has its reading"))
             })?;
             titles.refuse_batch(
-                queries_read
-                    .iter()
-                    .map(crate::report::made_titles::ids_and_title),
+                queries_read.iter().map(FastaRecord::ids_and_title),
                 with_hits(),
                 titled,
                 true,

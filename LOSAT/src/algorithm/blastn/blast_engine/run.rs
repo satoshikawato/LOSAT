@@ -1270,7 +1270,8 @@ fn scan_subject_kmers_range_mb_any<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || !(9..=12).contains(&lut_word_length) {
+    // (as `scan_subject_kmers_range`: a masked subject's range can end past its length)
+    if (!subject_masked && subject_len < lut_word_length) || !(9..=12).contains(&lut_word_length) {
         return;
     }
 
@@ -2481,10 +2482,12 @@ fn scan_subject_kmers_range<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || lut_word_length == 0 {
+    // (a masked subject's range can end in the last packed byte's letters past its length; its
+    // caller gives ranges inside the packed letters)
+    if lut_word_length == 0 || start > end {
         return;
     }
-    if start > end || start + lut_word_length > subject_len {
+    if !subject_masked && start + lut_word_length > subject_len {
         return;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:165-176
@@ -8324,12 +8327,20 @@ fn search_after_formatter(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1625-1633
         // The words that the scan reads: the discontiguous template's, else the word size.
         let template_length = super::super::coordination::determine_template(&args).1;
-        let scanned_word = if template_length > 0 {
-            usize::from(template_length)
+        let (scanned_word, lead) = if template_length > 0 {
+            (usize::from(template_length), 0)
         } else {
-            super::super::coordination::determine_effective_word_size(&args)
+            let word = super::super::coordination::determine_effective_word_size(&args);
+            let narrowest = super::super::coordination::narrowest_lookup_word(word);
+            (word, word - narrowest)
         };
-        database.check_mask_limits(mask, scanned_word)?;
+        let scan = crate::blastinput::db_mask::HardScan::Nucleotide {
+            scanned_word,
+            lead,
+            ungapped: args.ungapped,
+            window: super::super::coordination::determine_window_size(&args),
+        };
+        database.check_mask_limits(mask, scan, args.megablast_index_loaded.as_deref())?;
     }
     app::check_search_environment(
         args.app().name(),
@@ -13083,31 +13094,52 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
 // `SubjectScratch::db_masks`)
 /// The ranges of database sequence `s_idx` (length `s_len_full`) of a search with `-db_soft_mask`
-/// or `-db_hard_mask` (the algorithm `algo_id`, the kind `kind`): the complement of its stored
-/// masks, read with the masks of its block (`BlastnDatabase::seq_ranges_into`) into the worker's
-/// buffer, as its soft ranges (`-db_soft_mask`), or as its hard ranges in the worker's
-/// `db_hard_split` (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`,
-/// blast_engine.c:162-176: NCBI's are the full range, which only its "no chunking" branch reads
-/// and LOSAT's hard chunks never do, `next_hard_chunk`); the caller gives the soft ranges' buffer
-/// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error
-/// goes to `error_cell` at the sequence's ordinal id and offset 0
-/// (`prelim_subject::record_first_error`: the first, which the batch returns after the
-/// preliminary stage), and `None` ends the sequence's search. Out of line and cold: the
-/// per-sequence path of a search without the options only tests them.
+/// or `-db_hard_mask` (the masking `mask`): the complement of its stored masks, read with the masks
+/// of its block (`BlastnDatabase::seq_ranges_into`) into the worker's buffer, as its soft ranges
+/// (`-db_soft_mask`), or as its hard ranges in the worker's `db_hard_split`
+/// (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`, blast_engine.c:162-176: NCBI's
+/// are the full range, which only its "no chunking" branch reads and LOSAT's hard chunks never do,
+/// `next_hard_chunk`); the caller gives the soft ranges' buffer back after the sequence's chunks
+/// and ends the hard ones (`HardSplitState::end`). A read error goes to `error_cell` at the
+/// sequence's ordinal id and offset 0 (`prelim_subject::record_first_error`: the first, which the
+/// batch returns after the preliminary stage), and `None` ends the sequence's search. A sequence
+/// after the one at which the check before the search stopped (`ResolvedMask::unread`) is not
+/// searched, as its masks were not checked: the cell gets the read error of that one's masks at its
+/// ordinal id, so the run ends as NCBI's, which reads the masks in the order of the ids. Out of
+/// line and cold: the per-sequence path of a search without the options only tests them.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
-    algo_id: i32,
-    kind: crate::blastinput::db_mask::MaskKind,
+    mask: &crate::blastinput::db_mask::ResolvedMask,
     block: Option<&database::PrelimBlock>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
     error_cell: &prelim_subject::ErrorCell,
 ) -> Option<Vec<(i32, i32)>> {
-    let hard = kind == crate::blastinput::db_mask::MaskKind::Hard;
+    if let Some(&unread) = mask.unread.get().filter(|&&unread| s_idx as u32 > unread) {
+        let (at, error) = match database.sequence_masks(
+            unread,
+            mask.id,
+            &mut subject_scratch.db_masks,
+            crate::algorithm::common::database::search_read_error_of,
+        ) {
+            Err(error) => (unread, error),
+            // Its length did not read (its own search reports that first), or the file changed.
+            Ok(_) => (
+                s_idx as u32,
+                anyhow::anyhow!(
+                    "LOSAT did not search the database sequence of ordinal id {s_idx}: the masks \
+                     or the length of the one of ordinal id {unread} could not be read before the \
+                     search"
+                ),
+            ),
+        };
+        prelim_subject::record_first_error(error_cell, (at, 0), error);
+        return None;
+    }
+    let hard = mask.is_hard();
     let mut ranges = std::mem::take(if hard {
         &mut subject_scratch.db_hard_split.ranges
     } else {
@@ -13117,7 +13149,8 @@ fn read_db_seq_ranges(
         Some(block) => database.seq_ranges_into(
             block.range,
             s_idx as u32,
-            algo_id,
+            mask.id,
+            mask.kind,
             s_len_full,
             &mut subject_scratch.db_masks,
             &mut ranges,
@@ -13948,6 +13981,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )?,
         _ => None,
     };
+    // A soft range that starts before its sequence is searched where this batch's (or query
+    // chunk's) lookup word is short enough; the refusal comes after the reports of the batches
+    // before (`after_batch_reports`).
+    if any_valid_context && split_prelim_lists.is_none() {
+        if let Some(mask) = args.db_mask_resolved.as_ref() {
+            mask.check_batch_scan(
+                config.effective_word_size,
+                config.lut_word_length,
+                args.app().name(),
+            )
+            .map_err(after_batch_reports)?;
+        }
+    }
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.
@@ -14142,23 +14188,22 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
-    // the database, the algorithm whose masks every database sequence's preliminary search reads
-    // (`BlastnDatabase::seq_ranges_into`) and the kind, and the first error of those reads by
+    // the database, the masking whose masks every database sequence's preliminary search reads
+    // (`BlastnDatabase::seq_ranges_into`), and the first error of those reads by
     // ordinal id, which the batch returns after the preliminary stage (`search_subject` returns
     // nothing).
     let db_mask: Option<(
         &database::BlastnDatabase,
-        i32,
-        crate::blastinput::db_mask::MaskKind,
+        &crate::blastinput::db_mask::ResolvedMask,
     )> = match (subjects, args.db_mask_resolved.as_ref()) {
-        (SubjectSource::Database(database), Some(mask)) => Some((database, mask.id, mask.kind)),
+        (SubjectSource::Database(database), Some(mask)) => Some((database, mask)),
         _ => None,
     };
     // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
     // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
     let db_hard_mask: Option<i32> = db_mask
-        .filter(|&(_, _, kind)| kind == crate::blastinput::db_mask::MaskKind::Hard)
-        .map(|(_, algo_id, _)| algo_id);
+        .filter(|(_, mask)| mask.is_hard())
+        .map(|(_, mask)| mask.id);
     let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
@@ -14275,10 +14320,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let trace_batch = traceback_subject::TraceBatch {
         // A batch split into query chunks traces what its chunks' indexed searches kept. (With
         // an index of only some volumes this is 1 for every subject: the traceback sees only
-        // subjects with kept HSPs, and a scanned subject shorter than a word has none.)
+        // subjects with kept HSPs, and a scanned subject shorter than a word has none, but with a
+        // database mask.)
         shortest_subject: prelim_subject::shortest_subject(
             effective_word_size,
-            args.megablast_index_loaded.is_some(),
+            args.megablast_index_loaded.is_some() || args.db_mask_resolved.is_some(),
         ),
         encoded_queries_blastna: &encoded_queries_blastna,
         encoded_queries_nomask,

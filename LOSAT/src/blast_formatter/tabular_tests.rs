@@ -2464,7 +2464,6 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
             deflines: &deflines,
         };
         let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-        scope.query_heads.push(1);
         for (n, lookup) in lookups.iter().enumerate() {
             if n == before {
                 scope.moment = 1;

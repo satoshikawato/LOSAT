@@ -8604,8 +8604,8 @@ pub(super) struct SubjectScope {
     /// The moment of the first title that the report made of each Bioseq, by [`place_of`]
     /// (0: none; `u32::MAX`: of one that is not [`untitled`], which binds nothing).
     titled: Vec<u32>,
-    /// In a format that makes titles, the moment at which the report looks up the query of each
-    /// result set, for its header.
+    /// In a pairwise, query-anchored or organism report, the moment at which it looks up the query
+    /// of each result set, for its header (the XML, XML2 and JSON reports do not: cell `c2t_q1_78`).
     query_heads: Vec<u32>,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
@@ -8715,13 +8715,10 @@ pub(super) enum RowIds<'s> {
 }
 
 impl RowIds<'_> {
-    /// Whether the report of these rows makes the titles of the Bioseqs that it shows (0 to 5, 13
-    /// to 16 and 18).
-    fn makes_titles(self) -> bool {
-        matches!(
-            self,
-            RowIds::QuerySubject | RowIds::Pairwise { .. } | RowIds::TaxSubjects(_)
-        )
+    /// Whether the report of these rows looks up the id of each query for its header (0 to 4 and
+    /// 18).
+    fn heads_queries(self) -> bool {
+        matches!(self, RowIds::Pairwise { .. } | RowIds::TaxSubjects(_))
     }
 
     /// Whether the rows are the segments of each Seq-align: the tabular rows of an ungapped search
@@ -9312,12 +9309,15 @@ impl SubjectScope {
     /// ones, and of each those found before the others. Line RG-F3 item WKF-L3: cells `c2t_21_41`,
     /// `c2t_1_47` and `c2t_21_37` (NCBI BLAST+ 2.17.0 rc 0, each twice).
     fn dated_finds(&self, (subjects, queries): (&[Bioseq<'_>], &[QueryEntry<'_>])) -> bool {
-        if self.query_heads.is_empty() {
+        if self.titled.is_empty() {
             return false;
         }
         let bioseqs = || {
             (subjects.iter().map(|&bioseq| Some(bioseq)))
-                .chain(queries.iter().map(|query| query.bioseq()))
+                .chain((queries.iter()).map(|query| {
+                    // A location's Bioseq is a `-subject` one.
+                    query.bioseq().filter(|_| query.request_bioseq)
+                }))
                 .enumerate()
         };
         // The handles without the date, each with the place of a Bioseq that holds one with it.
@@ -9357,8 +9357,17 @@ impl SubjectScope {
                 .any(|&(_, moment, place)| {
                     let shown = place >= subjects.len()
                         || self.titled.get(place).is_some_and(|&title| title != 0);
+                    // LOSAT's handle of a date that packs is that of the id without it
+                    // (`pdb_normalized`): only a Bioseq that holds the id without a date counts.
+                    let holds_undated = bioseqs().nth(place).is_some_and(|(_, bioseq)| {
+                        (bioseq.into_iter().flat_map(Bioseq::ids)).any(|id| {
+                            matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_none())
+                                && ScopeHandle::of(id).is_some_and(|key| key == *undated)
+                        })
+                    });
                     let of_queries = |place: usize| place >= subjects.len();
                     shown
+                        && holds_undated
                         && match (of_queries(*with_date), of_queries(place)) {
                             (true, false) => true,
                             (false, true) => false,
@@ -9645,7 +9654,7 @@ impl SubjectScope {
         for at in 0..locations.len().max(plan.sets.len()) {
             // The lookups of the result set `at` (`KeptAnswers::keep_from`; the prefetch's: turn 0).
             self.turn = u32::try_from(at).map_or(u32::MAX, |at| at.saturating_add(1));
-            if plan.rows.makes_titles() {
+            if plan.rows.heads_queries() {
                 let now = self.tick();
                 self.query_heads.push(now);
             }

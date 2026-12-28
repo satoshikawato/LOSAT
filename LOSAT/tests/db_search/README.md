@@ -4766,6 +4766,17 @@ its alignments is shown, and those of `bare` follow without a heading (rows `db.
     for d in hd ht; do makeblastdb -in $d.fna -dbtype nucl -parse_seqids -title $d -out $d; done
     for d in ha hb hc; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
 
+`he` (nucleotide, searched with `q16.fna`, 64 letters) holds `gb|AAA00005.1| one`, `gb|ZZZ00001.1| many` (52 letters of the
+query, then 640 copies of eight letters of it with four others between), `gb|AAA00005| bare` and `gb|BBB00001.1| last`, one
+hit each in that order. LOSAT formats a large report in pieces at two threads or more, each cut after the HSP that brings it
+to 256 KiB estimated bytes (`x_pairwise_par.rs`, `PIECE_BYTES`: 400 for an HSP and 4 for an alignment column); with
+`-max_hsps 601` that HSP is the last of `ZZZ00001.1`, so the second piece starts with the hit of `bare`. Its heading depends
+on the alignment before it, of `ZZZ00001.1`, not on that of `one`, whose id matches, and with `-html` the `blast_rank` of the
+headings after the cut counts the one of `ZZZ00001.1` (rows `db.sh1ids.blastn.cut.*`; one thread writes one piece). Made with
+NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
+
+    makeblastdb -in he.fna -dbtype nucl -parse_seqids -title he -out he
+
 `t` holds the two proteins of `g` as `gb|AAA00005.1| line L1` and `gb|AAA00005.2|NAMEB line L2`, for the archives
 `sh1_ids_name.asn` and `sh1_ids_gone.asn` of `tests/blast_formatter`, in which a Seq-align names the second by
 `gb||NAMEB` alone; `sh1_ids_table.asn`, `sh1_ids_table3.asn`, `sh1_ids_part.asn` and `sh1_ids_global.asn` are archives

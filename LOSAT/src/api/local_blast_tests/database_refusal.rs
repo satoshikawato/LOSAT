@@ -549,42 +549,59 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
-// Line RG-XT item X7-2g-R3 (NCBI BLAST+ 2.17.0, 2026-12-28): two queries of one accession version
-// with two names, which the `-subject` record `gb|AAQ00002|` matches weakly. NCBI's scope takes the
-// second, which their ids do not tell, so LOSAT refuses the record in every format (BLASTN wrote
-// the first there, exit status 0: its view of the second query has the first's ids).
+// Line RG-XT item X7-2g-R3, review RVR3FY Y3 (NCBI BLAST+ 2.17.0, 2026-12-28): a `-subject` record
+// of several queries, of which one has the accession and version of an earlier one but is another
+// handle (another name, database type or none). NCBI's scope holds both; LOSAT reads the second as
+// a repeat of the first and showed the first's id for it, exit status 0. Such a record stays
+// refused, in every format; so it is where the ids tell NCBI's choice of the two (`gb|X.1|`).
 #[test]
-fn a_subject_record_of_two_queries_of_one_accession_version_and_two_names_is_refused() {
+fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_refused() {
+    let nucleotide_or_protein = [
+        ["gb|AAQ00002.1|NAMEA", "gb|AAQ00002.1|NAMEB", "gb|AAQ00002|"],
+        ["gb|AAQ00002.1|", "tpe|AAQ00002.1|", "gb|AAQ00002.1|"],
+        ["gb|AAQ00002.1|NA", "gb|AAQ00002.1|", "gb|AAQ00002.1|"],
+        ["emb|AAQ00002.1|", "gb|AAQ00002.1|NA", "emb|AAQ00002|NA"],
+    ];
+    let protein = [
+        ["sp|P12345|", "sp|P12345|OTH_X", "sp|P12345|"],
+        [
+            "gi|7|ref|NP_000001.1|",
+            "ref|NP_000001.1|NAMA",
+            "gi|7|ref|NP_000001.1|",
+        ],
+    ];
     // Not BLASTX and TBLASTN, where NCBI stops at the alignment and LOSAT writes its error.
     for search in (DISPLAY_ID_SEARCHES.iter())
         .filter(|search| matches!(search.program, "blastp" | "blastn" | "tblastx"))
     {
         let (query, subject) = search.nucleotide;
-        let (one, two) = (drawn(query, 11), drawn(query, 12));
-        let queries = [
-            ("gb|AAQ00002.1|NAMEA one", &one[..]),
-            ("gb|AAQ00002.1|NAMEB two", &two[..]),
-        ];
-        let queries = TempFasta::new("two_names_queries.fa", &queries);
-        let letters = drawn(subject, 11);
-        let record = [("gb|AAQ00002| database sequence", &letters[..])];
-        let record = TempFasta::new("two_names_subject.fa", &record);
-        let paths = [&queries, &record].map(|file| file.0.display().to_string());
-        let argv = [
-            "losat",
-            search.program,
-            "-query",
-            &paths[0],
-            "-subject",
-            &paths[1],
-            "-evalue",
-            "1e-10",
-            "-parse_deflines",
-        ];
-        for outfmt in ["0", "5", "6", "15"] {
-            let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
-            let refusal = refusal.unwrap_or_else(|| panic!("{} {outfmt}", search.program));
-            assert!(refusal.contains("gb|AAQ00002.1|NAMEA"), "{refusal}");
+        let letters = (drawn(query, 11), drawn(subject, 11));
+        let more: &[[&str; 3]] = if query { &[] } else { &protein };
+        for [one, two, record] in nucleotide_or_protein.iter().chain(more) {
+            let queries = [(*one, &letters.0[..]), (*two, &letters.0[..])];
+            let queries = TempFasta::new("other_handles_queries.fa", &queries);
+            let record = TempFasta::new("other_handles_subject.fa", &[(*record, &letters.1[..])]);
+            let paths = [&queries, &record].map(|file| file.0.display().to_string());
+            let argv = [
+                "losat",
+                search.program,
+                "-query",
+                &paths[0],
+                "-subject",
+                &paths[1],
+                "-evalue",
+                "1e-10",
+                "-parse_deflines",
+            ];
+            for outfmt in ["0", "5", "6", "15"] {
+                let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
+                let refusal =
+                    refusal.unwrap_or_else(|| panic!("{} {one} {two} {outfmt}", search.program));
+                assert!(
+                    refusal.contains("a query and a subject record have the Seq-id"),
+                    "{refusal}"
+                );
+            }
         }
     }
 }

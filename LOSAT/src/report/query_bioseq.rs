@@ -77,6 +77,15 @@ impl<'r> QueryRecordRef<'r> {
         }
     }
 
+    /// [`Self::of`] with the record's own Seq-ids, which a repeated query's view keeps beside the
+    /// earlier record's that it shows (`FastaRecord::seq_loc_believed`).
+    pub fn of_own(record: &'r crate::record::FastaRecord) -> Self {
+        QueryRecordRef {
+            believed: record.seq_loc_believed(),
+            ..Self::of(record)
+        }
+    }
+
     /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
     /// query of `-in_pssm`: `pssm_search::PsiSearch::query_source`, the one query of its scope).
     pub fn with_source(self, source: Option<&'r QuerySource>) -> Self {

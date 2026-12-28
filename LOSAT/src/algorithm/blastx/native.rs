@@ -2688,7 +2688,7 @@ fn query_record_ref(
     record: &FastaRecord,
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
     Some(crate::report::query_bioseq::QueryRecordRef {
-        believed: Some(record.believed()?),
+        believed: Some(record.seq_loc_believed()?),
         local_id: &record.internal_id,
         title: &record.title,
         length: record.sequence.len(),

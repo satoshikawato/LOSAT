@@ -1337,7 +1337,7 @@ impl SubjectFinds {
     /// The finds of the `-subject` records `subjects` (their subject indices, ascending, and their
     /// records, `ParsedSubject::of_record`) read in the scope `scope`, against the queries of the
     /// batch's scope `queries` (`QueryScopes::of_query`; `record(item)`: the query record of each
-    /// number of that scope), for the run's reports `writers` of `program`. A record that the
+    /// number of that scope, with its own ids, `QueryRecordRef::of_own`), for the run's reports `writers` of `program`. A record that the
     /// scope's lookups of its Seq-align id or display id find a query for
     /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
     /// refused, in this order:
@@ -1371,7 +1371,8 @@ impl SubjectFinds {
     /// (`QueryFinds::first_added`, the rule of a database search's queries: the first added that
     /// holds the id's own handle, else the first added of the better weak handle), where it is in
     /// the run's first batch (`OfSeveral::FirstAdded`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0
-    /// rows `db.x72g.*.sub.*`). Else (the ids tell none, a query of a later batch, whose record an
+    /// rows `db.x72g.*.sub.*`). Else (the ids tell none, a query that the scopes read as a repeat of
+    /// another one, [`repeats_another_handle`], a query of a later batch, whose record an
     /// earlier batch may have looked up, or one that rule 1's mapper takes for the record, where
     /// NCBI's remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
     /// numbered: rule 2 refuses the record, and in the other formats the reports' check
@@ -1421,6 +1422,7 @@ impl SubjectFinds {
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         // The handles of the queries' ids, made at the first find of several queries.
         let handles = std::cell::OnceCell::new();
+        let misread = std::cell::OnceCell::new();
         // The ids of the query `item`, and whether rule 1's mapper takes the record for it.
         let ids_of = |item: usize| record(item).and_then(|record| record.believed);
         let mapped = |subject: &crate::report::db_subject::ParsedSubject, item: usize| {
@@ -1451,7 +1453,8 @@ impl SubjectFinds {
                     found: Found::Several { .. },
                     ..
                 }) => first_added_of(queries, (subject, own), read.end, record, &handles)
-                    .filter(|&item| item < read.start && !mapped(subject, item)),
+                    .filter(|&item| item < read.start && !mapped(subject, item))
+                    .filter(|_| !misread.get_or_init(|| repeats_another_handle(read.end, record))),
                 _ => None,
             };
             let query = item.and_then(ids_of);
@@ -1582,6 +1585,34 @@ impl SubjectFinds {
             None => Self::default(),
         }
     }
+}
+
+/// Whether one of the queries read, below `end` (`record`: each with its own ids), has an id that
+/// an earlier one has by the scopes' keys (`defline_set::scope_keys`: the accession and version)
+/// but not by its handle (`gb|X.1|` and `tpe|X.1|`, or two names): the scopes read it as a repeat
+/// of that query (`Meets::Repeat`), where NCBI's holds both, so the reports would show the earlier
+/// one for it.
+fn repeats_another_handle<'r>(
+    end: usize,
+    record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+) -> bool {
+    use std::collections::hash_map::Entry;
+    let mut first = rustc_hash::FxHashMap::default();
+    (0..end)
+        .filter_map(|item| record(item)?.believed)
+        .flat_map(|believed| &believed.ids)
+        .any(|id| {
+            let mut key = None;
+            crate::seqid::defline_set::scope_keys_with(id, |each| key = Some(each));
+            let handle = crate::report::db_subject::handle_key(id);
+            key.is_some_and(|key| match first.entry(key) {
+                Entry::Vacant(place) => {
+                    place.insert(handle);
+                    false
+                }
+                Entry::Occupied(earlier) => handle.is_none() || *earlier.get() != handle,
+            })
+        })
 }
 
 /// The query, by its number in the scope `queries`, that NCBI's scope takes of the several that
@@ -4000,7 +4031,7 @@ impl QueryBatches {
         let &first = self.starts.first()?;
         let scopes = self.query_scopes.as_ref()?;
         let record = |item: usize| {
-            Some(crate::report::query_bioseq::QueryRecordRef::of(
+            Some(crate::report::query_bioseq::QueryRecordRef::of_own(
                 input.get(item)?,
             ))
         };

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::stop::{stop_everywhere, watched, Case};
+use super::stop_support::{stop_everywhere, watched, Case};
 use super::support::{read_records, temp_path};
 use crate::api::{run, validate, Error, Program, Search, StopSignal};
 use crate::lib_child_support;
@@ -24,7 +24,7 @@ fn proteins(name: &str, count: usize) -> Vec<Vec<u8>> {
 fn case(queries: &[Vec<u8>], subjects: &[Vec<u8>]) -> Case {
     let queries: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
     let subjects: Vec<&[u8]> = subjects.iter().map(Vec::as_slice).collect();
-    Case::of(Program::Blastp, &queries, &subjects)
+    Case::new(Program::Blastp, &queries, &subjects)
 }
 
 fn search(threads: usize, options: &[&str]) -> Search {

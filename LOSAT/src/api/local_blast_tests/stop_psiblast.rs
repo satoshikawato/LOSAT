@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::stop::{stop_everywhere, watched, Case};
+use super::stop_support::{stop_everywhere, watched, Case};
 use super::support::temp_path;
 use crate::api::{run_batches, run_collect, validate, Error, Program, Search, StopSignal};
 
@@ -53,7 +53,7 @@ fn case(queries: u64) -> Case {
     let (queries, relatives): (Vec<_>, Vec<_>) = (1..=queries).map(family).unzip();
     let queries: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
     let subjects: Vec<&[u8]> = relatives.iter().flatten().map(Vec::as_slice).collect();
-    Case::of(Program::Psiblast, &queries, &subjects)
+    Case::new(Program::Psiblast, &queries, &subjects)
 }
 
 fn search(threads: usize, options: &[&str]) -> Search {

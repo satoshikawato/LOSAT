@@ -332,8 +332,8 @@ impl PrelimBatch<'_> {
     /// ranges (`-db_soft_mask`) can: their complement keeps the order the masks are stored in
     /// (`subject_split::complement_masks`). Every other chunk's ranges ascend:
     /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
-    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; the diagonal offset moves on after
-    ///   each chunk, so chunks out of order do not step back in the table);
+    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
+    ///   order is refused with it, and the diagonal offset moves on after each chunk);
     /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
     ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
     ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter

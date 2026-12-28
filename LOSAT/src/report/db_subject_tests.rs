@@ -4445,7 +4445,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
 // A hit that the reread after a sort joined of several records: its description line loads its
 // first subject alone, its alignments each subject, copies too, in their order; one that throws is
 // skipped (outfmt 0) or ends the run (outfmt 1 to 4), whatever its place in the hit; the copies of
-// a subject that throws throw as well.
+// a subject that throws throw as well where they are read (outfmt 0).
 #[test]
 fn a_joined_hit_loads_each_of_its_subjects() {
     let throws = || {
@@ -4495,10 +4495,11 @@ fn a_joined_hit_loads_each_of_its_subjects() {
         loads(skips, &joined, 2, 0),
         (vec![L, U, U, U, U, L], vec![0, 5])
     );
-    // Outfmt 1 to 4: the later subject that throws ends the run, before the next hit loads.
+    // Outfmt 1 to 4: the later subject that throws ends the run, before its copy (4) and the next
+    // hit load.
     assert_eq!(
         loads(ends, &joined, 0, 2),
-        (vec![L, L, L, T, T, U], vec![0, 1, 2, 3, 4, 5])
+        (vec![L, L, L, T, U, U], vec![0, 1, 2, 3, 4, 5])
     );
     // A first subject that throws: the later ones of its hit load in outfmt 0 where it is not the
     // report's first alignment, and not after the end of outfmt 1 to 4. NCBI cuts the Seq-aligns to
@@ -4506,7 +4507,7 @@ fn a_joined_hit_loads_each_of_its_subjects() {
     // align_format_util.cpp:1014-1040): 1 and 2, in hits after those, are not read.
     let first_throws: [&[usize]; 4] = [&[5], &[3, 4, 0], &[1], &[2]];
     assert_eq!(loads(skips, &first_throws, 0, 2).0, [L, U, U, T, T, L]);
-    assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, T, L]);
+    assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, U, L]);
     // Subjects of one record that another parts are two loads; a hit not shown throws nothing.
     let parted: [&[usize]; 3] = [&[0, 2, 1], &[3, 4], &[5]];
     assert_eq!(loads(skips, &parted, 1, 1).0, [L, L, L, U, U, U]);

@@ -162,6 +162,32 @@ impl QueryScopes {
         if !(of_records || self.logs_from_start) {
             return;
         }
+        // The names that link two ids, one of them without an accession: as keys of their own.
+        const NAME: u8 = 1;
+        let queries = || (0..total).filter_map(believed);
+        let mut names: FxHashSet<Vec<u8>> = FxHashSet::default();
+        let mut note_names = |ids: &[ParsedSeqId]| {
+            let alone = ids.iter().filter_map(crate::seqid::relation::name_alone);
+            names.extend(alone.map(<[u8]>::to_ascii_lowercase));
+        };
+        records().for_each(|(ids, _)| note_names(ids));
+        queries().for_each(|ids| note_names(&ids.ids));
+        let links_of_id = |id: &ParsedSeqId| {
+            let form = form_of(id);
+            let named =
+                |name: &[u8]| Some(name.to_ascii_lowercase()).filter(|of| names.contains(of));
+            let name = (id.textseq().and_then(|text| text.name.as_deref()))
+                .or_else(|| crate::seqid::relation::name_alone(id));
+            let link = form.as_deref().map(link_key);
+            (link.into_iter())
+                .chain(
+                    name.filter(|_| !names.is_empty())
+                        .and_then(named)
+                        .map(|of| (NAME, of)),
+                )
+                .filter_map(|link| Some((link, form.clone()?)))
+                .collect::<Vec<(AccessionKey, Vec<u8>)>>()
+        };
         let mut wanted: FxHashSet<AccessionKey> = FxHashSet::default();
         // The records that link two keys.
         let mut linked: Vec<Vec<AccessionKey>> = Vec::new();
@@ -172,21 +198,25 @@ impl QueryScopes {
         };
         let mut of_subjects: FxHashSet<AccessionKey> = FxHashSet::default();
         for (ids, _) in records() {
-            let links = links_of(ids);
+            let links: Vec<_> = ids
+                .iter()
+                .flat_map(links_of_id)
+                .map(|link| link.0)
+                .collect();
             of_subjects.extend(links.iter().cloned());
             note_linked(links);
         }
         let mut forms: FxHashMap<AccessionKey, Vec<u8>> = FxHashMap::default();
-        for ids in (0..total).filter_map(believed) {
-            for form in ids.ids.iter().filter_map(form_of) {
-                let link = link_key(&form);
-                if of_subjects.contains(&link) {
-                    wanted.insert(link);
-                } else if *forms.entry(link.clone()).or_insert_with(|| form.clone()) != form {
-                    wanted.insert(link);
+        for ids in queries() {
+            let links: Vec<_> = ids.ids.iter().flat_map(links_of_id).collect();
+            for (link, form) in &links {
+                if of_subjects.contains(link)
+                    || forms.entry(link.clone()).or_insert_with(|| form.clone()) != form
+                {
+                    wanted.insert(link.clone());
                 }
             }
-            note_linked(links_of(&ids.ids));
+            note_linked(links.into_iter().map(|link| link.0).collect());
         }
         loop {
             let before = wanted.len();
@@ -199,6 +229,7 @@ impl QueryScopes {
                 break;
             }
         }
+        wanted.retain(|&(kind, _)| kind != NAME);
         if !wanted.is_empty() {
             self.catch_up(wanted.into_iter().collect(), asks);
         }
@@ -430,7 +461,13 @@ impl QueryScopes {
                 && orders[0].names_queries() == orders[1].names_queries()
         });
         if !alike {
-            for query in queries.values().flatten() {
+            // Those whose title, or whose name in SAM, asks for more than their Seq-loc id.
+            let asks_more = |query: &&EarlierQuery| {
+                let ids = &query.ids;
+                query.untitled
+                    || crate::report::db_subject::forced_accession(&ids.best, &ids.ids) != &ids.best
+            };
+            for query in queries.values().flatten().filter(asks_more) {
                 for link in links_of(&query.ids.ids) {
                     feed.apart.entry(link).or_default();
                 }

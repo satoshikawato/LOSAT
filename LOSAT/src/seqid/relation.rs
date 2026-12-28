@@ -445,6 +445,16 @@ fn only_name_lookup(id: &ParsedSeqId) -> Option<(&[u8], Option<&[u8]>)> {
     }
 }
 
+/// The name by which `id` finds or is found without an accession: of an id that has none, or the
+/// accession of a `pir` or `prf` one alone ([`only_name_lookup`]).
+pub(crate) fn name_alone(id: &ParsedSeqId) -> Option<&[u8]> {
+    let text = id.textseq()?;
+    match text.accession {
+        None => text.name.as_deref(),
+        Some(_) => only_name_lookup(id).map(|(name, _)| name),
+    }
+}
+
 /// Whether the answer of a lookup of `id` can depend on the handles' unpacked accessions
 /// (`NameBlockers`): a `pir` or `prf` accession alone that packs ([`only_name_lookup`]). No
 /// other lookup asks them, so where no lookup of a pass is one, the order of that pass's

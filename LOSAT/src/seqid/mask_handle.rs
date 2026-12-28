@@ -607,9 +607,10 @@ impl<'f> AccessionForm<'f> {
         })
     }
 
-    /// The tree and the accession: ids that differ in them match nothing of each other.
+    /// The accession, whatever its tree: a lookup finds an id of it in every tree
+    /// (`GetMatchingHandles`), and ids that differ in it match nothing of each other but by a name.
     pub(crate) fn accession_key(&self) -> (u8, Vec<u8>) {
-        (self.tree, self.accession.to_vec())
+        (0, self.accession.to_vec())
     }
 
     /// Whether the handle packs (`m_Packed`), so that its form keeps no alternative.

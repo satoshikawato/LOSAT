@@ -131,6 +131,7 @@ fn read(run: &Run<'_>) -> Read {
     // BLASTN reads an accession alone beside a version of it as no other program does.
     let program = if run.dust { "BLASTN" } else { "TBLASTX" };
     let mut scopes = QueryScopes::new(span, program)
+        .with_subject_types(crate::seqid::mask_handle::TypesWritten::None, [])
         .with_batch_starts(true)
         .with_query_range(range);
     if !run.subject {
@@ -223,7 +224,8 @@ fn parse(line: &str) -> (Vec<Case>, Vec<Case>, Vec<String>) {
 // line: `<outfmt> <-subject|-db> <batch size> <-query_loc> <d: DUST>`, the queries (their ids, `t`
 // with a title, letters, `m` where DUST masks them, their hits), the `-subject` records or the
 // database's sequences, and what NCBI's scope reads each query as: `q0` and so on, `.` for one
-// that the range skips, and `s0` for a record or a sequence, of which LOSAT refuses the batch.
+// that the range skips, and `s0` for a record or a sequence, of which LOSAT refuses the batch (that
+// of a sequence in its report's check).
 #[test]
 fn later_queries_are_read_as_ncbis_scope_reads_them_after_the_reports() {
     let mut wrong = Vec::new();
@@ -242,12 +244,15 @@ fn later_queries_are_read_as_ncbis_scope_reads_them_after_the_reports() {
             queries: &queries,
             subjects: &subjects,
         });
+        // Of a loaded sequence the check of the later query's own report tells.
+        let of_records = head[1] == "-subject";
         let refuses = expected.iter().position(|of| of.starts_with('s'));
         let read_to = refuses.unwrap_or(expected.len());
         let refused = (found.refused.as_ref()).map(|(batch, _)| batch.clone());
         let as_told = match (refuses, &refused) {
             (None, None) => true,
             (Some(at), Some(batch)) => batch.contains(&at),
+            (Some(_), None) => !of_records,
             _ => false,
         };
         let known = refused.map_or(read_to, |batch| batch.start.min(read_to));

@@ -81,8 +81,8 @@ pub(crate) struct FailedBind {
     pub(crate) held: Taken,
 }
 
-/// The tree and the accession of a handle (`AccessionForm::accession_key`); of an id of no
-/// accession, `u8::MAX`, which is no tree, and its handle ([`link_key`]).
+/// The accession of a handle in whatever tree (`AccessionForm::accession_key`); of an id of no
+/// accession, `u8::MAX` and its handle ([`link_key`]).
 pub(crate) type AccessionKey = (u8, Vec<u8>);
 
 /// The key by which the handle `form` links the records that share it or its accession.
@@ -257,9 +257,13 @@ impl ScopeLog {
     ) -> bool {
         let is_versionless =
             |form: &[u8]| AccessionForm::of(form).is_some_and(|form| form.is_versionless());
-        ids.into_iter()
-            .filter_map(form_of)
-            .any(|form| is_versionless(&form) || self.follows(&form))
+        let mut ids = ids.into_iter();
+        ids.any(|id| {
+            form_of(id).is_some_and(|form| is_versionless(&form) || self.follows(&form))
+                // By a name, a peer of another accession.
+                || (id.textseq().into_iter().flat_map(class_keys))
+                    .any(|key| self.classes.contains_key(&key))
+        })
     }
 
     /// The log takes every record of the accession from now on; whether it did not before.

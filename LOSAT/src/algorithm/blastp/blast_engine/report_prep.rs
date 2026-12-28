@@ -4645,6 +4645,14 @@ fn check_answer_reports(
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
+    let shown_records = titles.check_parsed_reports(
+        (database, prep.reports.x_run_queries.is_some()),
+        reported_lists,
+        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
+        reads,
+        (hit_loads, domain_records),
+        (words, tables, writers),
+    )?;
     // The hits that the reports join, in the search's order and in the pairwise report's (the
     // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
     // that the writer joins by (`ListedTitles::written_subject`): its holder's where every report
@@ -4660,14 +4668,6 @@ fn check_answer_reports(
             _ => false,
         }),
     };
-    let shown_records = titles.check_parsed_reports(
-        (database, prep.reports.x_run_queries.is_some()),
-        reported_lists,
-        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        reads,
-        (hit_loads, domain_records),
-        (words, tables, writers),
-    )?;
     if joined.any() {
         let sorts = (format_plans.iter())
             .filter_map(|&plan| pairwise_reading(args, plan))

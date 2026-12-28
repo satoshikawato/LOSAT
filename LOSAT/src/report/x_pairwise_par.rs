@@ -761,10 +761,10 @@ fn first(order: &[u32], count: usize) -> &[u32] {
 /// subjects found before where `found_before` holds for it, else in the new part. The lines of a
 /// part are its HSPs that follow each other in it with ids that match: those of one shown subject,
 /// and those of two that `joins(previous, hsp)` joins, which the other part's HSPs stood between.
-/// Each line is its first shown subject and those HSPs; NCBI names a line by its first Seq-align, so it shows that HSP's own subject, which
-/// is another than the hit's where the hit's first subject is in the other part. Returns the part
-/// of the subjects found before, then the new part: the table shows them in that order
-/// (`psiblast_round`).
+/// Each line is its first shown subject and those HSPs; NCBI names a line by its first Seq-align,
+/// so it shows that HSP's own subject, which is another than the hit's where the hit's first
+/// subject is in the other part. Returns the part of the subjects found before, then the new part:
+/// the table shows them in that order (`psiblast_round`).
 pub(crate) fn two_part_lines<T>(
     hsps: impl IntoIterator<Item = (u32, T)>,
     num_descriptions: usize,
@@ -796,9 +796,10 @@ pub(crate) fn two_part_lines<T>(
 /// `num_descriptions` (`QueryGroup::described`), or after psiblast's first round (`found_before`:
 /// whether each subject, by subject index, is in the previous round's inclusion set) those of the
 /// lines of its two-part table (`two_part_lines`, which count HSPs; each line's first HSP's own).
-/// The one answer of which subjects a report's description lines show: for its writer (`psiblast_round`) and for the
-/// refusals decided before it (`pairwise::blastp_described_subjects`); the model of its loads
-/// (`QueryGroup::read_order`) takes the first Seq-align of each line, by the same counts.
+/// The one answer of which subjects a report's description lines show: for its writer
+/// (`psiblast_round`) and for the refusals decided before it
+/// (`pairwise::blastp_described_subjects`); the model of its loads (`QueryGroup::read_order`) takes
+/// the first Seq-align of each line, by the same counts.
 pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
     order: &[u32],
     hsps: impl Fn(u32) -> I,

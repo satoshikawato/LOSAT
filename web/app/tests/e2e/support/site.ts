@@ -112,10 +112,16 @@ export class DeployedSite {
   readonly asked: string[] = [];
   /** The paths whose transfer breaks off in the middle. */
   readonly cut = new Set<string>();
-  /** The paths whose transfer stands still in the middle, until the browser ends it. */
+  /** The paths whose transfer stands still in the middle, until the browser ends it or `release`. */
   readonly stalled = new Set<string>();
-  /** The paths whose requests get no answer at all, until the browser ends them. */
+  /** The paths whose next transfer stands still in the middle, and whose later requests get no answer (`silent`). */
+  readonly stalledOnce = new Set<string>();
+  /** The paths whose requests get no answer at all, until the browser ends them or `release`. */
   readonly silent = new Set<string>();
+  /** The server goes away in the middle of the next transfer of `path`, and comes back by itself after `ms`. */
+  outage: { readonly path: string; readonly ms: number } | undefined;
+  /** What ends the transfers that stand still and the requests that wait for an answer, by path. */
+  private readonly waiting = new Map<string, (() => void)[]>();
   /** The `Range` of each request that had one, in order. */
   readonly ranges: { readonly path: string; readonly range: string }[] = [];
   /** Puts something before the script at a path; undefined: the script as built. */
@@ -140,7 +146,9 @@ export class DeployedSite {
       this.asked.push(path);
       const { range, 'if-none-match': etagHeld } = request.headers;
       if (range !== undefined) this.ranges.push({ path, range });
-      if (!this.silent.has(path)) this.answer(path, etagHeld, range, response);
+      const answer = () => this.answer(path, etagHeld, range, response);
+      if (this.silent.has(path)) this.hold(path, response, answer);
+      else answer();
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -149,6 +157,20 @@ export class DeployedSite {
     });
     this.port = (server.address() as AddressInfo).port;
     this.server = server;
+  }
+
+  /** Lets `path` come: what was sent of it goes on, the requests that wait are answered, and so are the next ones. */
+  release(path: string): void {
+    for (const paths of [this.stalled, this.stalledOnce, this.silent]) paths.delete(path);
+    for (const goOn of this.waiting.get(path) ?? []) goOn();
+    this.waiting.delete(path);
+  }
+
+  private hold(path: string, response: ServerResponse, goOn: () => void): void {
+    const unlessEnded = () => {
+      if (!response.destroyed) goOn();
+    };
+    this.waiting.set(path, [...(this.waiting.get(path) ?? []), unlessEnded]);
   }
 
   async stop(): Promise<void> {
@@ -188,8 +210,16 @@ export class DeployedSite {
     }
     headers['Content-Length'] = String(body.length);
     response.writeHead(headers['Content-Range'] === undefined ? 200 : 206, headers);
-    if (this.cut.has(path)) response.write(body.subarray(0, body.length / 2), () => response.destroy());
-    else if (this.stalled.has(path)) response.write(body.subarray(0, body.length / 2));
-    else response.end(body);
+    const half = Math.floor(body.length / 2);
+    if (this.outage?.path === path) {
+      const { ms } = this.outage;
+      this.outage = undefined;
+      response.write(body.subarray(0, half), () => void this.stop().then(() => setTimeout(() => void this.start(), ms)));
+    } else if (this.cut.has(path)) response.write(body.subarray(0, half), () => response.destroy());
+    else if (this.stalled.has(path) || this.stalledOnce.has(path)) {
+      if (this.stalledOnce.delete(path)) this.silent.add(path);
+      response.write(body.subarray(0, half));
+      this.hold(path, response, () => response.end(body.subarray(half)));
+    } else response.end(body);
   }
 }

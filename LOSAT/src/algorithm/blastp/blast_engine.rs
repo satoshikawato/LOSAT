@@ -8821,146 +8821,17 @@ fn search_after_formatter(
             return Ok(());
         }
     }
-    // The search strategy's request of a batch outside every call (`-export_search_strategy`): the
-    // batch that stops or fails the run when no batch before it was searched, written before any
-    // output of the run (`CallRequests` releases the others); NCBI's posts of the bytes replaced
-    // in it follow the batch's reader messages, before its error (`write_request_posts`).
-    let write_alone = |span: std::ops::Range<usize>| -> Result<()> {
-        match args.strategy.as_ref() {
-            Some(strategy) => super::archive::requests(
-                subject_source
-                    .database()
-                    .is_none()
-                    .then(|| subject_source.fasta_records()),
-                args.lcase_masking,
-                args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
-            )
-            .write(
-                strategy,
-                span.start,
-                &searched_queries[span.clone()],
-                query_input.placements.get(span.start),
-            ),
-            None => Ok(()),
-        }
-    };
-    // A batch whose request follows the reports of the batches searched before it (`NextRequest`):
-    // the batch that stops the run (every query without letters), or the batch that fails with a
-    // header file NCBI cannot read; NCBI writes its request once those are formatted.
-    let next_request = |span: std::ops::Range<usize>| NextRequest {
-        first_query: span.start,
-        records: &searched_queries[span.clone()],
-        placement: query_input.placements.get(span.start),
-    };
-    if batches.searched_done > 0 {
-        crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
-            let result = search_batches(
-                args.clone(),
-                outputs,
-                pool,
-                batches.input_done,
-                batches.searched_done,
-                epilog,
-                batches.stop_batch.clone().map(next_request),
-            );
-            // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
-            // A header file that NCBI cannot read (or rpsblast's profile sequences, read by a
-            // batch's traceback, or blastp's `-use_sw_tback` redo whose batch's last redone match
-            // fails, `Traceback failed`, `redo_run::sw_batch_failed`) fails the batch whose
-            // hit lists reach it first (`ErrorAfterBatchReports`), after the outfmt 0 prolog,
-            // the reports of the batches before (without the epilog) and that batch's reader
-            // messages; so do LOSAT's refusals of a step where NCBI's search of the batch stops or
-            // never ends or crashes (`redo_run::sw_endless`, `redo_run::sw_batch_failed` where the
-            // batch's first query holds a redone match, a query chunk split again or without a
-            // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
-            // (`blastinput::app::ErrorAfterBatchReports`), and rpsblast's refusals of a batch's
-            // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
-            // search at the first batch with a valid query, the first one NCBI searches). LOSAT
-            // searches all batches together: the batches before are searched again alone. A
-            // failure that the first search meets before its redo (unified P-values refused for a batch,
-            // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
-            // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
-            // which NCBI reached first, and the batches before it are searched again in turn
-            // (review R3 of line RG item X5, M1).
-            // The failing batch is the one whose first query the error names (every step of
-            // this search names it: `split_steps::batch_failure`).
-            let as_failure = |result: Result<()>| match result {
-                Err(error) => {
-                    match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
-                        Ok(failure) => match failure.query {
-                            Some(query) => Ok((query, failure)),
-                            None => Err(Err(failure.into())),
-                        },
-                        Err(error) => Err(Err(error)),
-                    }
-                }
-                Ok(()) => Err(Ok(())),
-            };
-            let (mut failed, mut failure) = match as_failure(result) {
-                Ok(failure) => failure,
-                Err(other) => return other,
-            };
-            let (searched_start, failed_end) = loop {
-                let (input_start, searched_start) = batches.start_of(failed);
-                // The failed batch's search strategy request, which NCBI writes before its
-                // search: after the requests of the batches before, which their search again
-                // releases with it (`NextRequest`), or alone, after the prologs.
-                let span = batches.searched_span(failed);
-                let failed_end = span.end;
-                if searched_start == 0 {
-                    // Formats that have all failed alone (at their prologs' checks) end the call
-                    // there, as each one's run alone (`write_first_failure_prologs`).
-                    write_first_failure_prologs(&args, subject_source, subject_label, outputs)?;
-                    write_alone(span)?;
-                    break (searched_start, failed_end);
-                }
-                // The first search looked the taxonomy up for the batches before (their
-                // prefetch and reports): the search again writes those texts again, from the
-                // state of a run that has looked nothing up (review 1 of line DBID mixdb2, H1).
-                if let Some(database) = database {
-                    database.restart_taxonomy();
-                }
-                match as_failure(search_batches(
-                    args.clone(),
-                    outputs,
-                    pool,
-                    input_start,
-                    searched_start,
-                    false,
-                    Some(next_request(span)),
-                )) {
-                    Ok(earlier) => (failed, failure) = earlier,
-                    Err(Ok(())) => break (searched_start, failed_end),
-                    Err(other) => return other,
-                }
-            };
-            // The failed batch's messages and posts (`write_failed_batch`), then its error.
-            let messages = batches.warnings[searched_start].as_slice();
-            write_failed_batch(&args, outputs, database, messages, failed_end, &failure)?;
-            Err(failure.error)
-        })?;
-    } else if batches.stop.is_some() {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
-        // The first batch fails after the prologs (those of the first report here). A batch whose
-        // set-up fails (every query without letters) has its search strategy request: NCBI made
-        // its query factory before the search (`QueryBatches::stop_batch`).
-        write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
-        // Formats that have all failed alone at their prologs' checks end the call there; those
-        // that did at the stop's own check (`FormatsAllFailed`) go on to its messages, as each
-        // one's run alone (`ReportOutputs::end_if_all_failed_before`).
-        outputs.end_if_all_failed_before(batches.stop.as_ref().map(|(_, error)| error))?;
-        if let Some(span) = batches.stop_batch.clone() {
-            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 340
-            // NCBI's stream that throws while it writes the request (an empty descriptor of a
-            // PSSM query, `encoder::NullElement`) ends the run after the prolog (NCBI BLAST+
-            // 2.17.0, probe D3c-3b `probe5` `t_dn1.strat0`).
-            write_alone(span)?;
-        }
-    } else {
-        // A reader at the end of its input reads no batch (its `End()` is true): the reports of
-        // no query (an empty pipe, or `-query -` after `-subject -`).
-        write_reports_without_queries(&args, subject_source, subject_label, outputs)?;
+    AllQueriesSearch {
+        args: &args,
+        subject_source,
+        subject_label,
+        database,
+        batches: &batches,
+        searched_queries: &searched_queries,
+        query_input: &query_input,
+        epilog,
     }
+    .run(outputs, &search_batches)?;
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), the lines of the
     // database's OID list where the batch's search made its first request of OIDs before its
@@ -8984,6 +8855,197 @@ fn search_after_formatter(
         return Err(error);
     }
     Ok(())
+}
+
+/// The searches of the batches of a run, called by `AllQueriesSearch::run` with the run's arguments,
+/// its outputs, the search's pool, the ends of the input records and of the searched queries,
+/// whether the epilog is written, and the batch after the last one (`search_after_formatter`'s
+/// `search_batches`).
+type SearchBatches<'a> = dyn Fn(
+        ResolvedBlastpArgs,
+        &mut ReportOutputs<'_>,
+        &crate::utils::threading::SearchPool<'_>,
+        usize,
+        usize,
+        bool,
+        Option<NextRequest<'_>>,
+    ) -> Result<()>
+    + Sync
+    + 'a;
+
+/// The search of all queries of a run in one call (`search_after_formatter`), with the reports of
+/// the batches before one that fails or stops the run.
+struct AllQueriesSearch<'a> {
+    args: &'a ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'a>,
+    subject_label: &'a str,
+    database: Option<&'a database::BlastpDatabase>,
+    batches: &'a crate::blastinput::query_batch::QueryBatches,
+    searched_queries: &'a [FastaRecord],
+    query_input: &'a seq_range::QueryInput,
+    epilog: bool,
+}
+
+impl AllQueriesSearch<'_> {
+    /// Searches the batches and writes their reports; the messages and the error of a batch that
+    /// stops the run (`QueryBatches::stop`) are the caller's.
+    fn run(
+        &self,
+        outputs: &mut ReportOutputs<'_>,
+        search_batches: &SearchBatches<'_>,
+    ) -> Result<()> {
+        let &AllQueriesSearch {
+            args,
+            subject_source,
+            subject_label,
+            database,
+            batches,
+            searched_queries,
+            query_input,
+            epilog,
+        } = self;
+        // The search strategy's request of a batch outside every call (`-export_search_strategy`): the
+        // batch that stops or fails the run when no batch before it was searched, written before any
+        // output of the run (`CallRequests` releases the others); NCBI's posts of the bytes replaced
+        // in it follow the batch's reader messages, before its error (`write_request_posts`).
+        let write_alone = |span: std::ops::Range<usize>| -> Result<()> {
+            match args.strategy.as_ref() {
+                Some(strategy) => super::archive::requests(
+                    subject_source
+                        .database()
+                        .is_none()
+                        .then(|| subject_source.fasta_records()),
+                    args.lcase_masking,
+                    args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
+                )
+                .write(
+                    strategy,
+                    span.start,
+                    &searched_queries[span.clone()],
+                    query_input.placements.get(span.start),
+                ),
+                None => Ok(()),
+            }
+        };
+        // A batch whose request follows the reports of the batches searched before it (`NextRequest`):
+        // the batch that stops the run (every query without letters), or the batch that fails with a
+        // header file NCBI cannot read; NCBI writes its request once those are formatted.
+        let next_request = |span: std::ops::Range<usize>| NextRequest {
+            first_query: span.start,
+            records: &searched_queries[span.clone()],
+            placement: query_input.placements.get(span.start),
+        };
+        if batches.searched_done > 0 {
+            crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
+                let result = search_batches(
+                    args.clone(),
+                    outputs,
+                    pool,
+                    batches.input_done,
+                    batches.searched_done,
+                    epilog,
+                    batches.stop_batch.clone().map(next_request),
+                );
+                // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
+                // A header file that NCBI cannot read (or rpsblast's profile sequences, read by a
+                // batch's traceback, or blastp's `-use_sw_tback` redo whose batch's last redone match
+                // fails, `Traceback failed`, `redo_run::sw_batch_failed`) fails the batch whose
+                // hit lists reach it first (`ErrorAfterBatchReports`), after the outfmt 0 prolog,
+                // the reports of the batches before (without the epilog) and that batch's reader
+                // messages; so do LOSAT's refusals of a step where NCBI's search of the batch stops or
+                // never ends or crashes (`redo_run::sw_endless`, `redo_run::sw_batch_failed` where the
+                // batch's first query holds a redone match, a query chunk split again or without a
+                // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
+                // (`blastinput::app::ErrorAfterBatchReports`), and rpsblast's refusals of a batch's
+                // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
+                // search at the first batch with a valid query, the first one NCBI searches). LOSAT
+                // searches all batches together: the batches before are searched again alone. A
+                // failure that the first search meets before its redo (unified P-values refused for a batch,
+                // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
+                // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
+                // which NCBI reached first, and the batches before it are searched again in turn
+                // (review R3 of line RG item X5, M1).
+                // The failing batch is the one whose first query the error names (every step of
+                // this search names it: `split_steps::batch_failure`).
+                let as_failure = |result: Result<()>| match result {
+                    Err(error) => {
+                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                            Ok(failure) => match failure.query {
+                                Some(query) => Ok((query, failure)),
+                                None => Err(Err(failure.into())),
+                            },
+                            Err(error) => Err(Err(error)),
+                        }
+                    }
+                    Ok(()) => Err(Ok(())),
+                };
+                let (mut failed, mut failure) = match as_failure(result) {
+                    Ok(failure) => failure,
+                    Err(other) => return other,
+                };
+                let (searched_start, failed_end) = loop {
+                    let (input_start, searched_start) = batches.start_of(failed);
+                    // The failed batch's search strategy request, which NCBI writes before its
+                    // search: after the requests of the batches before, which their search again
+                    // releases with it (`NextRequest`), or alone, after the prologs.
+                    let span = batches.searched_span(failed);
+                    let failed_end = span.end;
+                    if searched_start == 0 {
+                        // Formats that have all failed alone (at their prologs' checks) end the call
+                        // there, as each one's run alone (`write_first_failure_prologs`).
+                        write_first_failure_prologs(args, subject_source, subject_label, outputs)?;
+                        write_alone(span)?;
+                        break (searched_start, failed_end);
+                    }
+                    // The first search looked the taxonomy up for the batches before (their
+                    // prefetch and reports): the search again writes those texts again, from the
+                    // state of a run that has looked nothing up (review 1 of line DBID mixdb2, H1).
+                    if let Some(database) = database {
+                        database.restart_taxonomy();
+                    }
+                    match as_failure(search_batches(
+                        args.clone(),
+                        outputs,
+                        pool,
+                        input_start,
+                        searched_start,
+                        false,
+                        Some(next_request(span)),
+                    )) {
+                        Ok(earlier) => (failed, failure) = earlier,
+                        Err(Ok(())) => break (searched_start, failed_end),
+                        Err(other) => return other,
+                    }
+                };
+                // The failed batch's messages and posts (`write_failed_batch`), then its error.
+                let messages = batches.warnings[searched_start].as_slice();
+                write_failed_batch(args, outputs, database, messages, failed_end, &failure)?;
+                Err(failure.error)
+            })?;
+        } else if batches.stop.is_some() {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
+            // The first batch fails after the prologs (those of the first report here). A batch whose
+            // set-up fails (every query without letters) has its search strategy request: NCBI made
+            // its query factory before the search (`QueryBatches::stop_batch`).
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            // Formats that have all failed alone at their prologs' checks end the call there; those
+            // that did at the stop's own check (`FormatsAllFailed`) go on to its messages, as each
+            // one's run alone (`ReportOutputs::end_if_all_failed_before`).
+            outputs.end_if_all_failed_before(batches.stop.as_ref().map(|(_, error)| error))?;
+            if let Some(span) = batches.stop_batch.clone() {
+                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 340
+                // NCBI's stream that throws while it writes the request (an empty descriptor of a
+                // PSSM query, `encoder::NullElement`) ends the run after the prolog (NCBI BLAST+
+                // 2.17.0, probe D3c-3b `probe5` `t_dn1.strat0`).
+                write_alone(span)?;
+            }
+        } else {
+            // A reader at the end of its input reads no batch (its `End()` is true): the reports of
+            // no query (an empty pipe, or `-query -` after `-subject -`).
+            write_reports_without_queries(args, subject_source, subject_label, outputs)?;
+        }
+        Ok(())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at

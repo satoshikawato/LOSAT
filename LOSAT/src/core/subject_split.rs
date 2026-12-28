@@ -49,6 +49,23 @@ pub fn complement_masks(masks: &[(u32, u32)], length: usize, ranges: &mut Vec<(i
     ranges.push((left, length as i32));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
+// The scan reads the ranges in the order of the list and passes over an inverted one
+// (`s_DetermineScanningOffsets`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:279-308
+// The cut of the ranges for a chunk raises the left of the first one only.
+/// Whether the masks are stored in the order of their start, each ending where it starts or after.
+/// Then no scan of the ranges of [`complement_masks`] goes back, whether the masks are apart,
+/// touch, overlap or nest: a range between two masks that overlap is inverted, and every range
+/// starts at a mask's end, at or past every start so far. The same holds in every chunk of a
+/// sequence over [`MAX_DBSEQ_LEN`], where the start order is needed: masks out of it whose ranges
+/// ascend in the whole sequence can still give a chunk after the first a range that starts before
+/// the chunk. Out of this order a scan can go back.
+pub fn masks_in_start_order(masks: &[(u32, u32)]) -> bool {
+    masks.iter().all(|&(start, end)| start <= end)
+        && masks.windows(2).all(|pair| pair[0].0 <= pair[1].0)
+}
+
 /// One chunk of a subject's hard ranges ([`HardSplitState::next_chunk`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HardChunk {

@@ -14154,6 +14154,16 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         (SubjectSource::Database(database), Some(mask)) => Some((database, mask.id, mask.kind)),
         _ => None,
     };
+    // Whether a scan of the batch can step back (`PrelimBatch::ranges_can_step_back`): asked only
+    // where a stage reads the answer, a discontiguous table with the diagonal hash.
+    let ranges_can_step_back = match (subjects, args.db_mask_resolved.as_ref()) {
+        (SubjectSource::Database(database), Some(mask))
+            if discontig_template && diag_container_query_length > 8000 =>
+        {
+            database.soft_ranges_go_back(mask, parallel_pool)
+        }
+        _ => false,
+    };
     // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
     // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
     let db_hard_mask: Option<i32> = db_mask
@@ -14243,6 +14253,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         subject_besthit,
         lcase_masking,
         db_mask,
+        ranges_can_step_back,
         db_oids: subjects.oid_map(),
         db_mask_error: &db_mask_error,
         program: args.app().name(),

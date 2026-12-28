@@ -26,7 +26,7 @@ use std::ffi::OsString;
 
 use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::cli::NativeError;
-use crate::core::subject_split::HardSplitState;
+use crate::core::subject_split::{masks_in_start_order, HardSplitState};
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
 use crate::seqdb::{MaskAlgorithm, MaskChoice, NameMaskError, SeqDb, SeqDbError};
@@ -148,6 +148,9 @@ pub struct ResolvedMask {
     /// translated sequences), from the walk of `ResolvedMask::check_losat_limits` (shared by the
     /// clones of the masking).
     pub(crate) starts: std::sync::Arc<std::sync::OnceLock<HardStarts>>,
+    /// With `-db_soft_mask`: the answer of `ResolvedMask::soft_ranges_go_back`, once asked for
+    /// (shared by the clones of the masking).
+    pub(crate) go_back: std::sync::Arc<std::sync::OnceLock<bool>>,
 }
 
 impl DbMaskOption {
@@ -252,6 +255,7 @@ impl DbMaskOption {
             key,
             shown,
             starts: Default::default(),
+            go_back: Default::default(),
         })
     }
 }
@@ -289,6 +293,26 @@ impl ResolvedMask {
     /// Whether this resolved masking is `-db_hard_mask` (`eHardSubjMasking`).
     pub(crate) fn is_hard(&self) -> bool {
         self.kind == MaskKind::Hard
+    }
+
+    /// Whether the scan ranges of any searched sequence of `db` can go back in a search with this
+    /// `-db_soft_mask`: a sequence has masks out of the order of their start
+    /// (`core::subject_split::masks_in_start_order`). One pass over the masks on `pool` the first
+    /// time it is asked, for a search whose answer depends on it. (A search with `-db_hard_mask`
+    /// scans each range as its own chunk; `HardMaskShape::of_scan` refuses masks out of order.)
+    pub(crate) fn soft_ranges_go_back(
+        &self,
+        db: &SeqDb,
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> bool {
+        // Not inside `get_or_init`: the pass runs on the pool, whose worker could take a task that
+        // asks for the same answer.
+        if let Some(&known) = self.go_back.get() {
+            return known;
+        }
+        let found = self.kind == MaskKind::Soft
+            && db.any_searched_masks(self.id, pool, |masks| !masks_in_start_order(masks));
+        *self.go_back.get_or_init(|| found)
     }
 
     /// LOSAT's refusals of the masked search of `db`, where NCBI starts the search (after its own

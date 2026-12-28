@@ -176,6 +176,28 @@ pub(super) struct PrelimBatch<'a> {
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
     pub(super) db_mask: Option<(&'a database::BlastnDatabase, i32, MaskKind)>,
+    /// Whether the scan ranges of a chunk of the search can step back (a range that starts before
+    /// the end of one scanned earlier), decided once for the search, before its first subject
+    /// (`ResolvedMask::soft_ranges_go_back`), for a discontiguous table with the diagonal hash;
+    /// `false` in the other searches, where no stage reads it. Only a database's stored masks read
+    /// as soft ranges (`-db_soft_mask`) can, where a sequence has them out of order: their
+    /// complement keeps the order they are stored in (`subject_split::complement_masks`). Every
+    /// other chunk's ranges ascend:
+    /// - masks in the order of their start, also touching, overlapping or nested ones, have a
+    ///   complement whose ranges with letters ascend, also when they are cut for the chunks of a
+    ///   long subject (`subject_split::masks_in_start_order`);
+    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
+    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
+    ///   order is refused with it, and the diagonal offset moves on after each chunk);
+    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
+    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
+    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
+    ///   of the mask before it, past the last position scanned in the range before.
+    ///
+    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
+    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
+    /// chunk's.
+    pub(super) ranges_can_step_back: bool,
     /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
     /// index is already its sequence number), used to name a sequence by OID in chunk-merge
     /// refusals (`record_batch_chunk_merge_error`).
@@ -326,28 +348,6 @@ pub(super) struct SpecialFinders<'a> {
     pub(super) neg_window: bool,
 }
 
-impl PrelimBatch<'_> {
-    /// Whether the scan ranges of a chunk can step back (a range that starts before the end of one
-    /// scanned earlier), decided once for the search. Only a database's stored masks read as soft
-    /// ranges (`-db_soft_mask`) can: their complement keeps the order the masks are stored in
-    /// (`subject_split::complement_masks`). Every other chunk's ranges ascend:
-    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
-    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
-    ///   order is refused with it, and the diagonal offset moves on after each chunk);
-    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
-    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
-    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
-    ///   of the mask before it, past the last position scanned in the range before; the cut of the
-    ///   ranges for a chunk of a long subject keeps their order.
-    ///
-    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
-    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
-    /// chunk's.
-    pub(super) fn ranges_can_step_back(&self) -> bool {
-        matches!(self.db_mask, Some((_, _, MaskKind::Soft)))
-    }
-}
-
 impl<'a> ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
     /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
@@ -462,7 +462,7 @@ impl<'a> ScanBatch<'a> {
             },
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
-            ranges_can_step_back: batch.ranges_can_step_back(),
+            ranges_can_step_back: batch.ranges_can_step_back,
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -1579,11 +1579,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   subject length plus window, which blocks later subjects' words, so any non-empty subject must
 ///   reach `collect_subject_prelim` -> `neg_chunk_hits` (which exits on a short chunk while
 ///   honoring masks and `-use_index`);
-/// - where scan ranges can step back (`PrelimBatch::ranges_can_step_back`), the same move of the
-///   offset decides which cells of earlier subjects an insert into the diagonal hash takes over
-///   (na_ungapped.c:410-411), and with them which cells a scan that steps back still finds, so
-///   the short subject goes to `prelim_chunk_hits`, which moves the offset on. Elsewhere no cell
-///   of an earlier subject decides anything (`x_dc_latest.rs`, module comment (iii) and (vii)).
+/// - with `-db_soft_mask` the scan ranges of a later subject may step back (masks stored out of
+///   order), and then the same move of the offset decides which cells of earlier subjects an insert
+///   into the diagonal hash takes over (na_ungapped.c:410-411), and with them which cells that scan
+///   still finds, so the short subject goes to `prelim_chunk_hits`, which moves the offset on.
+///   Where no range steps back no cell of an earlier subject decides anything (`x_dc_latest.rs`,
+///   module comment (iii) and (vii)), so the move changes nothing there and the masks need not be
+///   read to decide.
 ///
 /// `every_length`: one of the three.
 pub(super) fn shortest_subject(effective_word_size: usize, every_length: bool) -> usize {
@@ -1689,7 +1691,7 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
         < shortest_subject(
             effective_word_size,
             scan.neg_window < 0
-                || scan.ranges_can_step_back
+                || matches!(db_mask, Some((_, _, MaskKind::Soft)))
                 || batch
                     .mb_index
                     .is_some_and(|index| index.is_indexed(s_idx as u32)),

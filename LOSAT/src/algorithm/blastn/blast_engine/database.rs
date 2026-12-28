@@ -1178,6 +1178,16 @@ impl BlastnDatabase {
         )
     }
 
+    /// Whether the scan ranges of any sequence that the search reads go back with `mask`
+    /// (`ResolvedMask::soft_ranges_go_back`: one pass over the masks, on `pool`, once per search).
+    pub(super) fn soft_ranges_go_back(
+        &self,
+        mask: &ResolvedMask,
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> bool {
+        mask.soft_ranges_go_back(&self.db, pool)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:197-218 and
     // c++/include/objtools/blast/seqdb_reader/seqdb.hpp:286-306 (cited at
     // `core::subject_split::complement_masks`): the complement of the masks in the order they

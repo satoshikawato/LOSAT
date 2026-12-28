@@ -317,6 +317,7 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
         key: None,
         shown: Vec::new(),
         starts: Default::default(),
+        go_back: Default::default(),
     };
     let params = |mask: &ResolvedMask| {
         mask.archive_params()
@@ -363,6 +364,7 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         key: None,
         shown: Vec::new(),
         starts: Default::default(),
+        go_back: Default::default(),
     };
     let refusal = |db: &SeqDb, id, word| {
         mask(MaskKind::Hard, id)
@@ -593,6 +595,7 @@ fn the_strategy_keeps_a_name_the_database_does_not_know() {
         key: None,
         shown: Vec::new(),
         starts: Default::default(),
+        go_back: Default::default(),
     };
     assert_eq!(
         names(soft("+11").strategy_params(Some(&mask))),

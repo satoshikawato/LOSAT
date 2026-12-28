@@ -587,7 +587,7 @@ fn refuse_other_first_columns(volumes: &[Volume]) -> Result<(), SeqDbError> {
 /// (`column::open_all`; `WriteInt4`) gives each number with its bytes reversed, as NCBI reads
 /// it. Every read is checked against the blob. The ranges go into `ranges` (appended to), with
 /// `pass_starts` the set of the offsets where the passes started (cleared first; a caller that
-/// reads many blobs keeps one set).
+/// reads many blobs keeps one set; nothing goes into it before a second pass).
 fn read_ranges_into(
     blob: &[u8],
     vol_algo: i32,
@@ -606,8 +606,12 @@ fn read_ranges_into(
     // offset where an earlier pass started cannot match or fail differently (that pass
     // would have returned), so the loop ends there with no ranges, as NCBI's does.
     pass_starts.clear();
-    for _ in 0..num_ranges.max(0) {
-        if !pass_starts.insert(blob.read_offset()) {
+    let first_start = blob.read_offset();
+    for pass in 0..num_ranges.max(0) {
+        if pass == 1 {
+            pass_starts.insert(first_start);
+        }
+        if pass > 0 && !pass_starts.insert(blob.read_offset()) {
             break;
         }
         let algo = blob.read_i32().map_err(format)?;
@@ -858,6 +862,57 @@ impl SeqDb {
             }
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
+    // `MaskBlock::ranges`): the search reads the masks of the sequences it searches only.
+    /// Whether `test` holds for the masks of the filtering algorithm `algo_id`, as stored, of any
+    /// sequence that the search reads (as [`SeqDb::first_searched_masks`]: those the list and the
+    /// alias files' ranges include), read on `pool`: one pass over the masks alone, without the
+    /// sequences' index. A sequence whose masks cannot be read counts as one without masks (the
+    /// search meets that error itself). The answer does not depend on the number of threads. No
+    /// NCBI counterpart.
+    pub(crate) fn any_searched_masks(
+        &self,
+        algo_id: i32,
+        pool: &crate::utils::threading::SearchPool<'_>,
+        test: impl Fn(&[(u32, u32)]) -> bool + Sync,
+    ) -> bool {
+        /// The sequences of one read of masks.
+        const PASS_BLOCK: u32 = 4096;
+        let sequences = self.num_seqs();
+        let block_holds = |block: &mut MaskBlock, number: u32| {
+            let mut ordinal = number * PASS_BLOCK;
+            let end = sequences.min(ordinal.saturating_add(PASS_BLOCK));
+            while let Some(run) = self.x_block_range(ordinal, end) {
+                self.read_mask_block(run, algo_id, block);
+                for vol_oid in run.first..run.end {
+                    if matches!(block.ranges(vol_oid), Ok(BlockMasks::Ranges(masks)) if test(masks))
+                    {
+                        return true;
+                    }
+                }
+                ordinal = run.end_ordinal();
+            }
+            false
+        };
+        let blocks = sequences.div_ceil(PASS_BLOCK);
+        #[cfg(feature = "parallel")]
+        if pool.enabled() && blocks > 1 {
+            use rayon::prelude::*;
+            return pool.install(|| {
+                (0..blocks)
+                    .into_par_iter()
+                    .map_init(MaskBlock::default, |block, number| {
+                        block_holds(block, number)
+                    })
+                    .any(|holds| holds)
+            });
+        }
+        #[cfg(not(feature = "parallel"))]
+        let _ = pool;
+        let mut block = MaskBlock::default();
+        (0..blocks).any(|number| block_holds(&mut block, number))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at

@@ -125,15 +125,18 @@
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
 //! decisions are the one-thread ones either way.
 //!
-//! The memory it takes, beside the chains (`Packed`): a sequence with a hit hands over one block of
-//! 36 bytes, 8 bytes for each of its chunks (a hard range is one), 8 for each 64 neighbouring
-//! buckets of which a chunk made one cell in some (64 bytes for all of them), and 4 for each bucket
-//! in which it made more (12 for one with thousands of cells or a scan that stepped back,
-//! `ChunkWords`); nothing per hit. Its entry in the block's list of results is 56 bytes (32 without
-//! the hand-over). A chunk without a hit passes with any length and only moves the offset, so of the
-//! sequences without a hit only the chunks' lengths are kept, 4 bytes each, with the next record of
-//! the same worker's block or, after the last one, with the block (`Searched::before`,
-//! `end_of_block`). The blocks of a database count all of it within their bound
+//! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
+//! searched again, so its hand-over can wait: its chunks' words stay with the worker, and come with
+//! the next record of the same worker's block or, after the last one, with the block
+//! (`hand_over_kept`, `HandOver::Later`, `end_of_block`). Until then the ordinal does not count as
+//! handed over (`HandedOver::done`).
+//!
+//! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk without a hit (a hard
+//! range is a chunk); else 8 bytes, 8 for each 64 neighbouring buckets of which the chunk made one
+//! cell in some (64 bytes for all of them), and 4 for each bucket in which it made more (12 for one
+//! with thousands of cells or a scan that stepped back); nothing per hit. A record is one heap block
+//! with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is 56 bytes (32
+//! without the hand-over). The blocks of a database count all of it within their bound
 //! (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
@@ -208,8 +211,8 @@ pub(super) fn bucket_of(diag: i32) -> usize {
 const DEAD_DIAG: i32 = i32::MIN;
 const DEAD_LEVEL: i32 = i32::MIN / 2;
 
-/// A bucket of a table searched without the history whose chain has two cells or more. A bucket
-/// with one has no state: whatever its length in the one-thread table, its cell is the first of the
+/// A bucket of a table searched without the history whose chain has two cells or more
+/// (`Spec::several`). A bucket with one has no state: whatever its length in the one-thread table, its cell is the first of the
 /// chain there too, so its decisions are the one-thread ones.
 #[derive(Clone, Copy, Debug, Default)]
 struct SpecBucket {
@@ -252,8 +255,10 @@ impl SpecBucket {
 
 /// The state of a table searched without the history (`DiagHashTable::spec`).
 pub(super) struct Spec {
-    /// The state of each bucket whose chain has two cells or more (what another bucket has here is
-    /// of an earlier chunk). The buckets the chunk touched are those of its cells.
+    /// The buckets of the chunk whose chain has a cell, and those whose chain has two or more.
+    touched: BucketSet,
+    several: BucketSet,
+    /// The state of each bucket of `several` (what another bucket has here is of an earlier chunk).
     buckets: Vec<SpecBucket>,
     /// The largest `closed_level` of the buckets: no hit at it or after is below a closed run.
     closed_level: i32,
@@ -269,6 +274,8 @@ pub(super) struct Spec {
 impl Spec {
     fn new() -> Self {
         Self {
+            touched: [0; LANES],
+            several: [0; LANES],
             buckets: vec![SpecBucket::default(); DIAGHASH_NUM_BUCKETS],
             closed_level: i32::MIN,
             counts: ChunkCounts::default(),
@@ -463,25 +470,25 @@ pub(super) struct BucketHistory {
     pub(super) reach: u32,
 }
 
-/// The buckets of a chunk that have one cell made (their reach is 0: they pass with any length), a
-/// bit each: the bits of `LANES` groups of 64 buckets.
-type Ones = [u64; LANES];
+/// A set of buckets, a bit each: the bits of `LANES` groups of 64 buckets.
+type BucketSet = [u64; LANES];
 const LANES: usize = DIAGHASH_NUM_BUCKETS / u64::BITS as usize;
 const _: () = assert!(DIAGHASH_NUM_BUCKETS.is_power_of_two() && LANES <= LANE_BITS as usize);
 
-/// The lane of a bucket in `Ones`, and its bit there.
+/// The lane of a bucket in a `BucketSet`, and its bit there.
 #[inline(always)]
 fn lane_of(bucket: usize) -> (usize, u64) {
     let lane = bucket / u64::BITS as usize;
     (lane, 1 << (bucket % u64::BITS as usize))
 }
 
-/// What a chunk searched without the history hands over, in the words it waits in: the chunk's
-/// length, which moves the one-thread offset (`ChainLengths::end_chunk`; a subject's length is a
-/// 4-byte integer); a word with the lanes of its `Ones` that are not 0 in the low `LANE_BITS` and
-/// the number of the words of `others` above them; two words for each of these lanes; and `others`,
-/// the `BucketHistory` of the buckets with two cells or more. A chunk that no hit reaches has the
-/// first two words alone.
+/// What a chunk searched without the history hands over, in the words it waits in. First the chunk's
+/// length, which moves the one-thread offset (`ChainLengths::end_chunk`); a subject's length is a
+/// signed 4-byte integer, so the word's highest bit is free. A chunk that no hit reaches has this
+/// word alone. Any other has `HITS` set in it, and after it: a word with the lanes of `ones` that
+/// are not 0 in the low `LANE_BITS` and the number of the words of `others` above them; two words
+/// for each of these lanes, the set of the buckets with one cell made (their reach is 0: they pass
+/// with any length); and `others`, the `BucketHistory` of the buckets with two cells or more.
 ///
 /// A history is one word: the bucket in the low `BUCKET_BITS`, the cells made in the next
 /// `MADE_BITS`, the reach in the rest. One whose cells or reach need more has `WIDE` for its reach,
@@ -493,6 +500,7 @@ struct ChunkWords<'a> {
     others: &'a [u32],
 }
 
+const HITS: u32 = 1 << 31;
 const LANE_BITS: u32 = 8;
 const BUCKET_BITS: u32 = DIAGHASH_NUM_BUCKETS.trailing_zeros();
 const MADE_BITS: u32 = 11;
@@ -502,13 +510,23 @@ const WIDE: u32 = u32::MAX >> (BUCKET_BITS + MADE_BITS);
 /// The chunk at the start of `words`, which then start at the next one; `None` at their end.
 #[inline]
 fn next_chunk<'a>(words: &mut &'a [u32]) -> Option<ChunkWords<'a>> {
-    let (&[len, sizes], rest) = words.split_first_chunk()?;
+    let (&len, rest) = words.split_first()?;
+    if len < HITS {
+        *words = rest;
+        return Some(ChunkWords {
+            len,
+            lanes: 0,
+            ones: &[],
+            others: &[],
+        });
+    }
+    let (&sizes, rest) = rest.split_first()?;
     let lanes = sizes % (1 << LANE_BITS);
     let (ones, rest) = rest.split_at(2 * lanes.count_ones() as usize);
     let (others, rest) = rest.split_at((sizes >> LANE_BITS) as usize);
     *words = rest;
     Some(ChunkWords {
-        len,
+        len: len % HITS,
         lanes,
         ones,
         others,
@@ -516,7 +534,7 @@ fn next_chunk<'a>(words: &mut &'a [u32]) -> Option<ChunkWords<'a>> {
 }
 
 impl ChunkWords<'_> {
-    /// The lanes of its `Ones` that are not 0, with their number.
+    /// The lanes of the buckets with one cell made that are not 0, with their number.
     #[inline(always)]
     fn ones(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
         let mut lanes = self.lanes;
@@ -527,7 +545,7 @@ impl ChunkWords<'_> {
         })
     }
 
-    /// The buckets with two cells or more, in the order the chunk touched them.
+    /// The buckets with two cells or more.
     #[inline]
     fn histories(&self) -> impl Iterator<Item = BucketHistory> + '_ {
         let mut words = self.others.iter().copied();
@@ -584,13 +602,12 @@ impl std::ops::AddAssign for ChunkCounts {
 /// order (module doc, on the memory it takes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Searched {
-    /// The lengths of the chunks before the sequence whose sequences had no hit and were not handed
-    /// over, in the order of the search.
-    before: Vec<u32>,
-    /// The sequence's chunks (`ChunkWords`), in the order of the search.
-    chunks: Vec<u32>,
-    /// Whether a hit reached one of them.
-    hit: bool,
+    /// The chunks (`ChunkWords`) searched since the last hand-over, in the order of the search:
+    /// first, up to `start`, those of sequences that pass with any lengths, then the sequence's.
+    words: Vec<u32>,
+    start: usize,
+    /// Whether the sequence needs the check: a reach of its chunks is not 0.
+    asks: bool,
     /// What the sequence's chunks added to the search's counters.
     counts: ChunkCounts,
 }
@@ -599,27 +616,24 @@ impl Searched {
     /// The end of a chunk of `len` letters that no hit reached; its `counts` are taken.
     #[inline]
     fn end_quiet_chunk(&mut self, len: u32, counts: &mut ChunkCounts) {
-        self.chunks.extend([len, 0]);
+        self.words.push(len);
         // Nothing but scans.
         debug_assert_eq!((counts.extended, counts.saved, counts.gapped), (0, 0, 0));
         self.counts.scans += std::mem::take(&mut counts.scans);
     }
 
-    /// The end of a sequence without a hit: its chunks pass with any lengths and are never searched
-    /// again, so their lengths alone wait for the next hand-over.
+    /// The end of a sequence whose chunks pass with any lengths: it is never searched again, and its
+    /// chunks wait for the next hand-over.
     #[inline]
-    fn end_quiet_sequence(&mut self) {
-        debug_assert!(!self.hit);
-        for chunk in self.chunks.chunks_exact(2) {
-            self.before.push(chunk[0]);
-        }
-        self.chunks.clear();
-        self.counts.scans = 0;
+    fn end_passing_sequence(&mut self) {
+        debug_assert!(!self.asks);
+        self.start = self.words.len();
+        self.counts = ChunkCounts::default();
     }
 
     /// Whether nothing waits for a hand-over.
     fn is_empty(&self) -> bool {
-        self.before.is_empty() && self.chunks.is_empty()
+        self.words.is_empty()
     }
 
     /// All of it, to hand over; one chunk without a hit takes no heap. The buffers stay for the next
@@ -628,18 +642,17 @@ impl Searched {
         if self.is_empty() {
             return HandOver::Nothing;
         }
-        let found = match (&self.before[..], &self.chunks[..]) {
-            ([], &[len, 0]) => HandOver::Quiet {
+        let found = match self.words[..] {
+            [len] if self.start == 0 => HandOver::Quiet {
                 len,
                 scans: self.counts.scans as u32,
             },
             _ => HandOver::Searched(Packed::of(self)),
         };
-        self.before.clear();
-        self.before.shrink_to(DIAGHASH_NUM_BUCKETS);
-        self.chunks.clear();
-        self.chunks.shrink_to(DIAGHASH_NUM_BUCKETS);
-        self.hit = false;
+        self.words.clear();
+        self.words.shrink_to(DIAGHASH_NUM_BUCKETS);
+        self.start = 0;
+        self.asks = false;
         self.counts = ChunkCounts::default();
         found
     }
@@ -652,25 +665,26 @@ impl Searched {
     fn append(&mut self, found: HandOver) {
         match found {
             HandOver::Quiet { len, scans } => {
-                self.chunks.extend([len, 0]);
+                self.words.push(len);
                 self.counts.scans += u64::from(scans);
             }
             HandOver::Searched(other) => {
                 debug_assert!(
-                    other.before().is_empty(),
+                    other.parts().0.is_empty(),
                     "a chunk's table keeps no sequence"
                 );
-                self.chunks.extend_from_slice(other.chunks());
-                self.hit = true;
+                self.words.extend_from_slice(other.chunks());
+                // (Whether a reach is not 0 is not asked: a long sequence is one record.)
+                self.asks = true;
                 self.counts += other.counts();
             }
-            HandOver::Nothing | HandOver::After(_) => {}
+            HandOver::Nothing | HandOver::Later | HandOver::After(_) => {}
         }
     }
 }
 
-/// A `Searched` while it waits for the hand-over: one heap block of its words. First the number of
-/// `before` and the counts (`HEAD` words), then `before` and, to the end, `chunks`.
+/// A `Searched` while it waits for the hand-over: one heap block. First its `start` and its counts
+/// (`HEAD` words), then its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Packed(Box<[u32]>);
 
@@ -678,18 +692,15 @@ impl Packed {
     const HEAD: usize = 9;
 
     fn of(found: &Searched) -> Self {
-        let (before, chunks, counts) = (&found.before, &found.chunks, &found.counts);
-        let words = Self::HEAD + before.len() + chunks.len();
-        let mut packed = Vec::with_capacity(words);
+        let counts = &found.counts;
+        let mut packed = Vec::with_capacity(Self::HEAD + found.words.len());
         let halves = |count: u64| [count as u32, (count >> 32) as u32];
         let [e, f] = halves(counts.extended);
         let [s, t] = halves(counts.saved);
         let [c, d] = halves(counts.scans);
         let [g, h] = halves(counts.gapped);
-        packed.extend_from_slice(&[before.len() as u32, e, f, s, t, c, d, g, h]);
-        packed.extend_from_slice(before);
-        packed.extend_from_slice(chunks);
-        debug_assert_eq!(packed.len(), words);
+        packed.extend_from_slice(&[found.start as u32, e, f, s, t, c, d, g, h]);
+        packed.extend_from_slice(&found.words);
         Self(packed.into_boxed_slice())
     }
 
@@ -704,14 +715,10 @@ impl Packed {
         }
     }
 
-    /// `Searched::before` and `Searched::chunks`.
+    /// The chunks of the sequences before the sequence, which pass with any lengths, and its own.
     #[inline]
     fn parts(&self) -> (&[u32], &[u32]) {
         self.0[Self::HEAD..].split_at(self.0[0] as usize)
-    }
-
-    fn before(&self) -> &[u32] {
-        self.parts().0
     }
 
     fn chunks(&self) -> &[u32] {
@@ -724,6 +731,9 @@ impl Packed {
 pub(super) enum HandOver {
     /// Nothing to do: a table that needs no check, or a sequence without a chunk.
     Nothing,
+    /// The sequence passes with any lengths, and its chunks come with a later record of the same
+    /// worker's block (`DiagHashTable::hand_over_kept`): it is not handed over yet.
+    Later,
     /// One chunk of `len` letters searched without the history that no hit reached, scanned `scans`
     /// times (0 or 1): it passes.
     Quiet {
@@ -748,7 +758,7 @@ pub(super) enum HandOver {
 impl super::database::XWaitingBytes for HandOver {
     fn x_waiting_bytes(&self) -> usize {
         match self {
-            Self::Nothing | Self::Quiet { .. } => 0,
+            Self::Nothing | Self::Later | Self::Quiet { .. } => 0,
             Self::Searched(found) => std::mem::size_of_val(&*found.0),
             Self::After(lengths) => std::mem::size_of::<ChainLengths>()
                 .saturating_add(std::mem::size_of_val(lengths.len.as_slice())),
@@ -762,7 +772,7 @@ impl super::database::XWaitingBytes for HandOver {
 pub(super) struct ChainLengths {
     /// The length of each bucket, but for the buckets of `some`, whose length is 1 at least.
     len: Vec<u32>,
-    some: Ones,
+    some: BucketSet,
     offset: i32,
     window: i32,
 }
@@ -818,14 +828,21 @@ impl ChainLengths {
     /// The caller then ends the chunk (`end_chunk`) with its length.
     #[inline]
     fn take(&mut self, chunk: &ChunkWords<'_>) -> bool {
-        if !chunk.histories().all(|b| b.reach <= self.of(b.bucket)) {
-            return false;
+        let passes = chunk.histories().all(|b| b.reach <= self.of(b.bucket));
+        if passes {
+            self.after(chunk);
         }
+        passes
+    }
+
+    /// The lengths after `chunk`, which passes (`take`).
+    #[inline]
+    fn after(&mut self, chunk: &ChunkWords<'_>) {
         for b in chunk.histories() {
+            debug_assert!(b.reach <= self.of(b.bucket));
             self.len[usize::from(b.bucket)] = self.of(b.bucket).max(b.made);
         }
         self.take_ones(chunk);
-        true
     }
 
     /// The lengths after a chunk searched on the one-thread table (`begin_exact`): its chains'.
@@ -894,7 +911,7 @@ impl OrdinalCheck {
     /// passes. Else what it handed over, with the lengths at its start, for `search_again`.
     pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), Packed> {
         let found = match found {
-            HandOver::Nothing => return Ok(()),
+            HandOver::Nothing | HandOver::Later => return Ok(()),
             HandOver::Quiet { len, .. } => {
                 self.lengths.end_chunk(len as usize);
                 return Ok(());
@@ -905,9 +922,10 @@ impl OrdinalCheck {
             }
             HandOver::Searched(found) => found,
         };
-        let (before, mut chunks) = found.parts();
-        for &len in before {
-            self.lengths.end_chunk(len as usize);
+        let (mut before, mut chunks) = found.parts();
+        while let Some(chunk) = next_chunk(&mut before) {
+            self.lengths.after(&chunk);
+            self.lengths.end_chunk(chunk.len as usize);
         }
         let mut first = true;
         while let Some(chunk) = next_chunk(&mut chunks) {
@@ -1005,9 +1023,9 @@ impl HandedOver {
 
     /// Sequence `ordinal` has been handed over, and with it every sequence before it: the hand-overs
     /// come in ordinal order, and a sequence that hands nothing over leaves the one-thread table as it
-    /// is (one without letters, or left out by the database index) or has no hit, and its lengths come
-    /// with the next record (`Searched::before`). Not called for a sequence that could not be read
-    /// again, nor for any after it.
+    /// is (one without letters, or left out by the database index) or comes with a later record of its
+    /// block (`Searched::start`), at the latest under the block's last ordinal. Not called for
+    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it.
     pub(super) fn done(&self, ordinal: usize) {
         self.next.store(ordinal + 1, Ordering::Release);
     }
@@ -1059,6 +1077,7 @@ impl DiagHashTable {
         }
         // (The end of the previous chunk emptied its chains.)
         debug_assert!(self.backbone.iter().all(|&head| head == 0));
+        debug_assert!((self.spec.as_ref()).is_some_and(|spec| spec.touched == [0; LANES]));
     }
 
     /// The start of a chunk searched on the one-thread table: `lengths` dead cells per bucket
@@ -1174,34 +1193,44 @@ impl DiagHashTable {
     }
 
     /// The end of a chunk of `len` letters that a hit reached: what the check needs of the buckets
-    /// of its cells is put at the end of `Searched::chunks` (`ChunkWords`), and their chains are
-    /// empty again.
+    /// it touched is put at the end of `Searched::words` (`ChunkWords`), and their chains are empty
+    /// again.
     #[inline(never)]
     fn end_spec(&mut self, len: u32) {
         let spec = self
             .spec
             .as_deref_mut()
             .expect("end_spec on a table that is not searched without the history");
+        debug_assert!(len < HITS, "a subject's length is a signed 4-byte integer");
         let found = &mut spec.found;
-        let mut ones: Ones = [0; LANES];
-        // The others wait after the room that the lanes can take.
-        let start = found.chunks.len();
-        const HEAD: usize = 2 + 2 * LANES;
-        found.chunks.extend([0; HEAD]);
-        for (index, cell) in (0..self.occupancy).zip(&self.chain).skip(1) {
-            let bucket = bucket_of(cell.diag);
-            // The first cell of a chain is the first one the bucket made.
-            if self.backbone[bucket] != index {
+        let start = found.words.len();
+        found.words.reserve(2 + 2 * LANES);
+        found.words.extend([len | HITS, 0]);
+        let mut lanes = 0;
+        let sets = spec.touched.iter_mut().zip(&spec.several);
+        for (lane, (touched, several)) in sets.enumerate() {
+            let touched = std::mem::take(touched);
+            if touched == 0 {
                 continue;
             }
-            self.backbone[bucket] = 0;
-            if cell.next == 0 {
-                let (lane, bit) = lane_of(bucket);
-                ones[lane] |= bit;
-            } else {
+            let first = lane * u64::BITS as usize;
+            self.backbone[first..first + u64::BITS as usize].fill(0);
+            let ones = touched & !several;
+            if ones != 0 {
+                lanes |= 1 << lane;
+                found.words.extend([ones as u32, (ones >> 32) as u32]);
+            }
+        }
+        let others = found.words.len();
+        for (lane, several) in spec.several.iter_mut().enumerate() {
+            let mut left = std::mem::take(several);
+            while left != 0 {
+                let bucket = lane * u64::BITS as usize + left.trailing_zeros() as usize;
+                left &= left - 1;
                 let b = &spec.buckets[bucket];
+                found.asks |= b.reach != 0;
                 push_history(
-                    &mut found.chunks,
+                    &mut found.words,
                     BucketHistory {
                         bucket: bucket as u16,
                         made: b.made,
@@ -1210,23 +1239,7 @@ impl DiagHashTable {
                 );
             }
         }
-        let others = found.chunks.len() - (start + HEAD);
-        let (mut lanes, mut end) = (0, start + 2);
-        for (lane, &ones) in ones.iter().enumerate() {
-            if ones != 0 {
-                lanes |= 1 << lane;
-                found.chunks[end] = ones as u32;
-                found.chunks[end + 1] = (ones >> 32) as u32;
-                end += 2;
-            }
-        }
-        found.chunks[start] = len;
-        found.chunks[start + 1] = lanes | ((others as u32) << LANE_BITS);
-        if others > 0 {
-            found.chunks.copy_within(start + HEAD.., end);
-        }
-        found.chunks.truncate(end + others);
-        found.hit = true;
+        found.words[start + 1] = lanes | (((found.words.len() - others) as u32) << LANE_BITS);
         found.counts += std::mem::take(&mut spec.counts);
         spec.closed_level = i32::MIN;
         self.occupancy = 1;
@@ -1253,6 +1266,8 @@ impl DiagHashTable {
             verify.counts += std::mem::take(&mut spec.counts);
             verify.end_chunk(subject_len);
             spec.closed_level = i32::MIN;
+            spec.touched = [0; LANES];
+            spec.several = [0; LANES];
             self.backbone.fill(0);
             self.occupancy = 1;
         } else if self.occupancy > 1 {
@@ -1279,15 +1294,15 @@ impl DiagHashTable {
     }
 
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
-    /// HSPs: `None` for one with neither those nor a hit, whose chunks' lengths wait for the next
-    /// hand-over (at the latest `end_of_block`).
+    /// HSPs. One whose chunks pass with any lengths waits for the next hand-over (at the latest
+    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep.
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
-        if !kept && !known {
+        if !known {
             if let Some(spec) = self.spec.as_deref_mut() {
-                if !spec.found.hit {
-                    spec.found.end_quiet_sequence();
-                    return None;
+                if !spec.found.asks {
+                    spec.found.end_passing_sequence();
+                    return kept.then_some(HandOver::Later);
                 }
             }
         }
@@ -1301,8 +1316,7 @@ impl DiagHashTable {
         self.handed_over.is_some()
     }
 
-    /// The end of a worker's block of sequences: the lengths of the chunks after its last hand-over
-    /// (`Searched::before`), if any.
+    /// The end of a worker's block of sequences: the chunks after its last hand-over, if any.
     #[cfg_attr(
         not(all(
             feature = "parallel",
@@ -1385,14 +1399,14 @@ impl DiagHashTable {
     /// The level that decides a hit on `diag` at `s_off_pos`, which read `level` (0 for no cell): the
     /// hit is rejected when `s_off_pos` is before it. On a table searched without the history a
     /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the
-    /// largest level rejects the hits that are not looked at. `level` itself on any other table,
-    /// after one test.
+    /// largest level rejects the hits that are not looked at. `level` itself on any other table.
     ///
-    /// `HISTORY`: the table has the history (`is_spec` is false), which the caller asked once for all
-    /// its hits: no test.
+    /// The caller asked once for all its hits: `HISTORY`, that the table has the history (`is_spec`
+    /// is false: no test), and `verify`, whether it is in the second scan (`is_verify`).
     #[inline(always)]
     pub(super) fn decided<const HISTORY: bool>(
         &mut self,
+        verify: bool,
         diag: i32,
         s_off_pos: i32,
         level: i32,
@@ -1401,19 +1415,29 @@ impl DiagHashTable {
             debug_assert!(self.spec.is_none());
             return level;
         }
-        if let Some(spec) = self.spec.as_deref_mut() {
-            if let Some(verify) = spec.verify.as_deref_mut() {
-                return verify.decided(diag, s_off_pos, level);
-            }
-            if s_off_pos < level {
+        debug_assert_eq!(verify, self.is_verify());
+        if verify {
+            return self.decided_again(diag, s_off_pos, level);
+        }
+        if s_off_pos < level {
+            if let Some(spec) = self.spec.as_deref_mut() {
                 spec.at_rejected_hit(diag, s_off_pos);
             }
         }
         level
     }
 
+    /// `decided` in the second scan.
+    #[cold]
+    #[inline(never)]
+    fn decided_again(&mut self, diag: i32, s_off_pos: i32, level: i32) -> i32 {
+        let verify = (self.spec.as_deref_mut()).and_then(|spec| spec.verify.as_deref_mut());
+        verify.map_or(level, |verify| verify.decided(diag, s_off_pos, level))
+    }
+
     /// The insert on a table searched without the history into a bucket with no cell, or with one
-    /// that is writable, as most are: nothing is to be kept for the check (`SpecBucket`). `false`,
+    /// that is writable, as most are: the bucket is touched, and nothing more is to be kept for the
+    /// check (`SpecBucket`). `false`,
     /// with nothing done, for any other insert, for one that finds the chains' buffer full and in
     /// the second scan, which `insert_spec` makes.
     #[allow(clippy::too_many_arguments)]
@@ -1428,9 +1452,9 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        if self.is_verify() {
+        let Some(spec) = self.spec.as_deref_mut().filter(|s| s.verify.is_none()) else {
             return false;
-        }
+        };
         let head = self.backbone[bucket];
         let index = if head != 0 { head } else { self.occupancy };
         let Some(cell) = self.chain.get_mut(index as usize) else {
@@ -1440,6 +1464,8 @@ impl DiagHashTable {
             cell.next = 0;
             self.backbone[bucket] = index;
             self.occupancy += 1;
+            let (lane, bit) = lane_of(bucket);
+            spec.touched[lane] |= bit;
         } else if cell.next != 0 || (cell.diag != diag && s_off - cell.level <= window_size) {
             return false;
         }
@@ -1522,11 +1548,14 @@ impl DiagHashTable {
         cell.hit_saved = hit_saved;
         cell.next = 0;
         let head = self.backbone[bucket];
+        let (lane, bit) = lane_of(bucket);
         if head == 0 {
             self.backbone[bucket] = cell_index;
+            spec.touched[lane] |= bit;
         } else {
             let b = &mut spec.buckets[bucket];
             if !several {
+                spec.several[lane] |= bit;
                 *b = SpecBucket::of_one(head, self.chain[head as usize].level);
                 b.max_level = b.max_level.max(level);
             }

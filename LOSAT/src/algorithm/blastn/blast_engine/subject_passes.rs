@@ -68,9 +68,9 @@ impl DbSequence {
     }
 
     /// The HSPs of a sequence searched on a worker's table (`begin_worker`) and what its search on
-    /// `scratch` hands over (`known`: `begin_first` gave its table); nothing when it has neither
-    /// an HSP nor a hit, as it then changes no hit list and only moves the table's offset
-    /// (`DiagHashTable::hand_over_kept`).
+    /// `scratch` hands over (`known`: `begin_first` gave its table); nothing when it has no HSP and
+    /// its chunks pass with any lengths, as it then changes no hit list and its chunks come with a
+    /// later record (`DiagHashTable::hand_over_kept`).
     #[inline(never)]
     fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
@@ -79,7 +79,7 @@ impl DbSequence {
 }
 
 impl database::KeptResult<SubjectState> for DbSequence {
-    /// The lengths of the block's last sequences without a hit.
+    /// The chunks of the block's last sequences that wait for a record.
     fn end_of_block((_, scratch): &mut SubjectState) -> Option<Self> {
         let chunks = scratch.diag_hash.end_of_block()?;
         Some(Self {
@@ -124,7 +124,7 @@ impl OrdinalOwner {
     }
 
     /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
-    /// found stands (`OrdinalCheck::accepts`, or the second scan of `OrdinalCheck::search_again`);
+    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of `OrdinalCheck::search_again`);
     /// else what `search` gives on the one-thread table at the sequence's start. `search` gets the
     /// owner's scratch and block buffer; its error is returned.
     fn search_again<R>(
@@ -135,6 +135,9 @@ impl OrdinalOwner {
         new_state: impl FnOnce() -> SubjectState,
         mut search: impl FnMut(&mut SubjectState, &mut Vec<u8>) -> Result<R>,
     ) -> Result<Option<R>> {
+        if matches!(chunks, diag_spec::HandOver::Later) {
+            return Ok(None);
+        }
         let mut check = self.handed_over.check();
         let again = match check.accepts(chunks) {
             Ok(()) => None,

@@ -290,6 +290,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     // No NCBI counterpart: the second scan of a sequence looks at the pairs of some buckets only
     // (`diag_spec.rs`; one test per batch of pairs on every other table).
     let in_question = diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len]);
+    let verify = in_question.is_some();
     let (offset_pairs, hitsfound) = in_question
         .as_ref()
         .map_or((offset_pairs, *offset_pairs_len), |(pairs, n)| {
@@ -495,6 +496,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
             // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
             let level = diag_hash.decided::<false>(
+                verify,
                 diag as i32,
                 (s_ext_start + diag_offset as usize) as i32,
                 level,

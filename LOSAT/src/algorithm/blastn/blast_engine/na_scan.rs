@@ -230,6 +230,8 @@ fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaSc
         x_lv_seeds,
         ..
     } = scan;
+    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
+    let verify = !HISTORY && state.diag_hash.is_verify();
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
@@ -398,6 +400,7 @@ fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaSc
                     // hit is noted for the check in ordinal order (`diag_spec.rs`; one test when
                     // off).
                     let level = diag_hash.decided::<HISTORY>(
+                        verify,
                         diag as i32,
                         (kmer_start + diag_offset as usize) as i32,
                         level,

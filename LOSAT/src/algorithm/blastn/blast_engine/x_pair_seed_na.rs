@@ -380,6 +380,8 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     // constants of these seeds (`s_end` adds `safe_k`).
     let x_lv = diag_hash.x_lv_on();
     let x_lv_seeds = x_diag_lv::LvSeeds::new(x.window_size > 0, safe_k, x.window_size);
+    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
+    let verify = diag_hash.is_verify();
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
@@ -414,6 +416,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
             // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
             let level = diag_hash.decided::<false>(
+                verify,
                 diag as i32,
                 (kmer_start + diag_offset as usize) as i32,
                 level,

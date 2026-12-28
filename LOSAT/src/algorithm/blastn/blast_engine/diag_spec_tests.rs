@@ -22,7 +22,7 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
     assert_eq!(w, -27);
     let s_off_pos = hit.s_off + h.offset;
     let last_hit = h.retrieve(hit.diag).map_or(0, |c| c.0);
-    let last_hit = h.decided::<false>(hit.diag, s_off_pos, last_hit);
+    let last_hit = h.decided::<false>(h.is_verify(), hit.diag, s_off_pos, last_hit);
     if s_off_pos < last_hit {
         return false;
     }
@@ -291,7 +291,30 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
     assert_eq!(settled, [Again, Again, SecondScan, SecondScan, SecondScan]);
 }
 
-/// What `chunks` (`Searched::chunks`) say of each bucket, chunk after chunk: those with two cells
+/// A run ends past the levels of all its cells, the first one's too, which was written before the
+/// bucket had a state; the cells made before it do not count in the runs after it.
+#[test]
+fn runs_end_past_every_level_of_a_bucket() {
+    use Settled::{Passed, SecondScan};
+    let of = |hits: [(i32, i32); 4]| -> Vec<Hit> {
+        let diags = (3..).map(|k| 7 + 512 * k);
+        diags.zip(hits).map(|(d, h)| hit(d, h.0, h.1)).collect()
+    };
+    // The third hit is past one of the two cells, the last one is less than a word past both.
+    for ends in [[1000, 3000], [3000, 2000]] {
+        let hits = of([(100, ends[0]), (200, ends[1]), (2100, 2990), (3010, 3100)]);
+        let (record, settled) = against_old_cells(7, &hits);
+        assert_eq!(record, (2, 2));
+        assert_eq!(settled, [SecondScan, SecondScan, Passed, Passed, Passed]);
+    }
+    // The third hit ends the run, and the last one could take its cell or the second one's.
+    let hits = of([(100, 1000), (200, 1000), (2000, 2010), (2020, 2030)]);
+    let (record, settled) = against_old_cells(7, &hits);
+    assert_eq!(record, (2, 0));
+    assert_eq!(settled, [Passed; 5]);
+}
+
+/// What `chunks` (`Packed::chunks`) say of each bucket, chunk after chunk: those with two cells
 /// or more, then those with one.
 fn histories(mut chunks: &[u32]) -> Vec<BucketHistory> {
     let mut all = Vec::new();
@@ -315,7 +338,7 @@ fn histories(mut chunks: &[u32]) -> Vec<BucketHistory> {
 fn chunk_words_keep_every_history() {
     let (made, reach) = (1 << MADE_BITS, WIDE);
     let mut all = Vec::new();
-    let mut words = vec![9, 0];
+    let mut words = vec![9 | HITS, 0];
     for bucket in [0, 1, 300, DIAGHASH_NUM_BUCKETS as u16 - 1] {
         for made in [0, 1, made - 1, made, u32::MAX] {
             for reach in [0, 1, reach - 1, reach, reach + 1, u32::MAX] {
@@ -333,13 +356,17 @@ fn chunk_words_keep_every_history() {
         }
     }
     words[1] = (words.len() as u32 - 2) << LANE_BITS;
-    // (The next chunk's words are not this one's.)
-    words.extend([7, 0]);
+    // (The next chunk's word is not this one's.)
+    words.push(7);
     let mut left = &words[..];
     let chunk = next_chunk(&mut left).expect("a chunk");
     assert_eq!((chunk.len, chunk.ones().count()), (9, 0));
     assert!(chunk.histories().eq(all));
-    assert_eq!(left, [7, 0]);
+    assert_eq!(left, [7]);
+    let quiet = next_chunk(&mut left).expect("a chunk without a hit");
+    assert_eq!((quiet.len, quiet.ones().count()), (7, 0));
+    assert!(quiet.histories().next().is_none() && left.is_empty());
+    assert!(next_chunk(&mut left).is_none());
 }
 
 /// The diagonal of bucket `bucket` that is the `k`-th one of it from 0 on.
@@ -434,14 +461,14 @@ fn second_scan_of_other_chunks_is_refused() {
     }
 }
 
-/// What waits for the hand-over comes back whole, and the worker's buffers are empty for the next
+/// What waits for the hand-over comes back whole, and the worker's buffer is empty for the next
 /// sequence.
 #[test]
 fn a_packed_sequence_comes_back_whole() {
     let whole = Searched {
-        before: vec![3, u32::MAX, 5],
-        chunks: vec![4_999_999, 0, 12, 1, 7, 8],
-        hit: true,
+        words: vec![3, HITS | 6, 0, 5, 4_999_999, HITS | 12, 1, 7, 8],
+        start: 4,
+        asks: true,
         counts: ChunkCounts {
             extended: (1 << 32) + 1,
             saved: 2 << 33,
@@ -450,8 +477,8 @@ fn a_packed_sequence_comes_back_whole() {
         },
     };
     let quiet = Searched {
-        before: vec![9],
-        chunks: vec![30, 0],
+        words: vec![9, 30],
+        start: 1,
         ..Searched::default()
     };
     for mut found in [whole, quiet] {
@@ -459,7 +486,7 @@ fn a_packed_sequence_comes_back_whole() {
         let HandOver::Searched(packed) = found.hand_over() else {
             panic!("a sequence and the ones before it");
         };
-        assert_eq!(packed.parts(), (&want.before[..], &want.chunks[..]));
+        assert_eq!(packed.parts(), want.words.split_at(want.start));
         assert_eq!(packed.counts(), want.counts);
         assert_eq!(found, Searched::default());
     }
@@ -573,7 +600,9 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                         .iter()
                         .any(|b| b.reach == u32::MAX)
                 }
-                HandOver::Nothing | HandOver::Quiet { .. } => panic!("a sequence has hits"),
+                HandOver::Nothing | HandOver::Later | HandOver::Quiet { .. } => {
+                    panic!("a sequence has hits")
+                }
             };
             let decisions = (&got[..], &want[..]);
             match settle(
@@ -634,15 +663,15 @@ fn quiet_chunk(rng: &mut Rng, far: bool) -> Chunk {
 }
 
 // The blocks of a database on two workers, both searched before either is handed over, as the
-// stage does (`subject_passes.rs`, `DbSequence`): a sequence without a hit hands nothing over, and
-// its chunks' lengths come with the next record of its block or with the end of the block. The
-// offset passes a quarter of the largest 4-byte integer inside such runs too. What stands are the
-// decisions, lengths and offset of NCBI's one table.
+// stage does (`subject_passes.rs`, `DbSequence`): a sequence that passes with any lengths (without a
+// hit, or with every reach 0) hands nothing over, and its chunks come with the next record of its
+// block or with the end of the block. The offset passes a quarter of the largest 4-byte integer
+// inside such runs too. What stands are the decisions, lengths and offset of NCBI's one table.
 #[test]
-fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
+fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     let mut rng = Rng(0xA076_1D64_78BD_642F);
     let (mut after_a_run, mut only_a_run, mut resets_in_a_run) = (0, 0, 0);
-    let (mut hsp_without_a_hit, mut again) = (0, 0);
+    let (mut later, mut hits_in_a_run, mut again) = (0, 0, 0);
     for _pass in 0..20 {
         let handed_over = Arc::new(HandedOver::new(0));
         let mut workers = [DiagHashTable::new(0), DiagHashTable::new(0)];
@@ -657,7 +686,7 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
             let mut kept = Vec::new();
             for worker in &mut workers {
                 for _ in 0..1 + rng.below(6) {
-                    let quiet = rng.below(2) == 0;
+                    let (quiet, few) = (rng.below(2) == 0, rng.below(2) == 0);
                     let chunks: Vec<Chunk> = (0..1 + rng.below(3))
                         .map(|_| {
                             if quiet || rng.below(4) == 0 {
@@ -665,7 +694,9 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
                                 quiet_chunk(&mut rng, far)
                             } else {
                                 let len = 1000 + rng.below(3000);
-                                (len, chunk_hits(&mut rng, len, false))
+                                let mut hits = chunk_hits(&mut rng, len, false);
+                                hits.truncate(if few { 4 } else { hits.len() });
+                                (len, hits)
                             }
                         })
                         .collect();
@@ -675,12 +706,14 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
                     let found = worker.hand_over_kept(false, has_hsp);
                     if quiet {
                         assert_eq!(found.is_some(), has_hsp);
-                        hsp_without_a_hit += usize::from(has_hsp);
                     }
-                    if let Some(found) = found {
-                        kept.push((ordinal, found));
-                    } else {
-                        assert!(worker.take_over(ordinal + 1).is_none(), "not the next one");
+                    match found {
+                        Some(HandOver::Later) | None => {
+                            assert_eq!(found.is_some(), has_hsp);
+                            later += usize::from(has_hsp);
+                            assert!(worker.take_over(ordinal + 1).is_none(), "not the next one");
+                        }
+                        Some(found) => kept.push((ordinal, found)),
                     }
                     searched.push((chunks, got));
                     ordinal += 1;
@@ -697,7 +730,8 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
                 for (chunks, got) in &searched[next - first..ordinal - first] {
                     let before = ncbi.offset;
                     let want = search(&mut ncbi, chunks, &mut 0);
-                    assert_eq!(got, &want, "a sequence without a hit");
+                    assert_eq!(got, &want, "a sequence that passes");
+                    hits_in_a_run += usize::from(got.iter().flatten().any(|&kept| kept));
                     resets_in_a_run += usize::from(ncbi.offset < before);
                 }
                 let (chunks, got) = &searched[ordinal - first];
@@ -713,13 +747,15 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
     }
     eprintln!(
         "records after a run {after_a_run}, blocks that end with one {only_a_run}, emptied in one \
-         {resets_in_a_run}, HSPs without a hit {hsp_without_a_hit}, searched again {again}"
+         {resets_in_a_run}, kept in one {later}, with a hit in one {hits_in_a_run}, searched \
+         again {again}"
     );
     for reached in [
         after_a_run,
         only_a_run,
         resets_in_a_run,
-        hsp_without_a_hit,
+        later,
+        hits_in_a_run,
         again,
     ] {
         assert!(reached > 0);

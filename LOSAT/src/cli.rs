@@ -41,10 +41,10 @@ pub const INSTALL_SHIMS_WORDS: [&str; 2] = ["--install-shims", "-install-shims"]
 
 /// `losat --install-shims [DIR]`: makes the `ENTRY_NAMES` in `DIR` (default: the directory of
 /// this executable) and returns their paths. Each is a symbolic link to this executable, relative
-/// when it lies in `DIR` so that the directory can move; Windows, where a link needs a privilege,
-/// gets a copy. A name made by an earlier LOSAT (a link to a `losat`, or a copy of one) is
-/// replaced. Any other file of that name is an error and nothing is made: it may be NCBI's
-/// program. No NCBI counterpart.
+/// when it lies in `DIR` so that the directory can move. On Windows, where a symbolic link needs a
+/// privilege, each is a hard link, or a copy where the file system makes none. A name made by an
+/// earlier LOSAT (a link to a `losat`, or a copy of one) is replaced. Any other file of that name
+/// is an error and nothing is made: it may be NCBI's program. No NCBI counterpart.
 pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::PathBuf>, String> {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -94,7 +94,7 @@ pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::Pat
 
 /// Whether `path` was made by `install_shims` of another `losat` (an upgrade, a move): a link
 /// whose target is named `losat`, which may be gone, or a file with LOSAT's `-version` text (a
-/// Windows copy, a copy of an older build).
+/// Windows hard link or copy, a copy of an older build).
 fn is_earlier_shim(path: &std::path::Path) -> bool {
     let losat = format!("losat{}", std::env::consts::EXE_SUFFIX);
     if let Ok(target) = std::fs::read_link(path) {
@@ -113,7 +113,7 @@ fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
     std::fs::canonicalize(path).is_ok_and(|target| target == exe)
 }
 
-/// Whether `path` is a copy of `exe`.
+/// Whether `path` is a hard link to `exe` or a copy of it.
 #[cfg(windows)]
 fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
     match (std::fs::read(path), std::fs::read(exe)) {
@@ -132,7 +132,8 @@ fn make_shim(exe: &std::path::Path, same_dir: bool, path: &std::path::Path) -> s
 
 #[cfg(windows)]
 fn make_shim(exe: &std::path::Path, _: bool, path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::copy(exe, path).map(|_| ())
+    // No hard link: another volume, a file system without them (exFAT), no right to change `exe`.
+    std::fs::hard_link(exe, path).or_else(|_| std::fs::copy(exe, path).map(|_| ()))
 }
 
 #[cfg(not(any(unix, windows)))]

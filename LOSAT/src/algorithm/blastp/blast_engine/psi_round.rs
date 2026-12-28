@@ -2364,8 +2364,9 @@ fn search_delta_batch(
             (outputs.formats.iter())
                 .map(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)),
         );
+        let joined = batches.held_lead(batch_queries.end - 1) < batch_queries.start;
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
-        answers.next_batch(!one_round, keeps_scope, last_report);
+        answers.next_batch(!one_round, keeps_scope, last_report, joined);
     }
     let scope_next = scope_side
         .as_deref()

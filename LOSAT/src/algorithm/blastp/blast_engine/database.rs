@@ -2827,8 +2827,8 @@ pub(super) struct LoaderAnswers {
     by_handle: std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskRecord>>,
     /// The asks of ids with an accession, by the handle of the accession alone: the ids of the
     /// answering sequences with a version, and the asked ids without one
-    /// (`LoaderAnswers::version_joins`). Of this batch and the one before, whose last report's
-    /// asks may be in this batch's scope, or of the run where NCBI keeps the scope.
+    /// (`LoaderAnswers::version_joins`). Of this batch and the reports of the batches before that
+    /// are made in its scope or later, or of the run where NCBI keeps the scope.
     versions: std::collections::HashMap<crate::report::db_subject::HandleKey, VersionAsks>,
     /// The number of ids recorded so far (`AskRecord::first_join`).
     recorded: u64,
@@ -2854,14 +2854,22 @@ struct VersionAsks {
 }
 
 impl VersionAsks {
-    /// Drops the asks before the batch `batch`, and returns whether any is left.
-    fn keep_from(&mut self, batch: u32) -> bool {
+    /// Starts the batch `batch`: with `joined`, the reports that were to be made in its scope are
+    /// made in the next batch's (`LoaderAnswers::next_batch`). Without `keeps_scope` drops the asks
+    /// that no scope from this batch's on holds, and returns whether any is left.
+    fn next_batch(&mut self, batch: u32, joined: bool, keeps_scope: bool) -> bool {
         for records in [&mut self.loaded, &mut self.bare] {
             records.retain_mut(|record| {
-                if record.first.1.batch < batch {
+                for (_, entry) in [&mut record.first, &mut record.latest] {
+                    if joined && entry.deferred == Some(batch) {
+                        entry.deferred = Some(batch + 1);
+                    }
+                }
+                let held = |entry: AskEntry| keeps_scope || entry.deferred >= Some(batch);
+                if !held(record.first.1) {
                     record.first = record.latest;
                 }
-                record.first.1.batch >= batch
+                held(record.first.1)
             });
         }
         !(self.loaded.is_empty() && self.bare.is_empty())
@@ -2934,7 +2942,7 @@ pub(super) struct LoaderAsk {
 /// An id of an ask in `LoaderAnswers`: the ask, its batch, whether it comes before the batch's
 /// asks of the other kind of call, whether the id is another id of the domain Bioseq that
 /// answered the ask rather than the Seq-align id that it asked for, and how NCBI asks it in its
-/// batch's scope and whether in the next batch's (`AskEntry::scopes`).
+/// batch's scope and in which later batch's, if any (`AskEntry::scopes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AskEntry {
     ask: LoaderAsk,
@@ -2942,7 +2950,10 @@ struct AskEntry {
     early: bool,
     held: bool,
     in_batch: InBatch,
-    deferred: bool,
+    /// The batch in whose scope NCBI makes the ask's report, where that is a later one: the next,
+    /// or for `LoaderAnswers::versions` the one after the batches that the report goes on through
+    /// (`VersionAsks::next_batch`).
+    deferred: Option<u32>,
 }
 
 /// How NCBI asks the id of an `AskEntry` in the scope of the entry's batch
@@ -3022,11 +3033,11 @@ impl AskEntry {
     /// the batch makes it (`InBatch::Loaded`), or another format of the call formats the report
     /// there (`LoaderAnswers::entry`).
     fn scopes(self) -> impl Iterator<Item = AskEntry> {
-        let next = self.deferred.then_some(AskEntry {
-            batch: self.batch + 1,
+        let next = self.deferred.map(|batch| AskEntry {
+            batch,
             early: false,
             in_batch: InBatch::Shown,
-            deferred: false,
+            deferred: None,
             ..self
         });
         (self.in_batch != InBatch::No)
@@ -3084,7 +3095,9 @@ impl AskEntry {
     /// answer: rows `db.fqb.o3.dl.copy.dc.*`): in one scope, one batch's or the run's where NCBI
     /// keeps it (`keeps_scope`), as the scope knows only the Bioseqs that it holds. Two domain
     /// sections are made in the order of their asks (`load_first`: `load` was recorded before
-    /// `self`), but where one of the two is made in the next batch's scope. Not for two main
+    /// `self`), but where one of the two is made in the next batch's scope. The order of a section
+    /// and the main reports' loads is not taken as known with outfmt 13 to 16, which write a
+    /// section when the next query's result comes (`LoaderAnswers::version_joins`). Not for two main
     /// reports' subjects that `-db` answers: the walk's (`report::db_subject::ScopeWalk`), which
     /// goes through all reports of a call, while each domain section is a call of its own.
     fn shows_version_of(self, load: AskEntry, load_first: bool, keeps_scope: bool) -> bool {
@@ -3130,20 +3143,23 @@ impl LoaderAnswers {
     /// Starts the asks of the next query batch (`search_delta_batch`): `sections_first` where it
     /// formats its domain sections before its main reports load their subjects, `keeps_scope`
     /// where NCBI keeps the scope through the run (`-outfmt 5`), `last_report` where the call's
-    /// formats make the report of a batch's last query (`LastReport::of`).
+    /// formats make the report of a batch's last query (`LastReport::of`), `joined` where the
+    /// report that the batch before left to be made holds every query of this one too, so that NCBI
+    /// makes it in a later batch's scope with this batch's last report (`QueryBatches::held_lead`).
     pub(super) fn next_batch(
         &mut self,
         sections_first: bool,
         keeps_scope: bool,
         last_report: LastReport,
+        joined: bool,
     ) {
         self.batch += 1;
         self.sections_first = sections_first;
         self.keeps_scope = keeps_scope;
         self.last_report = last_report;
-        if !keeps_scope {
-            let before = self.batch - 1;
-            self.versions.retain(|_, asks| asks.keep_from(before));
+        if joined || !keeps_scope {
+            let batch = self.batch;
+            (self.versions).retain(|_, asks| asks.next_batch(batch, joined, keeps_scope));
         }
     }
 
@@ -3214,7 +3230,10 @@ impl LoaderAnswers {
             };
             let versioned = id.textseq().is_some_and(|text| text.version.is_some());
             // An id of a loaded sequence answers as its other ids do, also the asked one.
-            let later = self.entry(ask, versioned);
+            let mut later = self.entry(ask, versioned);
+            // With outfmt 13 to 16 the batch's last section is written after round 1's prefetch, and
+            // the last report of the batch before when this batch's first section comes.
+            later.early &= self.last_report == LastReport::InBatch;
             if held && !versioned {
                 continue;
             }
@@ -3281,7 +3300,7 @@ impl LoaderAnswers {
                 (false, true) => InBatch::Loaded,
                 (false, false) => InBatch::No,
             },
-            deferred,
+            deferred: deferred.then_some(self.batch + 1),
         }
     }
 

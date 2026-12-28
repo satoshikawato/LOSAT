@@ -10082,7 +10082,12 @@ fn resolve_subject_finds<'r>(
         bool,
         &std::cell::OnceCell<ParsedSubjectRecords>,
     ),
-    (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
+    (input, input_start, queries, last): (
+        &'r [FastaRecord],
+        usize,
+        x_query_stream::Queries<'r>,
+        bool,
+    ),
     earlier: KeptBefore<'r>,
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     program: &str,
@@ -10118,7 +10123,7 @@ fn resolve_subject_finds<'r>(
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
             scopes.of_query(start),
-            scopes.read_items(),
+            scopes.read_items(last || matches!(queries, x_query_stream::Queries::Records { .. })),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),
@@ -10463,7 +10468,12 @@ impl SubjectFindRun {
             &BlastnArgs,
         ),
         start: usize,
-        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
+        batch: (
+            &'r [FastaRecord],
+            usize,
+            x_query_stream::Queries<'r>,
+            bool,
+        ),
         kept: &'r x_query_stream::Kept,
         (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     ) -> Result<()> {
@@ -10472,7 +10482,7 @@ impl SubjectFindRun {
             query_scopes,
             args.id_scope.as_deref().filter(|scope| scope.differs()),
         ) {
-            let (input, input_start, _) = batch;
+            let (input, input_start, ..) = batch;
             self.finds = resolve_subject_finds(
                 scope,
                 scopes,
@@ -11034,7 +11044,7 @@ fn run_in_pool(
         if let Err(refusal) = subject_finds.resolve(
             (source, query_scopes.as_ref(), &args),
             start,
-            (batch_records.input(), input_start, queries),
+            (batch_records.input(), input_start, queries, last),
             &kept,
             (&output_formats, &mut outputs.formats[..]),
         ) {

@@ -15,7 +15,7 @@ use crate::seqid::mask_handle::{
     general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds, ReportedKeys};
+use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds};
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
 /// its ids: the records' first, as NCBI's readers do, then the queries', each once and in the order
@@ -34,11 +34,13 @@ use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds
 /// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling
 /// shows only in the formats of [`ButIn`] ([`OfSeveral::FirstAddedBut`]).
 ///
-/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). What it costs
-/// a query of a run with such a record is the test of its ids alone ([`Noted::shows_otherwise`]): the
-/// scope's index told at the add which query repeats an earlier one ([`ShownIds::repeats`]), and tells
-/// which queries have the key of a record (`QueryFinds::later_holders`), so no key is made again; the
-/// queries that a find of several asks for are read only there ([`ShownIds::first_added`]).
+/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). The ids are read
+/// from the first batch at which a report can write one of several queries, and before it only where the
+/// caller lets a batch's queries go: a run each of whose records one query finds reads none. A query then
+/// costs the test of its ids alone ([`Noted::shows_otherwise`]): the scope's index told at the add which
+/// query repeats an earlier one ([`ShownIds::repeats`]), and tells which queries have the key of a record
+/// (`QueryFinds::later_holders`), so no key is made again; the queries that a find of several asks for are
+/// read only there ([`ShownIds::first_added`]).
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
     /// The queries that repeat an earlier one's ids, ascending, each with that one, by the scope's
@@ -75,9 +77,9 @@ struct Noted {
 /// What the finds of several queries read ([`ShownIds::first_added`]), nothing before the first.
 #[derive(Debug, Default)]
 struct Several {
-    /// By each key by which the scope looks a `-subject` record up, the queries past the first one
-    /// that have it, of the first `later` of the index's (`QueryFinds::later_holders`).
-    holders: Option<FxHashMap<u64, Vec<usize>>>,
+    /// By a key that several queries have, those past the first one, of the first `later` of the
+    /// index's (`QueryFinds::later_holders`).
+    holders: FxHashMap<u64, Vec<usize>>,
     later: usize,
     /// The ids of the queries asked for, which a later batch asks where the caller no longer holds
     /// the query (BLASTX's).
@@ -240,6 +242,12 @@ impl ShownIds {
         !self.repeated.is_empty() && self.repeated.contains(&item)
     }
 
+    /// Whether the ids are read ([`Self::read_to`]).
+    #[cfg(test)]
+    pub(crate) fn is_read(&self) -> bool {
+        self.noted().records
+    }
+
     /// Reads on to the query of the scope's number `end`: the queries added since the last call,
     /// each by its record's own ids (`record`), after the ids `records` of the `-subject` records,
     /// which the first call reads. What those ids tell of a find of several queries. A query that the
@@ -279,14 +287,13 @@ impl ShownIds {
     /// The query, by its number in the scope `queries` of the queries read, below `end`, that
     /// NCBI's scope takes of those that the id `id` of the `-subject` record `subject` finds, its
     /// Seq-align id where `own`, by the keys `keys` (`QueryFinds::first_added`; `record` as
-    /// [`Self::read_to`]'s; `records`: the keys of every record). The keys tell the queries that the
-    /// id can find, so no other is read; `None` also where the caller no longer holds one of them.
-    pub(crate) fn first_added<'s, 'r>(
+    /// [`Self::read_to`]'s). The keys tell the queries that the id can find, so no other is read;
+    /// `None` also where the caller no longer holds one of them.
+    pub(crate) fn first_added<'r>(
         &self,
         queries: QueryFinds<'_>,
         (subject, own): (u32, bool),
         (id, keys): (&ParsedSeqId, [&[u64]; 2]),
-        records: impl Iterator<Item = &'s ReportedKeys>,
         end: usize,
         record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Option<usize> {
@@ -298,18 +305,9 @@ impl ShownIds {
             taken,
         } = &mut noted.several;
         let keys = || keys.into_iter().flatten();
-        let holders = holders.get_or_insert_with(|| {
-            records
-                .flat_map(|keys| [&keys.own, &keys.weak, &keys.display, &keys.display_weak])
-                .flatten()
-                .map(|&key| (key, Vec::new()))
-                .collect()
-        });
         let later = queries.later_holders();
         while let Some(&(key, item)) = later.get(*read).filter(|&&(_, item)| item < end) {
-            if let Some(holders) = holders.get_mut(&key) {
-                holders.push(item);
-            }
+            holders.entry(key).or_default().push(item);
             *read += 1;
         }
         let mut held: Vec<usize> = keys()

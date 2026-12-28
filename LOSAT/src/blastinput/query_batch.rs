@@ -1387,7 +1387,9 @@ impl SubjectFinds {
     /// decide whether it takes the first of them. A run read batch by batch asks them of the
     /// queries read so far, each read once (`shown`); where a later batch brings a query that LOSAT
     /// shows otherwise, the reports' check refuses the run at that batch
-    /// (`report::query_bioseq::FoundShown::refuse_shown_otherwise`).
+    /// (`report::query_bioseq::FoundShown::refuse_shown_otherwise`). Where no report can write one of
+    /// several queries yet, the ids are not read (`OfSeveral::Refused`) if the caller holds the queries
+    /// until the run's end (`holds`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1401,7 +1403,7 @@ impl SubjectFinds {
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
-        (read, shown): (std::ops::Range<usize>, &ShownIds),
+        (read, shown, holds): (std::ops::Range<usize>, &ShownIds, bool),
         subjects: impl Iterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -1432,22 +1434,6 @@ impl SubjectFinds {
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         let records = (subjects.clone()).flat_map(|(_, subject)| subject.bioseq_ids());
-        resolved.several = shown.read_to(read.end, records, record);
-        // The query that NCBI's scope takes of those that find a record, by its Seq-align id (`own`)
-        // or its display id.
-        let every = subjects.clone();
-        let taken = |index: u32, subject: &crate::report::db_subject::ParsedSubject, own: bool| {
-            let keys = subject.reported_keys();
-            let sought = match own {
-                true => (subject.alignment_id(), [&keys.own[..], &keys.weak]),
-                false => (
-                    subject.display_id()?,
-                    [&keys.display[..], &keys.display_weak],
-                ),
-            };
-            let records = every.clone().map(|(_, subject)| subject.reported_keys());
-            shown.first_added(queries, (index, own), sought, records, read.end, record)
-        };
         // The records found, and in a call after the run's first those that no query of the call finds.
         let judged: Vec<_> = subjects
             .filter_map(|(index, subject)| {
@@ -1468,13 +1454,35 @@ impl SubjectFinds {
             Found::Query { item, .. } => shown.repeats(item),
             _ => false,
         };
+        let asked = (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several));
+        // The query that NCBI's scope takes of those that find a record, by its Seq-align id (`own`)
+        // or its display id.
+        let taken = |index: u32,
+                     subject: &crate::report::db_subject::ParsedSubject,
+                     keys: &crate::seqid::relation::ReportedKeys,
+                     own: bool| {
+            let sought = match own {
+                true => (subject.alignment_id(), [&keys.own[..], &keys.weak]),
+                false => (
+                    subject.display_id()?,
+                    [&keys.display[..], &keys.display_weak],
+                ),
+            };
+            shown.first_added(queries, (index, own), sought, read.end, record)
+        };
+        // The scope only grows, so what one batch asks the next ones ask too.
+        if asked || !holds {
+            resolved.several = shown.read_to(read.end, records, record);
+        }
         if resolved.several != OfSeveral::Refused
-            && (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several))
-            && !(judged.iter()).all(|&(index, subject, _, found)| match found {
+            && asked
+            && !(judged.iter()).all(|&(index, subject, keys, found)| match found {
                 Some(find) => match find.found {
-                    Found::Query { item, .. } => taken(index, subject, find.own) == Some(item),
+                    Found::Query { item, .. } => {
+                        taken(index, subject, keys, find.own) == Some(item)
+                    }
                     Found::Several { .. } => {
-                        taken(index, subject, find.own).is_some_and(|item| item < read.start)
+                        taken(index, subject, keys, find.own).is_some_and(|item| item < read.start)
                     }
                     _ => true,
                 },
@@ -1516,7 +1524,7 @@ impl SubjectFinds {
                 Some(RecordFound {
                     found: Found::Several { .. },
                     ..
-                }) if told != OfSeveral::Refused => taken(index, subject, own)
+                }) if told != OfSeveral::Refused => taken(index, subject, keys, own)
                     .filter(|&item| item < read.start && !mapped(subject, item)),
                 _ => None,
             };
@@ -3392,11 +3400,12 @@ impl QueryScopes {
     /// run's first batch end at `start` (0 in a call after others of one run, `after_calls`),
     /// those of the batches added at `end`; with what the resolutions of the run's finds have read
     /// of its ids (`SubjectFinds::resolve`). The search adds its batches one by one also after a
-    /// read of them all (`read_ahead`), whose later ones are not read here.
-    pub(crate) fn read_items(&self) -> (std::ops::Range<usize>, &ShownIds) {
+    /// read of them all (`read_ahead`), whose later ones are not read here. `holds`: whether the
+    /// caller holds the records of the queries read until it reads no more.
+    pub(crate) fn read_items(&self, holds: bool) -> (std::ops::Range<usize>, &ShownIds, bool) {
         let next = self.batch_starts.get(self.added);
         let end = next.map_or(self.input_records, |&(_, first)| first);
-        (self.first_end..end, &self.shown)
+        (self.first_end..end, &self.shown, holds)
     }
 
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
@@ -4085,7 +4094,7 @@ impl QueryBatches {
             match SubjectFinds::resolve(
                 scope,
                 scopes.of_query(first.1),
-                scopes.read_items(),
+                scopes.read_items(true),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

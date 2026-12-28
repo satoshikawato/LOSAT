@@ -7209,7 +7209,7 @@ fn resolve_subject_finds_with(
     finds: WrittenFinds,
 ) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
 {
-    use crate::blastinput::query_batch::SubjectFinds;
+    use crate::blastinput::query_batch::{RefusedFind, SubjectFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     let scope = IdScope::new();
@@ -7251,7 +7251,6 @@ fn resolve_subject_finds_with(
     );
     let reported = ParsedSubject::of_record(&subject_record, b"subject");
     let ids: Vec<_> = queries.iter().map(|(query, ..)| query.clone()).collect();
-    let shown = crate::blastinput::shown_ids::ShownIds::of_queries(&ids);
     let writers = FoundWriters {
         program: program.0,
         writers,
@@ -7260,15 +7259,46 @@ fn resolve_subject_finds_with(
         alone: false,
         split: false,
     };
-    SubjectFinds::resolve(
-        &scope,
-        crate::seqid::relation::QueryFinds::Index(&index),
-        (first..queries.len(), &shown),
-        [(4, &reported)].into_iter(),
-        &record,
-        &writers,
-        program.1,
-    )
+    // A caller that holds the queries (`holds`) reads their ids only where one of several can be
+    // written; the finds are the same.
+    let [resolved, held] = [false, true].map(|holds| {
+        let shown = crate::blastinput::shown_ids::ShownIds::of_queries(&ids);
+        let resolved = SubjectFinds::resolve(
+            &scope,
+            crate::seqid::relation::QueryFinds::Index(&index),
+            (first..queries.len(), &shown, holds),
+            [(4, &reported)].into_iter(),
+            &record,
+            &writers,
+            program.1,
+        );
+        (resolved, shown.is_read())
+    });
+    let found = |resolved: &Result<SubjectFinds, _>| match resolved {
+        Ok(finds) => Ok((
+            finds.finds().to_vec(),
+            finds.named(4).cloned(),
+            finds.queries().to_vec(),
+            finds.archived().to_vec(),
+        )),
+        Err(RefusedFind { query, error, .. }) => Err((*query, error.to_string())),
+    };
+    assert_eq!(
+        found(&resolved.0),
+        found(&held.0),
+        "{subject_ids}; {query_ids}"
+    );
+    let told = |resolved: &Result<SubjectFinds, _>| match resolved {
+        Ok(finds) => finds.first_named().map(|(_, several)| several),
+        Err(RefusedFind { .. }) => None,
+    };
+    assert!(resolved.1 || !scope.differs(), "{subject_ids}; {query_ids}");
+    let wanted = match held.1 {
+        true => told(&resolved.0),
+        false => told(&resolved.0).map(|_| OfSeveral::Refused),
+    };
+    assert_eq!(told(&held.0), wanted, "{subject_ids}; {query_ids}");
+    resolved.0
 }
 
 // Line RG-XT item X7-6 (DESIGN §3.2): the resolution of a batch's `-subject` records that the
@@ -7639,7 +7669,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         let finds = SubjectFinds::resolve(
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
-            (0..queries.len(), &Default::default()),
+            (0..queries.len(), &Default::default(), true),
             [(4, &reported)].into_iter(),
             &record,
             &writers,

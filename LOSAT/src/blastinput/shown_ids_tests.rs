@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqid::relation::ReportedKeys;
 
 const REFUSED: OfSeveral = OfSeveral::Refused;
 const FIRST: OfSeveral = OfSeveral::FirstAdded;
@@ -227,7 +228,6 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
                 finds,
                 (at, true),
                 (id, [&keys.own, &keys.weak]),
-                records.iter().map(|(_, keys)| keys),
                 end,
                 &of_item,
             );
@@ -260,7 +260,6 @@ fn a_query_that_is_gone_is_not_the_first_added() {
             QueryFinds::Index(&index),
             (0, true),
             (&id, [&keys.own, &keys.weak]),
-            std::iter::once(&keys),
             end,
             &|item| (item >= first).then(|| record(&queries[item])),
         )

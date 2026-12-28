@@ -4775,7 +4775,7 @@ impl<'db> Subjects<'db> {
         (first, hit): (&ParsedSeqId, Option<usize>),
         lookups: &mut QueryLookups<'r>,
     ) -> Result<usize> {
-        let asked = if scope.own_finds.at_reads {
+        let asked = if scope.own_finds.at_reads && !scope.own_finds.locations {
             Asked::InHit(first, hit, lookups)
         } else {
             Asked::Read

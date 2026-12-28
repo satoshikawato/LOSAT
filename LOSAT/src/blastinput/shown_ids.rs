@@ -21,7 +21,10 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 /// - of a handle that NCBI read before in another spelling, which the handle gives back
 ///   ([`handle_gives_back`]);
 /// - of a query that NCBI dropped from its scope before its report, which its own id finds as a
-///   database sequence.
+///   database sequence;
+/// - in BLASTN's archive, of a masked query whose accession without its version is bound to another
+///   one, of which NCBI posts a warning that the archive holds
+///   (`report::query_bioseq::check_unposted_synonyms`).
 ///
 /// A run without a find writes them as before (line RG-XT item query-repeat-other-handle). Two kinds
 /// of finds are refused beside them, where the second of the two comes, the find or the id:
@@ -249,6 +252,17 @@ impl ShownIds {
         noted.found = true;
         noted.read_ids();
         noted.refused()
+    }
+
+    /// Whether the run has read an id of the family `family`.
+    pub(crate) fn has_read(&self, family: &PackedGenbankFamily) -> bool {
+        let noted = self.noted();
+        noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
+    }
+
+    /// Notes that an id shows another way in a report.
+    pub(crate) fn note_otherwise(&self) {
+        self.noted().misread = true;
     }
 
     /// Whether the run is refused at a batch whose queries are noted.

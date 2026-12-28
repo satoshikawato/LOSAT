@@ -1781,6 +1781,8 @@ pub(crate) struct QueryScopes {
     /// the ids that the scope holds for it (`numbers_queries`): no record read is skipped, has no
     /// ids or repeats an earlier one's (whose view gives the earlier one's).
     numbered: bool,
+    /// Whether a record read is one that the range skips (`skips_records`).
+    skips: bool,
     /// With `QueryScopeSpan::Run` under `-query_loc`: the own keys (`defline_set::scope_keys`)
     /// that only records that the range skips have (`later_searched_holds`).
     only_skipped: rustc_hash::FxHashSet<u64>,
@@ -2993,6 +2995,7 @@ impl QueryScopes {
             batch_starts: Vec::new(),
             tells_batches: false,
             numbered: true,
+            skips: false,
             only_skipped: Default::default(),
             whole_run: None,
             read_ahead: false,
@@ -3462,6 +3465,7 @@ impl QueryScopes {
                 };
                 notes.note(believed, read, &keys);
             }
+            self.skips |= !is_searched;
             self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
             if let Some(batch_reads) = reads
                 .as_mut()
@@ -3629,6 +3633,20 @@ impl QueryScopes {
     /// refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT does not tell).
     pub(crate) fn refuses_shown_find(&self) -> bool {
         self.shown.as_deref().is_none_or(ShownIds::refuses_find)
+    }
+
+    /// Notes that a report shows an id another way than NCBI's; the refusal of a run with a find
+    /// (`shown_batch`).
+    pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
+        self.shown.iter().for_each(|shown| shown.note_otherwise());
+        self.shown_batch()
+    }
+
+    /// Whether the run, where it notes its ids, has read one of the family `family`.
+    pub(crate) fn has_read(&self, family: &crate::seqid::mask_handle::PackedGenbankFamily) -> bool {
+        self.shown
+            .as_deref()
+            .is_some_and(|shown| shown.has_read(family))
     }
 
     /// Whether NCBI makes reports of the run after it drops their query from its scope
@@ -3881,6 +3899,17 @@ impl QueryScopes {
     /// its record gives (`numbered`): a reader of the found query then reads no other record.
     pub(crate) fn numbers_queries(&self) -> bool {
         self.numbered && self.whole_run.is_none()
+    }
+
+    /// Whether the `-query_loc` range skips a record of the batches added.
+    pub(crate) fn skips_records(&self) -> bool {
+        self.skips
+    }
+
+    /// Whether the run's scope holds a batch after that of the searched query `query`: in a program
+    /// that reads its queries before its search.
+    pub(crate) fn holds_later_batches(&self, query: usize) -> bool {
+        self.read_records_of(query) < self.input_records
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785

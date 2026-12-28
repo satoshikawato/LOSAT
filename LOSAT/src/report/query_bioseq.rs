@@ -387,6 +387,9 @@ struct DustedQueries {
     read: usize,
     /// Whether one of `bound` holds another query ([`DustedHolders::other`]).
     rebinds: bool,
+    /// The families of the ids without a version that a query would bind again so, where NCBI has them
+    /// ([`check_unposted_synonyms`]).
+    rebound: Vec<crate::seqid::mask_handle::PackedGenbankFamily>,
 }
 
 /// The masked queries that an id is bound to, or would be ([`DustedQueries::bound`]).
@@ -424,9 +427,12 @@ impl DustedQueries {
                 self.read += 1;
                 continue;
             }
-            let keys =
-                (found.bioseq_ids().iter()).filter_map(crate::seqid::relation::reverse_match_keys);
-            for key in keys.flatten() {
+            let keys = found.bioseq_ids().iter().flat_map(|id| {
+                let [own, unversioned] = crate::seqid::relation::reverse_match_keys(id)
+                    .map_or([None; 2], |keys| keys.map(Some));
+                [(own, None), (unversioned, Some(id))]
+            });
+            for (key, id) in keys.filter_map(|(key, id)| Some((key?, id))) {
                 match self.bound.entry(key) {
                     Entry::Vacant(entry) => {
                         entry.insert(DustedHolders {
@@ -445,6 +451,9 @@ impl DustedQueries {
                         if another {
                             held.other = Some(query);
                             self.rebinds = true;
+                            let family =
+                                id.and_then(crate::seqid::mask_handle::unversioned_genbank_family);
+                            self.rebound.extend(family);
                         }
                     }
                 }
@@ -1795,19 +1804,21 @@ impl FoundShown {
         // range skips, which LOSAT refused before in every run, also where no line writes it
         // (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
-        let of_several = line && matches!(found, Found::Several { .. });
-        let refused_before = of_several && {
+        let several = line && matches!(found, Found::Several { .. });
+        if several && scopes.refuses_shown_find() {
             let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
             let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
-            let held = self.span_find(span, run.known.clone(), held, find);
-            !matches!(held, Ok(None | Some(Found::Query { .. })))
-        } || line && scopes.ids_under_range().is_some() && {
+            match self.span_find(span, run.known.clone(), held, find) {
+                Ok(None | Some(Found::Query { .. })) => {}
+                _ => return Err(NotNoted::NoHolder),
+            }
+        }
+        if line && scopes.skips_records() {
             let pick = self.read_pick((display, keys, found), query, (scopes, query), run);
             let searched = |pick: ReadPick| pick.holder.is_ok_and(|holder| holder < SKIPPED_HOLDER);
-            pick.map_or(true, |pick| !pick.is_none_or(searched))
-        };
-        if refused_before && scopes.refuses_shown_find() {
-            return Err(NotNoted::NoHolder);
+            if !pick.is_ok_and(|pick| pick.is_none_or(searched)) && scopes.refuses_shown_find() {
+                return Err(NotNoted::NoHolder);
+            }
         }
         let first = self.first_reports.described(keys, query, lookup);
         if first.possible > query {
@@ -1856,6 +1867,7 @@ impl FoundShown {
             || !found.weak()
                 && took_another
                 && !repeat
+                && scopes.holds_later_batches(query)
                 && scopes.later_searched_holds(query, &keys.display)
                 && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run, None)
         {
@@ -5794,6 +5806,7 @@ pub(crate) fn check_replaced_queries<'s>(
 pub(crate) fn check_dusted_archive<'s>(
     seen: &mut FoundShown,
     subjects: impl IntoIterator<Item = &'s ParsedSubject>,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
     run: &SeenRun<'_, '_>,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -5809,6 +5822,7 @@ pub(crate) fn check_dusted_archive<'s>(
     if read && !dusted.rebinds {
         return Ok(());
     }
+    refuse_unposted_synonyms(dusted, scopes)?;
     let rebound = |id: &&crate::seqid::model::ParsedSeqId| {
         let held = dusted.holders(id, usize::MAX);
         held.map_or(!read, |held| held.other.is_some())
@@ -5817,6 +5831,40 @@ pub(crate) fn check_dusted_archive<'s>(
     match ids.find(rebound) {
         Some(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
         None => Ok(()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1301-1328, 1581-1628
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
+/// Of the queries `record` of one batch of a `-db` search, which BLASTN writes to its archive, LOSAT's
+/// refusal of a run with a find that was refused before (`shown_ids::ShownIds`) where DUST masks two
+/// queries `gb|X.1|` and `gb|X.2|`: NCBI posts the warning of [`check_dusted_archive`] for `gb|X|`,
+/// which no record has, once the process has read any GenBank, EMBL or DDBJ id without a version of
+/// that prefix and number of digits. A run without such a find is written without the warning, as
+/// before.
+pub(crate) fn check_unposted_synonyms<'r>(
+    seen: &mut FoundShown,
+    record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+) -> anyhow::Result<()> {
+    if !seen.dusts_several() {
+        return Ok(());
+    }
+    let Some(dusted) = &mut seen.dusted else {
+        return Ok(());
+    };
+    dusted.read_to(usize::MAX, &record);
+    refuse_unposted_synonyms(dusted, scopes)
+}
+
+/// [`check_unposted_synonyms`] of the masked queries read, in a `-subject` search too.
+fn refuse_unposted_synonyms(
+    dusted: &DustedQueries,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+) -> anyhow::Result<()> {
+    match dusted.rebound.iter().any(|family| scopes.has_read(family)) {
+        true => scopes.note_shown_otherwise(),
+        false => Ok(()),
     }
 }
 

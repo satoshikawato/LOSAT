@@ -307,13 +307,31 @@ pub(crate) struct PackedGenbankFamily {
 /// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
 /// a `mask_info_key` across two alternatives).
 pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
-    let text = match id {
-        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => text,
-        _ => return None,
-    };
+    let text = genbank_text(id)?;
     if text.name.is_some() || text.release.is_some() {
         return None;
     }
+    genbank_family(text, text.version)
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1301-1328, 1581-1628
+/// The family of the id without a version that NCBI's reverse match of `id` gives once it has read any
+/// id of that family (`FindReverseMatch`): `gb|X|` of `gb|X.1|NAME`; `None` where it does not pack.
+pub(crate) fn unversioned_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
+    genbank_family(genbank_text(id)?, None)
+}
+
+fn genbank_text(id: &ParsedSeqId) -> Option<&TextseqId> {
+    match id {
+        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => {
+            Some(text)
+        }
+        _ => None,
+    }
+}
+
+/// The family of the accession of `text` with the version `version`.
+fn genbank_family(text: &TextseqId, version: Option<i32>) -> Option<PackedGenbankFamily> {
     let acc = text.accession.as_deref()?;
     let (prefix_len, digits) = textseq_packed_split(acc)?;
     let mut prefix = [0u8; 7];
@@ -324,7 +342,7 @@ pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFam
         prefix,
         prefix_len: prefix_len as u8,
         digits: digits as u8,
-        version: text.version,
+        version,
     })
 }
 

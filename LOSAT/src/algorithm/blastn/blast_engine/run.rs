@@ -10328,6 +10328,7 @@ fn check_batch_subject_finds(
         crate::report::query_bioseq::check_dusted_archive(
             query_bioseqs,
             parsed.iter().flatten().map(Arc::as_ref),
+            scopes,
             &run,
             program,
         )?;
@@ -10867,6 +10868,15 @@ fn check_batch_finds(
             query_bioseqs,
             args.app().name(),
         )?;
+        let archives = |format: &BlastnOutputFormat| matches!(format, BlastnOutputFormat::Archive);
+        if let Some(scopes) = query_scopes.filter(|_| output_formats.iter().any(archives)) {
+            let searched = batch_records.searched();
+            let record = |query: usize| {
+                let record = searched.get(query.checked_sub(start)?)?;
+                Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+            };
+            crate::report::query_bioseq::check_unposted_synonyms(query_bioseqs, record, scopes)?;
+        }
     }
     // The reported pairs of the batch's queries and the `-subject` records that the scope finds
     // as a query with other contents (line RG-XT item X7-6), checked as a database's above.

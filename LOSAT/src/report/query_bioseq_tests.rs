@@ -8554,11 +8554,56 @@ fn a_masked_repeat_of_a_query_binds_no_id_again() {
         let queries = [first, second].map(|ids| (believed(ids), &b"query"[..], 8));
         let record = records(&queries);
         let run = one_batch_run(&record, &writers);
-        let mut seen = FoundShown::default();
+        let (mut seen, scopes) = (FoundShown::default(), noting_scopes("BLASTN"));
         for (batch, refused) in [false, refused].into_iter().enumerate() {
             seen.note_dusted(batch, [true], (false, false));
-            let checked = check_dusted_archive(&mut seen, [&subject], &run, "BLASTN");
+            let checked = check_dusted_archive(&mut seen, [&subject], &scopes, &run, "BLASTN");
             assert_eq!(checked.is_err(), refused, "{first} then {second}");
+        }
+    }
+}
+
+// Line RG-XT item qloc-ownid: NCBI warns so too of an accession without its version that no record has,
+// once it has read any id without a version of the accession's series (NCBI BLAST+ 2.17.0, `l10.txt` of
+// h/lead151/QLY). LOSAT writes the archive without the warning, as before; a run with a find that was
+// refused before stays refused.
+#[test]
+fn an_archive_that_lacks_a_synonym_warning_is_refused_beside_a_find() {
+    let subject = subject("gi|91011|gb|KCW91004.1|");
+    let writers = blastn_writers(FoundWriter::SubjectArchive);
+    let pair = ["gb|KCW99010.1|KCNA", "gb|KCW99010.2|"];
+    for (queries, other, refused) in [
+        (pair, "gb|KCW91005|", true),
+        (pair, "emb|KCW55555|", true),
+        (["gb|KCW99010.2|", "emb|KCW99010.1|"], "gb|KCW91005|", true),
+        (pair, "gb|KCW91005|NMX", false),
+        (pair, "gb|KCW91005.1|", false),
+        (pair, "gb|KCW910050|", false),
+        (["gb|KCW99010.1|", "gb|KCW99011.1|"], "gb|KCW91005|", false),
+        (["gb|KCW99010.1|", "ref|KCW99010.2|"], "gb|KCW91005|", false),
+    ] {
+        let fasta = [&queries[..], &[other]].concat();
+        let fasta: String = fasta.iter().map(|id| format!(">{id} q\nACGT\n")).collect();
+        let read = parsed_queries(fasta.as_bytes());
+        let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+        let run = one_batch_run(&record, &writers);
+        for find in [true, false] {
+            let refused = refused && find;
+            for database in [true, false] {
+                let mut scopes = noting_scopes("BLASTN");
+                scopes.add_batch(&read, &[false; 3], 0).unwrap();
+                assert!(
+                    !(find && scopes.refuses_shown_find()),
+                    "{queries:?} {other}"
+                );
+                let mut seen = FoundShown::default();
+                seen.note_dusted(0, [true, true, false], (false, database));
+                let checked = match database {
+                    true => check_unposted_synonyms(&mut seen, record, &scopes),
+                    false => check_dusted_archive(&mut seen, [&subject], &scopes, &run, "BLASTN"),
+                };
+                assert_eq!(checked.is_err(), refused, "{queries:?} {other} {find}");
+            }
         }
     }
 }

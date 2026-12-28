@@ -4704,6 +4704,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `db.qlo.bn.sub.skipdisp.pair.f0.reject`).
 - `qnn_girep.fna`: `gi|91011|gb|AAQ00004.1| first` and `gi|91011| second` (bases 1-260 and 1-200 of `sn_sevd.fa`): NCBI finds
   the first for the ID of the second, so SAM names both queries `AAQ00004.1` (row `db.qlo.bn.sam.girep.f17`).
+- `qnn_dust_unposted.fna`: `gb|AAQ99010.2| masked`, `gb|AAQ00004.1| finds` (bases 1-200 of `sn_sevd.fa`) and `gb|AAQ99010.1|
+  masked too`, the first and the last bases of the record `gb|KCW91010.1|` of `../x76/kcn.fa` with 60 of `AT`, in query batches of
+  one: NCBI has read `gb|AAQ00004|`, an ID of the same series without a version, so its third archive holds the warning that
+  `gb|AAQ99010|` is resolved to the first query (row `db.qlo.bn.sub.dust.unposted.f11.reject`).
 - `sn_ver.fa`: the letters of `sn_sevd.fa` as `>gi|91011|gb|AAQ00004.1| subject with a version`. `qnn_names_bound.fna`:
   `gb|AAQ00004.1|NMX first` (100 random bases, then bases 1-200 of the record), `lcl|rep reports` and `gb|AAQ00004.1| second`
   (90 random bases), in query batches of one: the first batch's description line binds the record's display ID to the first

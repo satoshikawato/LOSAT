@@ -2222,6 +2222,14 @@ enum BlastpReport {
 }
 
 impl BlastpReport {
+    /// Whether one of the reports `formats` is query-anchored (outfmt 1 to 4).
+    fn any_query_anchored(formats: &[Self]) -> bool {
+        formats.iter().any(|format| {
+            matches!(format, BlastpReport::Pairwise(view)
+                if *view != crate::report::pairwise::PairwiseView::Pairwise)
+        })
+    }
+
     /// Whether the report's writer writes the warnings that come after the last query's report
     /// before its epilog (`QueryWarnings::after_last_query`): psiblast's reports, outfmt 0, 5
     /// (before `m_SerialXmlEnd`, blast_format.cpp:2242), 6, 7, 10, 13 to 16 (before `PrintEpilog`
@@ -13269,12 +13277,17 @@ impl<'a> SetView<'a> {
 /// `scopes`, by set) as `prefetch_call` makes the first set's: the set's holders' records in its
 /// places, its lists and engine counts (and PHI-BLAST's occurrence lists) recounted on their
 /// letters (`report_prep::HeldLetters::recounted`, with the found queries of the set's scope,
-/// `found_in`), and the rows made before the reports (`rows_before`) made again where the set's
-/// holders or found queries show some.
+/// `found_in`; `anchored` as there), and the rows made before the reports (`rows_before`) made
+/// again where the set's holders or found queries show some.
 #[allow(clippy::type_complexity)]
 fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
-    (prefetched, readers, scopes): (&report_prep::ReportedPrefetch, &[usize], &[QueryScopeSpan]),
+    (prefetched, readers, scopes, anchored): (
+        &report_prep::ReportedPrefetch,
+        &[usize],
+        &[QueryScopeSpan],
+        bool,
+    ),
     found_in: impl Fn(QueryScopeSpan) -> Option<F>,
     databases: (
         Option<&database::BlastpDatabase>,
@@ -13313,7 +13326,7 @@ where
             (databases.0, prefetched.domain.as_ref(), databases.1),
             (&mut set.hit_lists, &mut set.engine_counts),
             phi_call.as_mut(),
-            (query_records, args, shown_subjects),
+            (query_records, args, shown_subjects, anchored),
         );
         let rows = held.and_then(|held| {
             set.held = held;
@@ -15035,9 +15048,9 @@ fn prefetch_call<'a>(
         }
         None => Vec::new(),
     };
-    // And the holders' records that the reports of some query batches only write, by the pair of
-    // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
+    // And the holders' records that only some batches' reports write (`scoped_records`, DBID hlb).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
+    let anchored = BlastpReport::any_query_anchored(&requested_formats);
     let held = report_prep::HeldLetters::recounted(
         (
             &prefetched.shown_records,
@@ -15056,7 +15069,7 @@ fn prefetch_call<'a>(
         ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
-        (query_records, &args, shown_subjects),
+        (query_records, &args, shown_subjects, anchored),
     )?;
     let row_inputs = RowBuildInputs::of(
         &held,
@@ -15084,7 +15097,7 @@ fn prefetch_call<'a>(
     if !set_writes.is_empty() {
         recount_later_sets(
             &mut set_writes,
-            (&prefetched, &set_readers[1..], &set_scopes[1..]),
+            (&prefetched, &set_readers[1..], &set_scopes[1..], anchored),
             found_in,
             (
                 database,

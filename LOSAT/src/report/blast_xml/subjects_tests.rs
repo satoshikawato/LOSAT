@@ -197,6 +197,18 @@ fn lists_of_joined_subjects_make_one_hit() {
     assert!(hit_ranges(&[None::<usize>], |list| *list, joins).is_empty());
 }
 
+// NCBI compares each id with the `Hit`'s first (`current_id`): 0 (`gb|X|`) matches 1 (`gb|X.1|`)
+// and 2 (`gb|X.2|`), which do not match each other.
+#[test]
+fn a_list_joins_the_hit_whose_first_subject_it_matches() {
+    let joins = |a: usize, b: usize| a != b && (a == 0 || b == 0);
+    let of = |lists: &[usize]| hit_ranges(lists, |&list| Some(list), joins);
+    assert_eq!(of(&[0, 1, 2]), [0..3]);
+    assert_eq!(of(&[0, 1, 0, 2]), [0..4]);
+    // The first is 1, which 2 does not match, though it matches the one before it.
+    assert_eq!(of(&[1, 0, 2]), [0..2, 2..3]);
+}
+
 // Line RG D1c-1c-b PR 2b (NCBI BLAST+ 2.17.0 probe `D/logs/d1c1cb/probe`, rows db.il.bp.x1.*.15):
 // XML2 and JSON stop at the first definition line without a Seq-id, whose `GetHandle` of the null
 // best id throws before its accession, title, taxid and taxonomy: the descriptions before it stay

@@ -5639,7 +5639,8 @@ fn bioseq_subject_names<'s>(
     let shown = |id: &ParsedSeqId| {
         let mut fasta = Vec::new();
         crate::seqid::label::fasta(id, &mut fasta);
-        fasta == names.id
+        // After its GI, where it has one (cell `c2t_l1_80`).
+        names.id.ends_with(&fasta)
     };
     if (bioseq.ids()).any(|id| scope.first_of_another_type(id) && shown(id)) {
         return Err(refused(

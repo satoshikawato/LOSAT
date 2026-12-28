@@ -1,0 +1,1 @@
+- Manual: on GitHub, the pages show each benchmark figure and the logo once, in the light or dark version that fits the page, instead of both versions.

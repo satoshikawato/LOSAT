@@ -84,7 +84,7 @@ fn read_beside(
         loaded: &none_loaded,
     };
     let believed = |record: usize| queries[record].believed_shared();
-    scopes.open_log(&asks, &believed, queries.len());
+    scopes.open_log(&asks, &believed, (queries.len(), 0));
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
     let mut first = 0;

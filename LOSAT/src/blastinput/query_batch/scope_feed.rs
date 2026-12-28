@@ -142,15 +142,17 @@ pub(crate) fn give_loaded(
 }
 
 impl QueryScopes {
-    /// Opens the log of the run's scope before the run's first batch, where a report may decide how
-    /// a later batch's query is read (the module's): it follows from then on every record that
-    /// shares an id or an accession with such a one. `believed`: the ids of each of the run's
-    /// `total` input records.
+    /// Opens the log of the run's scope before the set-up of the run's first batch, where a report may
+    /// decide how a later batch's query is read (the module's): it follows from then on every record
+    /// that shares an id or an accession with such a one. `believed`: the ids of each of the run's
+    /// `total` input records, of which the first batch ends at `end`: a run of one batch has a log
+    /// only for the warnings of its titles, where the reports title every query or a `-subject`
+    /// record has none.
     pub(super) fn open_log(
         &mut self,
         asks: &DustAsks<'_>,
         believed: &dyn Fn(usize) -> Option<Arc<BelievedIds>>,
-        total: usize,
+        (total, end): (usize, usize),
     ) {
         let first = self.batch_starts.is_empty() && self.log_feed.is_none();
         if !first || self.after_calls || asks.orders.is_empty() {
@@ -167,7 +169,11 @@ impl QueryScopes {
             .is_some_and(|scope| scope.differs() || scope.binds_query(records()))
             || (asks.orders.iter()).any(|order| order.asks_every_record())
                 && self.subject_forms & both == both;
-        if !(of_records || self.logs_from_start) {
+        let asks_synonyms = || {
+            (asks.orders.iter()).any(|order| order.titles_queries().is_some())
+                || records().any(|(_, titled)| !titled)
+        };
+        if !(of_records || self.logs_from_start) || !(end < total || asks_synonyms()) {
             return;
         }
         // The names that link two ids, one of them without an accession: as keys of their own.

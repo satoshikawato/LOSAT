@@ -862,8 +862,11 @@ impl BatchCount {
         let (Some(count), Some(scopes), Some(asks)) = (count, scopes, asks) else {
             unreachable!("scopes of the queries' ids come with a count");
         };
-        scopes.open_log(asks, believed, input_lengths.len());
-        scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)))
+        let batch =
+            scopes.count_dusted(count, asks, |count, scopes| next(Some(count), Some(scopes)));
+        // The count of the first batch asks nothing of the log.
+        scopes.open_log(asks, believed, (input_lengths.len(), batch.0));
+        batch
     }
 
     /// The state of a count that keeps no record of the run itself before it reads a batch.

@@ -84,11 +84,13 @@
 //!   later range), and NCBI scans them in that order; which cells its chains still hold then
 //!   depends on the order of their take-overs, also on the dead cells that earlier chunks left
 //!   there, so no per-diagonal map can follow them, and a chunk folded on a map would leave no
-//!   cells for a later chunk that steps back. So the stage sends every chunk of such a search to
-//!   the chains, those whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`,
-//!   decided once for the search), on every path that folds on the maps (the owner's fold, the
-//!   partitions', one thread or many), as it does a chunk without the bounds of (ii). `put`
-//!   asserts the order in debug builds.
+//!   cells for a later chunk that steps back. So where any sequence the search reads has masks out
+//!   of the order of their start, the stage sends every chunk of the search to the chains, those
+//!   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once, before the
+//!   first subject, by one pass over the masks), on every path that folds on the maps (the
+//!   owner's fold, the partitions', one thread or many), as it does a chunk without the bounds of
+//!   (ii). With masks in order every range ascends, and the maps stay. `put` asserts the order in
+//!   debug builds.
 //! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the subject
 //!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,

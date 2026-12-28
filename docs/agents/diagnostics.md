@@ -5180,7 +5180,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
   by its owner, masked or not, two threads or more or one with `LOSAT_X_BNDCONE`, with or without
-  `LOSAT_X_PAIRPARFOLD`'s partitions, except in a search with `-db_soft_mask`, whose scan ranges can step back; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
+  `LOSAT_X_PAIRPARFOLD`'s partitions, except in a `-db_soft_mask` search where a sequence has masks out of order; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
   inserts of the bucket take over). A seed reads its own diagonal only (`scan_range` is 0 in the scope),
@@ -5200,8 +5200,8 @@ Scheduling (each value computed by one thread with the original function; order 
   a chunk after it, so every entry is dead at the next chunk, and a map whose largest level is not below
   the next stage's first bound (only after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
   table) is emptied. The chunk's diagonal hash is neither read nor changed by the stage, so
-  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask`, whose chunks go to the
-  chains, and with `LOSAT_X_DCLATEST=0`); the
+  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask` on masks out of order,
+  whose chunks go to the chains, and with `LOSAT_X_DCLATEST=0`); the
   reference fold outside the stage keeps the chains. LOSAT's chains take their window once per chunk
   without NCBI's step to 0 (`diag_hash_insert_window`: 2w - wl + 1 below the word length wl), so with
   `-window_size` w in the band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) they can drop
@@ -5211,9 +5211,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `-db_soft_mask` keeps its stored masks' order in its soft ranges (`core/subject_split.rs`), which can step
   back (edge1's s5: masks 600-699 before 100-199 give the ranges 0-599, an inverted one and 200-1199), and NCBI
   scans them in that order; which cells its chains still hold after the step back depends on the order of
-  their take-overs, also on the dead cells that earlier subjects left, so every chunk of a search with
-  `-db_soft_mask` goes to the chains, those whose ranges ascend too (`prelim_subject.rs`
-  `ranges_can_step_back`, decided once for the search; `LOSAT_X_REACH` records the reference side), on every
+  their take-overs, also on the dead cells that earlier subjects left, so where a sequence that
+  the search reads has masks out of the order of their start, every chunk of the search goes to the chains, those
+  whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by one pass over
+  the masks before the first subject; `LOSAT_X_REACH` records the reference side), on every
   path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map
@@ -5228,7 +5229,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT/tests/blastn_dc_latest.rs` the reports with `=0`'s at 1 and 4 threads, windows 40, 24, 12 and 4, a
   masked subject and `-ungapped`, and on the database edge1 at 1 thread, gapped and `-ungapped`: unmasked
   (every subject on the maps) and with `-db_soft_mask 11` (every subject on the chains, `back=5`).
-  `LOSAT/tests/blastn_db_soft_order.rs` holds NCBI's rows of searches whose ranges step back.
+  `LOSAT/tests/blastn_db_soft_order.rs` holds NCBI's rows of searches whose ranges step back, and of one whose masks
+  are in order (nested, touching and overlapping), which stays on the maps.
   Evidence (2026-11-24, line FD, workstation node 1, 16 cores, memory bound to the node; dev 3d8c77b16, its merge
   880e5e2ea and the merge with `=0` in one run, rotated, medians; reports identical in every arm): dc-megablast of
   31,168 D. melanogaster cDNAs against 3 Mb of its genome (`-subject`, outfmt 6) at one thread 10.779 s against 12.736

@@ -7,7 +7,10 @@
 //! test runs NCBI's programs.
 //! - `two_subjects`: a sequence whose ranges ascend leaves two cells in a bucket; the next one's
 //!   ranges are 1000-1499, then 100-599. The dc-megablast stage must keep every chunk of such a
-//!   search on NCBI's chains (`LOSAT_X_DCLATEST`'s maps leave no cells there).
+//!   search on NCBI's chains (`LOSAT_X_DCLATEST`'s maps leave no cells there), also when the two
+//!   sequences are two databases of one search and only the last one's masks are out of order.
+//! - `in_order`: the same sequences with masks in the order of their start (nested, touching and
+//!   overlapping ones too): every chunk stays on the maps.
 //! - `short_subject`: a sequence shorter than a word lies between the two. It has no hits, but it
 //!   moves the diagonal offset on, which decides with `-off_diagonal_range` whether the last
 //!   sequence's first inserts take over the first one's cells.
@@ -164,6 +167,63 @@ fn a_window_below_the_word_size_takes_over_cells_as_ncbi() {
             ),
         ],
     );
+}
+
+/// The sides of `LOSAT_X_DCLATEST` (the maps, the chains) in a dc-megablast search of
+/// `two_subjects`' query, and its report.
+fn dc_sides(db: &Path, threads: &str) -> ((bool, bool), Vec<u8>) {
+    let reach = reach_support::Reach::new("soft-order");
+    let query = fixture("two_subjects.q.fna");
+    let task = ["-task", "dc-megablast"];
+    let report = search(&query, db, &task, threads, &[reach.var()]);
+    (reach.sides("LOSAT_X_DCLATEST"), report)
+}
+
+#[test]
+fn masks_in_order_stay_on_the_maps() {
+    let dir = test_dir("in_order");
+    let fasta = fixture("two_subjects.fna");
+    let db = make_db(&dir, "in_order", &fasta, &fixture("in_order.asnt"));
+    let expected = std::fs::read(fixture("in_order.dc.6.out")).unwrap();
+    assert!(!expected.is_empty());
+    let (sides, report) = dc_sides(&db, "1");
+    assert_eq!(
+        String::from_utf8_lossy(&report),
+        String::from_utf8_lossy(&expected),
+        "rows differ from NCBI's"
+    );
+    assert_eq!(sides, (true, false), "a chunk left the maps");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `two_subjects` as two databases, `volume_1` with its masks in order and `volume_2` with the masks
+/// that step back.
+#[test]
+fn one_sequence_out_of_order_in_the_last_volume_moves_every_chunk_to_the_chains() {
+    let dir = test_dir("volumes");
+    let text = std::fs::read_to_string(fixture("two_subjects.fna")).unwrap();
+    let second = text[1..].find('>').unwrap() + 1;
+    let names: Vec<String> = [("volume_1", &text[..second]), ("volume_2", &text[second..])]
+        .into_iter()
+        .map(|(name, letters)| {
+            let fasta = dir.join(format!("{name}.fna"));
+            std::fs::write(&fasta, letters).unwrap();
+            let db = make_db(&dir, name, &fasta, &fixture(&format!("{name}.asnt")));
+            db.to_str().unwrap().to_owned()
+        })
+        .collect();
+    let both = PathBuf::from(names.join(" "));
+    let (sides, report) = dc_sides(&both, "1");
+    assert_eq!(sides, (false, true), "a chunk stayed on the maps");
+    let expected = std::fs::read(fixture("volumes.dc.6.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&report),
+        String::from_utf8_lossy(&expected),
+        "rows differ from NCBI's"
+    );
+    // The rows of several sequences at two threads or more are not compared (see the top).
+    assert!(!dc_sides(&both, "4").0 .0, "4 threads: a chunk on the maps");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Writes `one_long.fna` and `one_long.asnt` into `dir`: 200,000 letters of a fixed generator with

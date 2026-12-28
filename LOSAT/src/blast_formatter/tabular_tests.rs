@@ -3972,7 +3972,9 @@ fn a_hit_shows_its_id_under_the_type_that_the_run_met_first() {
             "MKVA",
         ),
     );
-    let shown = |seqs: &[String], written: bool| {
+    // `first`: the first of `seqs` as the query Bioseq of the document's first object (review 22,
+    // L4: its handles come before those of the `-subject` Bioseqs).
+    let shown_after = |seqs: &[String], written: bool, first: bool| {
         let mut out = None;
         with_bioseqs(seqs, |bioseqs| {
             without_prefetch(bioseqs, false, |inputs, scope| {
@@ -3981,6 +3983,7 @@ fn a_hit_shows_its_id_under_the_type_that_the_run_met_first() {
                 let lookups = QueryLookups::new();
                 let met = MetIds {
                     loaders: inputs.loaders,
+                    first_queries: if first { &bioseqs[..1] } else { &[] },
                     queries: &[],
                     scope,
                     subjects: &subjects,
@@ -3998,7 +4001,9 @@ fn a_hit_shows_its_id_under_the_type_that_the_run_met_first() {
         });
         out
     };
+    let shown = |seqs: &[String], written| shown_after(seqs, written, false);
     assert_eq!(shown(&[gb.clone(), embl.clone()], true), Some(4));
+    assert_eq!(shown_after(&[gb.clone(), embl.clone()], true, true), None);
     assert_eq!(shown(&[embl.clone(), gb.clone()], true), None);
     assert_eq!(shown(&[gb, embl], false), None);
 }

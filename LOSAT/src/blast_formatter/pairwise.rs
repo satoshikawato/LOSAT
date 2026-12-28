@@ -4049,8 +4049,9 @@ fn hits_as_shown<'db>(
             .iter()
             .filter_map(|group| Some(inputs.s_idxs[*group.first()?] as usize))
             .collect();
+        let mut joins = Vec::new();
         if join {
-            let joins = sorted_joins(groups, inputs);
+            joins = sorted_joins(groups, inputs);
             join = false;
             if at_reads {
                 let reads = (formatting.counts.num_alignments, !anchored);
@@ -4059,13 +4060,13 @@ fn hits_as_shown<'db>(
                     None => join = true,
                 }
             }
-            let pairs = order.windows(2).zip(joins);
+            let pairs = order.windows(2).zip(&joins);
             sort_joins = pairs
-                .filter(|(_, joins)| *joins)
+                .filter(|(_, joins)| **joins)
                 .map(|(pair, _)| (pair[0], pair[1]))
                 .collect();
         }
-        Some((order, join))
+        Some((order, joins, join))
     };
     let (held_in_hits, refusal) =
         hits_of_one_subject(hits, &read.sources, views, (ids_shared, shown), sorted);
@@ -4148,9 +4149,11 @@ fn joined_reads<'i>(
 /// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
 /// `sort` if two of the hits that the report shows are such (`described` of the table,
 /// `num_alignments` of the alignments; rows `d75_lcs_1d2a2`, `d75_lcsz_0sh1d1a1`), else, under a
-/// sort, the join of two hits. `sorted` gives the hits in the sort's order and whether a join
-/// shows, `None` where the report ends at the sort; it is asked only under a sort where a subject
-/// is in two hits or ids of the query share a key (`ids_shared`). A subject that no sequence holds
+/// sort, the join of two hits. `sorted` gives the hits in the sort's order, whether the sort joins
+/// each to the next (empty: no join shows) and whether a join is refused, `None` where the report
+/// ends at the sort; it is asked only under a sort where a subject is in two hits or ids of the
+/// query share a key (`ids_shared`). The query-anchored views count joined hits, whose rows are
+/// each Bioseq's (`CAlnMixSequences::BuildRows`: its further rows follow its first). A subject that no sequence holds
 /// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
@@ -4158,7 +4161,7 @@ fn hits_of_one_subject(
     sources: &[SubjectSource],
     (view, sort): (PairwiseView, ReportSort),
     (ids_shared, (described, num_alignments)): (bool, (usize, usize)),
-    sorted: impl FnOnce() -> Option<(Vec<usize>, bool)>,
+    sorted: impl FnOnce() -> Option<(Vec<usize>, Vec<bool>, bool)>,
 ) -> (bool, Result<()>) {
     let held = |source: u32| {
         !matches!(
@@ -4180,10 +4183,18 @@ fn hits_of_one_subject(
     let mut shown = vec![false; runs.len()];
     let mut join = false;
     if sort.sorts() {
-        let Some((order, join_shows)) = sorted() else {
+        let Some((order, joins, join_shows)) = sorted() else {
             return (held_in_hits, Ok(()));
         };
-        for hit in order.into_iter().take(described.max(num_alignments)) {
+        let mut left = described.max(num_alignments);
+        for (at, hit) in order.into_iter().enumerate() {
+            let joined = at > 0 && joins.get(at - 1).is_some_and(|&joins| joins);
+            if !(joined && view != PairwiseView::Pairwise) {
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+            }
             shown[hit] = true;
         }
         join = join_shows;

@@ -448,6 +448,10 @@ pub(super) fn hit_alternatives(
             record_family_alternative(&mut shown, family, id.alternative());
         }
     }
+    if shown.is_empty() {
+        // The `Hit`s of database sequences print their definition lines' ids.
+        return Ok(PrintedAlternatives::default());
+    }
     match met.alternatives(&shown) {
         (_, true) if met.subjects.finds_copies(met.scope) => Err(refused_in(
             super::refusals::STRUCTURED_FORMATS,
@@ -464,6 +468,9 @@ pub(super) fn hit_alternatives(
 /// Seq-aligns, whether the prefetch runs and ran whole, and the subjects that it loaded.
 pub(super) struct MetIds<'a, 'b, 'r, 'db> {
     pub(super) loaders: &'a LoaderRun,
+    /// The first object's query Bioseqs, where a later object of its document adds `queries` to
+    /// the scope that has them and the `-subject` Bioseqs.
+    pub(super) first_queries: &'a [Bioseq<'a>],
     pub(super) queries: &'a [QueryEntry<'r>],
     pub(super) scope: &'a ScopeBioseqs<'b, 'r>,
     pub(super) subjects: &'a Subjects<'db>,
@@ -521,6 +528,9 @@ impl MetIds<'_, '_, '_, '_> {
                 visit_met(id);
             }
         }
+        for id in self.first_queries.iter().flat_map(|bioseq| bioseq.ids()) {
+            visit_met(id);
+        }
         for bioseq in self.scope.subjects {
             for id in bioseq.ids() {
                 visit_met(id);
@@ -546,6 +556,13 @@ impl MetIds<'_, '_, '_, '_> {
         // of its ids in their order; LOSAT does not model the order of the queries' handles.
         let mut order: Vec<(HandleGroup, Vec<&ParsedSeqId>)> = vec![
             (HandleGroup::Unknown, earlier.iter().collect()),
+            (
+                HandleGroup::Unknown,
+                self.first_queries
+                    .iter()
+                    .flat_map(|bioseq| bioseq.ids())
+                    .collect(),
+            ),
             (
                 HandleGroup::Unknown,
                 self.queries
@@ -7650,6 +7667,7 @@ pub(super) fn print_object(
             &spec,
             &MetIds {
                 loaders: inputs.loaders,
+                first_queries: &[],
                 queries: &queries,
                 scope: &scope,
                 subjects: &subjects,

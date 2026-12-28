@@ -1111,7 +1111,7 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
               views,
               shown,
               (order, join): (&[usize], bool)| {
-        let sorted = || Some((order.to_vec(), join));
+        let sorted = || Some((order.to_vec(), Vec::new(), join));
         hits_of_one_subject((runs, joined), sources, views, (true, shown), sorted)
     };
     let (all, order) = ((9, 9), [0usize, 1, 2]);
@@ -1132,6 +1132,14 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(held && refusal.is_err());
     let (held, refusal) = of(hits, &[], (pairwise, sorted), (1, 2), (&[2, 0, 1], false));
     assert!(held && refusal.is_err());
+    // Review 22 of PR #2182, M1: the hits that the sort joins count once in the query-anchored
+    // views, so the one joined hit shows the Bioseq of its first and its third.
+    let in_one = |view| {
+        let joined_all = || Some((order.to_vec(), vec![true, true], false));
+        hits_of_one_subject(hits, &[], (view, sorted), (true, (1, 1)), joined_all)
+    };
+    assert!(in_one(anchored).1.is_err());
+    assert!(in_one(pairwise).1.is_ok());
     let none = JoinedBioseqs::default();
     let hits = (&[0u32, 1, 0][..], &none);
     let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];

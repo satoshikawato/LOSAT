@@ -1278,6 +1278,7 @@ impl Document {
         // The Seq-aligns' ids are none that the scope's Bioseqs have not brought before them.
         let met = MetIds {
             loaders: inputs.loaders,
+            first_queries: &query_scope.obj1,
             queries: &queries,
             scope: &scope,
             subjects: &subjects,

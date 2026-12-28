@@ -143,7 +143,7 @@ export class OpfsCountsStore implements CountsStore {
     return entries;
   }
 
-  async beginCounts(taxid: number, start: CountsStart): Promise<string> {
+  async beginCounts(taxid: number, start: CountsStart, token = this.newToken()): Promise<string> {
     const release = await this.acquire(taxid);
     let handle: SyncAccessHandle | undefined;
     let meta: SyncAccessHandle | undefined;
@@ -189,7 +189,6 @@ export class OpfsCountsStore implements CountsStore {
       }
       handle = await openSyncHandle(directory, DATA_NAME);
       handle.truncate(start.from);
-      const token = this.newToken();
       this.writings.set(token, { taxid, handle, meta, start, release, offset: start.from });
       return token;
     } catch (error) {

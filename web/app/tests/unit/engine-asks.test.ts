@@ -97,6 +97,54 @@ describe('the downloads that a server without the engine file is asked for', () 
     'the Search tab': search,
   };
   for (const [name, make] of Object.entries(forms)) {
+    /** The form opened and, once it waits for the download, filled and edited one change after the other. */
+    const edited = async () => {
+      const { server, download, failAll } = deadServer();
+      const draft = make(download);
+      await quiet();
+      const changes =
+        draft instanceof SearchDraft
+          ? [
+              () => draft.setPaste('query', '>q\nACGT\n'),
+              () => draft.setPaste('subject', '>s\nACGT\n'),
+              () => draft.setExtra('-searchsp 70'),
+              () => draft.setExtra('-searchsp 80'),
+            ]
+          : [
+              () => draft.setFastaPaste('>a\nACGT\n'),
+              () => draft.setField('-dbtype', 'nucl'),
+              () => draft.setField('-out', 'db'),
+              () => draft.setExtra('-blastdb_version 4'),
+              () => draft.setExtra('-blastdb_version 5'),
+            ];
+      for (const change of changes) {
+        change();
+        await quiet();
+      }
+      expect(server.downloads).toBe(1);
+      return { draft, failAll };
+    };
+
+    it(`${name}: none after it for a form filled and edited while it runs, and one for a press during it`, async () => {
+      const { failAll } = await edited();
+      expect(await failAll()).toBe(1);
+      const other = await edited();
+      const pressed = other.draft.submit();
+      expect(await other.failAll()).toBe(1);
+      expect(await pressed).toEqual(REFUSED);
+      const again = other.draft.submit();
+      expect(await other.failAll()).toBe(2);
+      expect(await again).toEqual(REFUSED);
+    });
+
+    it(`${name}: none after it for a form with nothing typed`, async () => {
+      const { server, download, failAll } = deadServer();
+      make(download);
+      await quiet();
+      const first = server.downloads;
+      expect(await failAll()).toBe(first);
+    });
+
     const filled = async () => {
       const { server, download, failAll } = deadServer();
       const draft = make(download);

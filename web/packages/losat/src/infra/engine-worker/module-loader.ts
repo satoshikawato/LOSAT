@@ -57,8 +57,9 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
     };
     const unread = () => {
       end();
-      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
-      // Engine worker fetches and compiles it.
+      // Mostly the loaded module, whose file the loader checked first: as for `checked`, the Engine worker fetches and
+      // compiles it. A progress message can be lost too, and which one it was cannot be told: a loader left running
+      // could have sent its answer already, so the Engine worker downloads the file, without telling how much came.
       resolve({ asset });
     };
     worker.onmessage = (event: MessageEvent<LoaderAnswer | null>) => {

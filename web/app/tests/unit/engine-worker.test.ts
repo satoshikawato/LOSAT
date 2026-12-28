@@ -105,6 +105,18 @@ beforeAll(async () => {
 }, 60_000);
 
 describe('Engine worker', () => {
+  it('loads its module again after a load that failed, and once for the calls that wait', async () => {
+    const { post } = await startWorker(undefined);
+    const fetched = vi.fn(() => Promise.resolve(new Response('gone', { status: 404 })));
+    vi.stubGlobal('fetch', fetched);
+    post({ ...INIT, serial: { asset: { url: 'http://localhost/engine/serial.wasm', sha256: '' } } } as unknown as EngineInit);
+    const { serial } = made.options as { serial: () => Promise<unknown> };
+    await Promise.all([expect(serial()).rejects.toThrow(), expect(serial()).rejects.toThrow()]);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    await expect(serial()).rejects.toThrow();
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+
   it('says at once that it started, and starts no search before it holds its lock and has said so', async () => {
     const locks = new LateLocks();
     const { post, events } = await startWorker(locks);

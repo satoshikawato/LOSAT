@@ -97,7 +97,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   private readonly descriptionErrors = new Map<ToolId, { readonly message: string; readonly unavailable: boolean }>();
   private validationTimer: ReturnType<typeof setTimeout> | undefined;
   private validationGeneration = 0;
-  private validationTurn: Promise<void> = Promise.resolve();
+  private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
+  /** The checks that run or wait for their turn. */
+  private validationsOpen = 0;
   private validatedKey: string | undefined;
   private readonly asking = new Set<Promise<unknown>>();
   /** The engine's start of each argv, asked once (`printsOf`). */
@@ -183,6 +185,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     const tool = this.describedTool(this.state.get());
     if (!this.descriptions.has(tool) && !this.descriptionRequests.has(tool)) {
       void this.loadDescription(tool);
+      // With it, so that one download that fails answers both: the first change of the form, which asks this, can be that failure.
+      this.askPrintsSoon(this.state.get());
     }
   }
 
@@ -305,59 +309,61 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     return toolCommandWords(this.previewArgv(state), this.commandEnv?.(state));
   }
 
-  /** Runs `validateTool` now (one at a time, so an older answer is dropped). */
+  /**
+   * Runs `validateTool` now (one at a time, so an older answer is dropped). A check that waited for one which a part of
+   * LOSAT was unavailable for ends as that one did, and asks nothing, as in Search (draft.ts, validateInTurn).
+   */
   runValidationNow(): Promise<void> {
     const generation = ++this.validationGeneration;
     const stale = () => generation !== this.validationGeneration;
-    const run = async () => {
+    const waits = this.validationsOpen++ > 0;
+    const failedWith = (error: unknown): UnavailableError | undefined => {
+      const unavailable = isUnavailable(error) ? error : undefined;
+      const { message } = failureText(error);
+      if (!stale()) this.patch({ validation: unavailable !== undefined ? { state: 'unavailable', message } : { state: 'invalid', message } });
+      return unavailable;
+    };
+    const run = async (before: UnavailableError | undefined): Promise<UnavailableError | undefined> => {
+      const failed = waits ? before : undefined;
       const state = this.state.get();
-      if (stale()) return;
+      if (stale()) return failed;
+      if (failed !== undefined) return failedWith(failed);
       // The check's argv and inputs read what the words print (`printsOf`): the engine's answer first.
       try {
         await this.askPrints(state);
       } catch (error) {
-        if (stale()) return;
-        const message = failureText(error).message;
-        this.patch({ validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message } });
-        return;
+        return failedWith(error);
       }
-      if (stale()) return;
+      if (stale()) return undefined;
       let check: Check | undefined;
       try {
         check = this.check(state);
       } catch (error) {
         this.patch({ validation: { state: 'invalid', message: failureText(error).message } });
-        return;
+        return undefined;
       }
       if (check === undefined) {
         this.validatedKey = undefined;
         this.patch({ validation: { state: 'idle' } });
-        return;
+        return undefined;
       }
       this.patch({ validation: { state: 'checking' } });
       let verdict: ToolValidation;
       try {
         verdict = await this.core.engine.validateTool(check.argv, { directory: check.directory });
       } catch (error) {
-        if (stale()) return;
-        const message = failureText(error).message;
-        this.patch({
-          validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message },
-        });
-        return;
+        return failedWith(error);
       }
-      if (stale()) return;
+      if (stale()) return undefined;
       this.validatedKey = checkKey(check);
       this.patch({
         validation: verdict.ok ? { state: 'ok' } : { state: 'invalid', message: verdict.message },
       });
+      return undefined;
     };
-    const next = this.validationTurn.then(run, run);
-    this.validationTurn = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    const next = this.validationTurn.then(run).finally(() => this.validationsOpen--);
+    this.validationTurn = next.catch(() => undefined);
+    return next.then(() => undefined);
   }
 
   /** Queues the form's runs on the shared Coordinator queue, after the check of the current form. */

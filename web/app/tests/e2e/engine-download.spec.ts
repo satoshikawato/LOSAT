@@ -95,7 +95,7 @@ test('an engine file that never comes ends with its name and the remedy, and the
   expect(requests(site, serial.path)).toBe(3);
 
   site.silent.delete(serial.path);
-  site.stalled.add(serial.path);
+  site.stalledOnce.add(serial.path);
   await page.getByTestId('run-losat').click();
   await expect(form(page)).toHaveText(orAskedAgain(half(serial.size)), { timeout: 20_000 });
   site.release(serial.path);
@@ -111,13 +111,13 @@ const TOOLS: ReadonlyArray<readonly [ToolTabName, DescribedPanel]> = [
 ];
 
 test('each tool tab says how much of the engine came', async ({ page, site }) => {
-  // The limit as it is: the page shows one half for 30 seconds, and the server sends the rest when all tabs were read.
+  // The limit as it is: the page shows one half for 90 seconds, and the server sends the rest when all tabs were read.
   const serial = engineFile('serial');
-  site.stalled.add(serial.path);
+  site.stalledOnce.add(serial.path);
   await page.goto(`${site.origin}/`);
   for (const [tab, panel] of TOOLS) {
     await openToolTab(page, tab);
-    await expect(page.getByTestId(panel).getByTestId('engine-loading'), tab).toHaveText(half(serial.size), { timeout: 20_000 });
+    await expect(page.getByTestId(panel).getByTestId('engine-loading'), tab).toHaveText(orAskedAgain(half(serial.size)), { timeout: 20_000 });
     // The other panels stay in the page, hidden, and say nothing.
     await expect(form(page)).toHaveCount(1);
   }
@@ -151,12 +151,10 @@ test('Run LOSAT on the makeblastdb tab waits for one download that fails, and sa
 test('a server that is gone for three seconds in the middle of the engine file does not end the download', async ({ page, site }) => {
   // The limit and the pauses as they are: the requests that find no server are 2 and 8 seconds apart.
   const serial = engineFile('serial');
-  const threads = engineFile('threads');
   site.silent.add(serial.path);
   await page.goto(`${site.origin}/`);
+  // The page has its own files by now; it asks for the other module after this one.
   await expect(form(page)).toHaveText(words('no data yet'), { timeout: 20_000 });
-  // The page has its own files by now, and the worker that loads the other module has its script.
-  await expect.poll(() => requests(site, threads.path), { timeout: 20_000 }).toBeGreaterThan(0);
   site.outage = { path: serial.path, ms: 3000 };
   site.release(serial.path);
   await expect(form(page)).toHaveText(`${half(serial.size)}, asked again`, { timeout: 20_000 });

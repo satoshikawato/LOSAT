@@ -29,4 +29,10 @@ it('hands on how much came of the engine file, and that the load has ended, apar
   send({ id: call.id, ok: true, value: { usage: 1 } });
   await expect(answer).resolves.toEqual({ usage: 1 });
   expect(told).toHaveBeenCalledTimes(2);
+
+  // A message that cannot be read may be the end of a download: its words go.
+  send({ type: 'engine-download', progress: { bytes: 3, total: 8 } } satisfies EngineDownloadPost);
+  send(null);
+  worker.dispatchEvent(new MessageEvent('messageerror'));
+  expect(told.mock.calls.slice(2)).toEqual([[{ bytes: 3, total: 8 }], [undefined], [undefined]]);
 });

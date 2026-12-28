@@ -7,6 +7,7 @@
 // browser refuses that lock (a site whose data is blocked, in Chromium and Firefox), nothing shows
 // such an end, and its calls wait for good as before (worker-life.ts, holdLife).
 import { UnavailableError, watchLife, webLocks } from 'losat';
+import { isUnread } from 'losat/domain';
 import type { EngineDownloadProgress } from 'losat/ports';
 import { DATA_WORKER_METHODS, isEngineDownloadPost, type DataWorkerApi, type RunOutputPost } from './methods';
 import { rpcClient } from './rpc';
@@ -33,9 +34,14 @@ export function startDataWorker(
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });
+  // A message that cannot be read may be the last one of a download, whose words would then stay: they go, and the next
+  // message of a download that still runs brings them back.
+  const lost = () => onEngineDownload?.(undefined);
   worker.addEventListener('message', ({ data: post }: MessageEvent<unknown>) => {
-    if (isEngineDownloadPost(post)) onEngineDownload?.(post.progress);
+    if (isUnread(post)) lost();
+    else if (isEngineDownloadPost(post)) onEngineDownload?.(post.progress);
   });
+  worker.addEventListener('messageerror', () => lost());
   // A run's sink posts its output messages to the worker beside the calls (serve.ts), with a chunk's bytes moved.
   const openRun = data.openRun.bind(data);
   data.openRun = async (runId, outputs) => {

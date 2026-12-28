@@ -54,7 +54,7 @@ starts no earlier than 2 seconds after its start, and after the second no earlie
 fails with an `UnavailableError` that names the file. An HTTP error status fails at once.
 
 While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came
-(`bytes`, also 0), how many the file has where the server sends a `Content-Length` (`total`), and
+(`bytes`, also 0), how many the file has where the server says so (`total`), and
 `askedAgain` while the file was asked again and nothing came since. A run that waits for the download says
 the same to the `onDownload` of `engine.run` (its fourth argument) and of `engine.runTool` (an option). The
 `onDownload(module, progress)` option of `WasmEngine` says it for each module, whatever waits for it, and

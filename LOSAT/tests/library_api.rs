@@ -7151,10 +7151,10 @@ impl<'a> NcbiTable<'a> {
 /// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
 /// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
 /// `hs3-4`), where a sequence that has HSPs in both has the values of the first. The call is not
-/// refused, whatever tables it writes, and writes what a call that does not ask writes; the batches, which write outfmt 6, have the same rows (those
-/// of `kb12i` are refused by that format, asked or not). A call whose own format is 0,
-/// which writes the names and the letters of the sequences, is refused as without the rows where
-/// they are not copies.
+/// refused, whatever tables it writes, and writes what a call that does not ask writes; the
+/// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
+/// asked or not). A call whose own format is 0, which writes the names and the letters of the
+/// sequences, is refused as without the rows where they are not copies.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");

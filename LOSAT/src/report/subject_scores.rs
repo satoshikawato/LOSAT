@@ -221,7 +221,7 @@ fn push_table(
     let Some(group) = QueryGroup::sorted(
         &indexed,
         &[],
-        &joins,
+        joins,
         report.sort,
         (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
     ) else {

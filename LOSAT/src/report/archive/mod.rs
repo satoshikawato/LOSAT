@@ -840,6 +840,22 @@ impl ArchiveHandle {
         written
     }
 
+    /// Runs `write`, whose saved posts are held under `query` for the archives that reach it, as
+    /// `at_query` holds those of a muted format, whether the format written now is an archive or
+    /// not, in place of what is held of the query (a write that failed in its middle).
+    pub(crate) fn hold<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let saving = self.with_state(|state| {
+            state.held.retain(|&(held, _)| held != query);
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.replace(query),
+            )
+        });
+        let written = write();
+        self.with_state(|state| (state.muted, state.holding) = saving);
+        written
+    }
+
     /// Runs `write` with the handle muted and holding nothing (`at_query`), so that no archive
     /// saves what it writes: posts that a run of the archive alone does not make, because the
     /// search's first format reads the subjects or its format alone writes them

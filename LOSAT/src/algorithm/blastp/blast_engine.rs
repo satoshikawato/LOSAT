@@ -16244,6 +16244,10 @@ fn report_call(
             output_result = Err(error);
             break;
         }
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
         // The archive that failed alone ended its own run here (`ArchiveHandle::end_run`).
         if let (BlastpReport::Archive, true, Some(handle)) =
             (outfmt, format.refusal.refused(), args.archive.as_ref())

@@ -1211,6 +1211,21 @@ impl StrategyExport {
         self.0.write_held(|at| at <= first, diagnostics, archive)
     }
 
+    // No NCBI counterpart: NCBI's command line writes one format.
+    /// `release_through` of a batch that the call's first format did not reach
+    /// (`Posts::save_unwritten`): the run's archive `archive` saves the posts, and none shows on
+    /// the run's diagnostics `diagnostics`, which take the posts held before them only
+    /// (`Shared::posts_first`), as at the run's end (`end_run`).
+    pub(crate) fn release_unshown(
+        &self,
+        first: usize,
+        diagnostics: &mut dyn Write,
+        archive: &ArchiveHandle,
+    ) -> std::io::Result<()> {
+        self.0.posts_first(|at| at <= first, diagnostics)?;
+        (self.0).write_held(|at| at <= first, &mut std::io::sink(), Some(archive))
+    }
+
     /// Whether `other` is this export (`Posts`'s request marks compare by it).
     pub(crate) fn same(&self, other: &StrategyExport) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

@@ -647,6 +647,51 @@ impl Posts {
         Ok(())
     }
 
+    // No NCBI counterpart: NCBI's command line writes one format.
+    /// The posts of a query that the call's first format did not reach, for the BLAST archive
+    /// alone (`QueryWarnings::hold_unreached`): `archive` saves those that `write` saves, and
+    /// nothing shows on the diagnostics. The first format's own (`first_format`) are not made. A
+    /// request mark releases its requests, whose place in the strategy file is here
+    /// (`StrategyExport::release_unshown`, which needs `diagnostics` for the posts held before
+    /// them); a file that NCBI saves (`save`) is the first format's, whose run ended.
+    pub(crate) fn save_unwritten(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: &crate::report::archive::ArchiveHandle,
+    ) -> std::io::Result<()> {
+        let mut unshown = std::io::sink();
+        for post in &self.0 {
+            match post {
+                Post::Lines(lines)
+                | Post::Once { lines, .. }
+                | Post::ArchiveAlone { lines, .. }
+                | Post::Result(lines) => archive.feed(lines),
+                Post::Whole { severity, text } => {
+                    archive.write_post(&mut unshown, *severity, text)?;
+                }
+                Post::Replaced(posts) => {
+                    for text in posts.texts() {
+                        archive.write_post(&mut unshown, ERROR, &text)?;
+                    }
+                }
+                Post::Loads(reads) => {
+                    for read in reads {
+                        archive.feed(&read.placed());
+                    }
+                }
+                Post::Request(mark) => {
+                    (mark.export).release_unshown(mark.first, diagnostics, archive)?;
+                }
+                Post::FirstFormat(_)
+                | Post::Later(_)
+                | Post::OtherAnswer(..)
+                | Post::Cerr(_)
+                | Post::Save(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Whether there is no post (and no request mark, `request`).
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

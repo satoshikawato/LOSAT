@@ -1,14 +1,18 @@
-//! The BLAST archive (outfmt 11) in a call whose formats each fail alone, as LOSAT Web's: it is the
-//! archive of a call of outfmt 11 alone, also where the format before it was refused alone.
+//! The BLAST archive (outfmt 11) in a call whose formats each fail alone, as all but the argv's own
+//! do in LOSAT Web: it is the archive of a call of outfmt 11 alone, also where the format before it
+//! was refused alone.
 //!
 //! The database list (`tests/db_search/t5`, `make_t5.py --dup-only`) holds `gb|DUP00001.1|` twice,
 //! at OID 0 with a UTF8String title: the reads of the pairwise report, or its prefetch, post NCBI's
 //! once-per-run warning of that title (803.10) at the first query, where the archive's own run posts
 //! it at the second (`tests/archive_utf8_post.rs`). LOSAT refuses the pairwise report and outfmt 18
-//! on that list. The archive that comes next writes the posts that the refused format left
+//! on that list, and blastp outfmt 5, 6 and 7 too. The archive that comes next writes the posts that the refused format left
 //! (`diag_log::Posts::first_format`) to the call's diagnostics and saves none of them. The queries
 //! of `WARNED` add a warning of the reader and a query without statistics, whose result warnings
 //! no archive holds; psiblast's search ends there, with the error archive of outfmt 11 alone.
+//!
+//! A first format that stops inside its report leaves the posts of the queries after it: the
+//! archive has them too (`QueryWarnings::hold_unreached`).
 
 use super::support::{search_called_to, search_owned, TempFasta};
 use crate::lib_child_support;
@@ -43,12 +47,18 @@ fn unlike_alone(program: &str, queries: &[(&str, &[u8])], lists: &[&[&str]]) -> 
     if program == "psiblast" {
         argv.extend(["-num_iterations", "1"]);
     }
+    calls_unlike_alone(&argv, lists)
+}
+
+/// The calls of the formats of `lists`, each failing alone, of `argv`: `unlike_alone`.
+fn calls_unlike_alone(argv: &[&str], lists: &[&[&str]]) -> Vec<String> {
+    let program = argv[1];
     let mut unlike = Vec::new();
     for &list in lists {
         let formats: Vec<(&str, bool)> = list.iter().map(|&outfmt| (outfmt, true)).collect();
-        let called = search_owned(&argv, &formats, false, None, None);
+        let called = search_owned(argv, &formats, false, None, None);
         for (at, &outfmt) in list.iter().enumerate() {
-            let alone = search_called_to(&argv, &[(outfmt, false)], false, None, None, false);
+            let alone = search_called_to(argv, &[(outfmt, false)], false, None, None, false);
             let error = called.result.clone().err().or(called.refused[at].clone());
             if error != alone.result.clone().err() {
                 unlike.push(format!(
@@ -83,7 +93,13 @@ fn assert_archives_as_alone() {
             unlike.extend(unlike_alone(
                 program,
                 queries,
-                &[&["0", "11"], &["5", "11"], &["18", "11"], &["0", "11", "6"]],
+                &[
+                    &["0", "11"],
+                    &["5", "11"],
+                    &["18", "11"],
+                    &["0", "11", "6"],
+                    &["6", "7", "11"],
+                ],
             ));
         }
     }
@@ -113,6 +129,94 @@ fn an_archive_after_a_refused_format_that_reads_one_by_one_saves_none_of_its_pos
     let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
     if lib_child_support::in_child(module_path!(), test, &vars) {
         assert_archives_as_alone();
+    }
+}
+
+/// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws, and the archive
+/// goes on: it has the reader's warning of the last query, whose record holds a character that the
+/// reader skips, and NCBI's posts of the bytes of its title that the stream of the batch's search
+/// strategy request replaces, as outfmt 11 alone. Every program; also a second archive.
+fn assert_archives_have_every_query() {
+    let read = |path: &str| {
+        let text = std::fs::read(path).expect("a fixture");
+        let letters = text.splitn(2, |&byte| byte == b'\n').nth(1);
+        let letters = letters.expect("a record's letters").to_vec();
+        letters
+            .into_iter()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect::<Vec<u8>>()
+    };
+    let digit_in = |mut letters: Vec<u8>| {
+        letters.insert(60, b'1');
+        letters
+    };
+    let file = super::support::temp_path("archive_unreached.asn");
+    let mut unlike = Vec::new();
+    for (program, kind, letters) in [
+        ("blastp", 'p', "faa"),
+        ("psiblast", 'p', "faa"),
+        ("tblastn", 'n', "faa"),
+        ("blastn", 'n', "fna"),
+        ("blastx", 'p', "fna"),
+        ("tblastx", 'n', "fna"),
+    ] {
+        let [q0, q1] =
+            ["hd_q0", "hd_q1"].map(|name| read(&format!("tests/db_search/t5/{name}.{letters}")));
+        let query = TempFasta::new(
+            "archive_unreached.fa",
+            &[("stop", &q1), ("digit \u{e9}", &digit_in(q0))],
+        );
+        let list = format!("tests/db_search/t5/{kind}pig1 tests/db_search/t5/{kind}ds");
+        let mut argv = vec![
+            "losat",
+            program,
+            "-db",
+            &list,
+            "-evalue",
+            "1e-5",
+            "-query",
+            query.0.to_str().expect("a UTF-8 path"),
+        ];
+        if program == "psiblast" {
+            argv.extend(["-num_iterations", "1"]);
+        }
+        let table = search_called_to(&argv, &[("6", false)], false, None, None, false);
+        assert!(table.result.is_err(), "{program}: outfmt 6 alone writes");
+        let archive = search_called_to(&argv, &[("11", false)], false, None, None, false);
+        assert_eq!(archive.result, Ok(()), "{program}");
+        let warning = b"Ignoring invalid residues";
+        assert!(archive.sinks[0]
+            .windows(warning.len())
+            .any(|text| text == warning));
+        let lists: [&[&str]; 3] = [&["6", "11"], &["6", "7", "11"], &["6", "11", "11"]];
+        unlike.extend(calls_unlike_alone(&argv, &lists));
+        argv.extend([
+            "-export_search_strategy",
+            file.to_str().expect("a UTF-8 path"),
+        ]);
+        unlike.extend(
+            calls_unlike_alone(&argv, &lists)
+                .into_iter()
+                .map(|line| format!("-export_search_strategy: {line}")),
+        );
+        let _ = std::fs::remove_file(&file);
+    }
+    assert!(unlike.is_empty(), "{}", unlike.join("\n"));
+}
+
+#[test]
+fn an_archive_after_a_table_that_stops_has_the_posts_of_every_query() {
+    let test = "an_archive_after_a_table_that_stops_has_the_posts_of_every_query";
+    if lib_child_support::in_child(module_path!(), test, &[]) {
+        assert_archives_have_every_query();
+    }
+}
+
+#[test]
+fn an_archive_after_a_table_that_stops_has_the_posts_of_every_batch() {
+    let test = "an_archive_after_a_table_that_stops_has_the_posts_of_every_batch";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_archives_have_every_query();
     }
 }
 

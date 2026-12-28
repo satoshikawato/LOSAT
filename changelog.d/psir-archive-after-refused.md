@@ -1,4 +1,4 @@
-- LOSAT Web: where blastp or psiblast refused a report of a run (the pairwise report, `-outfmt 5` or `18`) and wrote its
-  BLAST archive after it, the archive could hold warnings that belong to the refused report: NCBI BLAST+'s warning of a
-  UTF8String title (803.10) a query early or twice, or a query's result warning. It now has the bytes of `-outfmt 11`
-  alone.
+- LOSAT Web: where a run's tables (`-outfmt 6` and `7`) were refused and the run then wrote its BLAST archive (as with
+  `-num_descriptions 3`, which makes two searches), the archive could hold warnings that belong to the refused tables
+  (blastp and psiblast), and could lack the warnings of the queries after the one where the tables stopped (blastp,
+  psiblast, blastn, tblastn and tblastx). It now has the messages of `-outfmt 11` alone.

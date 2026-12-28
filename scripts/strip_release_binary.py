@@ -4,7 +4,8 @@
 No NCBI counterpart: the size of LOSAT's release files. The linker writes a table of function names
 that no search reads (6 % of v0.2.0's Linux x86_64 `losat`). `LOSAT/tests/check_fp_contract.py` and
 profilers read it, so the build keeps it, and it goes here, after the checks of the built file. A crash
-report of the new file (`RUST_BACKTRACE=1`, or a Wasm trap) shows addresses instead of names.
+report of the new file holds no names: `RUST_BACKTRACE=1` lists no frame, `RUST_BACKTRACE=full` lists
+addresses, and a Wasm trap shows function numbers.
 
 `rust-objcopy` of the toolchain that built the file (part of rustup's `rustc` component on every host)
 takes the names out of an ELF, Mach-O or Wasm file and signs a signed Mach-O file again (ad hoc, as

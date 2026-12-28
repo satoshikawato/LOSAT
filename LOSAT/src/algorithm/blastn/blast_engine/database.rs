@@ -475,7 +475,8 @@ fn x_done_listed(stored: XListedLetters<'_>) {
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` back to `utils::x_mapped::X_BYTES`.
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna` or `x_blastna_whole` back to
+/// `utils::x_mapped::X_BYTES`.
 fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());
@@ -647,7 +648,7 @@ impl BlastnDatabase {
     /// The letters of sequence `i` of `block` (`ordinal`) in BLASTNA between two sentinel bytes
     /// (`x_blastna`), for `with_blastna`: from the block, which holds the stored bytes and the
     /// ambiguity data of every sequence but a long last one (`XStageBlock::x_holding`); that one's
-    /// from the files, its stored bytes a piece at a time (`x_read_listed`).
+    /// from the files, as `x_read_listed` reads it.
     fn x_stage_blastna(
         &self,
         block: &StageBlock<'_>,

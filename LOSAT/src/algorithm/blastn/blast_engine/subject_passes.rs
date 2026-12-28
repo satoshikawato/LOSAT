@@ -420,8 +420,9 @@ impl SubjectPasses<'_> {
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
     /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
-    /// it was searched in (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks
-    /// of that block) and re-evaluated there with the word cutoffs and spaces it was searched with
+    /// it was searched in, or from the files where the block holds a part of it only
+    /// (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks of that block), and
+    /// re-evaluated there with the word cutoffs and spaces it was searched with
     /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
     /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
     /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.

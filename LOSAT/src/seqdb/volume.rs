@@ -3063,7 +3063,8 @@ pub struct SequenceBlock {
 /// sequence whose data are no more than the caller's number of bytes. A last sequence with more
 /// stored bytes is deferred: the block holds its last stored byte (its length), and its bytes are
 /// read where they are needed (`SeqDb::x_read_nucleotide_job`). The ambiguity data of a last
-/// sequence whose data pass that number are not read: the stage does not read them.
+/// sequence whose data pass that number are not read: the scan does not use them, and an `-ungapped`
+/// search's re-evaluation reads them from the files (`x_holding`).
 #[derive(Debug)]
 pub struct XStageBlock {
     block: SequenceBlock,

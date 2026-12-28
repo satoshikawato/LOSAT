@@ -3084,8 +3084,9 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
 // No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed_range` hands a chunk
 // the bytes from that of its first letter through that of the letter after its last, or to the
-// subject's stored end where that comes first: chunks at offsets 0 to 60 of every length 1 to 64 ending anywhere modulo 4, in subjects
-// stored with NCBI's last byte (`length / 4 + 1` bytes) and without it (`length.div_ceil(4)`).
+// subject's stored end where that comes first: chunks at offsets 0 to 60 of every length 1 to 64
+// ending anywhere modulo 4, in subjects stored with NCBI's last byte (`length / 4 + 1` bytes) and
+// without it (`length.div_ceil(4)`).
 #[test]
 fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
     let chunk = |offset: usize, length: usize| SubjectChunk {
@@ -3208,9 +3209,8 @@ fn a_chunk_s_cut_ranges_end_in_its_packed_letters() {
 // soft chunks: the same offsets, lengths, cut ranges (but for a range before the chunk's last that
 // ends past it, which `SeqRanges::cut_soft_ranges` cuts to the chunk's bytes; no case here has one)
 // and the overlaps that a merge reads, with masks stored in order and out of order, chunks without
-// a range (NCBI's
-// `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the sequence; and the
-// clamp of the soft ranges (`core::subject_split::clip_to_packed`,
+// a range (NCBI's `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the
+// sequence; and the clamp of the soft ranges (`core::subject_split::clip_to_packed`,
 // `BlastnDatabase::seq_ranges_into`) leaves the chunks of a searched (not refused) sequence as
 // they are. The merge after the chunk at offset 0 reads no overlap (NCBI's merge into an empty
 // list keeps the chunk's list as it is), so the test compares 0 there: of a subject of one

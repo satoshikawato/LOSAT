@@ -709,17 +709,19 @@ impl<'h> QueryGroup<'h> {
 
     /// The hits whose description lines the group's report shows, in the order of the lines, each
     /// with the subject that the line loads and names (`described_subjects` of the group's hits and
-    /// their HSPs' own subjects).
+    /// their HSPs' own subjects; `rejoins`: the report's `QuerySections::rejoins`).
     pub(crate) fn described_subjects(
         &self,
         num_descriptions: usize,
         found_before: Option<&[bool]>,
+        rejoins: impl Fn(u32, u32) -> bool,
     ) -> Vec<(HitKey, u32)> {
         described_subjects(
             &self.subject_order,
             |shown| self.subject_hits[&shown].iter().map(|hit| hit.hit.s_idx),
             num_descriptions,
             found_before,
+            rejoins,
         )
     }
 
@@ -868,7 +870,7 @@ impl<'h> QueryGroup<'h> {
             }
             order = sorted.hits.iter().map(|&group| order[group]).collect();
             let len = |shown: u32| grouped[&shown].len();
-            let read = reread.read(&order, len, |shown, k| grouped[&shown][k], rejoins);
+            let read = reread.read(&order, len, |shown, k| grouped[&shown][k], &rejoins);
             if let Some(read) = read {
                 // The hits by their places in the order, each with the HSPs of its parts.
                 let hsps_of = |parts: &SortedHit<u32>| {
@@ -887,6 +889,7 @@ impl<'h> QueryGroup<'h> {
             |shown| grouped[&shown].iter().map(|&(own, ..)| own),
             reading.shown.descriptions,
             found_before,
+            &rejoins,
         );
         let position: FxHashMap<u32, usize> = order
             .iter()
@@ -937,7 +940,7 @@ pub(crate) fn writer_reads(
     let Some(group) = QueryGroup::sorted(
         &query_hits,
         &titles,
-        joins,
+        (&joins.0, &joins.1),
         reading.sort,
         (
             tblastx,
@@ -965,7 +968,7 @@ pub(crate) fn writer_reads(
     let hits: Vec<Vec<usize>> = group.subject_order.iter().map(members).collect();
     super::db_subject::PairwiseReads {
         described: group
-            .described_subjects(reading.shown.descriptions, found_before)
+            .described_subjects(reading.shown.descriptions, found_before, &joins.1)
             .into_iter()
             .map(|(shown, own)| line_read(&hits, position(shown), own))
             .collect(),
@@ -993,25 +996,42 @@ fn first<K>(order: &[K], count: usize) -> &[K] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:578-602
 // `x_DisplayDeflines` then shows the part of the subjects found before, a blank line, and the new
 // part, each a description table of its own.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// `x_InitDeflineTable` of each part's table starts a new line at a Seq-align whose subject id does
+// not `Match` that of the Seq-align before it in the part.
 /// psiblast's two-part description table of one query after the first round (`x_SplitSeqAlign`):
 /// of the query's HSPs `hsps` (Seq-aligns, in the report's order, each with the subject whose hit
 /// shows it), the first `num_descriptions`, counted after an HSP is put in its part (so the count
 /// is of HSPs, not hits, and `-num_descriptions 0` keeps the first), each in the part of the
-/// subjects found before where `found_before` holds for it, else in the new part. The lines of a
-/// part are its HSPs of one shown subject that follow each other in it, each line the subject and
-/// those HSPs. Returns the part of the subjects found before, then the new part: the table shows
-/// them in that order (`psiblast_round`).
-pub(crate) fn two_part_lines<K: PartialEq, T>(
+/// subjects found before where `found_before` (by subject index) holds for its own subject `own`,
+/// else in the new part. In a part, an HSP continues the line of the HSP before it in that part
+/// where the two are of one subject or the subjects' `rejoins` holds (`subject_continues`: their
+/// Seq-align ids match), whatever hit of the report shows either: two hits that only subjects of
+/// the other part stand between are one line, and a hit whose HSPs in one part do not match each
+/// other (`gb|X.1|` and `gb|X.2|` around the `gb|X|` of the other part) has two there. Each line is
+/// the hit that shows its first HSP, and its HSPs. Two sequences that are not copies of one record
+/// join too: a line reads the id of its first HSP alone, and the scores of all. Returns the part
+/// of the subjects found before, then the new part: the table shows them in that order
+/// (`psiblast_round`).
+pub(crate) fn two_part_lines<K, T>(
     hsps: impl IntoIterator<Item = (K, T)>,
+    own: impl Fn(&T) -> u32,
     num_descriptions: usize,
-    found_before: impl Fn(&T) -> bool,
+    found_before: &[bool],
+    rejoins: impl Fn(u32, u32) -> bool,
 ) -> [Vec<(K, Vec<T>)>; 2] {
     let mut parts: [Vec<(K, Vec<T>)>; 2] = [Vec::new(), Vec::new()];
     for (shown, hsp) in hsps.into_iter().take(num_descriptions.max(1)) {
-        let part = &mut parts[usize::from(!found_before(&hsp))];
-        match part.last_mut() {
-            Some((last, hsps)) if *last == shown => hsps.push(hsp),
-            _ => part.push((shown, vec![hsp])),
+        let s_idx = own(&hsp);
+        let found = found_before.get(s_idx as usize).copied().unwrap_or(false);
+        let part = &mut parts[usize::from(!found)];
+        let line = part.last_mut().filter(|(_, hsps)| {
+            hsps.last()
+                .is_some_and(|before| subject_continues(own(before), s_idx, &rejoins))
+        });
+        match line {
+            Some((_, hsps)) => hsps.push(hsp),
+            None => part.push((shown, vec![hsp])),
         }
     }
     parts
@@ -1028,16 +1048,18 @@ pub(crate) fn two_part_lines<K: PartialEq, T>(
 /// `shown` shows, in the hit's order), the first `num_descriptions` (`QueryGroup::described`), or
 /// after psiblast's first round (`found_before`: whether each subject, by subject index, is in the
 /// previous round's inclusion set) those of the lines of its two-part table (`two_part_lines`,
-/// which count HSPs). There a hit that shows subjects of both parts has a line in each, with the
-/// first HSP of that part; no line comes twice (a hit has one line in a part). The one answer of
-/// what a report's description lines show: for its writer (`psiblast_round`), for the
+/// which count HSPs and join them in a part by `rejoins`). There a hit that shows subjects of both
+/// parts has a line in each, with the first HSP of that part; it has none in a part where its HSPs
+/// continue the line of a hit before, and two where they do not match each other. The one answer
+/// of what a report's description lines show: for its writer (`psiblast_round`), for the
 /// refusals decided before it (`pairwise::blastp_described_subjects`) and for the models of its
 /// loads (`QueryGroup::read_order`).
-pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32>>(
+pub(crate) fn described_subjects<K: Copy, I: IntoIterator<Item = u32>>(
     order: &[K],
     hsps: impl Fn(K) -> I,
     num_descriptions: usize,
     found_before: Option<&[bool]>,
+    rejoins: impl Fn(u32, u32) -> bool,
 ) -> Vec<(K, u32)> {
     let Some(found_before) = found_before else {
         return first(order, num_descriptions)
@@ -1049,8 +1071,10 @@ pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32
         order
             .iter()
             .flat_map(|&shown| hsps(shown).into_iter().map(move |own| (shown, own))),
+        |&own| own,
         num_descriptions,
-        |&own| found_before.get(own as usize).copied().unwrap_or(false),
+        found_before,
+        rejoins,
     );
     parts
         .iter()
@@ -1226,10 +1250,17 @@ pub(crate) fn hit_continues(
     rejoins: impl Fn(u32, u32) -> bool,
 ) -> bool {
     if seq_align_ids.is_empty() {
-        before == s_idx || rejoins(before, s_idx)
+        subject_continues(before, s_idx, rejoins)
     } else {
         super::pairwise::seq_align_ids_match(seq_align_ids, previous, next)
     }
+}
+
+/// Whether an HSP of subject `s_idx` continues what the HSP of subject `before` right before it
+/// belongs to, by their subjects: one subject, or two whose `rejoins` holds. A hit read again after
+/// a sort (`hit_continues`) and a line of a part of psiblast's table (`two_part_lines`) ask it.
+fn subject_continues(before: u32, s_idx: u32, rejoins: impl Fn(u32, u32) -> bool) -> bool {
+    before == s_idx || rejoins(before, s_idx)
 }
 
 /// `hit_sort::sort_query_hits` of a group's subjects `order`, each with its hits `hits` (in the
@@ -1277,8 +1308,10 @@ pub(crate) trait QuerySections: Sync {
 
     /// Whether the HSPs of subject `s_idx` that a sort puts right after those of subject
     /// `previous` continue `previous`'s hit when the sorted hits are read again
-    /// (`QueryGroup::sorted`, `hit_continues`) by the subjects (`reread`): a search's subjects
-    /// whose Seq-align ids match (`report::db_subject::rank_search_joins`); `joins` by default.
+    /// (`QueryGroup::sorted`, `hit_continues`) by the subjects (`reread`), and whether those that
+    /// follow them in a part of psiblast's description table continue their line
+    /// (`two_part_lines`): a search's subjects whose Seq-align ids match
+    /// (`report::db_subject::rank_search_joins`); `joins` by default.
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         self.joins(previous, s_idx)
     }

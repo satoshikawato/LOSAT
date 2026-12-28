@@ -4509,6 +4509,18 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
 - `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
 - `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
 
+## `psiblast_part_lines/`: ids that match and are neighbours in one part of a round's table
+
+Rows `db.partline.*` of `../db_search_manifest/psiblast.partline.tsv`. Letters made for these rows (random, line WQA,
+2026-12-28); databases made in this folder by NCBI BLAST+ 2.17.0:
+
+    for d in a0 a1 b0 b1 c0 c1; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -title $d -out $d; done
+
+- `a0 a1` with `a_q.faa` (three queries) and `b0 b1` with `b_q.faa`: both databases hold `gb|AAA00001|`, with other
+  letters. In the last round sequences found for the first time (`gb|BBB...|`) stand between the two in the report, so
+  they are two hits, and neighbours among the sequences found again: NCBI writes one line for them there.
+- `c0 c1` with `c_q.faa`: `gb|AAA00001.1|` (found again) and `gb|AAA00001.2|` (new) are one hit and a line in each part.
+
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 
 Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and of the library test

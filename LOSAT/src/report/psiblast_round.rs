@@ -220,7 +220,8 @@ impl<'a> RoundSections<'a> {
     /// HSPs, and `-num_descriptions 0` keeps the first: `x_pairwise_par::two_part_lines`, which
     /// also gives the subjects whose description lines the table shows to the refusals and the
     /// loads decided before it, `x_pairwise_par::described_subjects`); each part is a table of its
-    /// own over its HSPs (its own column widths), whose rows are its subjects; then the blank line
+    /// own over its HSPs (its own column widths), whose rows are its subjects, those that follow
+    /// each other in the part and whose ids match in one row; then the blank line
     /// of `x_DisplayDeflines`. `x_ConfigCShowBlastDefline` is called without the number of
     /// descriptions, so neither part leaves its header out.
     fn write_two_part_table<W: Write>(
@@ -232,13 +233,10 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         let [repeated, new] = crate::report::x_pairwise_par::two_part_lines(
             group.hsps(),
+            |hit| hit.hit.s_idx,
             self.report.num_descriptions,
-            |hit: &&PairwiseHit| {
-                found_before
-                    .get(hit.hit.s_idx as usize)
-                    .copied()
-                    .unwrap_or(false)
-            },
+            found_before,
+            |previous, s_idx| self.rejoins(previous, s_idx),
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
         writeln!(writer)?;
@@ -466,6 +464,13 @@ impl QuerySections for RoundSections<'_> {
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
         joins(previous, s_idx)
+    }
+
+    /// `BlastpSections::rejoins`: the lines of the two-part table ask it (`write_two_part_table`;
+    /// a search's rounds are not sorted).
+    fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
+        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        rejoins(previous, s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476

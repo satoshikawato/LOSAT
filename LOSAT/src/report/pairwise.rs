@@ -5526,7 +5526,7 @@ fn blastp_report_group<'h>(
 /// search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
 /// the final order, in the order of the lines: `QueryGroup::described_subjects` of the report's
 /// group, grouped by `joins` (before the sort; the second, `QuerySections::rejoins`, in its
-/// reread) and sorted by `sort` as the writer's (with `tblastx`, TBLASTX's: its alignment lengths
+/// reread and in the parts of the two-part table) and sorted by `sort` as the writer's (with `tblastx`, TBLASTX's: its alignment lengths
 /// in nucleotides; the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
 /// `psiblast_round`, those of the lines of its two-part table), each line's subject the one that
@@ -5555,10 +5555,10 @@ pub(crate) fn blastp_described_subjects(
             super::x_pairwise_par::SortReread::BY_SUBJECTS,
         ),
         &[],
-        joins,
+        (&joins.0, &joins.1),
     )
     .map_or_else(Vec::new, |group| {
-        let described = group.described_subjects(num_descriptions, found_before);
+        let described = group.described_subjects(num_descriptions, found_before, &joins.1);
         described.into_iter().map(|(_, s_idx)| s_idx).collect()
     })
 }

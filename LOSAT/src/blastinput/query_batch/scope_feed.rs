@@ -30,6 +30,7 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::lookup_order::{Hit, QueryResult, Reports, SequenceIds};
 use crate::report::query_bioseq::{Described, HolderRecord};
+use crate::seqid::id_scope::{Collision, IdScope};
 use crate::seqid::scope_log::{form_of, link_key, links_of, AccessionKey, Answer, ScopeLog, Taken};
 use crate::seqid::ParsedSeqId;
 
@@ -294,9 +295,9 @@ impl QueryScopes {
         });
     }
 
-    /// Whether NCBI's scope has the record `record` of the batch being read for what the log gives
-    /// for its Seq-loc id, `taken`: a `-subject` record of the same ids, title and letters, or the
-    /// database sequence of that id, which a report shows only where it is a later query's own
+    /// Whether the record `record` of the batch being read, no repeat of a query, is what the log
+    /// gives for its Seq-loc id, `taken`: a `-subject` record of the same ids, title and letters, or
+    /// the database sequence of that id, which a report shows only where it is a later query's own
     /// record (`report::query_bioseq::check`).
     pub(super) fn is_record(
         &self,
@@ -313,14 +314,15 @@ impl QueryScopes {
             Taken::Sequence(_) => form_of(&of.best) == form_of(&ids.best),
             Taken::Record(index) => {
                 let subject = &asks.subjects[index as usize];
-                let defline = |record: &FastaRecord| {
-                    let source = record.source.as_deref();
-                    source.map_or_else(Vec::new, |source| source.defline.clone())
+                // The readers' marks of the two tell it where the search has packed the record's
+                // letters away; an earlier query of the accession may have its mark there.
+                let shared = |scope: &IdScope| {
+                    matches!(scope.collision(&ids.ids, "query"), Collision::Shared(_))
                 };
                 ids.ids == of.ids
                     && record.title == subject.title
-                    && record.seq().eq_ignore_ascii_case(subject.seq())
-                    && defline(record) == defline(subject)
+                    && (record.seq().eq_ignore_ascii_case(subject.seq())
+                        || asks.id_scope.is_some_and(shared))
             }
         }
     }

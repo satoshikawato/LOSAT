@@ -379,6 +379,9 @@ pub(crate) struct CountedBatch {
     /// (`SetUpRead::InFirst`, `SetUpRead::PastFirst`): such a refusal stays, and the records after
     /// it are added whatever the scope holds (`QueryScope::add_after_refusal`).
     unexplained: bool,
+    /// Whether the refusal is of a record that the scope has taken for one that is no query, or may
+    /// have (`refuse_asked`).
+    asked: bool,
     /// The count's part of the batch: with `QueryScopeSpan::Batch` the scope of the batch's
     /// records alone, which `QueryScopes` keeps as its batch's, with `QueryScopeSpan::Run` the
     /// batch's records, which the run's scope takes (`QueryScopes::add_batch_records`,
@@ -3816,6 +3819,8 @@ pub(crate) struct ScopeRefusal {
     /// run's searched-query number), where LOSAT follows NCBI's set-up of every searched record of
     /// the batch and each refusal of the batch is of such a repeat (`None` otherwise; `repeats`).
     repeats: Option<Vec<(usize, RepeatQuery)>>,
+    /// `CountedBatch::asked`.
+    asked: bool,
 }
 
 impl std::fmt::Display for ScopeRefusal {
@@ -3830,6 +3835,13 @@ impl ScopeRefusal {
     /// The refusal that the error `error` is, if it is one.
     pub(crate) fn of(error: &anyhow::Error) -> Option<&ScopeRefusal> {
         error.downcast_ref::<ScopeRefusal>()
+    }
+
+    /// Whether the refusal is of a query that NCBI's scope takes for a `-subject` record or a
+    /// database sequence, or that LOSAT does not know (`CountedBatch::refuse_asked`): the reports of
+    /// NCBI's run go on with it.
+    pub(crate) fn is_asked(&self) -> bool {
+        self.asked
     }
 
     /// The records of the batch that NCBI's set-up reads with their own letters (`SetUpRead::Own`),
@@ -4926,7 +4938,7 @@ impl QueryScopes {
         let message = counted.refusal.take();
         // Whether a refusal of the batch is of a record that is not a repeat NCBI's set-up
         // follows (`SetUpRead::InFirst`, `SetUpRead::PastFirst`): such a refusal stays.
-        let unexplained = counted.unexplained;
+        let (unexplained, asked) = (counted.unexplained, counted.asked);
         // By record of the batch, how NCBI's set-up reads it (`SetUpRead`), while every searched
         // record is one that LOSAT can follow there (`None` once one is not). Empty until the
         // batch's first record that meets the scope (`meets` other than `Meets::New`), when the
@@ -5083,6 +5095,7 @@ impl QueryScopes {
             setup_failure,
             xml_takes,
             repeats,
+            asked,
         }
         .into())
     }

@@ -37,7 +37,7 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::lookup_order::{self, Dusted, Lookups};
 use crate::report::query_bioseq::HolderRecord;
-use crate::seqid::id_scope::IdScope;
+use crate::seqid::id_scope::{subject_find_refusal, IdScope};
 use crate::seqid::mask_handle::AccessionForm;
 use crate::seqid::relation::{query_handle_into, OwnKeys, RecordHandles};
 use crate::seqid::scope_log::{
@@ -552,8 +552,8 @@ impl QueryScopes {
             };
             let mut failed = asked.failed;
             let lines = texts.warnings(&mut failed, self.program);
-            if let Some(place) = walked.untold {
-                counted.refuse_asked(place, records);
+            if let Some((place, of_record)) = walked.untold {
+                counted.refuse_asked(place, of_record, records);
                 return None;
             }
             match lines.filter(|_| !asked.unexplained) {
@@ -742,8 +742,9 @@ impl QueryScopes {
                 return if follows { Dusted::No } else { Dusted::Stops };
             };
             if self.reads_apart(log, &peer.ids) {
-                walked.untold.get_or_insert(peer.place);
+                walked.untold.get_or_insert((peer.place, false));
             }
+            let own_record = own == before + peer.place;
             let taken = match taken {
                 // Else a query that is not at hand, which this one repeats by an id of no
                 // accession.
@@ -753,12 +754,15 @@ impl QueryScopes {
                     Taken::Query(record)
                 }
                 Some(Answer::Of(taken @ (Taken::Record(_) | Taken::Sequence(_))))
-                    if self.is_record(log, taken, &records[peer.place], asks) =>
+                    if own_record && self.is_record(log, taken, &records[peer.place], asks) =>
                 {
                     taken
                 }
-                Some(Answer::Of(Taken::Record(_) | Taken::Sequence(_)) | Answer::Untold) => {
-                    walked.untold.get_or_insert(peer.place);
+                Some(
+                    untold @ (Answer::Of(Taken::Record(_) | Taken::Sequence(_)) | Answer::Untold),
+                ) => {
+                    let of_record = matches!(untold, Answer::Of(Taken::Record(_)));
+                    walked.untold.get_or_insert((peer.place, of_record));
                     Taken::Query(own)
                 }
                 _ => Taken::Query(own),
@@ -863,8 +867,8 @@ struct Walked {
     /// the count read.
     changed: Vec<(usize, usize)>,
     /// The first record of the batch, by place, that the scope takes for another record than a
-    /// query, or of which the log does not know what it takes.
-    untold: Option<usize>,
+    /// query, or of which the log does not know what it takes; whether it takes a `-subject` record.
+    untold: Option<(usize, bool)>,
 }
 
 /// NCBI's warnings of the synonyms that the reports of a batch of the program `program` asked the
@@ -940,12 +944,18 @@ impl CountedBatch {
     }
 
     /// Refuses the batch for its record at `place`, whose Seq-id the scope of the run has resolved to
-    /// a record that is no query, or LOSAT does not know to what.
-    fn refuse_asked(&mut self, place: usize, records: &[FastaRecord]) {
+    /// a record that is no query (`of_record`: a `-subject` record), or LOSAT does not know to what.
+    fn refuse_asked(&mut self, place: usize, of_record: bool, records: &[FastaRecord]) {
         self.set_read(place, Meets::Other);
         self.unexplained = true;
+        self.asked = true;
         let mut id = Vec::new();
         if let Some(believed) = records[place].believed() {
+            if of_record {
+                let refusal = subject_find_refusal(&believed.best, self.name);
+                self.refusal = Some(refusal.to_string());
+                return;
+            }
             crate::seqid::label::fasta(&believed.best, &mut id);
         }
         self.refusal = Some(format!(

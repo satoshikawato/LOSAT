@@ -11482,7 +11482,7 @@ fn run_in_pool(
             return Err(refusal);
         }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
-            write_reports_before!();
+            write_reports_before!(SamAtStop::of(&refusal, &mut stream), Some(&refusal));
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
@@ -11733,7 +11733,9 @@ fn run_in_pool(
                     batch_warnings_slice!()[0].write(&mut *outputs.diagnostics, archive)?;
                     return Err(error);
                 }
-                fail_batch!(error);
+                write_reports_before!(SamAtStop::of(&error, &mut stream), Some(&error));
+                batch_warnings_slice!()[0].write(&mut *outputs.diagnostics, archive)?;
+                return Err(error);
             }
         }
         // The posts of the batch's search, kept apart until the search start's come before them.
@@ -12833,12 +12835,23 @@ enum SamAtStop {
     /// before (`blastn_app.cpp:186-327`).
     Written,
     /// Not written (no SAM bytes): the run stops at a batch's refusal of a `-subject` find
-    /// (`resolve_subject_finds`; line RG-XT item X7-6), such as a query of a later batch that
-    /// NCBI's scope finds for a `-subject` record. Where NCBI goes on, its document names every
+    /// (`resolve_subject_finds`; line RG-XT item X7-6), or of a query of a later batch that
+    /// NCBI's scope finds for a `-subject` record (`ScopeRefusal::is_asked`). Where NCBI goes on, its document names every
     /// query of the run in its header; where it exits 3 (`CSeqVector_CI`), it writes the records
     /// of the batches before: no bytes are a prefix of both. (A refusal at the first batch
     /// writes no SAM bytes either way.)
     Unwritten,
+}
+
+impl SamAtStop {
+    /// At the scope's refusal `refusal` of a batch, whose run's reports `stream` writes.
+    fn of(refusal: &anyhow::Error, stream: &mut x_rpt_stream::Stream) -> Self {
+        if !ScopeRefusal::of(refusal).is_some_and(ScopeRefusal::is_asked) {
+            return Self::Written;
+        }
+        stream.drop_sam();
+        Self::Unwritten
+    }
 }
 
 /// The subjects as the reports read them: what the batches searched, how the reports show

@@ -8,8 +8,9 @@
 //! prints no such line.
 //!
 //! The queries are made here (`write_queries`). The first has, in one frame of each strand, copies
-//! of the profiles of `rps_mini` far enough apart to be windows of their own, some with every fourth residue replaced
-//! and a run of Q inside (SEG masks it), one of each strand unchanged (near identical: no SEG).
+//! of the profiles of `rps_mini` far enough apart to be windows of their own, some with every
+//! fourth residue replaced and a run of Q inside (SEG masks it), one of each strand unchanged (near
+//! identical: no SEG).
 //! The second has one masked copy in frame +1 at another place, where the first's intervals would
 //! not mask it.
 

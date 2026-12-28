@@ -95,7 +95,7 @@ pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::Pat
         })
         .collect();
     if !failed.is_empty() {
-        return Err(failed.join("; "));
+        return Err(failed.join("\n"));
     }
     Ok(paths)
 }
@@ -122,10 +122,15 @@ fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
 }
 
 /// Whether `path` is a hard link to `exe`, or `exe` itself. A copy is not (a folder copied with its
-/// links holds only copies): `replace_shim` makes it a link where it can.
+/// links holds only copies): `replace_shim` makes it a link where it can. The contents must be equal
+/// too: some drives (exFAT, network drives) give no unique identifier.
 #[cfg(windows)]
 fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
     crate::utils::same_file::same_file_target(path, exe)
+        && matches!(
+            (std::fs::read(path), std::fs::read(exe)),
+            (Ok(shim), Ok(this)) if shim == this
+        )
 }
 
 #[cfg(unix)]

@@ -363,8 +363,23 @@ fn the_windows_names_are_one_file_and_follow_a_new_executable() {
     for name in names() {
         fs::copy(shim(&dir, name), shim(&copied, name)).unwrap();
     }
+    // Each copy is the last name of its file: the one that runs stays, the names after it are links.
+    let mut running = command(shim(&copied, "dustmasker"), &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let first = run(shim(&copied, "losat"), &["--install-shims"]);
+    append(&shim(&copied, "losat"), 8);
+    let apart = PROGRAMS
+        .into_iter()
+        .filter(|name| !fs::read(shim(&copied, name)).unwrap().ends_with(&[8]))
+        .count();
+    assert_eq!(apart, usize::from(!first.status.success()), "{first:?}");
+    drop(running.stdin.take());
+    running.wait().unwrap();
     install_here(&shim(&copied, "losat"));
-    assert_one_file(&copied, &[2, 7, 9]);
+    assert_one_file(&copied, &[2, 7, 8, 9]);
     fs::remove_dir_all(&copied).unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }

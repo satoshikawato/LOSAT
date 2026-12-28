@@ -102,7 +102,7 @@
 //! (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next stage then makes
 //! the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
 //! bucket's bound). Without the mark nothing is made again: remaking the 512 entries for every chunk
-//! was the larger part of a stage on a subject of a few hundred letters.
+//! costs time that shows on subjects of a few hundred letters.
 //!
 //! Why the output is the same:
 //! - (iv) The latest insert's cell is the first cell of its diagonal in the bucket's chain, with

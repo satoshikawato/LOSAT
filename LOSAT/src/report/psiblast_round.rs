@@ -280,9 +280,10 @@ impl<'a> RoundSections<'a> {
         }
         let rows: Vec<(u32, Option<&PairwiseHit>, f64)> = part
             .iter()
-            .map(|(s_idx, hits)| {
+            .map(|(shown, hits)| {
                 (
-                    *s_idx,
+                    // The line's first Seq-align names it (`two_part_lines`).
+                    hits.first().map_or(*shown, |hit| hit.hit.s_idx),
                     shown_hsp(hits),
                     hits.iter().map(|hit| hit.hit.bit_score).sum(),
                 )

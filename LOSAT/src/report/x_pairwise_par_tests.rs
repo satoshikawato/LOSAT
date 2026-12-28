@@ -708,8 +708,7 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
                 },
                 false,
             ),
-            |before, first, in_hit| {
-                assert!(!in_hit, "{before} {first}");
+            |before, first| {
                 asked.push((before, first));
                 if matching(before, first) {
                     Err((before, first))
@@ -810,6 +809,12 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
         described(0, None, 2, |previous, s_idx| (previous, s_idx) == (5, 2)),
         [5, 7]
     );
+    // The hit of 5 and 2 in both parts of the table: each line shows its first HSP's subject.
+    let mut found = new;
+    found[5] = true;
+    let joined = |previous, s_idx| (previous, s_idx) == (5, 2);
+    assert_eq!(described(0, Some(&found), 500, joined), [5, 2, 7]);
+    assert_eq!(described(0, Some(&new), 500, joined), [5, 7]);
     assert!(described(1, None, 500, none).is_empty());
     assert_eq!(described(2, Some(&new), 6, none), [1]);
     assert_eq!(described(2, Some(&new), 7, none), [1, 5]);

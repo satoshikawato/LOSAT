@@ -614,10 +614,7 @@ impl<'h> QueryGroup<'h> {
     /// that `joins(a, b)` does not join, where the HSPs `hits` (as [`Self::read_order`] takes them,
     /// with their values `scores`) are grouped, sorted and joined as [`Self::new`] and
     /// [`Self::sort`] do the rows (`sort_group`, the one answer to which hits the sort joins); the first
-    /// error of `apart`. The HSPs of one hit too, where `-sorthsps` puts two of subjects next to each
-    /// other that `joins` does not join, which NCBI then shows as two hits and the writer as one
-    /// (a subject found as the query matches both of its neighbours, which need not match each
-    /// other: `db_subject::joined_by_id_alone`): `apart(a, b, true)`. Of the pairs of two hits, only the pairs whose first hit is one of the first
+    /// error of `apart`. Of those, only the pairs whose first hit is one of the first
     /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
     /// line's into that line while their ids match, and a hit of several copies is one line.
     /// Nothing is read (or allocated) where the sort sorts nothing.
@@ -626,7 +623,7 @@ impl<'h> QueryGroup<'h> {
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
         joins: impl Fn(u32, u32) -> bool,
         (joining, tblastx): (super::pairwise::JoiningSort, bool),
-        mut apart: impl FnMut(u32, u32, bool) -> Result<(), E>,
+        mut apart: impl FnMut(u32, u32) -> Result<(), E>,
     ) -> Result<(), E> {
         let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
@@ -637,7 +634,7 @@ impl<'h> QueryGroup<'h> {
         let mut refused = Ok(());
         // The number of the hit that `before` ends, from 1.
         let mut hit = 1;
-        let sorted = sort_group(
+        sort_group(
             &order,
             &grouped,
             |_, _, (_, hit)| scores(hit),
@@ -646,7 +643,7 @@ impl<'h> QueryGroup<'h> {
                 let joined = joins(before, first);
                 if !joined {
                     if refused.is_ok() && hit <= shown {
-                        refused = apart(before, first, false);
+                        refused = apart(before, first);
                     }
                     hit += 1;
                 }
@@ -655,19 +652,7 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         );
-        refused?;
-        let hsps = sorted.iter().flat_map(|sorted| &sorted.hsps);
-        for (s_idx, hsps) in order.iter().zip(hsps) {
-            let own = |&at: &usize| grouped[s_idx].get(at).map(|&(own, _)| own);
-            for pair in hsps.windows(2) {
-                let split = (own(&pair[0]).zip(own(&pair[1])))
-                    .filter(|&(before, after)| before != after && !joins(before, after));
-                if let Some((before, after)) = split {
-                    apart(before, after, true)?;
-                }
-            }
-        }
-        Ok(())
+        refused
     }
 }
 
@@ -701,7 +686,6 @@ pub(crate) fn writer_reads(
     ) else {
         return Default::default();
     };
-    let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
     let mut members: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for (shown, hit) in group.hsps() {
         let subjects = members.entry(shown).or_default();
@@ -709,17 +693,20 @@ pub(crate) fn writer_reads(
             subjects.push(hit.hit.s_idx as usize);
         }
     }
+    let hits: Vec<Vec<usize>> = (group.subject_order.iter())
+        .map(|shown| members.remove(shown).unwrap_or_default())
+        .collect();
+    // The hit of each line: the lines of one hit in both parts of psiblast's table are one read.
+    let mut described: Vec<usize> = Vec::new();
+    for own in group.described_subjects(reading.shown.descriptions, found_before) {
+        let hit = (hits.iter().position(|hit| hit.contains(&(own as usize)))).unwrap();
+        if !described.contains(&hit) {
+            described.push(hit);
+        }
+    }
     super::db_subject::PairwiseReads {
-        hits: group
-            .subject_order
-            .iter()
-            .map(|shown| members.remove(shown).unwrap_or_default())
-            .collect(),
-        described: group
-            .described_subjects(reading.shown.descriptions, found_before)
-            .iter()
-            .map(position)
-            .collect(),
+        hits,
+        described,
         aligned: group.aligned(reading.shown.alignments).len(),
     }
 }
@@ -742,8 +729,10 @@ fn first(order: &[u32], count: usize) -> &[u32] {
 /// is of HSPs, not hits, and `-num_descriptions 0` keeps the first), each in the part of the
 /// subjects found before where `found_before` holds for it, else in the new part. The lines of a
 /// part are its HSPs of one shown subject that follow each other in it, each line the subject and
-/// those HSPs. Returns the part of the subjects found before, then the new part: the table shows
-/// them in that order (`psiblast_round`).
+/// those HSPs; NCBI names a line by its first Seq-align, so it shows that HSP's own subject, which
+/// is another than the hit's where the hit's first subject is in the other part. Returns the part
+/// of the subjects found before, then the new part: the table shows them in that order
+/// (`psiblast_round`).
 pub(crate) fn two_part_lines<T>(
     hsps: impl IntoIterator<Item = (u32, T)>,
     num_descriptions: usize,
@@ -768,8 +757,8 @@ pub(crate) fn two_part_lines<T>(
 /// its HSPs, `hsps(shown)` the own subjects of those HSPs in the hit's order), the first
 /// `num_descriptions` (`QueryGroup::described`), or after psiblast's first round (`found_before`:
 /// whether each subject, by subject index, is in the previous round's inclusion set) those of the
-/// lines of its two-part table (`two_part_lines`, which count HSPs). The one answer of which
-/// subjects a report's description lines show: for its writer (`psiblast_round`) and for the
+/// lines of its two-part table (`two_part_lines`, which count HSPs; each line's first HSP's own).
+/// The one answer of which subjects a report's description lines show: for its writer (`psiblast_round`) and for the
 /// refusals decided before it (`pairwise::blastp_described_subjects`); the model of its loads
 /// (`QueryGroup::read_order`) takes the first Seq-align of each line, by the same counts.
 pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
@@ -789,9 +778,9 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
         |&own| found_before.get(own as usize).copied().unwrap_or(false),
     );
     let mut described: Vec<u32> = Vec::new();
-    for (shown, _) in parts.iter().flatten() {
-        if !described.contains(shown) {
-            described.push(*shown);
+    for (_, owns) in parts.iter().flatten() {
+        if !described.contains(&owns[0]) {
+            described.push(owns[0]);
         }
     }
     described

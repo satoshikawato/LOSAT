@@ -3877,8 +3877,11 @@ impl ListedTitles<'_> {
     /// of a matching id that is no copy: the reports join them by the ids alone, as NCBI does
     /// (`ParsedSubject::joined_by_id`). They write the query in such a subject's place and read no
     /// database record of it, so neither its record nor what another query batch loads for it can
-    /// tell whether the two are one. Called once the call's finds are noted (`seen`), before its
-    /// checks, walks and writers, which all join by the subjects' places.
+    /// tell whether the two are one. Not marked, so that the checks refuse the hit as before, where
+    /// the ids that match it do not all match each other (`gb|X.1|`, `gb|X|`, `gb|X.2|`): NCBI's
+    /// hit is then no one group (its sorts split it, and its query-anchored rows are each
+    /// sequence's own). Called once the call's finds are noted (`seen`), before its checks, walks
+    /// and writers, which all join by the subjects' places.
     pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
         use crate::report::db_subject::{any_joined_in_reports, joined_in_reports, joins_as_copy};
         let seen = self.seen();
@@ -3890,33 +3893,36 @@ impl ListedTitles<'_> {
             let found = seen.scope_finds([query], self.listed.ordinals[rank]);
             *finds.entry(rank).or_insert(true) &= found.every && !found.generated;
         }
-        let every = |rank: usize| finds[&rank];
-        let mut joined = std::collections::BTreeSet::new();
+        // By rank, whether every list with a match of it lets it be marked.
+        let mut joined = std::collections::BTreeMap::new();
         for hit_list in hit_lists {
             let list = std::slice::from_ref(hit_list);
-            let ranks: Vec<usize> = Self::walked_subjects(list, &[]).map(|(_, r)| r).collect();
             // One pass over the list's ids first: few lists hold two that match.
-            let ids: Vec<_> = (ranks.iter())
-                .filter_map(|&rank| Some(self.parsed_subject(rank)?.alignment_id()))
+            let subjects: Vec<(usize, &ParsedSubject)> = Self::walked_subjects(list, &[])
+                .filter_map(|(_, rank)| Some((rank, self.parsed_subject(rank)?)))
                 .collect();
-            if !ranks.iter().any(|&rank| every(rank)) || !any_joined_in_reports(&ids) {
+            let ids: Vec<_> = subjects.iter().map(|(_, s)| s.alignment_id()).collect();
+            if !subjects.iter().any(|(rank, _)| finds[rank]) || !any_joined_in_reports(&ids) {
                 continue;
             }
-            for &rank in ranks.iter().filter(|&&rank| every(rank)) {
-                let apart = |subject: &ParsedSubject, other: &ParsedSubject| {
-                    joined_in_reports(subject.alignment_id(), other.alignment_id())
-                        && !joins_as_copy(subject, other)
-                };
-                if self.parsed_subject(rank).is_some_and(|subject| {
-                    (ranks.iter().filter(|&&other| other != rank))
-                        .filter_map(|&other| self.parsed_subject(other))
-                        .any(|other| apart(subject, other))
-                }) {
-                    joined.insert(rank);
+            // The places in the list whose ids match the one at `at`, itself too.
+            let matching = |at: usize| -> Vec<usize> {
+                (0..ids.len())
+                    .filter(|&other| other == at || joined_in_reports(ids[at], ids[other]))
+                    .collect()
+            };
+            for (at, &(rank, subject)) in subjects.iter().enumerate() {
+                if !finds[&rank] {
+                    continue;
+                }
+                let group = matching(at);
+                if (group.iter()).any(|&k| k != at && !joins_as_copy(subject, subjects[k].1)) {
+                    let one_group = group.iter().all(|&other| matching(other) == group);
+                    *joined.entry(rank).or_insert(true) &= one_group;
                 }
             }
         }
-        for rank in joined {
+        for (rank, _) in joined.into_iter().filter(|&(_, one_group)| one_group) {
             let subject = self.parsed_subject(rank).expect("a joined subject");
             self.parsed[rank] = Some(Arc::new(subject.clone().joined_by_id()));
         }

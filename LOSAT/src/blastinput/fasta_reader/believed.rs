@@ -47,14 +47,64 @@ pub(crate) enum Apart {
     Yes(Unlike),
 }
 
-/// What a query's own Bioseq has unlike the earlier record of its accession and version ([`Apart`]).
+/// What a query's own Bioseq has unlike the earlier record of its accession and version ([`Apart`]): in
+/// one byte that is never 0, so that [`BelievedIds::apart`] fits in the padding of every record's ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Unlike {
-    pub(crate) title: bool,
-    pub(crate) length: bool,
-    pub(crate) letters: UnlikeLetters,
+pub(crate) struct Unlike(std::num::NonZeroU8);
+
+impl Unlike {
+    const TITLE: u8 = 1;
+    const LENGTH: u8 = 2;
+    /// The letters are not the first ones of the earlier record.
+    const LETTERS: u8 = 4;
+    const GI: u8 = 8;
+    /// Of every value.
+    const APART: std::num::NonZeroU8 = std::num::NonZeroU8::MIN.saturating_add(15);
+
+    pub(crate) fn new(title: bool, length: bool, letters: bool, gi: bool) -> Self {
+        let bits = [
+            (title, Self::TITLE),
+            (length, Self::LENGTH),
+            (letters, Self::LETTERS),
+            (gi, Self::GI),
+        ];
+        let bits = bits.iter().filter(|(set, _)| *set);
+        Self(bits.fold(Self::APART, |all, &(_, bit)| all | bit))
+    }
+
+    fn has(self, bit: u8) -> bool {
+        self.0.get() & bit != 0
+    }
+
+    pub(crate) fn title(self) -> bool {
+        self.has(Self::TITLE)
+    }
+
+    pub(crate) fn length(self) -> bool {
+        self.has(Self::LENGTH)
+    }
+
+    pub(crate) fn letters(self) -> UnlikeLetters {
+        match (self.has(Self::LETTERS), self.length()) {
+            (true, _) => UnlikeLetters::Other,
+            (false, true) => UnlikeLetters::Start,
+            (false, false) => UnlikeLetters::Same,
+        }
+    }
+
     /// The GI of the ids, or that only one of the two has one (`RecordSource::mark_apart`).
-    pub(crate) gi: bool,
+    pub(crate) fn gi(self) -> bool {
+        self.has(Self::GI)
+    }
+
+    pub(crate) fn with_gi(self, gi: bool) -> Self {
+        Self::new(
+            self.title(),
+            self.length(),
+            self.letters() == UnlikeLetters::Other,
+            gi,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,28 +118,20 @@ pub(crate) enum UnlikeLetters {
 
 impl Apart {
     /// Of a repeated query of which nothing is known.
-    pub(crate) const UNKNOWN: Self = Apart::Yes(Unlike {
-        title: true,
-        length: true,
-        letters: UnlikeLetters::Other,
-        gi: true,
-    });
+    pub(crate) fn unknown() -> Self {
+        Apart::Yes(Unlike::new(true, true, true, true))
+    }
 
     /// Of a repeated query of the letters `own` that NCBI keeps apart from the earlier record of the
     /// letters `first`, by whether the two have one title.
     pub(crate) fn of(own: &[u8], first: &[u8], same_title: bool) -> Self {
         let starts = (first.get(..own.len())).is_some_and(|start| start.eq_ignore_ascii_case(own));
-        let length = own.len() != first.len();
-        Apart::Yes(Unlike {
-            title: !same_title,
-            length,
-            letters: match (starts, length) {
-                (false, _) => UnlikeLetters::Other,
-                (true, true) => UnlikeLetters::Start,
-                (true, false) => UnlikeLetters::Same,
-            },
-            gi: false,
-        })
+        Apart::Yes(Unlike::new(
+            !same_title,
+            own.len() != first.len(),
+            !starts,
+            false,
+        ))
     }
 }
 

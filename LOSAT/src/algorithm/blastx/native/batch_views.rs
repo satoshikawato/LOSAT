@@ -280,7 +280,7 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
     // A record cut without its whole letters tells nothing of them.
     let apart = match own.len() == view.placement().length {
         true => Apart::of(own, &first.whole_letters(), view.title == first.title()),
-        false => Apart::UNKNOWN,
+        false => Apart::unknown(),
     };
     // A read past the earlier record's end reads none of its letters.
     let letters = if repeat.past_end.is_none() {

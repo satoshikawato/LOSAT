@@ -7575,7 +7575,7 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         ("qr xu yu", "="),
         // One searched query beside a skipped one, in either order (review RVQLY Y5).
         (".2r .1s xu yu", "0"),
-        (".1s .2r xu yu", "0"),
+        (".1s .2r xu yu", "1"),
         (".2r .1u xu yu", "!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
@@ -7704,9 +7704,9 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
         ("qr | *.1u | qr", "=="),
         (".2r | *.1r", "00"),
         // The id itself beside it: BLASTN refuses such a file before (an accession with and
-        // without a version), and so do these checks where the bind may decide.
+        // without a version), and so do these checks, but where the masked query is the first.
         (".u | *.1u | qr", "!"),
-        ("*.1u | .u | qr", "!"),
+        ("*.1u | .u | qr", "0"),
         ("*.1u | tu | qr", "!"),
         ("tr | *.1r", "=="),
     ] {
@@ -11346,7 +11346,8 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
         assert_eq!(of(second, &apart, table(), false, false), "01", "{apart}");
         let one = two(first, second, " ");
         for (writer, apart, alike) in [
-            (names(), "!", "!"),
+            // The second has the sequence's id itself, which the table writes.
+            (names(), "1", "1"),
             (lengths(), "!", "1"),
             (table(), "1", "1"),
             (sam(), "!", "1"),
@@ -11616,9 +11617,10 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
             "00",
         ),
         (
+            // LOSAT asks no lookup of a batch before that found no query: as before the item.
             "lcl|r | gb|KCW91010.1|KCNA ^gb|KCW91010.1|".to_string(),
             true,
-            "=!",
+            "=2",
         ),
     ] {
         let writer = || match xml {
@@ -11721,8 +11723,9 @@ fn a_calls_later_format_asks_what_an_earlier_one_was_told() {
             ("emb|KCW91012.1|", "two", None),
         ]),
     ];
+    // Refused after it too, at the first sequence found.
     let shown = checked_one_after_another(&two, &[&["gb|KCW91010.1|"]], vec![table(), table()]);
-    assert_eq!(shown, ["=!", "=!"]);
+    assert_eq!(shown, ["=!", "!"]);
 }
 
 // Line RG-XT item qloc-ownid: of two queries of one accession and version that differ in their names

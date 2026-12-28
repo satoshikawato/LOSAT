@@ -407,9 +407,9 @@ impl HiddenParts {
         match apart {
             Apart::No => true,
             Apart::Yes(unlike) => {
-                (self.title || !unlike.title)
-                    && (self.length || !unlike.length)
-                    && (self.letters || unlike.letters == UnlikeLetters::Same)
+                (self.title || !unlike.title())
+                    && (self.length || !unlike.length())
+                    && (self.letters || unlike.letters() == UnlikeLetters::Same)
             }
         }
     }
@@ -1603,12 +1603,12 @@ impl FoundShown {
             Apart::Yes(unlike) => {
                 let ids = match hidden.reporter_ids {
                     HiddenIds::None => true,
-                    HiddenIds::Names => unlike.gi,
+                    HiddenIds::Names => unlike.gi(),
                     HiddenIds::All => false,
                 };
-                ids || unlike.title && !hidden.reporter
-                    || unlike.length && !hidden.reporter_length
-                    || unlike.letters == UnlikeLetters::Other && !hidden.reporter_letters
+                ids || unlike.title() && !hidden.reporter
+                    || unlike.length() && !hidden.reporter_length
+                    || unlike.letters() == UnlikeLetters::Other && !hidden.reporter_letters
             }
         };
         let Some(own) = own.filter(other) else {
@@ -1982,9 +1982,11 @@ impl FoundShown {
         // (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
         if line && matches!(found, Found::Several { .. }) {
+            // Without a skipped record the scope's keys tell it, and no query is read for it.
             let span = (scopes.batch_span_of(query), run.known.clone());
             let held = (&run.record, run.skipped);
-            if self.finds_several_searched(keys, span, held) && scopes.refuses_shown_line() {
+            let several = !scopes.skips_records() || self.finds_several_searched(keys, span, held);
+            if several && scopes.refuses_shown_line() {
                 return Err(NotNoted::NoHolder);
             }
         }

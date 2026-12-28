@@ -319,7 +319,7 @@ impl RecordSource {
             _ => (false, false),
         };
         let mark = match mark {
-            believed::Apart::Yes(unlike) => believed::Apart::Yes(believed::Unlike { gi, ..unlike }),
+            believed::Apart::Yes(unlike) => believed::Apart::Yes(unlike.with_gi(gi)),
             believed::Apart::No => mark,
         };
         let uncut = self.uncut.as_mut().filter(|_| apart);

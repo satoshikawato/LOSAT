@@ -3206,12 +3206,9 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
     use super::RepeatQuery;
     use crate::blastinput::fasta_reader::believed::{Apart, Unlike, UnlikeLetters};
     let apart = |title, length, letters| {
-        Apart::Yes(Unlike {
-            title,
-            length,
-            letters,
-            gi: false,
-        })
+        let unlike = Unlike::new(title, length, letters == UnlikeLetters::Other, false);
+        assert_eq!(unlike.letters(), letters);
+        Apart::Yes(unlike)
     };
     let repeat = RepeatQuery {
         past_end: None,

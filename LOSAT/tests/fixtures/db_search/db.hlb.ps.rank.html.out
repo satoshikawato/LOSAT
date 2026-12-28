@@ -1,0 +1,158 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>PSIBLAST 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=16218944&dopt=Citation">Reference for
+compositional score matrix adjustment</a>:</b>
+Stephen F. Altschul, John C. Wootton, E. Michael Gertz, Richa
+Agarwala, Aleksandr Morgulis, Alejandro A. Sch&auml;ffer, and Yi-Kuo
+Yu (2005) "Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics starting in round 2</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pv6.faa
+           4 sequences; 600 total letters
+
+Results from round 1
+
+
+<b>Query=</b> qh1
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC Unknown                                                          173     8e-62
+
+
+Sequence with id 1ABC no longer exists in database...alignment skipped
+
+Lambda      K        H        a         alpha
+   0.326    0.142    0.540    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 31200
+Results from round 1
+
+
+<b>Query=</b> qj
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00002.1?report=genbank&log$=prottop&blast_rank=1&RID=" >AAA00002.1 </a>third line                                                 <a href=#AAA00002.1>298</a>     4e-109
+<a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=prottop&blast_rank=2&RID=" >1ABC </a>blank line                                                       <a href=#1ABC>173</a>     2e-59 
+<a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=prottop&blast_rank=3&RID=" >AAA00001.1 </a>second line                                                <a href=#AAA00001.1>151</a>     3e-51 
+
+
+><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=protalign&blast_rank=1&RID=0" >1ABC</a><a name=1ABC></a> blank line
+ <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
+ <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00002.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
+Length=170
+
+ Score = 298 bits (763),  Expect = 4e-109, Method: Compositional matrix adjust.
+ Identities = 8/140 (6%), Positives = 19/140 (14%), Gaps = 0/140 (0%)
+
+Query  1    KNISYKWFLHTMQMQIDSHDRLCQCNQPQISQGEERCWWGNVNCCDKFACEDRQKETLYV  60
+                               D+     +      +              A    Q      
+Sbjct  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  60
+
+Query  61   DDLKAPYCNRKQVTFTQWTAIYCRAKKEYHSNCIRIIGTMNDQETAPVPIFLHCHPDWPY  120
+            +          +        I      E      +   T+            H +  +  
+Sbjct  61   NPGFLMSPKCWETPGICDHKIPIAPTIENWGGGHKHAWTIAMGFDVNHMYHQHSYWVFVM  120
+
+Query  121  DSFTWDNHHYYSSRPCVVQC  140
+                  +    S     +  
+Sbjct  121  CYGREMHRVKSSENWRHMMT  140
+
+
+><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=protalign&blast_rank=2&RID=0" >1ABC</a><a name=1ABC></a> blank line
+ <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
+ <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00002.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
+Length=170
+
+ Score = 173 bits (438),  Expect = 2e-59, Method: Compositional matrix adjust.
+ Identities = 81/86 (94%), Positives = 82/86 (95%), Gaps = 0/86 (0%)
+
+Query  135  PCVVQCGGGHKHAWTIAMGFDVNHMYHQHSYWVFVMCYGREMHRVKSSENWRHMMTYQTC  194
+            P +   GGGHKHAWTIAMGFDVNHMYHQHSYWVFVMCYGREMHRVKSSENWRHMMTYQTC
+Sbjct  85   PTIENWGGGHKHAWTIAMGFDVNHMYHQHSYWVFVMCYGREMHRVKSSENWRHMMTYQTC  144
+
+Query  195  FGCCATNPEEPWLQASSPKLATTVPV  220
+            FGCCATNPEEPWLQASSPKLATTVPV
+Sbjct  145  FGCCATNPEEPWLQASSPKLATTVPV  170
+
+
+><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=protalign&blast_rank=3&RID=0" >1ABC</a><a name=1ABC></a> blank line
+ <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=protalign&blast_rank=3&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> second line
+ <a title="Show report for AAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00002.1?report=genbank&log$=protalign&blast_rank=3&RID=0" >AAA00002.1</a><a name=AAA00002.1></a> third line
+Length=170
+
+ Score = 151 bits (382),  Expect = 3e-51, Method: Compositional matrix adjust.
+ Identities = 5/80 (6%), Positives = 17/80 (21%), Gaps = 0/80 (0%)
+
+Query  141  GGGHKHAWTIAMGFDVNHMYHQHSYWVFVMCYGREMHRVKSSENWRHMMTYQTCFGCCAT  200
+              G   +        +       +  +     G +     +     + M +Q  +     
+Sbjct  61   NPGFLMSPKCWETPGICDHKIPIAPTIENWGGGHKHAWTIAMGFDVNHMYHQHSYWVFVM  120
+
+Query  201  NPEEPWLQASSPKLATTVPV  220
+                   +  S +    +  
+Sbjct  121  CYGREMHRVKSSENWRHMMT  140
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.135    0.495    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 93696
+
+
+  Database: pv6.faa
+    Posted date:  Dec 26, 2026  10:41 PM
+  Number of letters in database: 600
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -200,30 +200,32 @@ fn scopes_of_queries(
     scopes
 }
 
+/// `ref|<accession>|` with its version, if any.
+fn refseq(accession: &str, version: Option<i32>) -> crate::seqid::model::ParsedSeqId {
+    crate::seqid::model::ParsedSeqId::Other(crate::seqid::model::TextseqId {
+        accession: Some(accession.into()),
+        version,
+        ..Default::default()
+    })
+}
+
 /// `BatchTitles::refuse_ids_of_queries` of the batch of the run's query `first`, which reports
-/// `ref|XX_000001.1|` (ordinal id 0) and `ref|XX_000009.1|` (1, with a tax id; without its version
-/// where not `versioned`), whose formatter keeps `cut` lists (`every_list`: its reports read all
-/// the same): whether nothing is refused, the sequences that no report reads and those of them
-/// that NCBI does not load.
+/// `ref|XX_000001.1|` (ordinal id 0) and `past` (1; each with a tax id), whose formatter keeps
+/// `cut` lists (`every_list`: its reports read all the same): whether nothing is refused, the
+/// sequences that no report reads and those of them that NCBI does not load.
 fn checked_past_cut(
     database: &BlastxDatabase,
     scopes: &crate::blastinput::query_batch::QueryScopes,
     first: usize,
     (cut, every_list): (usize, bool),
-    versioned: bool,
+    past: crate::seqid::model::ParsedSeqId,
 ) -> (
     bool,
     std::collections::BTreeSet<usize>,
     std::collections::BTreeSet<u32>,
 ) {
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-    use crate::seqid::model::{ParsedSeqId, TextseqId};
-    let subject = |accession: &[u8], versioned: bool| {
-        let id = ParsedSeqId::Other(TextseqId {
-            accession: Some(accession.to_vec()),
-            version: versioned.then_some(1),
-            ..Default::default()
-        });
+    let subject = |id| {
         let line = BlastDefline {
             title: Some(b"t".to_vec()),
             ids: vec![id],
@@ -241,8 +243,8 @@ fn checked_past_cut(
             .map(|oid| (oid, Some(Arc::from(&b"t"[..]))))
             .collect(),
         parsed: [
-            (0, subject(b"XX_000001", true)),
-            (1, subject(b"XX_000009", versioned)),
+            (0, subject(refseq("XX_000001", Some(1)))),
+            (1, subject(past)),
         ]
         .into(),
         sources: BTreeMap::new(),
@@ -284,7 +286,15 @@ fn a_query_found_past_the_cut_is_not_refused() {
     use crate::blastinput::query_batch::QueryScopeSpan;
     let scopes = scopes_of_queries(QueryScopeSpan::Batch, &["ref|XX_000009.1|"]);
     let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
-    let check = |cut, every_list| checked_past_cut(&database, &scopes, 0, (cut, every_list), true);
+    let check = |cut, every_list| {
+        checked_past_cut(
+            &database,
+            &scopes,
+            0,
+            (cut, every_list),
+            refseq("XX_000009", Some(1)),
+        )
+    };
     assert_eq!(check(1, false), (true, [1].into(), [1].into()));
     assert_eq!(check(1, true), (false, [].into(), [].into()));
     assert_eq!(check(usize::MAX, false), (false, [].into(), [].into()));
@@ -301,7 +311,15 @@ fn a_later_batchs_query_leaves_the_sequence_past_the_cut_loaded() {
     let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|", "ref|XX_000006.1|"];
     let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
     let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
-    let check = |first| checked_past_cut(&database, &scopes, first, (1, false), true);
+    let check = |first| {
+        checked_past_cut(
+            &database,
+            &scopes,
+            first,
+            (1, false),
+            refseq("XX_000009", Some(1)),
+        )
+    };
     assert_eq!(check(0), (true, [1].into(), [].into()));
     assert_eq!(check(1), (true, [1].into(), [1].into()));
     assert_eq!(check(2), (true, [1].into(), [1].into()));
@@ -320,14 +338,40 @@ fn a_damaged_taxonomy_database_refuses_only_an_unsure_find_past_the_cut() {
     let cwd = std::path::Path::new(".");
     let damaged = open_with_taxdb("x16_taxid", Some("offset_last_past_end"), cwd);
     assert!(damaged.taxdb.loads_write_texts(&damaged.db));
-    let check = |database: &BlastxDatabase, first, versioned| {
-        checked_past_cut(database, &scopes, first, (1, false), versioned)
+    let check = |database: &BlastxDatabase, first, versioned: bool| {
+        let past = refseq("XX_000009", versioned.then_some(1));
+        checked_past_cut(database, &scopes, first, (1, false), past)
     };
     assert_eq!(check(&damaged, 1, true), (true, [1].into(), [1].into()));
     assert_eq!(check(&damaged, 0, true), (true, [1].into(), [].into()));
     assert!(!check(&damaged, 1, false).0);
     let without = open_with_taxdb("x16_taxid", None, cwd);
     assert_eq!(check(&without, 1, false), (true, [1].into(), [1].into()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1480-1487
+// A sequence past the cut whose `pir` accession alone is a query's name: NCBI skips that lookup
+// where its handles hold an unpacked accession of the same prefix, and then loads the sequence,
+// whose other ids a later batch's lookups find. LOSAT does not know which, with or without a text
+// of the load. An accession that does not pack is always looked up as a name.
+#[test]
+fn a_name_that_ncbi_may_not_look_up_past_the_cut_is_refused() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let check = |accession: &str| {
+        let scopes = scopes_of_queries(
+            QueryScopeSpan::Batch,
+            &[format!("pir||{accession}").as_str()],
+        );
+        let past = ParsedSeqId::Pir(TextseqId {
+            accession: Some(accession.into()),
+            ..Default::default()
+        });
+        checked_past_cut(&database, &scopes, 0, (1, false), past)
+    };
+    assert!(!check("AB12").0);
+    assert_eq!(check("PIRW1"), (true, [1].into(), [1].into()));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766

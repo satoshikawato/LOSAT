@@ -2027,7 +2027,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 &queries,
                 &mut finds,
                 &run,
-                options.app.name(),
+                options.program().refusal,
             )
         };
         // A refusal of the call is held as the union's was; a format that fails alone

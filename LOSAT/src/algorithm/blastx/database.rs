@@ -717,7 +717,7 @@ impl BatchTitles {
     /// ids (`native::ReportedAsks::resolves_subjects`): the queries that the scope finds are noted
     /// in `finds`, which the batch's prefetch, its loads and its reports take. The query of a
     /// report is `BatchResults::query_ordinal`, which counts from the reader batch, and the query's
-    /// index; any refusal names the running application `app` (`Program::name`).
+    /// index; any refusal names the running application `app` (`ProgramName::refusal`).
     ///
     /// A sequence past the lists that a query's report reads (`shown`, `BatchResults::read_lists`),
     /// which no report of that query writes, is read by the batch's prefetch alone: where the scope
@@ -727,8 +727,10 @@ impl BatchTitles {
     /// keeps. Either way what LOSAT does not write of the find is no refusal, and LOSAT's prefetch
     /// loads as NCBI's (`shared::prefetch_selection` leaves out a load that would write a text where
     /// the scope surely finds a query). Refused is only a find that is neither noted nor sure
-    /// (`PrefetchFind::Unsure`), whose sequence LOSAT's prefetch loads, of a sequence whose load
-    /// writes a text (`ParsedSubject::load_writes_text`).
+    /// (`PrefetchFind::Unsure`), whose sequence LOSAT's prefetch loads: of a sequence whose load
+    /// writes a text (`ParsedSubject::load_writes_text`), and by a name that NCBI's lookup may skip
+    /// (`relation::asks_name_blockers`; every other weak find is NCBI's too), where NCBI may load
+    /// the sequence, whose other ids a later batch's lookups then find.
     pub(crate) fn refuse_ids_of_queries(
         &self,
         database: &BlastxDatabase,
@@ -782,7 +784,8 @@ impl BatchTitles {
             };
             let writes_text =
                 || subject.load_writes_text(database.taxdb.loads_write_texts(&database.db));
-            if held == PrefetchFind::Unsure && writes_text() {
+            let may_skip = || crate::seqid::relation::asks_name_blockers(subject.alignment_id());
+            if held == PrefetchFind::Unsure && (may_skip() || writes_text()) {
                 checked?;
             }
             if held != PrefetchFind::Nothing {

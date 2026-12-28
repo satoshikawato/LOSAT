@@ -453,7 +453,7 @@ fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 /// accession, of any version where `reported` has none. By the name (`x_FindMatchByName`): the
 /// same name unless both have an accession, and where `reported` has a release (`sp|` and `tr|`
 /// ids), the same release on `query`'s id, or none on a `sp|` id where the release is `reviewed`
-/// or `unreviewed` (the release that the keys leave out: `sp|P0C000|NAMEA_HUMAN` does not take
+/// or `unreviewed` (a rule that the keys follow too: `sp|P0C000|NAMEA_HUMAN` does not take
 /// `gb||NAMEA_HUMAN`, review 1 of line XT item X7-2a-1, B1). For a `pir` or `prf` accession alone,
 /// an id with that name and nothing else where the accession does not pack (NCBI skips that
 /// lookup for one that packs when its tree holds an unpacked accession of the same prefix, which

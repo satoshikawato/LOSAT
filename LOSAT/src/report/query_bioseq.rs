@@ -5201,10 +5201,9 @@ pub(crate) fn check(
     };
     // Where NCBI makes reports after it drops their queries from its scope, whether it then finds the
     // sequence for the query `dropped`, by more than the handle by which LOSAT does.
+    let after_drop = scopes.reports_after_drop();
     let takes_query = |dropped: Option<QueryRecordRef<'_>>| {
-        let own = dropped
-            .filter(|_| scopes.reports_after_drop())
-            .and_then(|own| own.believed);
+        let own = dropped.and_then(|own| own.believed);
         let ids = subject.deflines().iter().flat_map(|line| &line.ids);
         own.is_some_and(|own| takes_dropped_query(ids, &own.best))
     };
@@ -5214,12 +5213,12 @@ pub(crate) fn check(
         (key.copied().unwrap_or_default(), ordinal)
     };
     // Of a report that NCBI makes after a drop the reporting query decides too.
-    let ranged_kept = ranged_scope.is_some() && !scopes.reports_after_drop();
+    let ranged_kept = ranged_scope.is_some() && !after_drop;
     let noted_before =
         ranged_kept && subject.deflines().len() > 1 && !seen.ranged_lines.insert(ranged_key());
     if let (Named::Database(oid), Some(ranged), false) = (named, ranged_scope, noted_before) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
-        let takes_query = takes_query((run.record)(query));
+        let takes_query = after_drop && takes_query((run.record)(query));
         if ranged.refuses_sequence(&mut ids, takes_query) {
             return Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
@@ -5337,7 +5336,7 @@ pub(crate) fn check(
         let start = span.start;
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
-            && !takes_query(holder_record(holder, start, &record, run.skipped));
+            && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
         match takes && !ranged.refuses_find() {
             true => {
                 if ranged_kept {

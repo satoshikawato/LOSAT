@@ -163,28 +163,30 @@ impl QueryNotes<'_> {
     pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         let noted = &mut *self.0;
         noted.met |= read.met;
-        let mut list = |key: Option<u64>, written: u64| {
-            noted.unread.extend(key.map(|key| QueryId {
-                key,
-                written,
-                searched: read.searched,
-                repeats: read.repeats,
-            }));
-        };
         let written = FxBuildHasher.hash_one(&query.best);
-        // Not every id has a key.
-        let each = keys.len() == query.ids.len();
-        for (at, id) in query.ids.iter().enumerate() {
-            let key = match each {
-                true => Some(keys[at]),
-                false => OwnKeys::of(id).keys().first().copied(),
-            };
-            let is_best = query.ids.len() == 1 || *id == query.best;
-            let written = match is_best {
-                true => written,
-                false => FxBuildHasher.hash_one((written, id)),
-            };
-            list(key, written);
+        let read_as = |key: u64, written: u64| QueryId {
+            key,
+            written,
+            searched: read.searched,
+            repeats: read.repeats,
+        };
+        if let ([_], &[key]) = (query.ids.as_slice(), keys) {
+            noted.unread.push(read_as(key, written));
+        } else {
+            // Not every id has a key.
+            let each = keys.len() == query.ids.len();
+            for (at, id) in query.ids.iter().enumerate() {
+                let key = match each {
+                    true => Some(keys[at]),
+                    false => OwnKeys::of(id).keys().first().copied(),
+                };
+                let is_best = query.ids.len() == 1 || *id == query.best;
+                let written = match is_best {
+                    true => written,
+                    false => FxBuildHasher.hash_one((written, id)),
+                };
+                noted.unread.extend(key.map(|key| read_as(key, written)));
+            }
         }
         query.ids.iter().for_each(|id| noted.note_spelling(id));
         if noted.found {

@@ -205,6 +205,7 @@ fn a_line_that_reads_a_made_title_is_a_description_alone() {
         (believed("gb|AAA00001.1|"), &b""[..], 400),
     ];
     let format = |at| FormatFinds {
+        warnings: Vec::new(),
         finds: vec![(
             4..7,
             RecordFind {
@@ -9566,6 +9567,7 @@ fn made_title_finds(queries: std::ops::Range<usize>) -> crate::report::made_titl
         read_by: crate::report::made_titles::ReadBy::Reports,
     };
     crate::report::made_titles::FormatFinds {
+        warnings: Vec::new(),
         finds: vec![(queries, find)],
         refusal: Some(anyhow::anyhow!("a title was made")),
     }

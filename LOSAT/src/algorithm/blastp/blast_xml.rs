@@ -493,6 +493,10 @@ fn write_documents<W: StructuredXml>(
             if q_idx < reports {
                 made_written = document.write_made(&mut buf);
             }
+        } else if !joins {
+            // A `-subject` run's held report, which the arriving report's writes: NCBI's warnings of
+            // the titles that it makes (`made_titles::TitleTexts::held`).
+            arrive_with_titles(&mut *document, warnings.as_deref(), q_idx);
         }
         if q_idx == reports {
             // The held report that is never written (`written_queries`), and the results that
@@ -695,6 +699,8 @@ fn write_documents<W: StructuredXml>(
                     .as_deref()
                     .and_then(|warnings| warnings.held_arrival(hit_lists.len())),
             );
+        } else {
+            arrive_with_titles(&mut *document, warnings.as_deref(), hit_lists.len());
         }
         // A held report that fails at the epilog (`CaughtException`) is posted before the
         // document's end (`write_document_end`).
@@ -709,6 +715,18 @@ fn write_documents<W: StructuredXml>(
         )?;
     }
     Ok(())
+}
+
+/// The making of the held report of a `-subject` run at the call's arrival `at`, where a title that
+/// it makes warns (`QueryWarnings::held_arrival`).
+fn arrive_with_titles<W: StructuredXml>(
+    document: &mut W,
+    warnings: Option<&crate::report::query_warnings::QueryWarnings<'_>>,
+    at: usize,
+) {
+    if let Some(arrival) = warnings.and_then(|warnings| warnings.held_arrival(at)) {
+        document.arrive(Some(arrival));
+    }
 }
 
 /// A result of the call's held database report, kept until NCBI makes the report (`make_kept`):

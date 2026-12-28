@@ -161,6 +161,7 @@ fn a_record_found_by_a_made_title_has_the_letters_of_the_packed_subjects() {
         read_by: ReadBy::Reports,
     };
     let finds = vec![FormatFinds {
+        warnings: Vec::new(),
         finds: vec![(1..3, find)],
         refusal: Some(anyhow::anyhow!("a title was made")),
     }];

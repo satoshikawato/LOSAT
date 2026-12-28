@@ -8302,7 +8302,8 @@ fn search_after_formatter(
     // and the archive's listing of the records, made before the search
     // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
     let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
-    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
+    let record_hits =
+        RunRecords::of_run(&subjects.records, query_records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -11357,11 +11358,24 @@ struct RunRecords {
     first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
 }
 
+/// Whether a format of `formats` makes the titles of the queries themselves
+/// (`made_titles::TitledBy::titles_queries`).
+fn titles_queries(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
+    formats.iter().any(|format| {
+        crate::blastinput::app::parse_formatting_string(format.outfmt)
+            .ok()
+            .and_then(|outfmt| crate::report::made_titles::TitledBy::of(outfmt.number))
+            .is_some_and(crate::report::made_titles::TitledBy::titles_queries)
+    })
+}
+
 impl RunRecords {
     /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
-    /// records `queries` (`db_subject::ArchiveQueries`) and the outputs `outputs`.
+    /// records `query_records`, those that its archive knows `queries`
+    /// (`db_subject::ArchiveQueries`) and the outputs `outputs`.
     fn of_run(
         subjects: &[FastaRecord],
+        query_records: &[FastaRecord],
         queries: crate::report::db_subject::ArchiveQueries<'_>,
         outputs: &ReportOutputs<'_>,
     ) -> Self {
@@ -11371,7 +11385,11 @@ impl RunRecords {
             outputs.writes_archive(),
             queries,
         );
-        let titles = crate::report::made_titles::MadeTitles::of_records(subjects, true);
+        let titles = crate::report::made_titles::MadeTitles::of_run_records(
+            subjects,
+            (query_records, titles_queries(&outputs.formats)),
+            true,
+        );
         RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: titles.is_some()
@@ -13000,6 +13018,8 @@ fn check_subject_finds(
 /// NCBI's scope gives the record whose title an earlier batch's report made
 /// (`made_titles::MadeTitles`, `FoundShown::note_made_titles`), in a run with such titles
 /// (`RunRecords::titles`): of each format's batches, by the loads and the titles of its reports.
+/// With them each format's warnings of the titles that the call's reports make
+/// (`ReportedPrefetch::place_titles`; none in a run without such titles).
 #[cold]
 #[inline(never)]
 fn made_title_finds(
@@ -13013,17 +13033,19 @@ fn made_title_finds(
         &[Option<BlastpHitList>],
         &super::seqalign::EngineCounts,
     ),
-    (query_records, subject_records): (&[FastaRecord], &[FastaRecord]),
-    args: &ResolvedBlastpArgs,
+    (query_records, subject_records, args): (&[FastaRecord], &[FastaRecord], &ResolvedBlastpArgs),
     (format_plans, formats, reports): (
         &[BlastpReport],
         &mut [crate::api::local_blast::FormatOutput<'_>],
         &BlastpReports<'_>,
     ),
-) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
+) -> Result<(
+    Option<(crate::report::query_bioseq::FoundShown, usize)>,
+    Vec<Vec<crate::report::made_titles::TitleWarning>>,
+)> {
     let of_titles = |run: &&RunRecords| run.titles.is_some();
     let (Some(run), Some(reads)) = (reports.record_hits.filter(of_titles), reads) else {
-        return Ok(seen);
+        return Ok((seen, Vec::new()));
     };
     let (mut seen, first) = seen.unwrap_or_else(|| {
         let first = reports.query_scopes.map_or(0, |scopes| scopes.first());
@@ -13076,9 +13098,19 @@ fn made_title_finds(
             (last, args.app.name()),
         )?);
     }
+    let mut warnings: Vec<_> = finds
+        .iter_mut()
+        .map(|format| std::mem::take(&mut format.warnings))
+        .collect();
+    if reports.epilog {
+        for (index, warnings) in warnings.iter_mut().enumerate() {
+            let titles = &mut held.format(index).titles;
+            warnings.extend(titles.epilog(0, hit_lists.len(), args.app.name()));
+        }
+    }
     drop(held);
     if finds.iter().all(|format| format.finds.is_empty()) {
-        return Ok(Some((seen, first)));
+        return Ok((Some((seen, first)), warnings));
     }
     let reported = |queries: std::ops::Range<usize>, subject: usize| {
         let ordinal = subject.checked_sub(first_subject).map(|at| at as u32);
@@ -13099,7 +13131,42 @@ fn made_title_finds(
         ))
     };
     seen.note_made_titles(finds, formats, reported, record, true)?;
-    Ok(Some((seen, first)))
+    Ok((Some((seen, first)), warnings))
+}
+
+impl report_prep::ReportedPrefetch {
+    /// Gives the first format of `outputs` that writes a report its warnings of the titles that the
+    /// call's reports make (`warnings` by format, [`made_title_finds`]) where NCBI writes each: a
+    /// query's own title after the query's warnings `lines`, a record's where the report first
+    /// reads it, and a held report's where it is made (`made_titles::TitleTexts`).
+    fn place_titles(
+        &mut self,
+        mut warnings: Vec<Vec<crate::report::made_titles::TitleWarning>>,
+        outputs: &ReportOutputs<'_>,
+        reports: &BlastpReports<'_>,
+        lines: &mut [Vec<u8>],
+    ) {
+        if warnings.iter().all(Vec::is_empty) {
+            return;
+        }
+        let mut formats = outputs.formats.iter();
+        let Some(first) = formats.position(|format| !format.refusal.refused()) else {
+            return;
+        };
+        let first_subject = reports
+            .delta_result
+            .map_or(0, |result| result.first_subject);
+        let texts = crate::report::made_titles::TitleTexts::of(
+            std::mem::take(&mut warnings[first]),
+            |subject| Some(subject.checked_sub(first_subject)? as u32),
+        );
+        for (query, text) in texts.queries {
+            lines[query].extend(text);
+        }
+        // Only a `-subject` run makes these titles, whose subjects' loads write no texts.
+        self.subject_reads = texts.reads;
+        self.held_arrivals.extend(texts.held);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -14907,12 +14974,11 @@ fn prefetch_call<'a>(
         (reports, &mut outputs.formats[..]),
         ranges.query_input.range_length.is_none(),
     )?;
-    let subject_seen = made_title_finds(
+    let (subject_seen, title_warnings) = made_title_finds(
         subject_seen,
         (record_reads.as_deref(), &batch_prefetch),
         (&records_parsed, &hit_lists, &engine_counts),
-        (query_records, subject_records),
-        &args,
+        (query_records, subject_records, &args),
         (format_plans, &mut outputs.formats[..], reports),
     )?;
     let subject_found = subject_seen
@@ -15048,6 +15114,7 @@ fn prefetch_call<'a>(
     })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
+    prefetched.place_titles(title_warnings, outputs, reports, &mut query_warning_lines);
     // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
     write_posts_as_made(&args, &mut prefetched, &mut *outputs.diagnostics)?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first

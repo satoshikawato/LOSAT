@@ -31,7 +31,7 @@ fn x_with_units(
     std::sync::Arc::new(XSubjectPlan {
         frames: XFrames::of(plan.frames[0].orig_len),
         buffers,
-        home: XPlanHome::Search,
+        own: false,
     })
 }
 
@@ -2182,6 +2182,62 @@ fn c5_ring_pages_share_the_limit_and_give_it_back_when_evicted() {
     drop(again);
     drop(ring);
     assert_eq!(budget.load(Relaxed), 0);
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): a page takes over the large buffers of the page it replaces
+// in its cell when no reader holds that one, and they wait until a reader leaves the new page. A
+// ring with a page for every `PAGE_SUBJECTS` subjects replaces none, and its plans have buffers of
+// their own, as those of the store of the whole search.
+#[test]
+fn c5_a_page_takes_over_the_buffers_of_the_page_it_replaces() {
+    let mapped = crate::utils::x_mapped::X_MAPPED_ALLOCATOR;
+    let waiting = |page: &XSubjectSide| match &page.home {
+        XPlanHome::Page(spares) => Some(spares.waiting()),
+        _ => None,
+    };
+    let subject = x_test_subject(70_000);
+    let large = XSubjectSide::plan_bytes_of(70_000);
+    x_leave_page();
+    for (pages, subjects, replaces) in [
+        (2, 2 * PAGE_SUBJECTS, false),
+        (2, PAGE_SUBJECTS + 6, false),
+        (2, 2 * PAGE_SUBJECTS + 1, true),
+        (1, 2 * PAGE_SUBJECTS, true),
+    ] {
+        let what = format!("{pages} pages, {subjects} subjects");
+        let ring = TranslationPages::ring(pages, subjects, 1, false, XSubjectSide::KEEP_LIMIT);
+        let first = ring.read(0).unwrap();
+        let empty = (mapped && replaces).then_some(0);
+        assert_eq!(waiting(&first), empty, "{what}");
+        drop(x_c5_plan(&subject, Some((&*first, 0))));
+        assert_eq!(first.kept_bytes(), large);
+        drop(first);
+        if !replaces {
+            x_leave_page();
+            continue;
+        }
+        // The first subject of the page that takes cell 0.
+        let next = pages * PAGE_SUBJECTS;
+        for pinned in [true, false] {
+            // This thread still keeps page 0 while another one replaces it, or left it before.
+            if !pinned {
+                drop(x_c5_plan(&subject, Some((&*ring.read(0).unwrap(), 0))));
+                x_leave_page();
+            }
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let page = ring.read(next).unwrap();
+                    let kept = if pinned { 0 } else { large };
+                    assert_eq!(waiting(&page), mapped.then_some(kept), "{what}");
+                    drop(page);
+                    x_leave_page();
+                    let page = ring.acquire(next).unwrap();
+                    assert_eq!(waiting(&page), empty, "{what}: left");
+                });
+            });
+            x_leave_page();
+        }
+    }
 }
 
 // No NCBI counterpart (LOSAT_X_TBNPAGES): a search of no more than 512 subjects never evicts a

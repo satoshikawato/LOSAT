@@ -3711,7 +3711,7 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
 // the pool and each plan gives its buffers back on the thread that made it.
 #[test]
 fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
-    use crate::algorithm::tblastn::search_seed::{XPlanBuffers, XPlanHome};
+    use crate::algorithm::tblastn::search_seed::XPlanBuffers;
     use crate::algorithm::tblastn::x_subject_translate::{x_drop_buffers, x_kept_residues};
     let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec()];
     let subjects: Vec<Vec<u8>> = (0..40usize)
@@ -3750,7 +3750,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
                     residues: vec![0; 64],
                     ..XPlanBuffers::EMPTY
                 },
-                &XPlanHome::Once,
+                true,
             );
             assert_eq!(x_kept_residues(), 64);
             run_local_for_report(
@@ -3774,7 +3774,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
                     residues: vec![0; 64],
                     ..XPlanBuffers::EMPTY
                 },
-                &XPlanHome::Once,
+                true,
             );
             assert_eq!(x_kept_residues(), 64);
             x_run_local_for_report_in_pool(

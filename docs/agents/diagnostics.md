@@ -1511,15 +1511,17 @@ Rebuilding less:
   packed subject's frame of 1 MiB or more goes to `X_BYTES` in a `-db` search); a plan made for one use takes its thread's kept
   buffers (`TBNFRAMEREUSE`).
   Where the ring has fewer pages than the subjects fill, so that it replaces them, the other buffers of
-  128 KiB or more of its plans are mapped too (64-bit glibc) and go from the dropped plans of a
-  replaced page to the ring's next plans (`XPlanSpares`), which grow or shrink the nearest one in place
-  (`mremap`). From the heap they left holes (2,400 proteins against 1,030 sequences, 31 of them of 700
-  kb, `-db`, 4 threads, peak anonymous memory, medians of 8 runs of one build, no huge pages: 101 MiB
-  from the heap, 67 MiB mapped); mapped again for every plan they faulted again on every page. The
-  buffers in use and waiting are together never more bytes than were in use at once before (lib tests
-  `c5_large_buffers_of_page_plans_are_mapped`,
-  `c5_plans_of_a_ring_take_the_buffers_of_its_dropped_plans`,
-  `c5_only_a_ring_that_replaces_pages_has_spares`).
+  128 KiB or more of its plans are mapped too (64-bit glibc). From the heap they left holes (2,400
+  proteins against 1,030 sequences, 31 of them of 700 kb, `-db`, 4 threads, peak anonymous memory,
+  medians of 8 runs of one build, no huge pages: 101 MiB from the heap, 67 MiB mapped). Mapped again
+  for every plan they faulted again on every page, so those of a replaced page that no reader holds go
+  to the plans of the page that took its cell (`XPageSpares`), each of which grows or shrinks the one
+  nearest in size in place (`mremap`). The waiting buffers and the new page's plans are together never
+  more bytes than the replaced page's plans or the new page's own, and what still waits when a reader
+  leaves the new page is freed. A packed subject's frame of 1 MiB or more never waits (lib tests
+  `c5_large_buffers_of_page_plans_are_mapped`, `c5_a_plan_takes_the_waiting_buffer_nearest_in_size`,
+  `c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page`,
+  `c5_a_page_takes_over_the_buffers_of_the_page_it_replaces`).
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,

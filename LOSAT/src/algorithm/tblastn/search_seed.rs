@@ -491,20 +491,20 @@ impl XPlanBuffers {
 pub(super) struct XSubjectPlan {
     pub frames: XFrames,
     pub(super) buffers: XPlanBuffers,
-    /// Where its buffers go when it is dropped.
-    pub(super) home: XPlanHome,
+    /// Made for one use (`x_scan_plan`): its buffers go back to its thread when it is dropped
+    /// (`x_subject_translate::x_drop_buffers`).
+    pub(super) own: bool,
 }
 
-/// Who holds a plan, and so where its buffers come from (`x_subject_translate::x_plan_buffers`) and
-/// go (`x_drop_buffers`).
+/// Who holds a plan, and so where its buffers come from (`x_subject_translate::x_plan_buffers`).
 pub(super) enum XPlanHome {
     /// Made for one use (`x_scan_plan`): the buffers its thread keeps for that.
     Once,
-    /// Kept to the end of the search: buffers of its own.
+    /// Kept by a store that replaces no page: buffers of its own.
     Search,
-    /// Kept while its page is in a ring that replaces its pages: large buffers from the ring's
-    /// spares, others of its own.
-    Page(std::sync::Arc<super::x_subject_translate::XPlanSpares>),
+    /// Kept by a page of a ring that replaces its pages: large buffers from those of the page it
+    /// replaced, others of its own.
+    Page(super::x_subject_translate::XPageSpares),
 }
 
 // No NCBI counterpart: reads the parts of a plan; it changes no value NCBI computes.
@@ -533,7 +533,7 @@ impl XSubjectPlan {
 // buffers to the next such plan of the thread instead.
 impl Drop for XSubjectPlan {
     fn drop(&mut self) {
-        super::x_subject_translate::x_drop_buffers(std::mem::take(&mut self.buffers), &self.home);
+        super::x_subject_translate::x_drop_buffers(std::mem::take(&mut self.buffers), self.own);
     }
 }
 
@@ -603,9 +603,8 @@ pub(super) enum TranslationPages {
         /// Kept bytes of the live pages of the search, within `limit`.
         budget: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         limit: usize,
-        /// Where its pages' plans are kept: `XPlanHome::Page` when the ring has fewer pages than
-        /// the subjects fill, so that it replaces them.
-        home: XPlanHome,
+        /// Whether the ring has fewer pages than the subjects fill, so that it replaces them.
+        replaces: bool,
     },
 }
 
@@ -655,7 +654,9 @@ static X_RINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// end of its loop over the subjects of a batch or over the chunks of a flow. A thread that read no
 /// ring keeps none, and this does nothing.
 pub(super) fn x_leave_page() {
-    drop(X_READER_PAGE.try_with(std::cell::Cell::take));
+    if let Ok(Some((_, page))) = X_READER_PAGE.try_with(std::cell::Cell::take) {
+        page.left();
+    }
 }
 
 /// Calls `x_leave_page` when it goes out of scope.
@@ -767,19 +768,16 @@ impl TranslationPages {
         mask_lowercase: bool,
         limit: usize,
     ) -> Self {
-        let replaces = pages.max(1) < subjects.div_ceil(PAGE_SUBJECTS);
-        let spares = replaces
-            .then(super::x_subject_translate::XPlanSpares::of_ring)
-            .flatten();
+        let pages = pages.max(1);
         Self::Ring {
             id: X_RINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             subjects,
             gencode,
             mask_lowercase,
-            cells: (0..pages.max(1)).map(|_| PageCell::default()).collect(),
+            cells: (0..pages).map(|_| PageCell::default()).collect(),
             budget: std::sync::Arc::default(),
             limit,
-            home: spares.map_or(XPlanHome::Search, XPlanHome::Page),
+            replaces: pages < subjects.div_ceil(PAGE_SUBJECTS),
         }
     }
 
@@ -789,7 +787,7 @@ impl TranslationPages {
     // construction, wait on a OnceLock or destruction of a plan takes place with the lock held.
     /// The store of subject `oid`, or `None` past the subjects of the search.
     pub(super) fn acquire(&self, oid: usize) -> Option<XPage<'_>> {
-        let (subjects, gencode, mask_lowercase, cells, budget, limit, home) = match self {
+        let (subjects, gencode, mask_lowercase, cells, budget, limit, replaces) = match self {
             Self::Whole(side) => return (oid < side.slots.len()).then_some(XPage::Whole(side)),
             Self::Ring {
                 subjects,
@@ -798,7 +796,7 @@ impl TranslationPages {
                 cells,
                 budget,
                 limit,
-                home,
+                replaces,
                 ..
             } => (
                 *subjects,
@@ -807,7 +805,7 @@ impl TranslationPages {
                 cells,
                 budget,
                 *limit,
-                home,
+                *replaces,
             ),
         };
         if oid >= subjects {
@@ -830,9 +828,12 @@ impl TranslationPages {
             .and_then(|(_, page)| page.upgrade());
         let page = pinned.unwrap_or_else(|| {
             let length = (subjects - first).min(PAGE_SUBJECTS);
-            let mut side = XSubjectSide::with_limit(length, gencode, mask_lowercase, limit)
-                .sharing(budget, home);
+            let mut side =
+                XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget);
             side.first = first;
+            if replaces {
+                side.home = XPlanHome::of_page();
+            }
             Page::new(side)
         });
         entry
@@ -846,7 +847,9 @@ impl TranslationPages {
         }
         drop(entry);
         // The page it replaced goes (when no reader pins it) after the lock is released.
-        drop(old);
+        if let Some(old) = old.and_then(Page::into_inner) {
+            page.replacing(old);
+        }
         Some(XPage::Ring(page))
     }
 
@@ -867,7 +870,9 @@ impl TranslationPages {
             Some((ring, page)) if ring == id && page.has_subject(oid) => page,
             other => {
                 // The page of the previous subject goes before the cell is locked.
-                drop(other);
+                if let Some((_, page)) = other {
+                    page.left();
+                }
                 match self.acquire(oid)? {
                     XPage::Ring(page) => page,
                     other => return Some(other),
@@ -878,18 +883,6 @@ impl TranslationPages {
             ring: id,
             page: Some(page),
         }))
-    }
-
-    /// Whether the plans of this store take their large buffers from spares, for tests.
-    #[cfg(test)]
-    pub(super) fn has_spares(&self) -> bool {
-        matches!(
-            self,
-            Self::Ring {
-                home: XPlanHome::Page(_),
-                ..
-            }
-        )
     }
 
     /// The budget the pages of a ring share, for tests.
@@ -971,7 +964,7 @@ pub(super) struct XSubjectSide {
     /// The kept bytes of all live pages of the search (LOSAT_X_TBNPAGES), held within `limit`
     /// (`None`: `kept_bytes` is). A page gives its bytes back when it is dropped.
     budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-    /// Where the kept plans' buffers come from: `XPlanHome::Search`, or the ring's.
+    /// Where the kept plans' buffers come from: `XPlanHome::Search` or `Page`.
     home: XPlanHome,
 }
 
@@ -1073,18 +1066,27 @@ impl XSubjectSide {
         }
     }
 
-    /// This page's plans reserved within the search's `budget`, their buffers from the ring's
-    /// `home` (LOSAT_X_TBNPAGES).
-    fn sharing(
-        mut self,
-        budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        home: &XPlanHome,
-    ) -> Self {
+    /// This page's plans reserved within the search's `budget` (LOSAT_X_TBNPAGES).
+    fn sharing(mut self, budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
         self.budget = Some(std::sync::Arc::clone(budget));
-        if let XPlanHome::Page(spares) = home {
-            self.home = XPlanHome::Page(std::sync::Arc::clone(spares));
-        }
         self
+    }
+
+    /// Takes the large buffers of the plans of `old`, the page this one replaced, which no reader
+    /// holds, for its own plans, and drops the rest.
+    fn replacing(&self, mut old: Self) {
+        if let XPlanHome::Page(spares) = &self.home {
+            let plans = old.slots.iter_mut().filter_map(|slot| slot.plan.take()?);
+            spares.fill(plans.filter_map(std::sync::Arc::into_inner));
+        }
+    }
+
+    /// A reader leaves this page: it has come to every subject, so the plans are made, and the
+    /// buffers that wait for more are freed.
+    fn left(&self) {
+        if let XPlanHome::Page(spares) = &self.home {
+            spares.free();
+        }
     }
 
     /// Reserves `bytes` of a kept plan within the limit (the search's budget for a page of a

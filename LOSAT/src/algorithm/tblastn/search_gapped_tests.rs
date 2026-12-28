@@ -52,7 +52,7 @@ fn one_hit_plan(length: usize, frames: &[QueryFrame]) -> XSubjectPlan {
     XSubjectPlan {
         frames: laid_out,
         buffers,
-        home: XPlanHome::Search,
+        own: false,
     }
 }
 

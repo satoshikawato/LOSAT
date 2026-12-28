@@ -84,7 +84,7 @@ fn reference_plan(
     Ok(Arc::new(XSubjectPlan {
         frames: laid_out,
         buffers,
-        home: XPlanHome::Search,
+        own: false,
     }))
 }
 
@@ -858,7 +858,7 @@ fn c5_the_kept_buffers_are_bounded() {
             assert_eq!(frame.capacity(), x_frame_capacity(frame.len()));
         }
         let at = buffers.residues.as_ptr();
-        x_drop_buffers(buffers, &XPlanHome::Once);
+        x_drop_buffers(buffers, true);
         at
     };
     let longest = 786_428;
@@ -884,7 +884,7 @@ fn c5_the_kept_buffers_are_bounded() {
     listed
         .units
         .reserve_exact(X_JOINED_BYTES / size_of::<XUnit>() + 1);
-    x_drop_buffers(listed, &XPlanHome::Once);
+    x_drop_buffers(listed, true);
     assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     let units = x_plan_buffers(&XPlanHome::Once, &XFrames::of(300), x_frame_buffer).units;
     assert_eq!(units.capacity(), 0, "a longer list of units is freed");
@@ -893,7 +893,7 @@ fn c5_the_kept_buffers_are_bounded() {
         let capacity =
             own_size.residues.capacity() + own_size.long.iter().map(Vec::capacity).sum::<usize>();
         assert_eq!(capacity, bytes(length));
-        x_drop_buffers(own_size, &XPlanHome::Search);
+        x_drop_buffers(own_size, false);
         assert_eq!(x_kept_residues(), 0, "a kept plan's buffers are freed");
     }
     // The frames of a plan made from letters have their own size, however long.
@@ -923,12 +923,14 @@ fn c5_large_buffers_of_page_plans_are_mapped() {
         return;
     }
     drop(fresh);
-    let spares = XPlanSpares::of_ring().expect("64-bit glibc");
-    let home = XPlanHome::Page(Arc::clone(&spares));
-    // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame), each taking
-    // the buffers of those before it, and back.
+    // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame), each in a
+    // page that replaced the page of the one before it, and back.
     let up = [65_536, 100_000, 786_000, 800_000, 1_000_000];
+    let mut replaced = Vec::new();
     for bases in up.into_iter().chain(up.into_iter().rev()) {
+        let spares = XPageSpares::default();
+        spares.fill(replaced.drain(..));
+        let home = XPlanHome::Page(spares);
         let letters = b"ACGTTGCA".repeat(bases / 8);
         let packed = PackedNucleotide::from_subject_letters(&letters).expect("letters");
         let plans = [
@@ -942,98 +944,119 @@ fn c5_large_buffers_of_page_plans_are_mapped() {
                 assert_eq!(buffer.capacity(), buffer.len(), "{bases} bases");
             }
         }
+        replaced.extend(plans);
     }
-    assert_eq!(spares.bytes().1, 0, "no plan is left");
 }
 
-// No NCBI counterpart: test of the spares of a ring; it does not change any value NCBI computes.
-// A plan of a page takes the waiting buffer nearest in size, grown or shrunk to its own size, and is
-// still the reference plan of its letters; the buffers in use and waiting are never more bytes than
-// were in use at once; a plan without a large buffer, or kept to the end of the search, has nothing
-// from them.
-#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+// No NCBI counterpart: test of a page's spares; it does not change any value NCBI computes.
+// A plan takes the waiting buffer nearest in size and grows or shrinks it: shown by the bytes left
+// in it, since a new mapping can have the address of a freed one.
 #[test]
-fn c5_plans_of_a_ring_take_the_buffers_of_its_dropped_plans() {
-    use crate::sequence::packed_subject::PackedNucleotide;
-    let spares = XPlanSpares::of_ring().expect("64-bit glibc");
-    let home = XPlanHome::Page(Arc::clone(&spares));
+fn c5_a_plan_takes_the_waiting_buffer_nearest_in_size() {
+    // Subjects of one buffer of residues, filled with 1, 2 and 3; the one of 65,000 bases is too
+    // short to wait and gives the room to grow.
+    let sizes = [(600_000, 3), (200_000, 2), (70_000, 1), (65_000, 9)];
     let bytes = |length: usize| XFrames::of(length).residue_bytes();
-    // The plan of a subject from its letters or its packed bases, compared with the reference.
-    let plan = |length: usize, seed: u64| {
-        let subject = letters(b"ACGTMRSVWYHKDBN", length, seed);
-        let plan = if seed % 2 == 0 {
-            x_table_plan(&subject, 1, false, &home)
-        } else {
-            let packed = PackedNucleotide::from_subject_letters(&subject).expect("letters");
-            x_packed_plan(&packed, 1, &home)
-        };
-        let reference = reference_plan(&subject, 1, false);
-        assert_eq!(x_plan_difference(&plan, &reference), None, "{length} bases");
-        let (waiting, used, most) = spares.bytes();
-        assert!(waiting + used <= most, "{waiting} + {used} > {most}");
-        plan.unwrap()
-    };
-    let held = |plans: &[usize]| plans.iter().map(|&length| bytes(length)).sum::<usize>();
-    // 65,531 bases: 131,074 bytes, the first of 128 KiB or more among these lengths.
-    let small = plan(60_000, 1);
-    assert!(matches!(small.home, XPlanHome::Search));
-    assert_eq!(spares.bytes(), (0, 0, 0));
-    let (a, b) = (plan(70_000, 2), plan(200_000, 3));
-    let both = held(&[70_000, 200_000]);
-    assert_eq!(spares.bytes(), (0, both, both));
-    let at = b.buffers.residues.as_ptr();
-    drop((a, b));
-    assert_eq!(spares.bytes(), (both, 0, both));
-    // The nearest: the one of 200,000 bases, in place, and the one of 70,000 still waits.
-    let c = plan(199_990, 4);
-    assert_eq!(c.buffers.residues.as_ptr(), at);
-    assert_eq!(spares.bytes(), (held(&[70_000]), held(&[199_990]), both));
-    // Grown past what was in use at once: the most is the new sum, and nothing waits.
-    let d = plan(600_000, 5);
-    let most = held(&[199_990, 600_000]);
-    assert_eq!(spares.bytes(), (0, most, most));
-    drop((c, d));
-    // A subject with a buffer per frame takes both and maps four; one with frames of 1 MiB or more
-    // takes none.
-    let e = plan(1_200_000, 6);
-    assert_eq!(e.buffers.long.len(), 6);
-    let most = held(&[1_200_000]);
-    assert_eq!(spares.bytes(), (0, most, most));
-    drop(e);
-    let f = plan(3_200_000, 8);
-    assert_eq!(spares.bytes(), (most, 0, most));
-    drop(f);
-    // A plan that is longer than a waiting buffer frees others where the two would pass the most.
-    let g = plan(700_000, 7);
-    let (waiting, used, still) = spares.bytes();
-    assert_eq!((used, still), (held(&[700_000]), most));
-    assert!(waiting > 0 && waiting + used <= most);
-    drop(g);
-    let kept = x_table_plan(&letters(b"ACGT", 200_000, 9), 1, false, &XPlanHome::Search);
-    assert_eq!(spares.bytes().1, 0);
-    drop(kept);
+    let spares = XPageSpares::default();
+    spares.fill(sizes.into_iter().map(|(length, fill)| {
+        let subject = letters(b"ACGT", length, 5);
+        let mut plan = x_table_plan(&subject, 1, false, &XPlanHome::Search).expect("code 1");
+        plan.buffers.residues.fill(fill);
+        plan
+    }));
+    let large = bytes(600_000) + bytes(200_000) + bytes(70_000);
+    assert_eq!(spares.waiting(), large);
+    let home = XPlanHome::Page(spares);
+    // Grown: the bytes it had, then zeros.
+    let grown = home.buffer(bytes(200_000) + 1_000);
+    assert!(grown[..bytes(200_000)].iter().all(|&byte| byte == 2));
+    assert!(grown[bytes(200_000)..].iter().all(|&byte| byte == 0));
+    // Shrunk to the smallest size that is taken.
+    let shrunk = home.buffer(X_MAPPED_KEPT);
+    assert_eq!(
+        (shrunk.len(), shrunk.capacity()),
+        (X_MAPPED_KEPT, X_MAPPED_KEPT)
+    );
+    assert!(shrunk.iter().all(|&byte| byte == 1));
+    // A smaller one is new, and the last one still waits.
+    assert!(home.buffer(X_MAPPED_KEPT - 1).iter().all(|&byte| byte == 0));
+    let last = home.buffer(bytes(600_000) - 200_000);
+    assert!(last.iter().all(|&byte| byte == 3));
+    // None is left: a new one.
+    assert!(home.buffer(X_MAPPED_KEPT).iter().all(|&byte| byte == 0));
 }
 
-// No NCBI counterpart: which rings have spares; it does not change any value NCBI computes.
-// A ring with a page for every `PAGE_SUBJECTS` subjects replaces none: its plans have buffers of
-// their own, as those of the store of the whole search.
+// No NCBI counterpart: test of a page's spares; it does not change any value NCBI computes.
+// The waiting buffers and the plans made in the page are never more bytes than the replaced page's
+// plans or its own: every plan counts, also one that takes none (short, or with frames of 1 MiB or
+// more), and the plans are the reference plans of their letters.
 #[test]
-fn c5_only_a_ring_that_replaces_pages_has_spares() {
-    use super::super::search_seed::{TranslationPages, PAGE_SUBJECTS};
-    for (pages, subjects, replaces) in [
-        (16, 16 * PAGE_SUBJECTS, false),
-        (16, 16 * PAGE_SUBJECTS + 1, true),
-        (2, PAGE_SUBJECTS + 6, false),
-        (1, PAGE_SUBJECTS + 6, true),
-    ] {
-        let ring = TranslationPages::ring(pages, subjects, 1, false, 1 << 20);
-        let spares = crate::utils::x_mapped::X_MAPPED_ALLOCATOR && replaces;
-        assert_eq!(
-            ring.has_spares(),
-            spares,
-            "{pages} pages, {subjects} subjects"
-        );
-    }
+fn c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page() {
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let bytes = |lengths: &[usize]| -> usize {
+        let plans = lengths.iter().map(|&length| XFrames::of(length));
+        plans.map(|frames| frames.residue_bytes()).sum()
+    };
+    // The plans of a page from letters and packed bases by turns, each compared with the reference.
+    let page = |replaced: Vec<XSubjectPlan>, lengths: &[usize]| {
+        let old: usize = replaced
+            .iter()
+            .map(|plan| plan.frames.residue_bytes())
+            .sum();
+        let spares = XPageSpares::default();
+        spares.fill(replaced.into_iter());
+        let home = XPlanHome::Page(spares);
+        let waiting = || match &home {
+            XPlanHome::Page(spares) => spares.waiting(),
+            _ => unreachable!(),
+        };
+        let mut plans = Vec::new();
+        let mut waited = vec![waiting()];
+        for (index, &length) in lengths.iter().enumerate() {
+            let subject = letters(b"ACGTMRSVWYHKDBN", length, length as u64);
+            let plan = if index % 2 == 0 {
+                x_table_plan(&subject, 1, false, &home)
+            } else {
+                let packed = PackedNucleotide::from_subject_letters(&subject).expect("letters");
+                x_packed_plan(&packed, 1, &home)
+            };
+            let reference = reference_plan(&subject, 1, false);
+            assert_eq!(x_plan_difference(&plan, &reference), None, "{length} bases");
+            plans.push(plan.expect("genetic code 1"));
+            let made = bytes(&lengths[..=index]);
+            assert!(
+                waiting() == 0 || waiting() + made <= old,
+                "{lengths:?} {index}"
+            );
+            waited.push(waiting());
+        }
+        (plans, waited)
+    };
+    // 65,532 bases have 131,072 bytes, the first of 128 KiB; a subject of 1,200,000 has a buffer for
+    // each frame; the frames of one of 3,300,000 are 1 MiB or more and never wait.
+    let long = [1_200_000, 200_000, 70_000, 65_532, 65_531, 3_300_000, 500];
+    let (plans, waited) = page(Vec::new(), &long);
+    assert_eq!(waited, [0; 8]);
+    // The same page again: each large buffer is taken by a plan of its size.
+    let (plans, waited) = page(plans, &long);
+    assert_eq!(waited[0], bytes(&long[..4]));
+    assert_eq!(waited[1..5], [1, 2, 3, 4].map(|made| bytes(&long[made..4])));
+    // Ever shorter subjects: short plans that take no buffer free those they have no room for.
+    let falling = [900_000, 300_000, 60_000, 60_000, 60_000];
+    let (plans, waited) = page(plans, &falling);
+    assert!(waited[2] > 0);
+    let (plans, waited) = page(plans, &[60_000; 28]);
+    assert_eq!(waited[0], bytes(&falling[..2]));
+    assert!(waited[1..].windows(2).all(|pair| pair[1] <= pair[0]) && waited[28] == 0);
+    // A long subject whose frames come from elsewhere counts too.
+    let (_, waited) = page(
+        plans
+            .into_iter()
+            .chain(page(Vec::new(), &[400_000]).0)
+            .collect(),
+        &[500, 3_300_000],
+    );
+    assert_eq!(waited, [bytes(&[400_000]), bytes(&[400_000]), 0]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see

@@ -350,8 +350,10 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
         let query = fasta.0.display().to_string();
         let argv = argv_of(program, db, &query);
         let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+        let twenty = "20 qseqid sscinames";
         for (formats, own) in [
             (["5", six, seven, "11"], &b"axonomy"[..]),
+            (["5", twenty, seven, "11"], b"axonomy"),
             (["5", "11", six, "0"], b"Bad char"),
         ] {
             let later = assert_later_receivers_as_alone(&argv, &formats);
@@ -382,6 +384,9 @@ fn the_receivers_hold_the_warnings_of_prologs_and_epilogs() {
             [seven, six, twenty],
             [twenty, six, seven],
             ["0", twenty, seven],
+            // The archive saves no prolog's warning: its bytes are its run alone's.
+            [twenty, six, "11"],
+            [six, twenty, "11"],
         ] {
             assert_later_receivers_as_alone(&argv, &formats);
         }

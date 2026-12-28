@@ -8561,7 +8561,9 @@ fn write_run_prolog<'s>(
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(args, source);
     let intro = blastn_intro(args);
-    write_pairwise_prologs(outputs, output_formats, intro, &shown, true)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, output_formats, intro, &shown, true)
+    })?;
     let (mut batching, overlap_error) = match batching {
         Ok(batching) => batching,
         Err(error) => {

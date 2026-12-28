@@ -2156,7 +2156,9 @@ fn search_after_formatter(
         observer.queries_begin();
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
-    write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, &args, &run_subjects.shown)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
     // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
     // read here, after the prolog and before any query is read, where a value of its environment

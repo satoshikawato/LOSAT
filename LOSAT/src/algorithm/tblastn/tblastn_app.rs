@@ -2824,17 +2824,19 @@ fn search(
     };
     // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
     // read and its request written (`write_first_batch_prologs`), as in every program.
-    write_first_batch_prologs(
-        outputs,
-        subject_path.map(|path| path.as_path()),
-        subjects.len(),
-        subject_letters,
-        pairwise_database.as_ref(),
-        args.tabular_taxdb.unwrap_or(false),
-        program,
-        resolved.html.as_deref(),
-        true,
-    )?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_first_batch_prologs(
+            outputs,
+            subject_path.map(|path| path.as_path()),
+            subjects.len(),
+            subject_letters,
+            pairwise_database.as_ref(),
+            args.tabular_taxdb.unwrap_or(false),
+            program,
+            resolved.html.as_deref(),
+            true,
+        )
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-278
     // The command line's queries are read here, after the prologs: a run that ends at the prologs
     // reads none of them, as NCBI's (`QueryInputs::read`).

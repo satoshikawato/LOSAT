@@ -1366,11 +1366,12 @@ pub(crate) fn later_receivers<'s>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-/// Where a part of the format at `index` that belongs to no query (its prolog, its epilog) writes
-/// its standard error, such as the warning of the formatter that it makes (`x_CheckTaxDB`): as its
-/// reports, to the caller's receiver of the format (`later_receivers`), and for the call's `first`
-/// written format, not in a later search of the call, to the diagnostics too. Without receivers
-/// the first format's go to the diagnostics and a later one's nowhere.
+/// Where a part of the format at `index` that is no query's report (its prolog, its epilog,
+/// BLASTX's posts of a batch's reads) writes its standard error, such as the warning of the
+/// formatter that it makes (`x_CheckTaxDB`): as its reports, to the caller's receiver of the format
+/// (`later_receivers`), and for the call's `first` written format, not in a later search of the
+/// call, to the diagnostics too. Without receivers the first format's go to the diagnostics and a
+/// later one's nowhere.
 pub(crate) fn run_part_stderr<'s>(
     (later, index, later_search): (&'s mut Option<&mut [LaterPosts]>, usize, bool),
     first: bool,

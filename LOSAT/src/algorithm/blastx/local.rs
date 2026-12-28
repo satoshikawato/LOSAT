@@ -888,8 +888,10 @@ fn write_run(
                 crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
             (crate::api::local_blast::ReportStderr::Dropped, Some(posts))
         };
-        report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
-            .map_err(report_error)?;
+        crate::report::query_warnings::unsaved(archive, || {
+            report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
+        })
+        .map_err(report_error)?;
         if let Some(document) = &mut documents[index] {
             let mut start = Vec::new();
             document.document_mut().start(&mut start);

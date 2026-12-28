@@ -8066,16 +8066,15 @@ fn write_prolog(
                 Some(database) => database.taxdb_found(),
                 None => args.subject_taxdb_found,
             };
-            super::tabular::write_tabular_prolog_warning(
-                spec,
-                taxdb_found,
-                args.app.ncbi_name(),
-                &mut crate::api::local_blast::run_part_stderr(
-                    (&mut outputs.later_warnings, index, later_search),
-                    Some(index) == first,
-                    &mut *outputs.diagnostics,
-                ),
-            )?;
+            let mut stderr = crate::api::local_blast::run_part_stderr(
+                (&mut outputs.later_warnings, index, later_search),
+                Some(index) == first,
+                &mut *outputs.diagnostics,
+            );
+            let name = args.app.ncbi_name();
+            crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+                super::tabular::write_tabular_prolog_warning(spec, taxdb_found, name, &mut stderr)
+            })?;
         }
     }
     // LOSAT's refusals of the masked search (`ResolvedMask::check_losat_limits`) come where NCBI
@@ -8113,7 +8112,9 @@ fn write_prolog(
     }
     // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
     // read and its request written (`write_pairwise_prologs`), as in every program.
-    write_pairwise_prologs(args, subject_source, subject_label, outputs, true)
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(args, subject_source, subject_label, outputs, true)
+    })
 }
 
 /// The search after its prologs (`write_prolog`), of the queries `query_records` (read after them
@@ -16161,8 +16162,7 @@ fn report_call(
         // lookups, go to the format's standard error at every format (`stderr`: the diagnostics,
         // or a later format's receiver, or nowhere where the caller gives none), and the archive
         // saves the warnings of its batches' queries; so do the Seq-annots' posts of the bytes that
-        // NCBI's
-        // stream replaces (`seqalign::write_query_to`). What each format's reports write to
+        // NCBI's stream replaces (`seqalign::write_query_to`). What each format's reports write to
         // standard error also goes to the caller's receiver of the format
         // (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
         // The first format's writer also writes the texts of the subjects that the reports

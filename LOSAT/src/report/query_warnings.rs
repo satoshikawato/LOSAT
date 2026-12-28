@@ -1411,8 +1411,10 @@ impl Write for PostsAfterReport<'_> {
     }
 }
 
-/// `ArchiveHandle::unsaved` of a call that may have no archive.
-fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
+/// `ArchiveHandle::unsaved` of a call that may have no archive: the posts of the search's first
+/// format, and those of every format's prolog (outfmt 20's formatter's warning, a `-html` prolog's
+/// references), which a run of the archive alone does not write.
+pub(crate) fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
     match archive {
         Some(archive) => archive.unsaved(write),
         None => write(),

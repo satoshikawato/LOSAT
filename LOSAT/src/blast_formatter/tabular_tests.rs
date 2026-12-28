@@ -1582,6 +1582,31 @@ fn the_family_firsts_of_shared_ids_are_those_of_the_rows() {
     }
 }
 
+/// The prefetch's read gives equal Seq-ids of two Seq-aligns as one reference, whose address its
+/// readers ask, and ids that differ in their name alone as two.
+#[test]
+fn the_prefetch_reads_equal_ids_as_one_reference() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let gb = "genbank { accession \"AB000011\", version 1 }";
+    let gb_named = "genbank { name \"NAMEX\", accession \"AB000011\", version 1 }";
+    let values = [gb, gb_named, gb, gb_named].map(|subject| {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ \
+             local str \"q\", {subject} }}, starts {{ 0, 0 }}, lens {{ 4 }} }} }}"
+        );
+        let (value, _) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        value.unwrap()
+    });
+    let aligns = values.each_ref().map(|v| V::new(named::SEQ_ALIGN, v));
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let ids = prefetch_reads(&[0..1, 1..4], &aligns, None, format)
+        .unwrap()
+        .unwrap();
+    assert!(std::ptr::eq(ids[0], ids[2]) && std::ptr::eq(ids[1], ids[3]));
+    assert_ne!(ids[0], ids[1]);
+}
+
 // Fix round 7 of item L2Q of line RG-F3 (2026-12-06): a result whose Seq-id is its query's own
 // (the same reference) is answered by one walk over the index; its answer is the one of the same
 // bytes in another place (the keys read again). Over every form of six queries (two sharing an id,

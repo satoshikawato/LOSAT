@@ -4750,6 +4750,22 @@ in one hit after that of `holder`, and the rows of both hits are those of one se
 
     for d in za zb zc zd; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
 
+`hd` (nucleotide) and `ht` (nucleotide) hold `gb|AAA00005.1|`, `gb|AAA00005|` and `gb|AAA00005.2|` and two other sequences
+each; `-sorthits 3` puts the three in one hit, `gb|AAA00005|` in the middle. The display skips the middle alignment before
+its heading, and the id of the alignment that it showed last stays `gb|AAA00005.1|`, which does not match
+`gb|AAA00005.2|`: the third has a heading of its own inside the hit, and with `-html` the `blast_rank` of the headings after
+it counts both (rows `db.sh1ids.blastn.mid.*` and `db.sh1ids.tblastn.mid.*`). In `hd` (query
+`tests/fasta/outfmt0/x1bo_q.fna`, BLASTN `-ungapped`) the middle one starts left of the query; in `ht` the query
+`q15.faa`, whose id is `gb|AAA00005.2|`, is found for it with `-parse_deflines`, and the translation of the query's letters
+throws. `ha`, `hb` and `hc` (proteins, searched as `-db "ha hb hc"` with `q14.faa` and `PRE_FETCH_SEQS_LIMIT=0`) hold
+`gb|HHH00001.1|gb|ZZZ00001.1| holder`, then `gb|AAA00005.1| one`, `gb|ZZZ00001.1| zet` and `gb|CCC00001.1| cee`, then
+`gb|AAA00005| bare`: the hit of `zet` between those of `one` and `bare` loads the record of `ha`, which throws, so none of
+its alignments is shown, and those of `bare` follow without a heading (rows `db.sh1ids.blastp.gap.*`). Made with NCBI BLAST+
+2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
+
+    for d in hd ht; do makeblastdb -in $d.fna -dbtype nucl -parse_seqids -title $d -out $d; done
+    for d in ha hb hc; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+
 `t` holds the two proteins of `g` as `gb|AAA00005.1| line L1` and `gb|AAA00005.2|NAMEB line L2`, for the archives
 `sh1_ids_name.asn` and `sh1_ids_gone.asn` of `tests/blast_formatter`, in which a Seq-align names the second by
 `gb||NAMEB` alone; `sh1_ids_table.asn`, `sh1_ids_table3.asn`, `sh1_ids_part.asn` and `sh1_ids_global.asn` are archives

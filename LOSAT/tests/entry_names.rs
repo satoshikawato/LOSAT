@@ -307,35 +307,29 @@ fn the_default_directory_is_the_executables_and_the_links_are_relative() {
 /// After `losat.exe` is replaced, the next `--install-shims` makes them links to the new file.
 #[cfg(windows)]
 #[test]
-fn the_windows_names_take_no_space_and_follow_a_new_executable() {
+fn the_windows_names_are_one_file_and_follow_a_new_executable() {
     use std::io::Write;
 
+    let append = |path: &Path, byte: u8| {
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
     let dir = temp_dir("one-file");
     let exe = shim(&dir, "losat");
-    for added in 1..=2 {
-        // The second time over the first `losat.exe`, which leaves the names on the old file.
+    for build in 1..=2 {
+        // The second build comes over the first one, which the names still hold.
         let _ = fs::remove_file(&exe);
         fs::copy(losat(), &exe).unwrap();
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&exe)
-            .and_then(|mut file| file.write_all(&vec![0; added]))
-            .unwrap();
+        append(&exe, build);
         let installed = run(&exe, &["--install-shims"]);
         assert!(installed.status.success(), "{installed:?}");
 
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .open(shim(&dir, "blastn"))
-            .unwrap();
-        file.write_all(&[0]).unwrap();
-        drop(file);
-        let size = fs::metadata(losat()).unwrap().len() + added as u64 + 1;
+        append(&shim(&dir, "blastn"), 7);
         for name in PROGRAMS.into_iter().chain(["losat"]) {
-            assert_eq!(
-                fs::read(shim(&dir, name)).unwrap().len() as u64,
-                size,
-                "{name} is a file of its own (round {added})"
+            let bytes = fs::read(shim(&dir, name)).unwrap();
+            assert!(
+                bytes.ends_with(&[build, 7]),
+                "build {build}: {name} is another file"
             );
         }
     }

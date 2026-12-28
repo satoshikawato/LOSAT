@@ -30,8 +30,8 @@
 //! 3. Same start. The table is set up once per unit, as `scan_unit` sets it up (the group's bounds,
 //!    hence the same `lo` and width); every cell acts as a fresh one at first (`XScratch::table`),
 //!    and by 2 it then takes the same updates. What the unit leaves in the table is what
-//!    `scan_unit` leaves, cell for cell. 4. Same list after the chunk's sort. The unit saves the
-//!    same init HSPs (1-3), each where
+//!    `scan_unit` leaves, cell for cell.
+//! 4. Same list after the chunk's sort. The unit saves the same init HSPs (1-3), each where
 //!    `scan_unit` saves it relative to the other init HSPs of its cell; init HSPs of different
 //!    cells may change order. The chunk's list is concatenated in unit order and sorted with the
 //!    stable `score_compare_match` (LOSAT_X_TBXKMERGE: each unit's list sorted alone, then merged
@@ -665,7 +665,7 @@ impl<M: TbxScore> XPairPar<M> {
                 if BF {
                     // SAFETY: hits <= offset_array_size, and with `PF` the X_PREFETCH_AHEAD
                     // entries after them are in offset_pairs too (sized above); every cell is
-                    // below width = scratch.diag.len() as below; `fits` holds (the caller's
+                    // below width <= scratch.diag.len() as below; `fits` holds (the caller's
                     // rule); every candidate's cell is a cell of this unit's table.
                     unsafe {
                         x_tbx_hitbf::x_hits_bf::<_, PF, STEP>(
@@ -728,7 +728,7 @@ impl<M: TbxScore> XPairPar<M> {
                     debug_assert!(diag_coord < width, "unit diagonal outside its table");
                     if B {
                         // SAFETY: the slice's entries lie between the group's q_min and q_max
-                        // and subject_offset - bias < s_len, so diag_coord < width =
+                        // and subject_offset - bias < s_len, so diag_coord < width <=
                         // scratch.diag.len(); every candidate's cell is such a cell.
                         unsafe {
                             x_tbx_extbatch::x_hit_batched::<S, _, SENT>(

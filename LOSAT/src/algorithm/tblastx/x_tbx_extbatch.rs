@@ -723,7 +723,7 @@ impl<M: TbxScore> XPairPar<M> {
                 let subject_offset = pair.s_off;
                 let diag_coord = cells.cell(query_offset, subject_offset);
                 debug_assert!(diag_coord < width, "unit diagonal outside its table");
-                // SAFETY: diag_coord < width = scratch.diag.len() (as in `scan_unit`), and
+                // SAFETY: diag_coord < width <= scratch.diag.len() (as in `scan_unit`), and
                 // every candidate's cell is such a cell of this unit.
                 unsafe {
                     x_hit_batched::<S, _, SENT>(

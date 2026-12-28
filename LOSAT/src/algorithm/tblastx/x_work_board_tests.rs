@@ -424,6 +424,8 @@ struct XPanicked {
     /// The units that had begun when the owner left `run_units`, and those that had ended.
     begun: usize,
     ended: usize,
+    /// The owner's own call panicked.
+    owner: bool,
     /// The owner's next subject ran on the seat, all of it.
     seat_is_free: bool,
 }
@@ -450,6 +452,7 @@ fn a_unit_panics(owner_panics: bool) -> XPanicked {
         let stopped = AtomicBool::new(false);
         let (begun, ended) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let left = Mutex::new((0, 0));
+        let owner = AtomicBool::new(false);
         let seat_is_free = AtomicBool::new(false);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             pool.broadcast(|ctx| {
@@ -478,6 +481,7 @@ fn a_unit_panics(owner_panics: bool) -> XPanicked {
                 let owned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     board.run_units(&batch, 0, 50, &unit, &mut taker);
                 }));
+                owner.store(owned.is_err(), Ordering::SeqCst);
                 *left.lock().unwrap() =
                     (begun.load(Ordering::SeqCst), ended.load(Ordering::SeqCst));
                 // The seat takes the thread's next subject, with nothing left of this one.
@@ -508,6 +512,7 @@ fn a_unit_panics(owner_panics: bool) -> XPanicked {
             gave_up: both.gave_up(),
             begun,
             ended,
+            owner: owner.load(Ordering::SeqCst),
             seat_is_free: seat_is_free.load(Ordering::SeqCst),
         }
     })
@@ -524,13 +529,14 @@ fn a_panic_in_an_owners_unit_waits_for_the_helpers_unit() {
     assert!(seen.seat_is_free);
 }
 
-// A helper's unit that panics counts as run: the owner runs the others and returns, and the panic
-// reaches the caller through the helper's thread.
+// A helper's unit that panics counts as run: the owner runs the others, waits, and then panics
+// itself, so that nobody reads the subject's incomplete lists.
 #[test]
 fn a_panic_in_a_helpers_unit_does_not_hang_the_owner() {
     let seen = a_unit_panics(false);
     assert!(!seen.gave_up, "the helper took no unit");
     assert!(seen.caller, "the panic reaches the caller");
+    assert!(seen.owner, "the owner goes on without the unit's list");
     assert_eq!((seen.begun, seen.ended), (50, 50));
     assert!(seen.seat_is_free);
 }

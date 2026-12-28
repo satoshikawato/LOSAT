@@ -4109,7 +4109,7 @@ Rebuilding less:
   that added it, under the Owner's rule of 2026-10-17 that a speed-up or memory reduction lands on by default)
   three blocks of the unit path (PAIRPAR) on the search pool get a capacity that glibc always maps,
   so that they are returned to the system when they are dropped (`tblastx/x_pair_par.rs`, the section above
-  `X_MAPPED_BYTES`): the unit diagonal table and the record vector of `LOSAT_X_SEEDCOMPACT` that each rayon split
+  `X_MAPPED_BYTES`): the unit diagonal table and the record vector of `LOSAT_X_SEEDCOMPACT` that each taker
   of a subject's units keeps, and the copy of a unit's records that lives until the subject's merge. glibc
   raises its mmap threshold to the size of each mapped block that is freed (up to 32 MiB; SEG's buffer and the
   pair lookup's group tables are such blocks) and its trim threshold to twice that, so without the switch these
@@ -4138,8 +4138,8 @@ Rebuilding less:
   RHEL family's default) or where the file cannot be read it does nothing. (3) One thread: the units then run
   on the calling thread, whose blocks come from glibc's main arena, which glibc trims, so nothing is retained
   there and mapping only costs (AP027131 x AP027133: 77 -> 78 MiB and 2,800 more page faults when mapped); that
-  serial path keeps today's capacities. No value, order or sort changes: the table is still cleared and resized
-  to the unit's width, the record vector is still cleared for every unit and filled by the same pushes, and the
+  serial path keeps today's capacities. No value, order or sort changes: the table still has at least
+  the unit's width, the record vector is still cleared for every unit and filled by the same pushes, and the
   copy holds the records in their order; the merge reads the lengths and the elements of the copies, never
   their capacity. With `LOSAT_X_SEEDCOMPACT=0` only the table acts; with the switch off, at one thread, with THP
   "always" and off Linux with glibc, every capacity is as before. There is no shadow variable: only capacities
@@ -7917,8 +7917,8 @@ Scheduling (each value computed by one thread with the original function; order 
   at least the window, apart along the subject, so the first hit of the later one leaves the cell as
   it leaves a fresh cell. A batch whose groups `LOSAT_X_TBXQSLICE`'s rule cuts keeps unmasked tables
   (the scan in slices brings a cell's diagonals out of subject order). A masked table costs one
-  instruction per hit and saves the clearing of the unmasked table's every cell per unit, hence the
-  size rule. `LOSAT_X_STATS=1` prints `[X_STATS] TBXUNITMASK kib= units_masked=` (only after a TBLASTX batch; the
+  instruction per hit and is smaller (fewer cache lines, less memory per thread), hence the size
+  rule; its limits were measured while every unit cleared its table, which none does since #2451. `LOSAT_X_STATS=1` prints `[X_STATS] TBXUNITMASK kib= units_masked=` (only after a TBLASTX batch; the
   `[X_SHADOW] TBXUNITMASK` line that `LOSAT_X_PAIRPARSHADOW=1` printed went with that variable).
   `tests/tblastx_band.rs` runs a band batch against a genome through the binary. Measured
   (workstation node 1, 16, 8, 4 or 2 booked cores or one, each run after a 3 s warm-up of its cores,

@@ -128,6 +128,10 @@ fn a_band_batch_takes_the_units_at_several_threads_with_the_same_report() {
         );
         let (report, on) = tblastx(&q, &s, threads, &[STATS]);
         assert!(
+            tblastx(&q, &s, threads, &[]).0 == reference,
+            "the report differs without the counters"
+        );
+        assert!(
             report == reference,
             "threads {threads}: the report differs with the switch"
         );
@@ -149,6 +153,10 @@ fn the_units_take_the_band_batch_at_one_thread() {
     let (reference, off) = tblastx(&q, &s, 1, &[STATS, BAND_OFF]);
     assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     let (report, on) = tblastx(&q, &s, 1, &[STATS]);
+    assert!(
+        tblastx(&q, &s, 1, &[]).0 == reference,
+        "the report differs without the counters"
+    );
     assert!(report == reference, "the report differs with the switch");
     let [units, guard, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
     assert!(units > 0, "{on}");
@@ -176,12 +184,20 @@ fn a_subject_longer_than_the_table_takes_masked_units() {
     assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     let (report, unmasked) = tblastx(&q, &genome, 2, &[STATS, MASK_OFF]);
     assert!(
+        tblastx(&q, &genome, 2, &[MASK_OFF]).0 == reference,
+        "the report differs without the counters"
+    );
+    assert!(
         report == reference,
         "the report differs without the masked tables"
     );
     assert_eq!(counters(&unmasked, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     for threads in [2, 4] {
         let (report, on) = tblastx(&q, &genome, threads, &[STATS]);
+        assert!(
+            tblastx(&q, &genome, threads, &[]).0 == reference,
+            "the report differs without the counters"
+        );
         assert!(
             report == reference,
             "threads {threads}: the report differs with the masked tables"
@@ -196,6 +212,10 @@ fn a_subject_longer_than_the_table_takes_masked_units() {
         );
         // The band batch's rule alone (chunks longer than the reference table) masks every unit.
         let (report, band_only) = tblastx(&q, &genome, threads, &[STATS, MASK_BAND_ONLY]);
+        assert!(
+            tblastx(&q, &genome, threads, &[MASK_BAND_ONLY]).0 == reference,
+            "the report differs without the counters"
+        );
         assert!(
             report == reference,
             "threads {threads}: the report differs with the band rule alone"

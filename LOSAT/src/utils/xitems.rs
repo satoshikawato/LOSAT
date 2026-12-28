@@ -21,8 +21,8 @@
 //!
 //! # How (no thread waits in the pool)
 //!
-//! An owner (a chain's thread with its groups, a batch's thread with its contexts) puts an item set on the board and takes its set's items only, until none is
-//! left to take, then blocks until the items others took have run. A helper of the board (a thread
+//! An owner (a chain's thread with its groups, a batch's thread with its contexts) puts an item set
+//! on the board and takes its set's items only, until none is left to take, then blocks until the items others took have run. A helper of the board (a thread
 //! of the batch's subject loop without a subject) takes items until there is nothing left it may
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
 //! queues the set's next helper job and takes one item. Items are pure work: they make no pool call

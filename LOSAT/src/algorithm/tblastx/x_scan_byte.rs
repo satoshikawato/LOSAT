@@ -724,7 +724,8 @@ fn x_scan_byte_if_read() -> Option<XScanByte> {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): `s_blast_aa_scan_subject_one_range` for a table that `fits`
 /// (see the module text). Same arguments, same result, same `s_range`; `presence` is
 /// `presence_bytes(lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
-/// Not inlined: the switch-off scan of `x_scan_unit` keeps its code. Blastx's direct loop calls it
+/// Its body, `x_scan_one_range_byte_at`, is not inlined: the switch-off scan of `x_scan_unit` keeps
+/// its code. Blastx's direct loop calls it
 /// too (LOSAT_X_BXSCANBYTE). The call's held block is made in place, in a variable of its list
 /// entry's type (`x_list_offsets`), and is not moved.
 #[inline(always)]

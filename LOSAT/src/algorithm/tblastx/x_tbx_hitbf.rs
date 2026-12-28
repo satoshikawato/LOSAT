@@ -27,7 +27,8 @@
 //! - otherwise `0 <= diff - wordsize < window - wordsize`, the candidate.
 //!
 //! The rule `fits` (checked per unit): `1 <= wordsize < window` and chunk length + window < 2^29.
-//! `XScratch::table` keeps `diag_offset` plus the chunk length plus the window within 2^29, so
+//! `XScratch::table` keeps `diag_offset` plus the chunk length plus the window within 2^29, or starts
+//! the unit at the window, with bias 0 (every unit, for a window above about 2^28), so
 //! every s is below 2^29. Every value a flag-0 cell holds is 0 (the fresh cell), what an earlier
 //! unit left (at most this unit's bias), or `s + window` (too far, the flag reset, the context
 //! check, an extension without a right extension), so a flag-0 cell holds L in [0, 2^29) as its
@@ -73,8 +74,8 @@
 //! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
 //! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact
 //! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo` cells,
-//! plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap and the address wraps to the same
-//! place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
+//! plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap
+//! and the address wraps to the same place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
 //! order, so the same states and calls as above. On the workstation's Ice Lake cores the hit loop
 //! is issue-bound: the cell's address in 32 bits (two instructions more), the candidate compare
 //! that the select could not share (LLVM repeats it in the block after the branch) and the loop's
@@ -157,7 +158,7 @@ const X_HIT_STEP: usize = 2;
 /// cell of the hit `X_PREFETCH_AHEAD` entries ahead (x86-64).
 ///
 /// SAFETY: `pairs` points to `n` entries, and with `PF` to `X_PREFETCH_AHEAD` initialized entries
-/// after them; every hit's cell is below `width`, the length of the table `diag_ptr` points into;
+/// after them; every hit's cell is below `width`, at most the length of the table `diag_ptr` points into;
 /// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length plus
 /// the unit's bias (module doc: the pairs and `cells` both carry it) and every flag-0
 /// cell holds a value the unit stored or an earlier unit left (module doc); with `XUnmasked`, every hit's

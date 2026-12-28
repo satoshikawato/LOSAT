@@ -56,7 +56,7 @@
 //!    owner finds no unit left (or unwinds: a panic in a unit it ran) it empties the word, which
 //!    says how many units were taken, and those it did not run itself it waits for, under that lock,
 //!    where the helper that makes the count complete wakes it. A unit of a helper that panics counts
-//!    as run too.
+//!    as run too, and the owner then panics after the wait: the subject's lists are not complete.
 //! 3. A subject is closed (`XSeat::closed`) after its units are on the seat, or when its search ends
 //!    without any, once per subject. The counts only grow, and add up to the number of subjects only
 //!    when every subject of the batch has put its units on a seat; then a seat without units left has
@@ -91,9 +91,9 @@ pub(crate) fn on() -> bool {
 }
 
 /// Where a thread of a subject loop sleeps while no item is left to take and a subject has not yet
-/// put its units on the board (module doc, The seats, 4.). A ring that comes just before the sleeper counts itself is missed,
-/// so the sleep is bounded: such a thread wakes 1 ms later at most, and so does a thread whose loop
-/// stopped (`XBoard::help`).
+/// put its units on the board (module doc, The seats, 4.). A ring that comes just before the
+/// sleeper counts itself is missed, so the sleep is bounded: such a thread wakes 1 ms later at most,
+/// and so does a thread whose loop stopped (`XBoard::help`).
 #[derive(Default)]
 struct XBell {
     lock: Mutex<()>,
@@ -150,6 +150,8 @@ struct XOthers {
     ran: usize,
     /// The owner waits for this many.
     wanted: Option<usize>,
+    /// One of them panicked.
+    panicked: bool,
 }
 
 // SAFETY: `run` is written by the seat's one owner (`XHeldSeat::hold`) while the seat has no units,
@@ -187,6 +189,7 @@ impl XSeat {
             fn drop(&mut self) {
                 let mut others = self.0.others.lock().unwrap_or_else(|e| e.into_inner());
                 others.ran += 1;
+                others.panicked |= std::thread::panicking();
                 if others.wanted == Some(others.ran) {
                     self.0.others_ran.notify_one();
                 }
@@ -242,12 +245,13 @@ impl<'a> XHeldSeat<'a> {
         self.own += usize::from(unit.is_some());
         unit
     }
-}
 
-impl Drop for XHeldSeat<'_> {
-    fn drop(&mut self) {
+    /// Takes the units off the seat and returns when every unit a helper took has run: whether one
+    /// of them panicked. The seat has no units after it, so a second call waits for nothing.
+    fn settle(&mut self) -> bool {
         let (n, next) = XSeat::split(self.seat.units.swap(0, Ordering::AcqRel));
-        let wanted = next.min(n) - self.own;
+        let wanted = next.min(n) - std::mem::take(&mut self.own);
+        let mut panicked = false;
         if wanted > 0 {
             let mut others = self.seat.others.lock().unwrap_or_else(|e| e.into_inner());
             others.wanted = Some(wanted);
@@ -258,8 +262,15 @@ impl Drop for XHeldSeat<'_> {
                     .wait(others)
                     .unwrap_or_else(|e| e.into_inner());
             }
-            *others = XOthers::default();
+            panicked = std::mem::take(&mut *others).panicked;
         }
+        panicked
+    }
+}
+
+impl Drop for XHeldSeat<'_> {
+    fn drop(&mut self) {
+        self.settle();
         self.seat.held.store(false, Ordering::Release);
     }
 }
@@ -506,7 +517,12 @@ impl XBoard {
             taker.scratch = None;
         }
         // Waits for the units that others took.
+        let panicked = held.settle();
         drop(held);
+        assert!(
+            !panicked,
+            "a unit of this subject panicked on another thread"
+        );
     }
 
     /// A linking call's groups: `run(i, taker)` for every `i < n` (the largest group first is the

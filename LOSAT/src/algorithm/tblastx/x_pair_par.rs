@@ -198,13 +198,14 @@
 //! times P cells and P is at most the switch's KiB at eight threads or more, at most 8,192 cells
 //! below (`x_mask_max_cells`), or, in a batch that `guard` rejects
 //! (LOSAT_X_TBXBAND), where its subject chunk is longer than the reference table has cells
-//! (`x_unit_mask_for`). Measured (workstation node 1): a unit's hit loop
-//! does one more instruction per hit on a masked table and saves the clearing of the unmasked
-//! table's every cell per unit, so masking pays where the group is short against the chunk (1.5 kb
+//! (`x_unit_mask_for`). A unit's hit loop does one more instruction per hit on a masked table,
+//! which is smaller: fewer cache lines and less memory per thread. Measured (workstation node 1)
+//! while every unit still cleared its table (`XScratch::table` clears none now), which weighed
+//! against the unmasked one too: masking pays where the group is short against the chunk (1.5 kb
 //! against MG1655 and the fruit fly genome database x0.80-0.85 at 16 threads, max RSS 784 -> 309
 //! MiB; Sakai 1-100,000 x MG1655 x0.987 at 16, 143 -> 61 MiB, where NCBI BLAST+ takes 130 MiB),
 //! costs 0.8-1.7 % with groups of 100,000 letters or more (Sakai 1-300,000 x MG1655 with
-//! `=512`). With fewer threads the clearing weighs less: at two and four threads tables of 1-4 Ki
+//! `=512`). With fewer threads it gave less: at two and four threads tables of 1-4 Ki
 //! cells gain (x0.895-0.971) and those of 32-64 Ki cells lose 0.2-0.9 %, and at one thread, where a
 //! unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
 //! The units of a batch whose groups LOSAT_X_TBXQSLICE's rule cuts keep their unmasked tables
@@ -462,8 +463,8 @@ impl XCells for XUnmasked {
     }
     // No NCBI counterpart: `lo` is q_min - (s_len - 1) - bias of a unit (`x_unit_lo`, for
     // `scan_unit` and the batched and sliced scans). q_min is a query offset, below 2^31 (a frame's
-    // `frame_base` plus a position, an i32), and s_len + bias is below 2^29 (x_tbx_hitbf.rs `fits`,
-    // `XScratch::table`), so as an i32 `lo` is that exact value; every hit (q, s) of the unit, s with
+    // `frame_base` plus a position, an i32), and s_len + bias is below 2^29 (x_tbx_hitbf.rs `fits`
+    // and module doc), so as an i32 `lo` is that exact value; every hit (q, s) of the unit, s with
     // the bias as the scan writes it, has q_min <= q and s < s_len + bias, so q - s - lo, computed
     // without a wrap, is its cell.
     #[inline(always)]
@@ -1480,7 +1481,7 @@ impl XGroup {
     /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
     /// `x_scan_subject_compact` on a compacted table. The offset array holds
     /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
-    /// unit's bias (`XHitCtx::bias`): a scan adds it to the first offset of each block of words, not
+    /// unit's bias (`XHitCtx::bias`): a scan adds it once a range, a block of words or a word, not
     /// to a hit; `scan_range` has no base.
     #[inline(always)]
     fn scan(
@@ -1574,8 +1575,8 @@ thread_local! {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1064
 // Each search thread of NCBI allocates its offset pairs once and scans every subject with them. A
-// scratch lives for one subject's units on one thread; without this each made the array again and
-// wrote its 33 KB or more for nothing. A scan's result is the array's first entries, written by
+// scratch goes before a subject's merge and before its thread waits (`XScratch`); without this each
+// made the array again and wrote its 33 KB or more for nothing. A scan's result is the array's first entries, written by
 // that scan; what an earlier one left is read at most for the address of a prefetch. The array has
 // the length of the longest chain the thread has met and goes when the thread ends.
 /// The offset pairs of a unit scratch: made from the array the thread's last scratch left, and
@@ -1738,8 +1739,8 @@ impl XScratch {
 // No NCBI counterpart for the capacities: NCBI allocates one diagonal table and one init hit list
 // per search thread (`BlastExtendWordNew`, `BLAST_InitHitListNew`, blast_engine.c:1043) and keeps
 // them for the thread's subjects. The unit path holds, per thread that runs a subject's units
-// (`run_units`: a taker of the board, or a rayon split), a unit diagonal table (`XScratch::diag`) and a record vector
-// (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its records that lives until
+// (`run_units`: a taker of the board, or a rayon split), a unit diagonal table (`XScratch::diag`)
+// and a record vector (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its records that lives until
 // the subject's merge. glibc maps a block of at least its mmap threshold and unmaps it when it is
 // freed, but it raises the threshold to the size of each mapped block that is freed (up to
 // 32 MiB; in a TBLASTX search SEG's buffer and the pair lookup's group tables are such blocks) and
@@ -3407,7 +3408,7 @@ fn x_unit_batch<
     // `x_hit` taken without a branch (x_tbx_hitbf.rs).
     if BF {
         // SAFETY: hits <= offset_array_size, and with `PF` the X_PREFETCH_AHEAD entries after them
-        // are in offset_pairs too (`scan_unit_hits` sizes it); every cell is below width =
+        // are in offset_pairs too (`scan_unit_hits` sizes it); every cell is below width <=
         // scratch.diag.len() as below; `fits` holds (the caller's rule). `x_hit` gets the cell of
         // its hit, as below.
         unsafe {
@@ -3463,7 +3464,7 @@ fn x_unit_batch<
         let diag_coord = cells.cell(query_offset, subject_offset);
         debug_assert!(diag_coord < width, "unit diagonal outside its table");
         // SAFETY: q_min <= query_offset <= q_max (the group's entries) and
-        // subject_offset - bias < s_len (`x_unit_lo`), so an unmasked diag_coord is below width =
+        // subject_offset - bias < s_len (`x_unit_lo`), so an unmasked diag_coord is below width <=
         // scratch.diag.len(); a masked one is at most the mask, width - 1.
         let diag_entry = unsafe { &mut *diag_ptr.add(diag_coord) };
         probe.at(diag_coord, subject_offset.wrapping_sub(h.bias()));

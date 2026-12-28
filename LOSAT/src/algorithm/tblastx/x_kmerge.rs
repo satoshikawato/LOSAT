@@ -155,8 +155,8 @@ impl XUnitSort for Vec<InitHSP> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
 // The compact records of a unit are its list twice when its task ends: the exact copy the task
-// returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per split
-// of the pool's work, is cleared at the start of its next unit). In the task the stable sort runs
+// returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per
+// taker of units, is cleared at the start of its next unit). In the task the stable sort runs
 // between the two (`x_stable_sort_with`), so it allocates nothing; `slice::sort_by` allocates a
 // buffer of up to the list's length in each of the pool's tasks at once.
 impl XUnitSort for Vec<XUnitHsp> {

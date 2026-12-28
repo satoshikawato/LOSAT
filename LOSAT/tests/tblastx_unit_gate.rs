@@ -134,8 +134,26 @@ fn tblastx(
 /// The reference frame loop, for every batch.
 const REFERENCE: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
 
-/// The default's report at each of `threads` is the reference frame loop's, and its units ran.
-/// Returns the report.
+/// The report (`-outfmt 6`) of the default, without a diagnostics variable: LOSAT_X_STATS clears the
+/// units' diagonal table before every unit, the default keeps it (`XScratch::table`).
+fn plain(query: &Path, subject: &Path, threads: u32, extra: &[&str]) -> Vec<u8> {
+    let output = losat(&[])
+        .arg("tblastx")
+        .arg("-query")
+        .arg(query)
+        .arg("-subject")
+        .arg(subject)
+        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
+        .args(extra)
+        .output()
+        .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "threads {threads}: {stderr}");
+    output.stdout
+}
+
+/// The default's report at each of `threads` is the reference frame loop's, with and without
+/// LOSAT_X_STATS, and its units ran. Returns the report.
 fn units_give_the_reference_report(
     query: &Path,
     subject: &Path,
@@ -150,6 +168,8 @@ fn units_give_the_reference_report(
         assert!(report == reference, "{what}: the report differs");
         assert!(units > 0, "{what}: no unit ran");
         assert_eq!(gate, 0, "{what}");
+        let report = plain(query, subject, threads, extra);
+        assert!(report == reference, "{what}: the plain report differs");
     }
     reference
 }

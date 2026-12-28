@@ -38,6 +38,23 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
 `artifacts/` and `target/` are not committed.
 
+## The weekly run
+
+`.github/workflows/fuzz.yml` builds the program and searches each target for 6 minutes on every CPU of a
+runner, on Saturdays (17:37 UTC) on `dev`, or on a branch when it is started there by hand (`gh workflow run fuzz.yml
+--ref <branch> -f seconds=<n>`). The job of a target with a finding is red. Its input is kept 30 days:
+
+```sh
+gh run list --workflow fuzz.yml
+gh run download <run> -p 'findings-*' -D findings    # findings/findings-<target>-<attempt>/crash-...
+```
+
+`oom-...` is an oversized allocation, `timeout-...` a hang; `slow-unit-...` is no finding. The job's log has
+the panic or the sanitizer's report, and names the commit. The run keeps the inputs that add coverage, at
+most 256 MiB for a target, and the findings for the next one (artifact `corpus-<target>`, 30 days): a target
+stays red, and its search does not go on, until its finding is fixed. An artifact, not the Actions cache:
+the workflow says why. To go on from that corpus here, unpack `corpus.tar.gz` into `corpus/<target>`.
+
 ## A finding
 
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.

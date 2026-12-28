@@ -5708,6 +5708,40 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+    /// `index_of` of the Seq-align subject id `id` of a later Seq-align of a database hit: where
+    /// the scope finds one of the object's subjects for it before the loader is asked (as
+    /// `gb|X|` finds the loaded `gb|X.1|`), that subject (NCBI BLAST+ 2.17.0 rc 0: two databases,
+    /// `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt 5` and `15`).
+    pub(super) fn index_of_later(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<usize> {
+        if let Some((_, db)) = inputs.database.filter(|_| self.known(id).is_none()) {
+            let (source, kept) = inputs
+                .loaders
+                .unregistered(|| self.source_of(inputs, scope, id))?;
+            if let Some((_, Some(subject))) = database_load(&source) {
+                let (_, _, walk) = self.readers(db)?;
+                if let Some(HitLoad::Shown(shown)) = walk.report_load(subject, kept) {
+                    let held = shown.written().and_then(|(sequence, line)| {
+                        self.sources.iter().position(|source| {
+                            matches!(database_load(source), Some((_, Some(subject)))
+                                if subject.database_sequence() == Some(sequence)
+                                    && subject.bioseq_line() == line)
+                        })
+                    });
+                    if let Some(index) = held {
+                        return Ok(index);
+                    }
+                }
+            }
+        }
+        self.index_of(inputs, scope, id)
+    }
+
     /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`).
     fn loaded_source(
         &mut self,

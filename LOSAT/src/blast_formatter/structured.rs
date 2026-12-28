@@ -3430,14 +3430,18 @@ fn group_set<'a, 'r, 'db>(
     // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the `-subject`
     // Bioseqs (`two_copies`), or two objects' query data sources that hold it, unbound
     // (`ScopeBindings`), gets no Bioseq, as one that nothing holds.
+    // `later`: of a later Seq-align of its hit.
     let find = |subjects: &mut Subjects<'db>,
                 sid: &ParsedSeqId,
-                number: Option<u32>|
+                number: Option<u32>,
+                later: bool|
      -> Result<SubjectFound> {
         let conflict = two_copies(sid, number);
         let query_conflict = scope.query_conflict(sid, number);
         let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid, number)? {
             None
+        } else if later {
+            Some(subjects.index_of_later(inputs, scope, sid)?)
         } else {
             Some(subjects.index_of(inputs, scope, sid)?)
         };
@@ -3511,7 +3515,7 @@ fn group_set<'a, 'r, 'db>(
                 let source = match found_before {
                     Some((id, source)) if id == sid => source,
                     _ => {
-                        let source = find(subjects, sid, subject_number)?
+                        let source = find(subjects, sid, subject_number, true)?
                             .source
                             .filter(|&source| !no_bioseq(subjects, source));
                         if let Some(source) = source {
@@ -3538,7 +3542,7 @@ fn group_set<'a, 'r, 'db>(
                 source,
                 conflict,
                 query_conflict,
-            } = find(subjects, sid, subject_number)?;
+            } = find(subjects, sid, subject_number, false)?;
             if let Some(source) = source {
                 // The hit's report reads its subject's Bioseq (where NCBI makes the hit: a held
                 // report's at its flush).

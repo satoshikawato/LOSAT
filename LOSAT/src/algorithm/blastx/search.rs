@@ -1050,7 +1050,7 @@ fn compute_subject_any(
     x_containment: bool,
     stop: Stop<'_>,
 ) -> Result<SubjectComputation> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413, 1571-1574
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413, 1579-1587
     // A stopped subject is an error, as a refused one: every schedule hands the subjects before
     // it to the sink and returns the error, so none reads a skipped subject as one without hits.
     stop.check()?;

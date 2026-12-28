@@ -3197,6 +3197,8 @@ pub(super) fn run_query_batches(
                         None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
+                        #[cfg(test)]
+                        pool.stop().note("blastx batch flow");
                         let queries = unit.queries();
                         let large = x_cap.is_some() || alone || unit.places > 1 || x_large(queries);
                         crate::utils::xreach::x_reach!("LOSAT_X_BXBATCH", !large);

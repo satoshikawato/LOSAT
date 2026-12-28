@@ -1221,7 +1221,7 @@ impl Runtime<'_> {
         #[cfg(test)]
         self.stop.note("blastx ordinary traceback");
         for lists in result_batches {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1540-1551
             // One subject's lists: the unit of a look.
             self.stop.check()?;
             let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;

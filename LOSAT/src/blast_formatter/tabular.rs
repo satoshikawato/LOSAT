@@ -553,11 +553,13 @@ impl MetIds<'_, '_, '_, '_> {
         // At least one shown family is mixed across alternatives: check whether NCBI's first-met
         // handle order proves the shown alternative. The request's query Bioseqs come to the scope
         // before its `-subject` Bioseqs, which `AddBioseq` adds one by one, each making the handles
-        // of its ids in their order; LOSAT does not model the order of the queries' handles.
+        // of its ids in their order; LOSAT does not model the order of the queries' handles. Those
+        // of an earlier archive's queries were made before all of these: they decide where they
+        // have one alternative (rows `d75_emb2_5`, `d75_gb2_5`).
         let mut order: Vec<(HandleGroup, Vec<&ParsedSeqId>)> = vec![
             (HandleGroup::Unknown, earlier.iter().collect()),
             (
-                HandleGroup::Unknown,
+                HandleGroup::OneAlternative,
                 self.first_queries
                     .iter()
                     .flat_map(|bioseq| bioseq.ids())

@@ -4003,7 +4003,11 @@ fn a_hit_shows_its_id_under_the_type_that_the_run_met_first() {
     };
     let shown = |seqs: &[String], written| shown_after(seqs, written, false);
     assert_eq!(shown(&[gb.clone(), embl.clone()], true), Some(4));
-    assert_eq!(shown_after(&[gb.clone(), embl.clone()], true, true), None);
+    assert_eq!(
+        shown_after(&[gb.clone(), embl.clone()], true, true),
+        Some(4)
+    );
+    assert_eq!(shown_after(&[embl.clone(), gb.clone()], true, true), None);
     assert_eq!(shown(&[embl.clone(), gb.clone()], true), None);
     assert_eq!(shown(&[gb, embl], false), None);
 }

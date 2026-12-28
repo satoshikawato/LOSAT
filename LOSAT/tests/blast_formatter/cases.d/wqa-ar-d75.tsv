@@ -294,3 +294,6 @@ d75_ja015_1sh1d1a1	-archive in/d75_ja015.asn -outfmt 1 -sorthits 1 -num_descript
 # Rows d75_emb2_5 and d75_emb2_15 (line WQA-AR item D75, PR #2182), frozen 2026-12-29; NCBI BLAST+ 2.17.0 blast_formatter, the official release build on ws, under unshare -cn, each run twice with identical bytes, rc 0, stderr empty. in/d75_emb2.asn is two archives in one file: one of the query emb|AB000013.1|, then in/bl2_mixalt_s1.asn. The second archive's subject emb|AB000014.1| prints as emb|: the first archive's query, whose Seq-id handles live to the document's end, met the accession family as EMBL. in/bl2_mixalt_s1.asn alone prints it as gb| (row of10_bl2_mixalt_s1_ids).
 d75_emb2_5	-archive in/d75_emb2.asn -outfmt 5
 d75_emb2_15	-archive in/d75_emb2.asn -outfmt 15
+# Rows d75_gb2_5 and d75_gb2_15 (line WQA-AR item D75, PR #2182), frozen 2026-12-29; NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, under unshare -cn, each run twice with identical bytes, rc 0, stderr empty. in/d75_gb2.asn is in/d75_emb2.asn with GenBank's type in the first archive's query (gb|AB000013.1|) and hit (gb|AB000011.1|). The second archive's subject emb|AB000014.1| prints as gb|, the type that the first archive's query brought.
+d75_gb2_5	-archive in/d75_gb2.asn -outfmt 5
+d75_gb2_15	-archive in/d75_gb2.asn -outfmt 15

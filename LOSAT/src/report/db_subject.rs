@@ -13725,11 +13725,12 @@ impl HitLoads {
                     if !lines_alone.contains(&hit) {
                         return None;
                     }
-                    // It takes the first one's record, by which the writer joins it to the line
-                    // (`rank_search_joins`).
+                    // It takes the record of the hit's first subject, by which the writer joins it
+                    // to the line (`rank_search_joins`); `earlier` may be a copy in another
+                    // database, whose sequence is not the line's.
                     match answer? {
                         Read::Shown(shown) => Some(Read::Shown(shown)),
-                        Read::Loads(_) => parsed(earlier)?
+                        Read::Loads(_) => parsed(keys[0])?
                             .database_sequence()
                             .map(|own| ShownInstead::unlined(Some(own), ShownBy::Order))
                             .map(Read::Shown),

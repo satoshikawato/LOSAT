@@ -4443,11 +4443,11 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
 // A hit that the reread after a sort joined of several records: its description line loads its
-// first subject alone, its alignments each subject that is no copy of the one before it, in their
-// order; one that throws is skipped (outfmt 0) or ends the run (outfmt 1 to 4), whatever its place
-// in the hit; the copies of a subject that throws throw as well.
+// first subject alone, its alignments each subject, copies too, in their order; one that throws is
+// skipped (outfmt 0) or ends the run (outfmt 1 to 4), whatever its place in the hit; the copies of
+// a subject that throws throw as well.
 #[test]
-fn a_joined_hit_loads_each_of_its_subjects_that_is_no_copy() {
+fn a_joined_hit_loads_each_of_its_subjects() {
     let throws = || {
         Some(FoundInstead::Failed(LookupFailure::ncbi(
             crate::seqdb::tax_files::NO_ACCESSION_INFO,
@@ -4509,6 +4509,88 @@ fn a_joined_hit_loads_each_of_its_subjects_that_is_no_copy() {
     // Subjects of one record that another parts are two loads; a hit not shown throws nothing.
     let parted: [&[usize]; 3] = [&[0, 2, 1], &[3, 4], &[5]];
     assert_eq!(loads(skips, &parted, 1, 1).0, [L, L, L, U, U, U]);
+}
+
+// The loads of a report by its hits: the first subject of each hit at the hit's place, the later
+// ones, copies too, after all of those; the alignments' loads in the order of the subjects.
+#[test]
+fn a_report_loads_every_subject_of_its_hits() {
+    let reads = |aligned| PairwiseReads {
+        hits: vec![vec![4, 1, 2], vec![], vec![7], vec![5, 4]],
+        described: vec![0, 2],
+        aligned,
+    };
+    let subjects = vec![Some(4), None, Some(7), Some(5), Some(1), Some(2), Some(4)];
+    let all = vec![0, 4, 5, 1, 2, 3, 6];
+    assert_eq!(reads(4).loads(), (subjects.clone(), all));
+    assert_eq!(reads(1).loads(), (subjects.clone(), vec![0, 4, 5]));
+    assert_eq!(reads(0).loads(), (subjects, vec![]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// One id in two databases with other letters, joined into one hit (NCBI BLAST+ 2.17.0, rows
+// `db.sh1ids.*.loads.*`, `PRE_FETCH_SEQS_LIMIT=0`): each Seq-align's id is looked up by itself,
+// and the lookup gives the first database's record for both. So that record is itself, and the
+// later database's is shown as it, whichever of the two is the hit's first; in outfmt 1 to 4
+// their rows are one Bioseq's.
+#[test]
+fn an_id_of_two_databases_in_one_hit_shows_the_first_databases_record_for_each() {
+    let [holder, copy] = [0, 1].map(DbSequence::of_unrestricted);
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    let first = plain("AAA00001").in_database(holder);
+    let later = plain("AAA00001").in_database(copy);
+    let keys = later.shown_keys(&first.set, holder);
+    let later = later.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(holder)),
+        gives: Some(holder),
+        gives_keys: Some(keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    let other = plain("AAA00002").in_database(DbSequence::of_unrestricted(2));
+    let parsed = [first, later, other];
+    assert!(joins_as_copy(&parsed[0], &parsed[1]));
+    let loads = |after, hit: &[usize], described: usize, aligned: usize| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
+            [(
+                true,
+                ReportKeys::Pairwise(PairwiseReads {
+                    hits: vec![hit.to_vec()],
+                    described: (0..described).collect(),
+                    aligned,
+                }),
+            )],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+        )
+    };
+    let skips = AfterThrow::SkipsAlignment { html: false };
+    let ends = AfterThrow::EndsAtAlignment { html: false };
+    let shown_as = |load: HitLoad| match load {
+        HitLoad::Shown(shown) => shown.holder(),
+        _ => None,
+    };
+    for after in [skips, ends] {
+        for described in [0, 1] {
+            for hit in [[0, 1], [1, 0]] {
+                let loads = loads(after, &hit, described, 1);
+                let case = format!("{after:?} {described} {hit:?}");
+                assert_eq!(loads.load(0), HitLoad::Loaded, "{case}");
+                assert_eq!(shown_as(loads.load(1)), Some(holder), "{case}");
+                let row = (after == ends).then_some(Some(0));
+                assert_eq!(loads.anchored_row(1), row, "{case}");
+                assert_eq!(loads.anchored_row(0), None, "{case}");
+            }
+        }
+    }
+    // The description line alone: the first subject's record, also after a copy that no load
+    // reads: the later subject joins the line's record, not the copy's own.
+    let line = loads(skips, &[0, 1, 2], 1, 0);
+    assert_eq!(line.load(0), HitLoad::Loaded);
+    assert_eq!(shown_as(line.load(2)), Some(holder));
 }
 
 // Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with

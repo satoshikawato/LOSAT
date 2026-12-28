@@ -1471,9 +1471,11 @@ pub trait FormatObserver {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3613-3632
     /// The outfmt 0 formatter for `ReportOutputs::formats[format]` starts the heading of
-    /// a subject (its defline and length line), which precedes the first HSP of that
-    /// subject, `first_hsp`, and the HSPs of the copies of one database record that follow it
-    /// and that the heading also covers (`report::db_subject::joins_as_copy`). Every byte
+    /// a subject (its defline and length line), which precedes the HSP `first_hsp` of that
+    /// subject and stands above the HSPs after it whose Seq-ids match that of the HSP shown before
+    /// them, those of another subject too (the copies of one database record,
+    /// `report::db_subject::joins_as_copy`): so a hit can have no heading of its own, or a second
+    /// one at an HSP inside it. The heading of a subject that cannot be shown is empty. Every byte
     /// written for that format before this call has reached its sink. Formatters without
     /// subject headings never call it.
     fn subject_begin(&mut self, _format: usize, _first_hsp: HspIndex) {}

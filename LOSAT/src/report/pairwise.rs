@@ -122,8 +122,9 @@ pub struct PairwiseConfig {
     /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of an
     /// archive, each its own subject), and for a query where a Seq-align's id is another text
     /// than its subject's (`AlignIds`: NCBI's line in place of each alignment names its
-    /// Seq-align's own id). Empty for its other queries and for every search, where no subject
-    /// continues another and each subject's id is its Seq-aligns'.
+    /// Seq-align's own id). Empty for its other queries and for every search, where each subject's
+    /// id is its Seq-aligns' and the display compares the ids of the subjects
+    /// (`QuerySections::rejoins`, by `SortReread::same_ids`).
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether a sort's hits of the query stand as they are (`SortReread::Stands`):
     /// `blast_formatter`'s queries whose ids join and part none (`IdMatches::regroup`). False for

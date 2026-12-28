@@ -37,9 +37,12 @@
 //!
 //! Why the bytes are those of the serial writer: every piece is the serial writer's calls on the
 //! same arguments (the same functions, `write_serial` calls them on the writer), into a buffer
-//! instead of the writer. A subject's alignments cut between HSPs are its heading with the first
-//! HSP, then each HSP's text, which reads only that HSP and the subject's title
-//! (`write_subject_alignments_part`). The pieces are collected by index and written in the serial
+//! instead of the writer. An HSP's text reads only that HSP and its subject's title
+//! (`write_subject_alignments_part`). Whether it has a heading depends on the HSP shown last before
+//! it, in its hit or an earlier one, and with `-html` the heading's rank on every heading before it
+//! (`AlignmentDisplay`): the serial writer carries that display along, and a piece asks it once, at
+//! the place of the first HSP that it writes (`DisplayAt::before`, `QueryGroup::display_before`).
+//! The pieces are collected by index and written in the serial
 //! order; the warnings come where the serial writer writes them (before the query's head, after a
 //! flush). A piece whose call fails has its bytes up to the failure written, then the error, as
 //! the serial writer's buffer would. No value is summed across queries. The same bytes go to the

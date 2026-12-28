@@ -21,6 +21,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::{database, ReportOutputs, ResolvedBlastpArgs, XBlockFailure};
+use crate::algorithm::blastp::x_query_blocks::XBlockSink;
 use crate::api::local_blast::{FormatOutput, LaterPosts, OutputSink};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::cli::NativeError;
@@ -258,23 +259,19 @@ impl XRunStart {
         }
         let side = (format.sink.side_files())
             .map(|side| side.skipping(written.side_files.load(Ordering::SeqCst)));
-        let mut stdout = None;
         let mut again = None;
         let refusal = std::mem::take(&mut format.refusal);
-        let sink = match &mut format.sink {
-            OutputSink::Report(stream) => OutputSink::Report(stream),
-            OutputSink::Out(out) => OutputSink::Out(out),
-            other => {
-                let inner: &mut (dyn Write + Send) = match other {
-                    OutputSink::Writer(writer) | OutputSink::Files(writer, _) => &mut **writer,
-                    OutputSink::Kept(kept) => &mut **kept,
-                    _ => stdout.insert(io::BufWriter::new(io::stdout())),
-                };
-                let writer = again.insert(XWrittenAgain::new(inner, &written.report, None));
-                match side {
-                    Some(side) => OutputSink::Files(writer, side),
-                    None => OutputSink::Writer(writer),
-                }
+        // The output's destination as the blocks have it, which counts nothing more.
+        let uncounted = XWritten::default();
+        let streamed = matches!(format.sink, OutputSink::Report(_) | OutputSink::Out(_));
+        let mut output = XBlockSink::new(&mut format.sink, &uncounted);
+        let sink = if streamed {
+            output.block_sink(None)
+        } else {
+            let writer = again.insert(XWrittenAgain::new(&mut output, &written.report, None));
+            match side {
+                Some(side) => OutputSink::Files(writer, side),
+                None => OutputSink::Writer(writer),
             }
         };
         let archive = args.archive.as_ref();
@@ -310,11 +307,10 @@ impl XRunStart {
         if let Some((handle, _)) = report {
             left += handle.end_leaving_out();
         }
+        let result = result.and_then(|()| Ok(output.flush()?));
+        drop(output);
         outputs.formats[0].refusal = refusal.unwrap_or_default();
         result?;
-        if let Some(mut stdout) = stdout {
-            stdout.flush()?;
-        }
         if left > 0 {
             anyhow::bail!(
                 "LOSAT internal error: the search of all queries wrote {left} bytes less than its \
@@ -326,55 +322,5 @@ impl XRunStart {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A writer whose first write is refused.
-    struct Fails;
-
-    impl Write for Fails {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            Err(io::Error::other("full"))
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // The search of all queries leaves out what the blocks wrote, wherever that ends in its own
-    // writes, and passes the rest on.
-    #[test]
-    fn the_bytes_of_the_blocks_are_left_out_once() {
-        let whole = b"query 1\nquery 2\nquery 3\n";
-        for before in [0, 3, 8, 11, 24] {
-            let written = XRunWritten::default();
-            let mut out = Vec::new();
-            XCounted {
-                inner: &mut out,
-                written: &written.report,
-            }
-            .write_all(&whole[..before])
-            .unwrap();
-            assert!(!written.failed());
-            let mut again = XWrittenAgain::new(&mut out, &written.report, None);
-            for line in whole.chunks(8) {
-                again.write_all(line).unwrap();
-                again.flush().unwrap();
-            }
-            assert_eq!(again.left, 0, "{before} bytes before");
-            assert_eq!(out, whole, "{before} bytes before");
-        }
-    }
-
-    #[test]
-    fn a_failed_write_of_the_blocks_is_noted() {
-        let written = XRunWritten::default();
-        let failed = XCounted {
-            inner: &mut Fails,
-            written: &written.diagnostics,
-        }
-        .write_all(b"x");
-        assert!(failed.is_err() && written.failed());
-    }
-}
+#[path = "x_hand_over_tests.rs"]
+mod tests;

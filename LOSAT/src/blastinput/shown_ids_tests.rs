@@ -244,3 +244,31 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
     assert_eq!(once.len(), asked.borrow().len(), "{:?}", asked.borrow());
     assert!(!once.contains(&2) && !once.contains(&11), "{once:?}");
 }
+
+// A find of several, one of which the caller no longer holds: no query is told, also of those that a
+// later batch adds; one that was read before it went is.
+#[test]
+fn a_query_that_is_gone_is_not_the_first_added() {
+    let queries = all("gb|KCW91004.1| gb|KCW91004.1|NAMEA lcl|a gb|KCW91004.2|");
+    let id = ids("gb|KCW91004.1|").best;
+    let keys = ReportedKeys::of(&id, None);
+    let index = crate::blastinput::query_batch::index_of_shown(
+        queries.iter().map(|query| ("", Some(query))),
+    );
+    let taken = |shown: &ShownIds, end: usize, first: usize| {
+        shown.first_added(
+            QueryFinds::Index(&index),
+            (0, true),
+            (&id, [&keys.own, &keys.weak]),
+            std::iter::once(&keys),
+            end,
+            &|item| (item >= first).then(|| record(&queries[item])),
+        )
+    };
+    let shown = ShownIds::default();
+    assert_eq!(taken(&shown, 2, 0), Some(0));
+    assert_eq!(taken(&shown, 4, 2), Some(0));
+    let shown = ShownIds::default();
+    assert_eq!(taken(&shown, 2, 1), None);
+    assert_eq!(taken(&shown, 4, 1), None);
+}

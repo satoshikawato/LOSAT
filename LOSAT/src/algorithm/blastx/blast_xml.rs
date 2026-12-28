@@ -1191,8 +1191,9 @@ pub(super) struct QueryScan {
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
     /// The queries of the batches read (every query of the run where the read ends at the end of
-    /// the file), those that `-query_loc` skips included: with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
-    /// the run (`native::reported_batch`, line RG item X7-1).
+    /// the file), those that `-query_loc` skips included: with outfmt 5 NCBI's scope keeps their
+    /// generated ids `Query_1` to `Query_N` for the run (`native::reported_batch`, line RG item
+    /// X7-1).
     pub queries: usize,
 }
 

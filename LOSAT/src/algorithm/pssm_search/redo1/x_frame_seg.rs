@@ -62,7 +62,7 @@ impl FrameSeg {
     }
 }
 
-/// A window's letters as the redo reads them (`WindowLetters::from_sentinel`).
+/// A window's letters as the redo reads them (`WindowLetters::bytes`).
 #[derive(Default)]
 pub(super) struct WindowLetters {
     buffer: Vec<u8>,
@@ -73,7 +73,7 @@ pub(super) struct WindowLetters {
 impl WindowLetters {
     /// The zero byte before the window, then the window's letters and at least the one after them
     /// (NCBI's `seqData->data` after the fit, from its byte -1).
-    pub(super) fn from_sentinel(&self) -> &[u8] {
+    pub(super) fn bytes(&self) -> &[u8] {
         &self.buffer[self.sentinel..]
     }
 }

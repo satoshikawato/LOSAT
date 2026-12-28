@@ -839,7 +839,7 @@ fn translation_buffer_counts<C: RedoInstance>(
 /// `frame`'s letters. `end` may lie before `begin` (`end - begin` is NCBI's length, then below 0:
 /// `rpstblastn -strand`, whose translation buffer is shorter than `GET_NUCL_LENGTH` assumes). A
 /// protein subject's window (the whole sequence) is never read.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct SubjectWindow {
     begin: i32,
     end: i32,
@@ -1458,11 +1458,7 @@ impl RedoMatch<'_> {
                     || near_identical != old_near_identical
                 {
                     let subject_composition = if S::Instance::SUBJECT_IS_TRANSLATED {
-                        window_composition::<S::Instance>(
-                            window_data.from_sentinel(),
-                            window,
-                            in_align,
-                        )
+                        window_composition::<S::Instance>(window_data.bytes(), window, in_align)
                     } else {
                         read_aa_composition(subject_letters)
                     };
@@ -1497,7 +1493,7 @@ impl RedoMatch<'_> {
                             run,
                             &hsps[hsp_index],
                             matrix_adjust_rule,
-                            window_data.from_sentinel(),
+                            window_data.bytes(),
                             window,
                         )
                     } else {
@@ -1765,9 +1761,9 @@ fn frame_range<C: RedoInstance>(
 }
 
 /// `s_GetComposition` of a translated subject: the composition of the letters of `window`
-/// (in `data`, after the byte before the window: `WindowLetters::from_sentinel`) around the alignment `align` (`Blast_GetCompositionRange`
-/// of its range in the window's `end - begin` letters). Where the window holds fewer letters
-/// than the alignment reaches (`-strand plus|minus`), NCBI's range ends at the alignment's end
+/// (in `data`, after the byte before the window: `WindowLetters::bytes`) around the
+/// alignment `align` (`Blast_GetCompositionRange` of its range in the window's `end - begin`
+/// letters). Where the window holds fewer letters than the alignment reaches (`-strand plus|minus`), NCBI's range ends at the alignment's end
 /// (the scan to the right stops at once): the letters read here reach that end, which stays
 /// inside `data` (`letters_end`).
 ///
@@ -1796,9 +1792,9 @@ fn profile_starts(reads: &dyn TraceReads, hsp: &BlastpPreliminaryHsp) -> bool {
 
 /// `s_RedoOneAlignment` in a window of a translated subject: the gapped alignment of the
 /// preliminary HSP `hsp` from its gapped start on the window's letters (in `data`, after the byte
-/// before the window: `WindowLetters::from_sentinel`; `end - begin` of them, none where the window ends before it begins:
-/// then only the left extension runs, NCBI's `s_start < s_length` failing), shifted back into the
-/// frame (`s_NewAlignmentFromGapAlign`).
+/// before the window: `WindowLetters::bytes`; `end - begin` of them, none where the window
+/// ends before it begins: then only the left extension runs, NCBI's `s_start < s_length` failing),
+/// shifted back into the frame (`s_NewAlignmentFromGapAlign`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1925-1926
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1760-1765

@@ -623,11 +623,8 @@ impl RedoMatch<'_> {
                 near_identical,
                 &mut subject_maybe_biased,
             );
-            let subject_composition = window_composition::<SwFrameRedo>(
-                subject_data.from_sentinel(),
-                window,
-                &window_align,
-            );
+            let subject_composition =
+                window_composition::<SwFrameRedo>(subject_data.bytes(), window, &window_align);
             if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
                 continue;
             }
@@ -669,7 +666,7 @@ impl RedoMatch<'_> {
             // byte before `ALIGN_EX` reads.
             let rows = &run.matrix.rows;
             let window_letters = SwWindow {
-                subject_from_sentinel: subject_data.from_sentinel(),
+                subject_from_sentinel: subject_data.bytes(),
                 subject_length: (window.end - window.begin) as usize,
                 query_length,
                 rows: |pos| &rows[pos],

@@ -430,3 +430,38 @@ fn a_title_warns_of_a_synonym_that_is_another_records() {
     let found = read_subject(&[15], &spaced, &subjects);
     assert_eq!(found.warnings, lines, "at the run's end");
 }
+
+// The warning of a synonym that no record of the run holds: the id of a database sequence that a
+// query was found for, which NCBI's scope never loads.
+#[test]
+fn a_title_warns_of_the_id_of_a_sequence_found_as_a_query() {
+    let queries = two(
+        titled("gb|KCW99999.1|", 60, &[0]),
+        untitled("gb|KCW99999.1|KCNA", 50, &[]),
+    );
+    let warnings = |hits: &[u32]| {
+        let mut queries = queries.clone();
+        queries[0].hits = hits.to_vec();
+        let found = read(&Run {
+            outfmts: &[5],
+            subject: false,
+            dust: false,
+            batch_size: 1,
+            range: None,
+            queries: &queries,
+            subjects: &[titled("gb|KCW99999.1|KCNB", 70, &[])],
+        });
+        assert_eq!((found.queries, found.refused), (vec![0, 1], None));
+        found.warnings
+    };
+    let line = |id: &str| {
+        format!(
+            "Warning: (1202.17) [tblastx] Seq-id synonyms: Bioseq[gb|KCW99999.1|KCNA]: id {id} is \
+             resolved to another Bioseq[gb|KCW99999.1|]\n"
+        )
+    };
+    let bare = line("gb|KCW99999.1|");
+    assert_eq!(warnings(&[]), bare.repeat(2));
+    let named = line("gb|KCW99999.1|KCNB");
+    assert_eq!(warnings(&[0]), format!("{bare}{named}{bare}"));
+}

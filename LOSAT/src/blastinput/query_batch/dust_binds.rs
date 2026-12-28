@@ -605,7 +605,7 @@ impl QueryScopes {
                 continue;
             };
             let held = earlier.is_some_and(|scope| {
-                version_key(id, true).is_some_and(|key| scope.index.first_holder(key).is_some())
+                version_key(id, true).is_some_and(|key| scope.holds(None, key))
             });
             let first = *versions.entry(accession.clone()).or_insert(version);
             if held || first != version {

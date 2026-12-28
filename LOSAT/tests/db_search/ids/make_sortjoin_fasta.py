@@ -68,6 +68,11 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 (6-18): in psiblast's second round the third stands between the two of matching ids, which follow
                 each other in the part of the sequences found again
   psort_tx.faa  the records of psort_h2.faa, built with taxid 9606
+  psort_4p.faa  gb|JHT00003.1| (residues 51-80 of Q1, 50 others, 131-155), gb|JHT00001| (those 50), gb|JHT00002.1|
+                (201-213 of Q1), gb|JHT00001.1| (18 of the 50; taxid 9606, `psort_4p.map`): the first's model finds the
+                second and the fourth in psiblast's second round, the third, found by both rounds, between them
+  psort_v0.faa, psort_v1.faa  gb|JHT00001| (residues 11-150 of Q1) and gb|JHT00001.1| (151-200); another record
+                gb|JHT00001.1| (151-190): three sequences of one hit, all ids of which match, in two databases
   psort_qw.faa, psort_q1.faa  Q1 as gb|JHT00001.3| and as gb|JHT00001.1|
   psort_qh.faa  gb|JHT00001.3| as in psort_qf.faa, then residues 1-58 of Q1, which find gb|JHT00001.1| alone
 Line WPUB S50:
@@ -228,6 +233,20 @@ def main() -> int:
         ("gb|JHT00001| record one again", letters(40) + q1[:55] + letters(50)),
         ("gb|JHT00002.1| record two", letters(40) + far[28:62] + letters(60)),
         ("gb|JHT00001.1| record one", letters(50) + q1[5:18] + letters(70)))))
+    model = random.Random(94)
+    new = letters(50)
+    fill = letters(18)
+    model = random.Random(95)
+    for name, titled in (
+            ("psort_4p", (("gb|JHT00003.1| record three", q1[50:80] + new + q1[130:155]),
+                          ("gb|JHT00001| record one again", letters(20) + new + letters(20)),
+                          ("gb|JHT00002.1| record two", letters(30) + q1[200:213] + letters(30)),
+                          ("gb|JHT00001.1| record one", letters(20) + new[10:28] + letters(30)))),
+            ("psort_v0", (("gb|JHT00001| record one again", q1[10:150]),
+                          ("gb|JHT00001.1| record one", fill + q1[150:200]))),
+            ("psort_v1", (("gb|JHT00001.1| record one, second volume", fill + q1[150:190] + "AC"),))):
+        (out / f"{name}.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in titled))
+    (out / "psort_4p.map").write_text("JHT00001.1 9606\n")
     (out / "psort_qw.faa").write_text(f">gb|JHT00001.3| whole query\n{wrap(q1)}")
     (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0

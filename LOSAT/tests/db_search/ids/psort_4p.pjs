@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "psort_4p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "psort_4p",
+  "number-of-letters": 336,
+  "number-of-sequences": 4,
+  "last-updated": "2026-12-29T01:44:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50106,
+  "bytes-to-cache": 469,
+  "files": [
+    "psort_4p.pdb",
+    "psort_4p.phr",
+    "psort_4p.pin",
+    "psort_4p.pog",
+    "psort_4p.pos",
+    "psort_4p.pot",
+    "psort_4p.psq",
+    "psort_4p.ptf",
+    "psort_4p.pto"
+  ]
+}

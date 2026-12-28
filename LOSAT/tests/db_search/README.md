@@ -1275,6 +1275,13 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.blastp.found.taxid.na0.0` (as above, `-num_alignments 0`, `BLASTDB` `seqdb/taxdb/bad_magic`): the hit has
   a description line, which reads its first sequence alone, and no alignment. NCBI does not load `gb|JHT00001.1|`, so it
   writes no message.
+- Row `db.sortjoin.psiblast.found.apart.na0.it2.0` (`psort_4p`, only `gb|JHT00001.1|` with a taxid; `psort_qw.faa`; two
+  rounds, `-num_alignments 0`, `BLASTDB` `seqdb/taxdb/bad_magic`): `gb|JHT00001|` and `gb|JHT00001.1|` are one line of the
+  second round's new part, and `gb|JHT00002.1|` of the other part stands between them in the hits. NCBI loads the line's
+  first sequence alone, so it writes no message.
+- Row `db.sortjoin.blastp.found.vol.na0.0.reject` (`psort_v0 psort_v1`, taxid 9606; `psort_qw.faa`; as above): a hit of
+  three whose ids all match, the last two `gb|JHT00001.1|` of two databases, two records. NCBI loads neither and writes
+  the hit. LOSAT loads neither, so it writes no message NCBI does not, and refuses the two.
 - Rows `db.sortjoin.blastp.found.three.*.reject` (`psort_sp`; `psort_qw.faa`; `-parse_deflines`): `gb|JHT00001|`, found as
   the query, matches `gb|JHT00001.1|` and `gb|JHT00001.2|`, which do not match each other. LOSAT joins by the ids alone
   only where all ids of the hit match one another, so it refuses these reports after the prolog.

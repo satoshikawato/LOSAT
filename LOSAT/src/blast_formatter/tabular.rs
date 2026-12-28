@@ -1555,9 +1555,8 @@ pub(super) fn scope_index(
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:155-160, 262-266
 /// The ranks of the records of the handles that NCBI's process makes for a request of the query
 /// Bioseqs `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes
-/// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order, put into a
-/// vector of pointers), then the `-subject` Bioseqs' ids, in order
-/// (`s_ConvertSubjects2TSeqLocVector`: a vector of `SSeqLoc`, 32 bytes each). A query location's
+/// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
+/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`). A query location's
 /// Seq-id makes no record there (`CBlastSearchQuery` keeps the location, [`request_bioseqs`]);
 /// its lookups make one later, which no Bioseq holds, unless a `-subject` Bioseq's add made it:
 /// so it ranks no handle that a lookup takes (line RG-F3 item WKF-L3, review 1 M1: cells
@@ -1569,10 +1568,9 @@ fn request_ranks<'q>(
     queries: impl IntoIterator<Item = Bioseq<'q>>,
     subjects: &[Bioseq<'q>],
 ) -> HandleRanks {
-    let mut ranks = HandleRanks::default();
-    ranks.add_bioseqs(queries.into_iter().map(Bioseq::ids), 8);
-    ranks.add_bioseqs(subjects.iter().map(|bioseq| bioseq.ids()), 32);
-    ranks
+    let queries = queries.into_iter().flat_map(Bioseq::ids);
+    let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());
+    HandleRanks::of(true, queries.chain(subjects))
 }
 
 /// The query Bioseqs of the queries `queries` whose ids [`request_ranks`] ranks: each query's

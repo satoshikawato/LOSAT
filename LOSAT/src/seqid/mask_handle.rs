@@ -287,27 +287,6 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
     mask_handle_key(id)
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2578-2655
-/// [`mask_info_key`] with a `general` id's shared info too: one of each database for the integer
-/// tags, and for the string tags that pack one of each database, prefix, number of digits and
-/// suffix. `None` for an id without a key (a `giim` id, or a Textseq-id with neither accession
-/// nor name).
-pub(crate) fn mask_record_key(id: &ParsedSeqId) -> Option<Vec<u8>> {
-    let ParsedSeqId::General(dbtag) = id else {
-        return mask_info_key(id).ok()?;
-    };
-    let mut dbtag = dbtag.clone();
-    match &mut dbtag.tag {
-        ObjectId::Id(tag) => *tag = 0,
-        ObjectId::Str(text) => {
-            if let Some((prefix_len, digits)) = general_str_packed_split(text) {
-                text[prefix_len..prefix_len + digits].fill(b'0');
-            }
-        }
-    }
-    mask_handle_key(&ParsedSeqId::General(dbtag)).ok()?
-}
-
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
 /// The shared info family of a packed GenBank, EMBL or DDBJ accession (`mask_info_key` for the

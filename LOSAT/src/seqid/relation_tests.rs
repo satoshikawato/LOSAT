@@ -2340,67 +2340,8 @@ fn group_picks_end_where_some_order_of_the_group_ends() {
     }
 }
 
-// Item WKF-L3 of line RG-F3, review 20, Outside 1: whether the last text id of the last Bioseq is
-// ranked before the `emb|P12345.1|` of the one before it (NCBI BLAST+ 2.17.0, each in four malloc
-// settings: probes d5, d6, d8 and d9).
-#[test]
-fn handle_ranks_follow_the_memory_of_outgrown_lists() {
-    let before = |bioseqs: usize, entry: u64, start: &[&str], last: &[&str]| {
-        let mut made: Vec<Vec<ParsedSeqId>> = (0..bioseqs - 2)
-            .map(|at| vec![id(&format!("lcl|f{at}"))])
-            .collect();
-        made[0].extend(start.iter().map(|text| id(text)));
-        made.push(vec![id("emb|P12345.1|"), id("gb|GH000004.1|")]);
-        made.push(last.iter().map(|text| id(text)).collect());
-        let mut ranks = HandleRanks::default();
-        ranks.add_bioseqs(&made, entry);
-        let first = ranks.rank(&id("emb|P12345.1|")).unwrap();
-        ranks
-            .rank(&id(last[last.len() - 1]))
-            .map(|rank| rank < first)
-    };
-    let tpg = "tpg|P12345.1|";
-    for (bioseqs, entry, wanted) in [
-        (3, 32, Some(false)),
-        (4, 32, Some(true)),
-        (5, 32, Some(false)),
-        (6, 32, Some(false)),
-        (66, 32, Some(true)),
-        (258, 32, Some(true)),
-        (259, 32, None),
-        (4098, 32, Some(false)),
-        (4, 8, Some(false)),
-        (10, 8, Some(true)),
-        (11, 8, Some(false)),
-    ] {
-        assert_eq!(
-            before(bioseqs, entry, &[], &[tpg]),
-            wanted,
-            "{bioseqs} {entry}"
-        );
-    }
-    let long = format!("lcl|{}", "a".repeat(56));
-    for (start, last, wanted) in [
-        (&[][..], &["lcl|a", "gi|77", tpg][..], true),
-        (&[], &["gb|QQ000001.1|", tpg], false),
-        (&["gb|QQ000005.1|"], &["gb|QQ000004.1|", tpg], true),
-        (&[], &["gnl|Y|8", tpg], false),
-        (&["gnl|Y|9"], &["gnl|Y|8", tpg], true),
-        (&["gnl|Y|q1235"], &["gnl|Y|q1234", tpg], true),
-        (&["gnl|Y|q13"], &["gnl|Y|q12", tpg], false),
-        (&[], &[long.as_str(), tpg], false),
-        (&[], &["tpg|P12345.1|NAMET"], false),
-    ] {
-        assert_eq!(
-            before(4, 32, start, last),
-            Some(wanted),
-            "{start:?} {last:?}"
-        );
-    }
-}
-
 // Item WKF-L3 of line RG-F3: a record's rank is that of the first Seq-id of its info (a packed
-// accession's family shares one), the next rank;
+// accession's family shares one), the next rank; none past the first archive object;
 // `AddedHandles::finds` walks the handles in those ranks (`P_pge`: `emb||AB12`, made last).
 #[test]
 fn handle_ranks_follow_the_first_seq_id_of_each_record() {
@@ -2417,11 +2358,12 @@ fn handle_ranks_follow_the_first_seq_id_of_each_record() {
     assert_eq!(ranks.rank(&id("gb|AB000011.2|")), None);
     assert_eq!(ranks.rank(&id("emb||AB12")), Some(2));
     assert_eq!(HandleRanks::default().rank(&id("prf||AB12")), None);
+    let later = HandleRanks::of(false, [&id("prf||AB12")]);
+    assert_eq!(later.rank(&id("prf||AB12")), None);
     let added = ["prf||AB12", "gb|AB12.1|", "emb||AB12"].map(id);
     let ids_of = |item: usize| [&added[item]];
     let handles = AddedHandles::new(added.iter().enumerate(), ids_of);
-    let mut made = HandleRanks::default();
-    made.add_bioseqs(added.iter().map(|id| [id]), 32);
+    let made = HandleRanks::of(true, &added);
     let held = crate::seqid::mask_handle::UnpackedAccessions::of([]);
     let blockers = NameBlockers::Known(&held, held.now());
     let sought = id("pir|AB12|");

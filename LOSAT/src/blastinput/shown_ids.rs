@@ -16,8 +16,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{
-    exact_handle_key, key_holds_other_handles, kind_keys, weak_keys, KeptHandles, OwnKeys,
-    QueryFinds,
+    exact_handle_key, key_holds_other_handles, kind_keys, KeptHandles, OwnKeys, QueryFinds,
+    ReportedKeys,
 };
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
@@ -68,7 +68,7 @@ struct Noted {
     sam: Option<usize>,
     /// The queries' handles, for the find of several ([`ShownIds::first_added`]).
     handles: KeptHandles,
-    /// The keys by which the scope finds a query for an id of a `-subject` record, and by their
+    /// The keys by which the scope looks a `-subject` record up (`ReportedKeys`), and by their
     /// numbers the ids of the queries with one of them, which a later batch asks where the caller no
     /// longer holds the query (BLASTX's).
     sought: FxHashSet<u64>,
@@ -196,25 +196,27 @@ impl ShownIds {
     }
 
     /// Reads on to the query of the scope's number `end`: the queries added since the last call,
-    /// each by its record's own ids (`record`), after the ids `records` of the `-subject` records,
-    /// which the first call reads. What those ids tell of a find of several queries.
+    /// each by its record's own ids (`record`), after the `-subject` records `records` (the ids of
+    /// each, and the keys by which the scope looks it up), which the first call reads. What those ids
+    /// tell of a find of several queries.
     pub(crate) fn read_to<'s, 'r>(
         &self,
         end: usize,
-        records: impl Iterator<Item = &'s ParsedSeqId>,
+        records: impl Iterator<Item = (&'s [ParsedSeqId], &'s ReportedKeys)>,
         record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> OfSeveral {
         let mut noted = self.noted();
         let noted = &mut *noted;
         if !std::mem::replace(&mut noted.records, true) {
-            let mut keys = Vec::new();
-            for id in records {
-                let otherwise = noted.shows_otherwise(id);
-                since(&mut noted.misread, 0, otherwise);
-                weak_keys(id, &mut keys);
-                noted.sought.extend(OwnKeys::of(id).keys());
+            for (ids, keys) in records {
+                for id in ids {
+                    let otherwise = noted.shows_otherwise(id);
+                    since(&mut noted.misread, 0, otherwise);
+                }
+                for keys in [&keys.own, &keys.weak, &keys.display, &keys.display_weak] {
+                    noted.sought.extend(keys);
+                }
             }
-            noted.sought.extend(keys);
         }
         for item in noted.read..end {
             noted.read = item + 1;

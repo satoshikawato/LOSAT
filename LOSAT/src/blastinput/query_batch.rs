@@ -1431,7 +1431,8 @@ impl SubjectFinds {
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
-        let records = (subjects.clone().into_iter()).flat_map(|(_, subject)| subject.bioseq_ids());
+        let records = (subjects.clone().into_iter())
+            .map(|(_, subject)| (subject.bioseq_ids(), subject.reported_keys()));
         resolved.several = shown.read_to(read.end, records, record);
         // The query that NCBI's scope takes of those that find a record, by its Seq-align id (`own`)
         // or its display id.

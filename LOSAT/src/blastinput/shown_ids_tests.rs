@@ -32,14 +32,26 @@ fn all(texts: &str) -> Vec<BelievedIds> {
     texts.split_whitespace().map(ids).collect()
 }
 
+/// The keys of a `-subject` record of the ids `ids`, and those ids.
+fn keyed(ids: BelievedIds) -> (Vec<ParsedSeqId>, ReportedKeys) {
+    let keys = ReportedKeys::of(&ids.best, None);
+    (ids.ids, keys)
+}
+
+/// `records` ([`keyed`]) as [`ShownIds::read_to`] takes them.
+fn read(
+    records: &[(Vec<ParsedSeqId>, ReportedKeys)],
+) -> impl Iterator<Item = (&[ParsedSeqId], &ReportedKeys)> {
+    records.iter().map(|(ids, keys)| (&ids[..], keys))
+}
+
 /// What the `-subject` records `records` and the queries `queries` tell of a find of several.
 fn told(records: &str, queries: &str) -> OfSeveral {
-    let (records, queries) = (all(records), all(queries));
-    ShownIds::default().read_to(
-        queries.len(),
-        records.iter().flat_map(|ids| &ids.ids),
-        &|item| Some(record(queries.get(item)?)),
-    )
+    let records: Vec<_> = all(records).into_iter().map(keyed).collect();
+    let queries = all(queries);
+    ShownIds::default().read_to(queries.len(), read(&records), &|item| {
+        Some(record(queries.get(item)?))
+    })
 }
 
 // Line RG-XT item X7-2g-R3, review RVR3H H2 (NCBI BLAST+ 2.17.0, 2026-12-28: blastp, blastn and
@@ -144,18 +156,18 @@ fn each_query_is_read_once_whatever_the_batches() {
         REFUSED,
     ];
     let shown = ShownIds::default();
-    let read = std::cell::RefCell::new(Vec::new());
-    let records = ids("gb|KCW91004.1|");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let records = [keyed(ids("gb|KCW91004.1|"))];
     let given = std::cell::Cell::new(0);
     for end in (0..=queries.len()).chain([4, 7]) {
-        let records = records.ids.iter().inspect(|_| given.set(given.get() + 1));
+        let records = read(&records).inspect(|_| given.set(given.get() + 1));
         let told = shown.read_to(end, records, &|item| {
-            read.borrow_mut().push(item);
+            asked.borrow_mut().push(item);
             Some(record(&queries[item]))
         });
         assert_eq!(told, wanted[end], "{end}");
     }
-    assert_eq!(*read.borrow(), (0..queries.len()).collect::<Vec<_>>());
+    assert_eq!(*asked.borrow(), (0..queries.len()).collect::<Vec<_>>());
     assert_eq!(given.get(), 1);
 }
 
@@ -193,7 +205,7 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
     }
     // A query that a record's id finds is kept for the batches after, whose caller does not hold it.
     let shown = ShownIds::default();
-    let records = all("gb|KCW91004| lcl|c");
+    let records = [keyed(ids("gb|KCW91004|")), keyed(ids("lcl|c"))];
     let index = |end| {
         let shown = queries[..end].iter().map(|query| ("", Some(query)));
         crate::blastinput::query_batch::index_of_shown(shown)
@@ -203,10 +215,9 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
             let held = batch.contains(&item).then(|| &queries[item])?;
             Some(record(held))
         };
-        let ids = records.iter().flat_map(|ids| &ids.ids);
-        shown.read_to(batch.end, ids, &of_batch);
+        shown.read_to(batch.end, read(&records), &of_batch);
         let index = index(batch.end);
-        let id = &records[0].best;
+        let id = &records[0].0[0];
         let taken = shown.first_added(QueryFinds::Index(&index), id, batch.end, &of_batch);
         let all = |item: usize| Some(record(&queries[item]));
         let wanted =

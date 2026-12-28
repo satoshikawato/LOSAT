@@ -52,7 +52,7 @@ use super::{
     scan_subject_kmers_range_mb_9_1, scan_subject_kmers_range_mb_9_2,
     scan_subject_kmers_range_mb_any, scan_subject_kmers_with_offsets, select_mb_scan_kind,
     type_of_word, BlastnTiming, DiagHashTable, MbScanSubjectKind, QueryContext, QueryContextIndex,
-    UngappedHit, COMPRESSION_RATIO,
+    UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 #[cfg(all(
@@ -371,6 +371,76 @@ impl SeedOut for Vec<Seed> {
             unsafe { self.set_len(len + k) };
         } else {
             push_run_grow(self, run, &mut seed);
+        }
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The seed list of a stage without helpers (`run_strips_alone`): `fold` takes the seeds in the
+/// middle of the scan whenever `OFFSET_ARRAY_SIZE` of them wait, as NCBI extends the pairs of each
+/// full offset array before it scans on. So the list never holds more, whatever the subject (a
+/// strip of a tandem array has millions of seeds). The fold sees the same seeds in the same order
+/// as from a list of the whole strip, cut in other places, and it keeps nothing between two calls
+/// but the table and the hits, so the cuts do not change any value NCBI computes.
+struct FoldedList<'f> {
+    list: Vec<Seed>,
+    fold: &'f mut dyn FnMut(&[Seed]),
+    /// LOSAT_TIMING: the time of the folds.
+    fold_ns: Option<u64>,
+}
+
+impl FoldedList<'_> {
+    /// Hands the seeds to the fold and empties the list.
+    fn hand_over(&mut self) {
+        let t0 = self.fold_ns.is_some().then(std::time::Instant::now);
+        (self.fold)(&self.list);
+        self.list.clear();
+        if let (Some(ns), Some(t0)) = (&mut self.fold_ns, t0) {
+            *ns += t0.elapsed().as_nanos() as u64;
+        }
+    }
+
+    /// Room for a seed in a list without any: folds the seeds once the list has its full size, and
+    /// doubles the list before that (most chunks have few seeds).
+    #[cold]
+    #[inline(never)]
+    fn make_room(&mut self) {
+        let len = self.list.len();
+        if len >= OFFSET_ARRAY_SIZE {
+            self.hand_over();
+        } else {
+            let size = (2 * len).clamp(64, OFFSET_ARRAY_SIZE);
+            self.list.reserve_exact(size - len);
+        }
+    }
+
+    /// `x_push_run` for a run longer than the room left.
+    #[cold]
+    #[inline(never)]
+    fn push_run_cut(&mut self, run: &[u32], seed: &mut dyn FnMut(u32) -> Option<Seed>) {
+        for &q_off_1 in run {
+            if let Some(s) = seed(q_off_1) {
+                self.push(s);
+            }
+        }
+    }
+}
+
+impl SeedOut for FoldedList<'_> {
+    #[inline(always)]
+    fn push(&mut self, seed: Seed) {
+        if self.list.len() == self.list.capacity() {
+            self.make_room();
+        }
+        self.list.push(seed);
+    }
+
+    #[inline(always)]
+    fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
+        if run.len() <= self.list.capacity() - self.list.len() {
+            self.list.x_push_run(run, seed);
+        } else {
+            self.push_run_cut(run, &mut seed);
         }
     }
 }
@@ -1207,7 +1277,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
 /// claims a strip only while fewer than `ahead` strips past `taken` are claimed (a bound on
 /// the results waiting for the owner, up to one strip per helper over it), and the buffers
 /// the owner has consumed go back to `spare` for the next strips. Only a pool's stage has
-/// them: on one thread `run_strips` scans and consumes each strip in turn into one buffer.
+/// them: a stage on one thread has one bounded list (`run_strips_alone`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1421,8 +1491,8 @@ impl<T> Strips<T> {
 /// and `helpers` other threads of its pool, and `consume` on this thread for strips
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
-/// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
-/// no per-strip slots: a masked subject's chunk has a strip for every scan range.
+/// outside a pool), which only the unit tests ask for (a stage on one thread runs
+/// `run_strips_alone`), this thread scans and consumes the strips in turn through one buffer.
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
@@ -1464,6 +1534,31 @@ fn run_strips<T: Send>(
             *scan_ns += t0.elapsed().as_nanos() as u64;
         }
         consume(i, &out);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): `run_strips` for a stage on this thread alone: `scan`
+/// scans the strips `0..n` in turn into one list, which `fold` takes when it is full and at each
+/// strip's end (`FoldedList`).
+fn run_strips_alone(
+    n: usize,
+    scan: impl Fn(usize, &mut FoldedList<'_>),
+    fold: &mut dyn FnMut(&[Seed]),
+    scan_ns: &mut u64,
+    timed: bool,
+) {
+    let mut out = FoldedList {
+        list: Vec::new(),
+        fold,
+        fold_ns: timed.then_some(0),
+    };
+    let t0 = timed.then(std::time::Instant::now);
+    for i in 0..n {
+        scan(i, &mut out);
+        out.hand_over();
+    }
+    if let (Some(t0), Some(fold_ns)) = (t0, out.fold_ns) {
+        *scan_ns += (t0.elapsed().as_nanos() as u64).saturating_sub(fold_ns);
     }
 }
 

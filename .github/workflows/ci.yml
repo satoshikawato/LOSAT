@@ -24,6 +24,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# At most five pull request runs at once, here and in web.yml (Owner, 2026-12-27: LOSAT and gbdraw
+# share the account's 40 jobs, and gbdraw's pull requests run at most five). A pull request run takes
+# one of five slots in turn (run number modulo 5), and each long job waits, on no runner, for the job
+# of the same name of the runs before it in its slot (`queue: max` keeps up to 100 waiting; without it
+# GitHub cancels all but the newest). So at most five jobs of one name run for pull requests. A push
+# to dev or main, or a run by hand, has a slot of its own and never waits here. A new job of more than
+# about two minutes takes the same lines; test_ci_scope.py checks that each job has them or is listed.
 jobs:
   # What a pull request needs of the jobs below, from the files it changes (LOSAT/tests/ci_scope.py):
   # a pull request of documents or of LOSAT Web alone ran every Rust test, about 90 job-minutes
@@ -38,7 +45,13 @@ jobs:
       parts: ${{ steps.scope.outputs.parts }}
       shards: ${{ steps.scope.outputs.shards }}
       workflows: ${{ steps.scope.outputs.workflows }}
+      slot: ${{ steps.slot.outputs.slot }}
     steps:
+      # The place of this run under the limit (the comment above `jobs`).
+      - id: slot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then slot=$(( GITHUB_RUN_NUMBER % 5 )); else slot="run-$GITHUB_RUN_ID"; fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
       # Depth 2: a pull request's merge commit and its parents. No file contents but the script's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +73,9 @@ jobs:
   rust-lint:
     name: rust lint
     needs: [scope]
+    concurrency:
+      group: pr-limit-ci-rust-lint-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-latest
     # About twice the longest of 59 passing runs (21.8 min with a cold cache, 2026-11-11).
     timeout-minutes: 45
@@ -484,6 +500,9 @@ jobs:
     name: cargo test (build ${{ matrix.part }})
     needs: [scope]
     if: needs.scope.outputs.parts != '[]'
+    concurrency:
+      group: pr-limit-ci-rust-tests-${{ matrix.part }}-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-latest
     # About twice the longest build of 60 passing runs (9.4 min, 2026-11-11) with a cold cache.
     timeout-minutes: 40
@@ -547,6 +566,9 @@ jobs:
   rust-tests-run:
     name: cargo test (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: [scope, rust-tests]
+    concurrency:
+      group: pr-limit-ci-rust-tests-run-${{ matrix.part }}-${{ matrix.shard }}-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-latest
     # About three times the longest shard of 65 passing runs of the three-shard form (8.7 min,
     # 2026-11-12/13); a shard here runs about a quarter of those tests.
@@ -588,6 +610,9 @@ jobs:
     name: public api
     needs: [scope]
     if: needs.scope.outputs.cargo == 'true'
+    concurrency:
+      group: pr-limit-ci-public-api-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Over rust-toolchain.toml (1.92.0) for every cargo and rustc call of the job, rust-cache's too.
@@ -626,6 +651,9 @@ jobs:
     name: semver checks (report)
     needs: [scope]
     if: github.event_name == 'pull_request' && needs.scope.outputs.cargo == 'true'
+    concurrency:
+      group: pr-limit-ci-semver-checks-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -746,6 +774,11 @@ jobs:
 
   regressions:
     name: fast output regressions
+    # For the slot alone. When `scope` fails, this job is skipped and `rust` fails.
+    needs: [scope]
+    concurrency:
+      group: pr-limit-ci-regressions-${{ needs.scope.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     # About twice the longest of 60 passing runs (34.7 min, 2026-11-27; 16.1 min on 2026-11-11).
     timeout-minutes: 70

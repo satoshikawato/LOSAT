@@ -112,5 +112,37 @@ class RustReadsTests(unittest.TestCase):
         self.assertTrue(any(part == "rest" and name.startswith("docs/evidence/") for part, name in named))
 
 
+class PullRequestLimitTests(unittest.TestCase):
+    """At most five pull request runs at once (the comment above `jobs` in ci.yml): each job waits in a slot."""
+
+    # Jobs that take no slot: under about two minutes, or only for a run by hand or a push.
+    SHORT = {"ci.yml": {"scope", "workflow-codeql", "review-record", "rust"},
+             "web.yml": {"changes", "deploy-tools", "engine-archive", "site-from-archive", "platform-native",
+                         "platforms", "result"}}
+    FIRST = {"ci.yml": "scope", "web.yml": "changes"}
+
+    def test_each_long_job_waits_in_a_slot(self):
+        commands = set()
+        for name, short in self.SHORT.items():
+            text = (REPO / ".github/workflows" / name).read_text()
+            commands.update(re.findall(r"^ +if .*GITHUB_RUN_NUMBER.*$", text, re.M))
+            parts = re.split(r"^  ([a-z][a-z0-9-]*):\n", text.split("\njobs:\n", 1)[1], flags=re.M)
+            jobs = dict(zip(parts[1::2], parts[2::2]))
+            self.assertLessEqual(short, set(jobs))
+            for job, body in jobs.items():
+                with self.subTest(workflow=name, job=job):
+                    found = re.findall(r"^    concurrency:\n      group: (.*)\n      queue: max\n", body, re.M)
+                    if job in short:
+                        self.assertEqual(found, [])
+                        continue
+                    self.assertEqual(len(found), 1)
+                    # Of this job alone, one group for each job of its matrix, and one for each slot.
+                    self.assertTrue(found[0].startswith(f"pr-limit-{name[:-4]}-{job}-${{{{ "), found[0])
+                    self.assertTrue(found[0].endswith(f"${{{{ needs.{self.FIRST[name]}.outputs.slot }}}}"), found[0])
+                    self.assertEqual("matrix." in found[0], "\n      matrix:\n" in body)
+                    self.assertTrue(re.search(rf"^    needs: \[{self.FIRST[name]}[],]", body, re.M))
+        self.assertEqual(len(commands), 1, "both workflows count the slots alike")
+
+
 if __name__ == "__main__":
     unittest.main()

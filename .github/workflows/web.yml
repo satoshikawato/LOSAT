@@ -53,6 +53,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# At most five pull request runs at once: the slots of ci.yml (the comment above its `jobs`).
 jobs:
   # One always-present gate for the required check: the `on.pull_request` trigger has no `paths:`
   # filter (a required check of a workflow that did not run would block the pull request forever),
@@ -72,7 +73,13 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       adapter: ${{ steps.filter.outputs.adapter }}
       deploy_tools: ${{ steps.filter.outputs.deploy_tools }}
+      slot: ${{ steps.slot.outputs.slot }}
     steps:
+      # The place of this run under the limit (the comment at `jobs` in ci.yml).
+      - id: slot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then slot=$(( GITHUB_RUN_NUMBER % 5 )); else slot="run-$GITHUB_RUN_ID"; fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
       - id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -197,6 +204,9 @@ jobs:
     name: app (${{ matrix.project }})
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-app-${{ matrix.project }}-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     # About three times the longest of 224 passing runs of these jobs (7.8 min, 2026-11-12/13),
     # as for the other jobs here: a job that hangs gives its runner back.
@@ -282,6 +292,9 @@ jobs:
   engine-web-api:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-engine-web-api-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -371,6 +384,9 @@ jobs:
   adapter:
     needs: [changes]
     if: needs.changes.outputs.adapter == 'true'
+    concurrency:
+      group: pr-limit-web-adapter-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -400,6 +416,9 @@ jobs:
   reactors:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-reactors-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -492,6 +511,9 @@ jobs:
   native:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-native-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -522,6 +544,9 @@ jobs:
   v-abi:
     needs: [changes, reactors, native]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-v-abi-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     # 17 min on most runners, 21-25 min on slow ones (dev and 8 branches, 12-04/05).
     timeout-minutes: 40
@@ -603,6 +628,9 @@ jobs:
     name: browser-engine (${{ matrix.project }} ${{ matrix.shard }})
     needs: [changes, reactors, native]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-browser-engine-${{ matrix.project }}-${{ matrix.shard }}-${{ needs.changes.outputs.slot }}
+      queue: max
     runs-on: ubuntu-24.04
     # About three times the longest of 527 passing runs of the shards (11.6 min, 2026-11-12/13).
     timeout-minutes: 35

@@ -8722,6 +8722,8 @@ fn search_after_formatter(
                 }
 
                 super::x_query_blocks::x_reach_block_search(true);
+                #[cfg(test)]
+                pool.stop().note("query blocks");
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
                 // (`x_query_blocks::XBlockSubjects`), on the search's pool.
                 // Diagnostic (LOSAT_TIMING): the blocks' shared subject encoding for the common

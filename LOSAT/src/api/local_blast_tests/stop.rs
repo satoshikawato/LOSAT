@@ -12,7 +12,7 @@ use crate::api::{
 
 /// Runs `test`, and ends the process with the test's name where it hangs: a stop that leaves a
 /// waiter asleep never returns.
-fn watched(name: &'static str, test: impl FnOnce()) {
+pub(super) fn watched(name: &'static str, test: impl FnOnce()) {
     let (done, waits) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         let limit = std::time::Duration::from_secs(120);
@@ -25,17 +25,18 @@ fn watched(name: &'static str, test: impl FnOnce()) {
     drop(done);
 }
 
-fn records(role: Role, sequences: &[&[u8]]) -> Vec<FastaRecord> {
+fn records(program: Program, role: Role, sequences: &[&[u8]]) -> Vec<FastaRecord> {
     let mut fasta = Vec::new();
     for (index, sequence) in sequences.iter().enumerate() {
         fasta.extend_from_slice(format!(">s{index}\n").as_bytes());
         fasta.extend_from_slice(sequence);
         fasta.push(b'\n');
     }
-    read_fasta(Program::Tblastx, role, &fasta).expect("records")
+    read_fasta(program, role, &fasta).expect("records")
 }
 
-struct Case {
+pub(super) struct Case {
+    program: Program,
     query: Vec<FastaRecord>,
     subject: Vec<FastaRecord>,
     /// The `-db` name of `subject`'s sequences, which the case searches instead.
@@ -44,15 +45,20 @@ struct Case {
 
 impl Case {
     fn new(queries: &[&[u8]], subjects: &[&[u8]]) -> Self {
+        Self::of(Program::Tblastx, queries, subjects)
+    }
+
+    pub(super) fn of(program: Program, queries: &[&[u8]], subjects: &[&[u8]]) -> Self {
         Case {
-            query: records(Role::Query, queries),
-            subject: records(Role::Subject, subjects),
+            program,
+            query: records(program, Role::Query, queries),
+            subject: records(program, Role::Subject, subjects),
             database: None,
         }
     }
 
     /// The case with a database of its subjects, made in `folder`.
-    fn of_database(self, folder: &std::path::Path) -> Self {
+    pub(super) fn of_database(self, folder: &std::path::Path) -> Self {
         std::fs::create_dir_all(folder).expect("database folder");
         let fasta = folder.join("subject.fa");
         let mut text = Vec::new();
@@ -63,12 +69,16 @@ impl Case {
         }
         std::fs::write(&fasta, text).expect("subject file");
         let database = folder.join("db").display().to_string();
+        let dbtype = match self.program {
+            Program::Blastp | Program::Blastx | Program::Psiblast => "prot",
+            _ => "nucl",
+        };
         crate::api::run_makeblastdb(
             &[
                 "-in",
                 &fasta.display().to_string(),
                 "-dbtype",
-                "nucl",
+                dbtype,
                 "-out",
                 &database,
             ],
@@ -83,7 +93,7 @@ impl Case {
         }
     }
 
-    fn inputs(&self) -> Inputs<'_> {
+    pub(super) fn inputs(&self) -> Inputs<'_> {
         match &self.database {
             Some(database) => Inputs::database(&self.query, database),
             None => Inputs::new(&self.query, &self.subject),
@@ -92,7 +102,7 @@ impl Case {
 }
 
 /// `letters` letters of `sequence` from `start`, both cut to its length.
-fn part(sequence: &[u8], start: usize, letters: usize) -> &[u8] {
+pub(super) fn part(sequence: &[u8], start: usize, letters: usize) -> &[u8] {
     let start = start.min(sequence.len());
     &sequence[start..(start + letters).min(sequence.len())]
 }
@@ -163,7 +173,7 @@ fn looks(search: &Search, case: &Case, whole: &Outcome) -> (Vec<usize>, Vec<&'st
 /// Stops `search` at some of its looks (`looks`): the call gives `Stopped`, and the same search
 /// after it, on the same thread, the result of one on a thread that saw no stop. Gives the
 /// engine's paths that the search took.
-fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&'static str> {
+pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&'static str> {
     let whole =
         std::thread::scope(|scope| scope.spawn(|| collect(search, case)).join().expect("fresh"));
     assert!(!whole.hsps.is_empty(), "{name}: hits");

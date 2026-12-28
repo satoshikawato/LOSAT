@@ -1105,10 +1105,11 @@ export class ResultsBrowser {
     const subjectRecords = runInputRecords(loaded.run, 'subject');
     const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
     if (byScore) this.scores ??= shownScores(table, loaded.out6);
-    const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
-      recordName(subject.sIdx < subjectRecords.count ? recordId(subjectRecords, subject.sIdx) : '', 'subject', subject.sIdx, loaded.run.record.shownIds),
-      this.row(subject.rows[0]!).sseqid,
-    ]);
+    const filtered = filterQuery(query, state.filters, this.scores ?? table, ({ sIdx, rows }) => {
+      const { sseqid } = this.row(rows[0]!);
+      // A database's subject is no record of the run's input: its row shows only the sseqid, no name made from its number.
+      return sIdx < subjectRecords.count ? [recordName(recordId(subjectRecords, sIdx), 'subject', sIdx, loaded.run.record.shownIds), sseqid] : [sseqid];
+    });
     const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
     // The list shows the values of all HSPs of a subject, whatever the filters hide, and sorts by them.
     const unfiltered = new Map(query.subjects.map((subject) => [subject.sIdx, subject]));

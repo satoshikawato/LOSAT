@@ -55,6 +55,7 @@ use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHspList, COMPO_HEAP_EVALUE_STRETCH};
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::core::composition_adjustment::compo_scale::{pssm_composition_based_stats, XDropRedo};
+use crate::utils::stop::Stopped;
 use crate::utils::threading::SearchPool;
 
 /// A match of a query's preliminary hit list: its subject's OID, its best e-value and its HSPs.
@@ -83,6 +84,19 @@ pub(super) struct Computed {
     pub(super) read_found: bool,
     /// The matrix of the match's last adjustment, `None` where none succeeded.
     pub(super) adjusted: MatrixOf,
+}
+
+impl Computed {
+    /// The redo of a match that a job skipped because the caller stopped the search: the replay
+    /// ends with its error.
+    fn stopped() -> Self {
+        Computed {
+            redone: Err(Stopped.into()),
+            found: None,
+            read_found: false,
+            adjusted: None,
+        }
+    }
 }
 
 /// The bounds of a query's windows: the matches a window computes, and its matches at risk at
@@ -365,12 +379,15 @@ impl WindowJobs for RunJobs<'_, '_> {
     // threads take the matches one at a time, largest first. Scheduling only.
     fn compute(&mut self, matches: &[Match], positions: &[usize], results: &mut Vec<Computed>) {
         let redo = self.redo;
+        let stop = self.pool.stop();
         // Only how the jobs run: the windows and the replay are the same without the pool.
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if self.pool.enabled() {
+            #[cfg(test)]
+            stop.note("PSSM redo on the pool");
             use crate::algorithm::blastp::{x_compute_window_lpt, x_lpt_order};
             let query = redo.context.aa_len as u64;
             let costs: Vec<u64> = positions
@@ -388,24 +405,30 @@ impl WindowJobs for RunJobs<'_, '_> {
                 self.pool.threads().min(positions.len()),
                 &x_lpt_order(&costs),
                 || redo.redo_run(),
-                |run, job| redo.redo_job(run, &matches[positions[job]]),
+                |run, job| {
+                    stop.unit(Computed::stopped, || {
+                        redo.redo_job(run, &matches[positions[job]])
+                    })
+                },
             );
             return;
         }
-        let _ = self.pool;
+        #[cfg(test)]
+        stop.note("PSSM redo");
         let run = self.run();
-        results.extend(
-            positions
-                .iter()
-                .map(|&position| redo.redo_job(run, &matches[position])),
-        );
+        results.extend(positions.iter().map(|&position| {
+            stop.unit(Computed::stopped, || redo.redo_job(run, &matches[position]))
+        }));
     }
 
     fn redo_on(&mut self, matched: &Match, matrix: MatrixOf) -> Computed {
         let redo = self.redo;
+        let stop = self.pool.stop();
         let run = self.run();
-        redo.set_matrix(run, matrix);
-        redo.redo_job(run, matched)
+        stop.unit(Computed::stopped, || {
+            redo.set_matrix(run, matrix);
+            redo.redo_job(run, matched)
+        })
     }
 }
 

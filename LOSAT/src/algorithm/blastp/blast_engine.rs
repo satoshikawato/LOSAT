@@ -8722,6 +8722,8 @@ fn search_after_formatter(
                 }
 
                 super::x_query_blocks::x_reach_block_search(true);
+                #[cfg(test)]
+                pool.stop().note("query blocks");
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
                 // (`x_query_blocks::XBlockSubjects`), on the search's pool.
                 // Diagnostic (LOSAT_TIMING): the blocks' shared subject encoding for the common
@@ -13526,6 +13528,10 @@ fn search_call<'a>(
     reports: &BlastpReports<'_>,
     mut x_ahead: x_lookup_ahead::XAheadBlock<'_>,
 ) -> Result<Option<SearchedCall<'a>>> {
+    // Every search of the engine comes here: each batch, each round, and each query block and query
+    // chunk of a preliminary stage.
+    let stop = blastp_parallel_pool.stop();
+    stop.check()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1681
     // The records of a FASTA subject set (none for a database, whose sequences are read
     // in blocks below and, for the hit lists, after the preliminary stage).
@@ -13648,6 +13654,7 @@ fn search_call<'a>(
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.lookup_ns, lookup_start);
     }
+    stop.check()?;
     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
     // lookup table and the query contexts. No NCBI counterpart.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::BuildLookup, lookup_start);
@@ -13915,7 +13922,7 @@ fn search_call<'a>(
         rps_moved_lengths,
         rps_multi_volume,
         rps_unlisted,
-    } = match db_masking.as_ref() {
+    } = (match db_masking.as_ref() {
         None => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -13931,7 +13938,7 @@ fn search_call<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
+        ),
         Some(masking) => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -13947,8 +13954,10 @@ fn search_call<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
-    };
+        ),
+    })
+    // A stopped or failed scan leaves its arrays of initial hits in the process's pool.
+    .inspect_err(|_| x_ih_pool::release())?;
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
@@ -14157,6 +14166,7 @@ fn search_call<'a>(
         pool: blastp_parallel_pool,
     }
     .final_lists(&mut preliminary_hit_lists, &mut x_compact_hit_lists)?;
+    stop.check()?;
     // The parameters of each query's redo (`redo_run::RedoParamsBuilder`), which the redo's paths
     // below read.
     let redo_params = redo_run::RedoParamsBuilder {
@@ -14223,6 +14233,8 @@ fn search_call<'a>(
         &mut redone_matches,
         &mut x_prelim_freed,
     )?;
+    // Before the heaps of the redo are read.
+    stop.check()?;
 
     if timing_enabled {
         crate::report::ostream::diag_line!("[TIMING] x_bppfree: freed_lists={x_prelim_freed}");

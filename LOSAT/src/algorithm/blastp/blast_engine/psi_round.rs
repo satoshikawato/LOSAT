@@ -3013,6 +3013,10 @@ fn run_queries(
                             if let Some(observer) = outputs.observer.as_deref_mut() {
                                 observer.round_begin(query, round);
                             }
+                            #[cfg(test)]
+                            if round > 1 {
+                                pool.stop().note("later round");
+                            }
                             let result = run_resolved_in_pool(
                                 round_args,
                                 records,
@@ -3051,6 +3055,9 @@ fn run_queries(
                                 .unwrap_or_else(|error| error)
                             });
                             mask.restore(outputs);
+                            // A round that the caller stopped gives no outcome: neither the next
+                            // round's PSSM nor a PSSM file is made of its results.
+                            pool.stop().check()?;
                             if let Err(error) = ended {
                                 // The formats of this line have all failed alone, in this call: the
                                 // line ends; the other lines' formats go on.

@@ -137,17 +137,24 @@ where
         not(feature = "parallel"),
         all(target_arch = "wasm32", not(feature = "wasm-threads"))
     ))]
-    let _ = (pool, window, blocks_per_thread);
+    let _ = (window, blocks_per_thread);
 
     let mut scratch = new_scratch();
     let mut subject_result = BlastpSubjectResult::new(0);
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("database blocks");
+    'blocks: while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
         for i in 0..block.len() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+            if stop.asked() {
+                break 'blocks;
+            }
             process_subject(
                 &mut scratch,
                 range.first_ordinal as usize + i,

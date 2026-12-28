@@ -41,6 +41,7 @@ use crate::core::composition_adjustment::smith_waterman::{
 use crate::core::composition_adjustment::smith_waterman_match::{
     SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
+use crate::utils::stop::Stop;
 use crate::utils::x_mapped::X_BYTES;
 
 /// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
@@ -135,7 +136,10 @@ impl PssmSwRedo<'_> {
         &self,
         preliminary_hit_lists: &mut [Option<BlastpHitList>],
         compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+        stop: Stop<'_>,
     ) -> anyhow::Result<Vec<Option<BlastpHitList>>> {
+        #[cfg(test)]
+        stop.note("PSSM Smith-Waterman redo");
         debug_assert_eq!(preliminary_hit_lists.len(), 1, "one PSSM query");
         let mut run = self.redo.redo_run_with_scale(self.scale);
         let mut step = PssmSwStep::new(&self.sw, self.scale);
@@ -156,6 +160,7 @@ impl PssmSwRedo<'_> {
                 if early_termination(best_evalue, &heaps) {
                     continue;
                 }
+                stop.check()?;
                 let Some((hsp_list, best_score, best_evalue)) = step.redo(
                     &self.redo, &mut run, &mut heaps, q_idx, position, oid, &hsps,
                 )?

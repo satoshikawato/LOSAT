@@ -42,6 +42,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use anyhow::Result;
 
 use crate::seqdb::{BlockRange, SeqDb};
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::super::super::hsp::BlastpHspList;
@@ -114,7 +115,8 @@ struct XKit {
 
 /// The task of `search_blocks_of` for block `range` with the worker's `kit`: the block read
 /// into the kit's buffer (given back to it), its sequences searched from the diagonal offset
-/// `first_diag_offset`, and the results of the sequences with HSP lists.
+/// `first_diag_offset`, and the results of the sequences with HSP lists. A block in which the caller
+/// asked to `stop` ends there; `search_blocks` drops the results.
 fn x_search_block<K>(
     db: &SeqDb,
     program: &str,
@@ -122,6 +124,7 @@ fn x_search_block<K>(
     first_diag_offset: i32,
     kit: &mut XKit,
     process_subject: &K,
+    stop: Stop<'_>,
 ) -> Result<(Vec<BlastpSubjectResult>, bool)>
 where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -133,6 +136,10 @@ where
     let mut with_hits = Vec::new();
     let mut subject_result = BlastpSubjectResult::new(0);
     for i in 0..block.len() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+        if stop.asked() {
+            break;
+        }
         let s_idx = range.first_ordinal as usize + i;
         process_subject(
             &mut kit.scratch,
@@ -196,7 +203,7 @@ struct XWindow<'a, P> {
     sink: &'a mut P,
     /// The first error in ordinal order, once the merge has reached it.
     error: Option<anyhow::Error>,
-    /// The search stopped: an error merged, or a worker panicked.
+    /// The search stopped: an error merged, a worker panicked, or the caller asked to.
     stopped: bool,
 }
 
@@ -238,7 +245,8 @@ impl<P> Drop for XStopOnPanic<'_, '_, P> {
 /// A worker of `x_search_window`: takes the next block once the window has room for it, searches
 /// it with the worker's kit (made for its first block), and puts its results into its slot,
 /// merging them and the later blocks already ended when it is the oldest block not merged. Ends
-/// when no block is left or the search stopped.
+/// when no block is left or the search stopped, which a worker also does for the caller (`stop`).
+#[allow(clippy::too_many_arguments)]
 fn x_window_worker<S, K, P>(
     db: &SeqDb,
     program: &str,
@@ -247,6 +255,7 @@ fn x_window_worker<S, K, P>(
     shared: &XShared<'_, P>,
     new_scratch: &S,
     process_subject: &K,
+    stop: Stop<'_>,
 ) where
     S: Fn() -> BlastpSubjectScratch,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -267,6 +276,11 @@ fn x_window_worker<S, K, P>(
                 .unwrap_or_else(PoisonError::into_inner);
             continue;
         }
+        if stop.asked() {
+            state.stopped = true;
+            shared.merged.notify_all();
+            return;
+        }
         let Some(range) = db.next_block(state.next_ordinal, block_bytes) else {
             return;
         };
@@ -280,7 +294,15 @@ fn x_window_worker<S, K, P>(
             scratch: new_scratch(),
             bytes: Vec::new(),
         });
-        let found = x_search_block(db, program, range, first_diag_offset, kit, process_subject);
+        let found = x_search_block(
+            db,
+            program,
+            range,
+            first_diag_offset,
+            kit,
+            process_subject,
+            stop,
+        );
         let bytes = x_kept_bytes(&found);
         state = shared.lock();
         if state.stopped {
@@ -342,6 +364,9 @@ where
     let db = &database.db;
     let program = database.program;
     let workers = pool.threads().max(1);
+    let stop = pool.stop();
+    #[cfg(test)]
+    stop.note("database window");
     let shared = XShared {
         window: Mutex::new(XWindow {
             next_ordinal: 0,
@@ -372,6 +397,7 @@ where
                             shared,
                             new_scratch,
                             process_subject,
+                            stop,
                         );
                     });
                 }

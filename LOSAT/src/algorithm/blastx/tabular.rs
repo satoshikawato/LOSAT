@@ -591,7 +591,6 @@ pub(super) fn write_blastx_tabular(
                 // The HSPs of the subjects that follow one in its hit are of its group of
                 // `InsertSubjectScores` (`report::tabular::subject_coverage`).
                 let coverage = if needs.qcovs {
-                    let parsed = shown.parsed_subjects();
                     crate::report::tabular::subject_coverage(
                         listed,
                         |list| {
@@ -600,12 +599,7 @@ pub(super) fn write_blastx_tabular(
                                 .any(|hsp| has_seqalign(hsp, options.gapped))
                                 .then_some(list.oid)
                         },
-                        |previous, oid| {
-                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
-                        },
-                        |previous, oid| {
-                            crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
-                        },
+                        shown.parsed_subjects(),
                     )
                 } else {
                     Vec::new()

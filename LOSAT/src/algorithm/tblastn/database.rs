@@ -1533,15 +1533,13 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
-/// the tabular reports of taxonomy fields), whether the first format's batches prefetch the
+/// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
 /// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
-/// (`RunPrefetch`, which makes both once), and whether a pairwise report sorts the hits by the
-/// run's `sort` (`ParsedShown::sorted_pairwise`).
+/// (`RunPrefetch`, which makes both once).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     format: shared::PrefetchFormat,
     limit: Option<i32>,
-    sort: crate::report::hit_sort::ReportSort,
 ) -> crate::algorithm::common::database::ParsedShown {
     let pairwise = formats
         .iter()
@@ -1573,18 +1571,19 @@ fn parsed_shown(
             )
         }),
         pairwise,
-        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
-        joined: pairwise
-            || formats.iter().any(|format| {
+        joined: shared::JoinedHits {
+            by_previous: pairwise,
+            by_first: formats.iter().any(|format| {
                 super::stage_e_report::is_structured_xml(format.outfmt)
                     || super::tabular::tabular_spec(format.outfmt).is_some_and(|spec| {
                         spec.needs()
                             .joins_subjects(crate::blastinput::app::Program::Tblastn)
                     })
             }),
+        },
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -1662,25 +1661,21 @@ pub(super) struct RunPrefetch {
 }
 
 impl RunPrefetch {
-    /// Of the run's formats `formats` and sorts `sort`, at the run's `PRE_FETCH_SEQS_LIMIT`.
-    pub(super) fn of(
-        formats: &[crate::api::local_blast::FormatOutput<'_>],
-        sort: crate::report::hit_sort::ReportSort,
-    ) -> Self {
-        Self::at(formats, shared::prefetch_seqs_limit(), sort)
+    /// Of the run's formats `formats`, at the run's `PRE_FETCH_SEQS_LIMIT`.
+    pub(super) fn of(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> Self {
+        Self::at(formats, shared::prefetch_seqs_limit())
     }
 
-    /// Of the formats `formats` and sorts `sort`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
+    /// Of the formats `formats`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
     pub(super) fn at(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
-        sort: crate::report::hit_sort::ReportSort,
     ) -> Self {
         let format = prefetch_format(formats);
         Self {
             format,
             limit,
-            shown: parsed_shown(formats, format, limit, sort),
+            shown: parsed_shown(formats, format, limit),
         }
     }
 
@@ -1775,6 +1770,25 @@ pub(super) fn pairwise_read_order<'l, 'p>(
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
+    let parsed = |key: u32| parsed(key as usize);
+    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
+        pairwise_hits(lists, length)?,
+        |scores| *scores,
+        crate::report::db_subject::read_joins(&parsed),
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
+        reading,
+        false,
+        None,
+    ))
+}
+
+/// The HSPs of the hit lists `lists` that a pairwise report reads, in the order of its rows, each
+/// with the key of its subject and the values of its row, of the subject of `length(key)`
+/// nucleotides: those of `pairwise_read_order`.
+fn pairwise_hits<'l>(
+    lists: impl IntoIterator<Item = &'l KappaResultList>,
+    length: impl Fn(usize) -> Result<usize>,
+) -> Result<Vec<(u32, crate::report::hit_sort::HspScores)>> {
     let mut hits = Vec::new();
     for list in lists {
         let key = usize::try_from(list.oid).context("negative TBLASTN subject key")?;
@@ -1794,15 +1808,7 @@ pub(super) fn pairwise_read_order<'l, 'p>(
             ));
         }
     }
-    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits,
-        |scores| *scores,
-        crate::report::db_subject::read_joins(|key: u32| parsed(key as usize)),
-        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
-        reading,
-        false,
-        None,
-    ))
+    Ok(hits)
 }
 
 /// The reported database sequences of `hitlists` (the final hit lists of all query batches,
@@ -1815,7 +1821,7 @@ pub(super) fn pairwise_read_order<'l, 'p>(
 /// A reported sequence whose stored title LOSAT does not report as
 /// NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports `reading` do
 /// not write as NCBI (what they show, `parsed_shown`: `check_parsed`, and where they join hits
-/// `refuse_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
+/// `check_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
 /// ranges of the batches of `hitlists`, whose prefetch is on reports it; what the reports load,
 /// the one model of `report_loads`, with `has_nullb`, after the loads of the calls before, whose
 /// loads nothing here records, `TaxdbRun::calls_before`). The packed subjects are read from the
@@ -2046,7 +2052,7 @@ pub(super) fn reported_subjects(
     } else {
         Vec::new()
     };
-    if shown.joined && !parsed.is_empty() {
+    if shown.joined.any() && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
             let lists = || {
                 hitlist
@@ -2054,35 +2060,30 @@ pub(super) fn reported_subjects(
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
             };
-            // A pairwise report that sorts the hits reads them in the order of its sort
-            // (`pairwise_read_order`, by rank).
-            let sorted = || {
-                reading
-                    .pairwise
-                    .filter(|_| shown.sorted_pairwise)
-                    .map(|pairwise| {
-                        pairwise_read_order(
-                            lists(),
-                            |rank| Ok(lengths[rank]),
-                            |rank| parsed.get(rank).and_then(Option::as_deref),
-                            pairwise,
-                        )
-                    })
-                    .transpose()
-            };
-            shared::refuse_joined_hits(
+            shared::check_joined_hits(
                 query,
+                (&loads, query, shown.joined),
                 lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
-                (
-                    |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
-                    |rank: usize| match titles.get(ordinals.get(rank)?) {
-                        Some(ReportedHeader::Parsed(own)) => Some(own.as_ref()),
-                        _ => None,
-                    },
-                ),
-                sorted,
-                database.db.oid_map(),
-                PROGRAM,
+                |rank| {
+                    let ordinal = *ordinals.get(rank)?;
+                    let Some(ReportedHeader::Parsed(own)) = titles.get(&ordinal) else {
+                        return None;
+                    };
+                    Some(shared::ListedRecord {
+                        ordinal,
+                        own,
+                        written: parsed[rank].as_deref()?,
+                    })
+                },
+                (reading.pairwise, |reading| {
+                    pairwise_read_order(
+                        lists(),
+                        |rank| Ok(lengths[rank]),
+                        |rank| parsed.get(rank).and_then(Option::as_deref),
+                        reading,
+                    )
+                }),
+                (database.db.oid_map(), PROGRAM),
             )?;
         }
     }

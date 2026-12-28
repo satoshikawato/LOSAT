@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -863,17 +863,9 @@ pub(super) fn pairwise_read_order(
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
     let mut results = shown.iter().map(|result| {
-        let hits = collect_hits_and_methods_from_hit_lists(
-            std::slice::from_ref(result),
-            query,
-            engine_counts,
-        );
         crate::report::x_pairwise_par::QueryGroup::read_order(
-            hits.into_iter()
-                .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
-            |(hit, seqalign_num_ident)| {
-                crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
-            },
+            pairwise_hits(std::slice::from_ref(result), query, engine_counts),
+            pairwise_scores,
             crate::report::db_subject::read_joins(|at: u32| {
                 parsed.get(at as usize).and_then(Option::as_deref)
             }),
@@ -918,8 +910,9 @@ fn then_result(
             before_len + hit
         }
     };
-    let described = (before.described.iter().map(|&hit| at_before(hit)))
-        .chain(next.described.iter().map(|&hit| at_next(hit)))
+    let described = (before.described.iter())
+        .map(|&(hit, nth)| (at_before(hit), nth))
+        .chain((next.described.iter()).map(|&(hit, nth)| (at_next(hit), nth)))
         .collect();
     let (mut hits, mut next_hits) = (before.hits, next.hits);
     let before_rest = hits.split_off(aligned);
@@ -932,6 +925,26 @@ fn then_result(
         described,
         aligned: aligned + next_aligned,
     }
+}
+
+/// The HSPs of query `query`'s hit list `shown` that its pairwise report reads, in the order of
+/// its rows, each with the key of its subject and its Seq-align's `num_ident` (`engine_counts`):
+/// those of `pairwise_read_order`.
+fn pairwise_hits(
+    shown: &[Option<BlastpHitList>],
+    query: usize,
+    engine_counts: &EngineCounts,
+) -> impl Iterator<Item = (u32, (crate::common::Hit, usize))> {
+    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts)
+        .into_iter()
+        .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident)))
+}
+
+/// The values of the row of an HSP of `pairwise_hits` that a pairwise report sorts by.
+fn pairwise_scores(
+    (hit, seqalign_num_ident): &(crate::common::Hit, usize),
+) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
 }
 
 /// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
@@ -1477,6 +1490,7 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
+        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; a call whose run's calls
@@ -1504,14 +1518,7 @@ pub(super) fn prefetch_reported_subjects(
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-    // A domain section whose arrival makes the held report before its batch's `-db` prefetch
-    // makes the report's `-db` `Hit`s there: the next `-db` call loads them before its prefetch.
-    if let (Some(carries), Some(domain)) = (held_carry, reports.domain_results) {
-        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
-            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
-        }
-    }
+    note_made_before_prefetch(held_carry, reports, &call_reads);
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
@@ -3242,6 +3249,22 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// Notes a domain section whose arrival makes the held report before its batch's `-db` prefetch:
+/// it makes the report's `-db` `Hit`s there, so the next `-db` call loads them before its prefetch
+/// (`carries`: the run's carry of the held report's `Hit`s, none where the call holds no report).
+fn note_made_before_prefetch(
+    carries: Option<&crate::algorithm::blastp::held_report::HeldCarries>,
+    reports: &BlastpReports<'_>,
+    call_reads: &crate::report::db_subject::CallReads,
+) {
+    if let (Some(carries), Some(domain)) = (carries, reports.domain_results) {
+        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
+            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
+        }
+    }
+}
+
 /// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's
 /// `m_Ids`, one walk per throw answer of the call (`answers`, by answer: line RG item X7-2h, lead
 /// answer L14), each after its answer's run record (`shared::TaxdbRun::loads_before`); where the
@@ -3900,9 +3923,9 @@ fn check_answer_reports(
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
     // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // id, which a table of fields that read nothing of the subject does not; outfmt 0 to 5,
+    // 13 to 16 and the tables with qcovs join the hits of matching Seq-align ids, which LOSAT does
+    // for copies of one record; 13 to 16 and the tables of taxonomy fields write their taxids).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
     // round) reads the letters of each included subject by its Seq-align id, as those formats
@@ -3910,42 +3933,53 @@ fn check_answer_reports(
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
-    // Where a pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that order
-    // as its writer reads them (the loads' `pairwise_read_order`).
-    let sorted_reading =
-        first_pairwise_reading(args, format_plans).filter(|reading| reading.sort.sorts_hits());
-    let found_before = prep
-        .psi_found_before
-        .as_ref()
-        .map(|found| found.found.as_slice());
-    let sorted = |query: usize| {
-        sorted_reading.map(|reading| {
-            pairwise_read_order(
-                &titles.parsed,
-                std::slice::from_ref(&reported_lists[query]),
-                query,
-                prep.engine_counts,
-                reading,
-                found_before,
-            )
-        })
-    };
     let shown_records = titles.check_parsed_reports(
         database,
-        (reported_lists, prep.phi),
+        reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+        reads,
+        (hit_loads, domain_records),
+        (words, tables, writers),
+    )?;
+    // The hits that the reports join in the search's order, and the empty handles that the sort of a
+    // pairwise report (each format's, `PairwiseReading::with_later`) joins in a hit, of the hits
+    // that NCBI's run writes (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's
+    // result. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    let joined = JoinedHits {
+        by_previous: (format_plans.iter())
+            .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
+        by_first: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
             BlastpReport::CustomTabular(spec) => spec
                 .needs()
                 .joins_subjects(crate::blastinput::app::Program::Blastp),
             _ => false,
         }),
-        &sorted,
-        reads,
-        (hit_loads, domain_records),
-        (words, tables, writers),
-    )?;
+    };
+    if joined.any() {
+        let reading = (format_plans.iter())
+            .filter_map(|&plan| pairwise_reading(args, plan))
+            .reduce(crate::report::pairwise::PairwiseReading::with_later);
+        let found_before = prep
+            .psi_found_before
+            .as_ref()
+            .map(|found| found.found.as_slice());
+        titles.check_joined_hits(
+            (reported_lists, prep.phi),
+            (joined, reading),
+            |query, result, reading| {
+                pairwise_read_order(
+                    &titles.parsed,
+                    std::slice::from_ref(result),
+                    query,
+                    prep.engine_counts,
+                    reading,
+                    found_before,
+                )
+            },
+            (&shown_records, hit_loads),
+        )?;
+    }
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
     // sequence's from the domain database.
     let scoped = shown_records

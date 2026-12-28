@@ -108,8 +108,8 @@ impl SubjectScores {
     /// The values of each subject of the hit list `hits` (each query's HSPs one after the other,
     /// as the reports print them), in the order of the subjects' first HSPs. `query_length`: the
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
-    /// whose HSPs the report shows in the row of another (copies of one record) has that row's
-    /// values.
+    /// whose HSPs the report shows in the row of another (copies of one record that follow each
+    /// other in the hit list, or that `-sorthits` puts next to each other) has that row's values.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,

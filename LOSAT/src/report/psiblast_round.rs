@@ -193,15 +193,12 @@ impl<'a> RoundSections<'a> {
         (query, self.found.parsed_of(self.parsed_subjects, query))
     }
 
-    /// The description-table label of hit `key` of `group` (`BlastpSections::head`), its
-    /// description line's subject's (`QueryGroup::description_subject`): a found query's record in
-    /// its place (`pairwise::FoundRecords::parsed_in_hit`).
-    fn label(&self, group: &QueryGroup<'_>, key: HitKey) -> super::DescriptionLabel {
-        let s_idx = group.description_subject(key);
-        let title = group
-            .subject_titles
-            .get(&key)
-            .map_or(&[][..], Vec::as_slice);
+    /// The description-table label of a line of hit `key` of `group` (`BlastpSections::head`), that
+    /// of the line's subject `s_idx` (`QueryGroup::description_subject`; in the two-part table the
+    /// subject of the line's own first HSP): a found query's record in its place
+    /// (`pairwise::FoundRecords::parsed_in_hit`).
+    fn label(&self, group: &QueryGroup<'_>, key: HitKey, s_idx: u32) -> super::DescriptionLabel {
+        let title = group.subject_title(key, s_idx);
         let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         super::subject_description_label(
             title,
@@ -322,9 +319,15 @@ impl<'a> RoundSections<'a> {
             )?;
         }
         writeln!(writer)?;
-        let subjects: Vec<u32> = rows
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:525-548
+        // `x_SplitSeqAlign` puts each Seq-align in a part by its own id, so a line loads, and is
+        // named by, the subject of its own first HSP (`x_pairwise_par::described_subjects`).
+        let subjects: Vec<u32> = part
             .iter()
-            .map(|row| group.description_subject(row.0))
+            .map(|(key, hits)| {
+                hits.first()
+                    .map_or_else(|| group.description_subject(*key), |hit| hit.hit.s_idx)
+            })
             .collect();
         let end = html.and_then(|html| html.end(&subjects));
         for (index, ((key, best, _), &s_idx)) in rows.iter().zip(&subjects).enumerate() {
@@ -335,7 +338,7 @@ impl<'a> RoundSections<'a> {
             let bits = format_bitscore_ncbi(bits);
             write_description_row_start(
                 writer,
-                &self.label(group, *key),
+                &self.label(group, *key, s_idx),
                 (s_idx, index + 1),
                 &bits,
                 max_score,
@@ -533,7 +536,7 @@ impl QuerySections for RoundSections<'_> {
                 // its `config.sort` sorts nothing; blast_formatter hands its own
                 // (blast_formatter.cpp:423-424).
                 self.config.sort_columns(query.query_length),
-                |key| self.label(group, key),
+                |key| self.label(group, key, group.description_subject(key)),
                 place,
                 self.html_rows(&self.parsed_of(group)),
                 None,

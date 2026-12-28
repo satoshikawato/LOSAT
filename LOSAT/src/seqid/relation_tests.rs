@@ -438,7 +438,7 @@ fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
 // set orders the handles by packed value (`CSeq_id_Handle::operator<`): a packed accession (no
 // name, no release) before a named one, which the walk takes last where the one taken before is
 // not better than it (one version, or another tree). Without the fold each of these is `Several`:
-// `AddedHandles::finds` took only a handle better than every other (`WalkedHandle::better`), and none is.
+// `AddedHandles::finds` took only a handle better than every other (`better_handle`), and none is.
 #[test]
 fn finds_added_takes_the_handle_that_ncbi_s_walk_ends_at() {
     // One version with a name and without, in either order: the named record.

@@ -291,3 +291,6 @@ d75_lb004_6	-archive in/d75_lb004.asn -outfmt '6 qseqid sseqid stitle sseq'
 d75_ag_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ag.asn -outfmt 0 -sorthits 1
 d75_af_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_af.asn -outfmt 0 -sorthits 1
 d75_ja015_1sh1d1a1	-archive in/d75_ja015.asn -outfmt 1 -sorthits 1 -num_descriptions 1 -num_alignments 1
+# Rows d75_emb2_5 and d75_emb2_15 (line WQA-AR item D75, PR #2182), frozen 2026-12-29; NCBI BLAST+ 2.17.0 blast_formatter, the official release build on ws, under unshare -cn, each run twice with identical bytes, rc 0, stderr empty. in/d75_emb2.asn is two archives in one file: one of the query emb|AB000013.1|, then in/bl2_mixalt_s1.asn. The second archive's subject emb|AB000014.1| prints as emb|: the first archive's query, whose Seq-id handles live to the document's end, met the accession family as EMBL. in/bl2_mixalt_s1.asn alone prints it as gb| (row of10_bl2_mixalt_s1_ids).
+d75_emb2_5	-archive in/d75_emb2.asn -outfmt 5
+d75_emb2_15	-archive in/d75_emb2.asn -outfmt 15

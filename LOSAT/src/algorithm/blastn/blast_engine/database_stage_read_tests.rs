@@ -201,6 +201,18 @@ fn run_by(
     how: Loop,
     read: Read,
 ) -> std::result::Result<Vec<Seen>, String> {
+    run_until(database, how, read, u32::MAX)
+}
+
+/// `run_by` for a search that ends at the ordinal id `end` (`BlockCut::end`).
+fn run_until(
+    database: &BlastnDatabase,
+    how: Loop,
+    read: Read,
+    end: u32,
+) -> std::result::Result<Vec<Seen>, String> {
+    let bytes = BLOCK_BYTES;
+    let cut = BlockCut { bytes, end };
     let seen = Mutex::new(Vec::new());
     let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
         let bytes = match read {
@@ -222,35 +234,15 @@ fn run_by(
         _ => 16,
     };
     crate::utils::threading::with_search_pool(threads, "blastn", |pool| match how {
-        Loop::OneThread => search_blocks_of(
-            database,
-            pool,
-            false,
-            BLOCK_BYTES,
-            2,
-            &|| 0u32,
-            &kernel,
-            &mut merge,
-        ),
+        Loop::OneThread => {
+            search_blocks_of(database, pool, false, cut, 2, &|| 0u32, &kernel, &mut merge)
+        }
         #[cfg(feature = "parallel")]
-        Loop::Rounds => search_rounds(
-            database,
-            pool,
-            BLOCK_BYTES,
-            2,
-            &|| 0u32,
-            &kernel,
-            &mut merge,
-        ),
+        Loop::Rounds => search_rounds(database, pool, cut, 2, &|| 0u32, &kernel, &mut merge),
         #[cfg(feature = "parallel")]
-        Loop::Window => x_db_stream::x_search_blocks_stream(
-            database,
-            pool,
-            BLOCK_BYTES,
-            &|| 0u32,
-            &kernel,
-            &mut merge,
-        ),
+        Loop::Window => {
+            x_db_stream::x_search_blocks_stream(database, pool, cut, &|| 0u32, &kernel, &mut merge)
+        }
     })
     .map_err(|error| format!("{error:#}"))?;
     let mut seen = seen.into_inner().unwrap();
@@ -493,7 +485,7 @@ fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read()
     assert_eq!(
         format!(
             "{:#}",
-            x_db_cut::x_one_thread_error(&database, anyhow::anyhow!("another error"))
+            x_db_cut::x_one_thread_error(&database, u32::MAX, anyhow::anyhow!("another error"))
         ),
         expected
     );
@@ -536,19 +528,42 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
             assert_eq!(error, expected, "{how:?} {read:?}");
         }
     }
+    // A search that ends at the deferred sequence reads none of its bytes; one that ends after it
+    // returns its error.
+    let deferred = long_ordinal(5);
+    for how in loops() {
+        let seen = run_until(&database, how, Read::Chunks, deferred).unwrap();
+        assert!(!seen.is_empty(), "{how:?}");
+        assert!(seen.iter().all(|entry| entry.0 < deferred), "{how:?}");
+        let error = run_until(&database, how, Read::Chunks, deferred + 1).unwrap_err();
+        assert_eq!(error, expected, "{how:?}");
+    }
     #[cfg(feature = "parallel")]
     {
         // The cut search's error is the deferred read's: the one-thread order returns it.
         let cut = anyhow::anyhow!("{expected}");
         assert_eq!(
-            format!("{:#}", x_db_cut::x_one_thread_error(&database, cut)),
+            format!(
+                "{:#}",
+                x_db_cut::x_one_thread_error(&database, u32::MAX, cut)
+            ),
             expected
         );
         // Another one: the search did not read the deferred bytes; the later block's error.
         let other = anyhow::anyhow!("another error");
         assert_eq!(
-            format!("{:#}", x_db_cut::x_one_thread_error(&database, other)),
+            format!(
+                "{:#}",
+                x_db_cut::x_one_thread_error(&database, u32::MAX, other)
+            ),
             later_error
+        );
+        // A search that ends at the later block does not read it: its own error stands.
+        let other = anyhow::anyhow!("another error");
+        let end = later.first_ordinal;
+        assert_eq!(
+            format!("{:#}", x_db_cut::x_one_thread_error(&database, end, other)),
+            "another error"
         );
     }
 }
@@ -617,7 +632,7 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
             &database,
             pool,
             false,
-            BLOCK_BYTES,
+            BlockCut::all(BLOCK_BYTES),
             2,
             &|| 0u32,
             &kernel,

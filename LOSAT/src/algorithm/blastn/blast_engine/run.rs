@@ -9381,8 +9381,15 @@ enum SubjectPacked<'a> {
     Deferred(&'a database::StageBlock<'a>),
 }
 
-// The whole reads of `database::first_read_error` and of the tests; the search takes a deferred
-// sequence's bytes chunk by chunk (`database::StageWindow`).
+// The whole reads of `x_db_cut::x_one_thread_error`, built where it is, and of the tests; the
+// search takes a deferred sequence's bytes chunk by chunk (`database::StageWindow`).
+#[cfg(any(
+    test,
+    all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )
+))]
 impl<'a> SubjectPacked<'a> {
     /// The number of stored bytes (`length / 4 + 1`).
     fn stored_len(&self) -> usize {

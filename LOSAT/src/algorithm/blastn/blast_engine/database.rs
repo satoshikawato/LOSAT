@@ -63,6 +63,33 @@ use super::{BlastnSubjectRef, SubjectPacked};
 /// their order.
 const BLOCK_BYTES: u64 = 1 << 20;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
+/// The blocks that the preliminary stage reads: which sequences, in blocks of which size. The one
+/// place where the stage's blocks end.
+#[derive(Clone, Copy)]
+struct BlockCut {
+    /// The bytes of a block at most (`SeqDb::next_block`).
+    bytes: u64,
+    /// The ordinal id at which NCBI's search ends with an exception
+    /// (`mb_index_seeds::IndexSeeds::end`): no sequence from there on is read, so none of their read
+    /// errors is the search's. `u32::MAX` without one.
+    end: u32,
+}
+
+impl BlockCut {
+    /// Every sequence, in blocks of at most `bytes`.
+    #[cfg(test)]
+    const fn all(bytes: u64) -> Self {
+        let end = u32::MAX;
+        BlockCut { bytes, end }
+    }
+
+    /// The block of `db` that starts at the ordinal id `first_ordinal`; `None` at the end.
+    fn next_block(self, db: &SeqDb, first_ordinal: u32) -> Option<BlockRange> {
+        db.next_block(first_ordinal, self.bytes)?.before(self.end)
+    }
+}
+
 /// Blocks that one parallel round of the preliminary stage reads and searches per
 /// thread before their results are merged in ordinal order. No NCBI counterpart (as
 /// `BLOCK_BYTES`).
@@ -1736,9 +1763,11 @@ fn search_block<T, R>(
 /// threads claim the blocks in ordinal order and one of them hands the results over in that
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
+/// The sequences before the ordinal id `end` are searched (`BlockCut::end`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
+    end: u32,
     pool: &SearchPool<'_>,
     parallel: bool,
     new_scratch: &I,
@@ -1776,6 +1805,7 @@ where
     if x_db_cut::x_bn_db_cut() {
         return x_db_cut::x_search_blocks_cut(
             database,
+            end,
             pool,
             parallel,
             blocks_per_thread,
@@ -1788,7 +1818,10 @@ where
         database,
         pool,
         parallel,
-        BLOCK_BYTES,
+        BlockCut {
+            bytes: BLOCK_BYTES,
+            end,
+        },
         blocks_per_thread,
         new_scratch,
         search,
@@ -1800,7 +1833,7 @@ where
 // ordinal order are NCBI's one-thread order (blast_engine.c:1553-1554, cited above
 // `search_blocks`).
 /// The rounds of `search_blocks_of` with `parallel` (without LOSAT_X_BNDBSTREAM):
-/// `blocks_per_thread` blocks of at most `block_bytes` per thread
+/// `blocks_per_thread` blocks of `cut` per thread
 /// searched with a scratch per worker (`map_init`), and the round's results merged in ordinal
 /// order when the whole round is searched. Its refusals name `database`'s program
 /// (`BlastnDatabase::program`).
@@ -1811,7 +1844,7 @@ where
 fn search_rounds<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
-    block_bytes: u64,
+    cut: BlockCut,
     blocks_per_thread: usize,
     new_scratch: &I,
     search: &K,
@@ -1829,7 +1862,7 @@ where
     loop {
         let mut round: Vec<BlockRange> = Vec::with_capacity(round_blocks);
         while round.len() < round_blocks {
-            let Some(range) = db.next_block(next_ordinal, block_bytes) else {
+            let Some(range) = cut.next_block(db, next_ordinal) else {
                 break;
             };
             round.push(range);
@@ -1877,64 +1910,7 @@ where
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
-// stops at the first block that cannot be read or the first sequence whose length is rejected
-// (`block_subject`), and after a block whose long sequence's bytes cannot be read where the kernel
-// reads them (`SubjectPacked::Deferred`, `x_done_kept_block`); the kernel itself returns no other
-// error. The parallel rounds of the same blocks return the same error (the round's first in
-// ordinal order).
-/// The error that the search of the sequences of `database` before the ordinal id `end` returns,
-/// found by reading their blocks again in order as the stage reads them (`x_read_block`), each
-/// sequence's length and a deferred sequence's bytes; `None` when all read. `searched` is the error
-/// that the search returned.
-///
-/// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
-/// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
-/// one whose mask read failed, nor a hard-masked gap): a failed read of them here (all its bytes,
-/// in one read) is the search's error when it is `searched` (the search read them and failed there
-/// first, as the one-thread order does); another one means that the search did not read them, and
-/// the blocks after it are read on.
-pub(super) fn first_read_error(
-    database: &BlastnDatabase,
-    end: u32,
-    searched: &anyhow::Error,
-) -> Option<anyhow::Error> {
-    let (db, program) = (&database.db, database.program);
-    let mut next_ordinal = 0u32;
-    let mut kept = Vec::new();
-    while let Some(range) = db
-        .next_block(next_ordinal, BLOCK_BYTES)
-        .and_then(|range| range.before(end))
-    {
-        let block = match x_read_block(db, range, &mut kept) {
-            Ok(block) => block,
-            Err(first) => return Some(search_read_error(first, program)),
-        };
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
-        for i in 0..block.len() {
-            match block_subject(&block, i) {
-                // Reads nothing for a sequence that the block holds whole.
-                Ok(subject) => _ = subject.packed.whole(&mut None),
-                Err(first) => return Some(search_read_error(first, program)),
-            }
-        }
-        if let Err(first) = x_done_kept_block(block, &mut kept) {
-            let first = search_read_error(first, program);
-            if format!("{first:#}") == format!("{searched:#}") {
-                return Some(first);
-            }
-        }
-        if stopped {
-            break;
-        }
-        next_ordinal = range.end_ordinal();
-    }
-    None
-}
-
-/// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
+/// `search_blocks` with the blocks of `cut` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
 /// rounds).
 #[allow(clippy::too_many_arguments)]
@@ -1942,7 +1918,7 @@ fn search_blocks_of<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
     parallel: bool,
-    block_bytes: u64,
+    cut: BlockCut,
     blocks_per_thread: usize,
     new_scratch: &I,
     search: &K,
@@ -1966,7 +1942,7 @@ where
             return x_db_stream::x_search_blocks_stream(
                 database,
                 pool,
-                block_bytes,
+                cut,
                 new_scratch,
                 search,
                 merge,
@@ -1975,7 +1951,7 @@ where
         return search_rounds(
             database,
             pool,
-            block_bytes,
+            cut,
             blocks_per_thread,
             new_scratch,
             search,
@@ -2000,7 +1976,7 @@ where
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+    while let Some(range) = cut.next_block(db, next_ordinal) {
         let stopped = search_block(
             database,
             range,

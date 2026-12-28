@@ -64,7 +64,7 @@ fn the_window_merges_in_ordinal_order_once() {
                 x_search_blocks_stream(
                     &database,
                     pool,
-                    block_bytes,
+                    BlockCut::all(block_bytes),
                     &|| {
                         scratches.fetch_add(1, Ordering::Relaxed);
                         Vec::<u32>::new()
@@ -103,7 +103,7 @@ fn the_blocks_cover_the_database_in_order() {
     let database = open("nucl_mv");
     let db = &database.db;
     for block_bytes in [1u64, 40, 100, 1 << 20] {
-        let blocks = blocks_of(db, 0, block_bytes, usize::MAX);
+        let blocks = blocks_of(db, 0, BlockCut::all(block_bytes), usize::MAX);
         let mut next = 0u32;
         for range in &blocks {
             assert_eq!(range.first_ordinal, next, "{block_bytes}");
@@ -112,13 +112,44 @@ fn the_blocks_cover_the_database_in_order() {
         }
         assert_eq!(next, db.num_seqs(), "{block_bytes}");
     }
-    assert_eq!(blocks_of(db, 0, 1, usize::MAX).len(), 12);
+    assert_eq!(blocks_of(db, 0, BlockCut::all(1), usize::MAX).len(), 12);
     // Segments: up to `max` blocks from the given ordinal id on.
-    let first = blocks_of(db, 0, 1, 5);
+    let first = blocks_of(db, 0, BlockCut::all(1), 5);
     assert_eq!(first.len(), 5);
-    let rest = blocks_of(db, first[4].end_ordinal(), 1, usize::MAX);
+    let rest = blocks_of(db, first[4].end_ordinal(), BlockCut::all(1), usize::MAX);
     assert_eq!(rest.len(), 7);
     assert_eq!(rest[0].first_ordinal, 5);
+}
+
+// The list of a search that ends at `end` (`BlockCut::end`) holds the sequences before it alone, in
+// the blocks of `BlockCut::next_block`, whatever the length of the list.
+#[test]
+fn the_blocks_end_at_the_end_of_the_search() {
+    let database = open("nucl_mv");
+    let db = &database.db;
+    for bytes in [1u64, 40, 100, 1 << 20] {
+        for end in 0..=db.num_seqs() {
+            let cut = BlockCut { bytes, end };
+            let mut want = Vec::new();
+            let mut next = 0u32;
+            while let Some(range) = cut.next_block(db, next) {
+                next = range.end_ordinal();
+                want.push((range.first_ordinal, next));
+            }
+            assert_eq!(next, end, "{bytes} {end}");
+            for max in [1usize, 3, usize::MAX] {
+                let mut got = Vec::new();
+                let mut next = 0u32;
+                loop {
+                    let blocks = blocks_of(db, next, cut, max);
+                    let Some(last) = blocks.last() else { break };
+                    next = last.end_ordinal();
+                    got.extend(blocks.iter().map(|b| (b.first_ordinal, b.end_ordinal())));
+                }
+                assert_eq!(got, want, "{bytes} {end} {max}");
+            }
+        }
+    }
 }
 
 // Segments of 1, 5 and 64 blocks: every kept result once, in ordinal order.
@@ -134,7 +165,7 @@ fn segments_merge_in_ordinal_order_once() {
                 Ok(stream_blocks(
                     &database,
                     pool,
-                    1,
+                    BlockCut::all(1),
                     segment,
                     &|| (),
                     &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| {
@@ -191,7 +222,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                     let rounds_result = search_rounds(
                         &database,
                         pool,
-                        block_bytes,
+                        BlockCut::all(block_bytes),
                         2,
                         &|| (),
                         &kernel,
@@ -203,7 +234,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                     let window_result = stream_blocks(
                         &database,
                         pool,
-                        block_bytes,
+                        BlockCut::all(block_bytes),
                         3,
                         &|| (),
                         &kernel,

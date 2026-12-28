@@ -1783,19 +1783,15 @@ pub(super) fn print_object(
         sort,
         tblastx,
     };
-    let shown = match matrix_only {
-        true => (0, formatting.counts.num_alignments),
-        false => (
-            formatting.counts.num_descriptions,
-            formatting.counts.num_alignments,
-        ),
+    let counts = &formatting.counts;
+    let descriptions = if matrix_only {
+        0
+    } else {
+        counts.num_descriptions
     };
-    let aligns = report_aligns(
-        inputs,
-        (sets, alignments),
-        shown,
-        (order, view != PairwiseView::Pairwise),
-    );
+    let shown = (descriptions, counts.num_alignments);
+    let read = (order, view != PairwiseView::Pairwise);
+    let aligns = report_aligns(inputs, (sets, alignments), shown, read);
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
@@ -2232,12 +2228,9 @@ pub(super) fn print_object(
             may_list: AtomicBool::new(false),
             lists_in_scores: AtomicBool::new(false),
         };
-        if held_in_hits && inputs.database.is_some() {
-            refuse_database_hits(view != PairwiseView::Pairwise, sort)?;
-        }
-        if held_in_hits && view != PairwiseView::Pairwise {
+        if held_in_hits {
             let count = if psi_task { usize::MAX } else { num_alignments };
-            refuse_bioseq_in_rows(&pq, &subjects.sources, (sort, tblastx, count))?;
+            refuse_bioseq_in_hits(&pq, &subjects.sources, inputs, (view, sort, tblastx, count))?;
         }
         planned.push(pq);
         // NCBI's display throws in this query's report: no later query's is made.
@@ -4425,6 +4418,26 @@ fn refuse_bioseq_in_rows(
             "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
              makes per Bioseq",
         ));
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
+/// Refuses a query `pq` of the object `inputs` with one Bioseq in two hits where LOSAT does not
+/// show them as NCBI does: with a database [`refuse_database_hits`], and in a query-anchored view
+/// [`refuse_bioseq_in_rows`].
+fn refuse_bioseq_in_hits(
+    pq: &PlannedQuery<'_>,
+    sources: &[SubjectSource],
+    inputs: &ObjectInputs<'_>,
+    (view, sort, tblastx, count): (PairwiseView, ReportSort, bool, usize),
+) -> Result<()> {
+    let anchored = view != PairwiseView::Pairwise;
+    if inputs.database.is_some() {
+        refuse_database_hits(anchored, sort)?;
+    }
+    if anchored {
+        refuse_bioseq_in_rows(pq, sources, (sort, tblastx, count))?;
     }
     Ok(())
 }

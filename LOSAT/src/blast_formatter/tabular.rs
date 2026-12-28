@@ -9777,7 +9777,7 @@ impl SubjectScope {
         for state in &mut self.states {
             state.resolved.take_if(|(_, turn)| *turn > 0);
         }
-        self.before = ScopeIndex::default();
+        drop(std::mem::take(&mut self.before));
         self.found.fill(false);
         self.shows_other = false;
         let mut answers = Vec::with_capacity(locations.len());

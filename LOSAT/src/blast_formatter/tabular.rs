@@ -7978,17 +7978,19 @@ const UNRESOLVED_FRAME: &str =
 /// The Seq-aligns of an object whose lookups NCBI's scope makes in a format's order around those
 /// of its query locations ([`object_queries`], `SubjectScope::replay`): its result sets `sets`
 /// of `alignments`, whether each result set's query location is looked up (`locations`; not at
-/// `-outfmt 17`), the Seq-ids of each Seq-align that the rows look up (`rows`), the number of subjects whose Seq-aligns they
-/// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
-/// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
-/// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
+/// `-outfmt 17`), the Seq-ids of each Seq-align that the rows look up (`rows`), the number of
+/// subjects whose Seq-aligns they reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and,
+/// where outfmt 7's header of each result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no
+/// database: `subject_header_texts`), the run's index of its first subject (`headers`,
+/// `ObjectInputs::subject_index`; `None`
 /// elsewhere), the answers that XML2/JSON's one scope keeps where the object is one of query
 /// locations among objects 2..N (`kept`, [`SubjectScope::seed`]; `None` elsewhere: one of query
 /// Bioseqs gives them to `ScopeBioseqs::replay_subjects`), and the result sets of an earlier
 /// object's held XML2/JSON report whose flush this object makes (`held`, each the Seq-aligns that
-/// its pruning reads; empty elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
-/// before the result sets of this object that join or follow it, so the rows of `held` are the
-/// first of the plan's result sets and the prefetch does not read them; and of an XML2/JSON
+/// its pruning reads; empty elsewhere): NCBI makes that report's `Hit`s at the flush, after this
+/// object's prefetch and before the result sets of this object that join or follow it, so the rows
+/// of `held` are the first of the plan's result sets and the prefetch does not read them; and of an
+/// XML2/JSON
 /// object 2..N of query locations, the query data source of its scope (`query_bioseqs`: the
 /// held reports' query Bioseqs and the earlier objects' that its lookups find), which the
 /// lookups of its replay ask first, as those of query Bioseqs ask theirs
@@ -9908,8 +9910,9 @@ fn prefetch_reads<'a>(
 /// the Seq-ids that its bulk lookup asks), both of the archive's own values; `None` where one of
 /// NCBI's exceptions ends the reads, and the error of a read that LOSAT refuses. The object's
 /// driver makes it once; the replay's prefetch ([`SubjectScope::replay_prefetch`]) and
-/// XML2/JSON's binding of the query data sources' Seq-ids (`structured.rs` `ScopeBindings::prefetch_binds`) read its family firsts, none of a read that
-/// ended, and [`prefetch_object`] takes it and ends where it ended.
+/// XML2/JSON's binding of the query data sources' Seq-ids (`structured.rs`
+/// `ScopeBindings::prefetch_binds`) read its family firsts, none of a read that ended, and
+/// [`prefetch_object`] takes it and ends where it ended.
 pub(super) struct PrefetchRead<'a>(Result<Option<PrefetchIds<'a>>>);
 
 /// The Seq-ids of a prefetch's read that did not end.

@@ -1012,57 +1012,49 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(with_joined(&runs));
     assert!(!with_joined(&[8, 9]));
     assert!(!bioseq_in_hits([(1, 7), (1, 7), (0, 8)]));
-    assert!(refuse_bioseq_in_hits(true, ReportSort::default()).is_err());
-    assert!(refuse_bioseq_in_hits(false, ReportSort::default()).is_ok());
+    // `hits_of_one_subject` finds the joined Bioseq's two hits. A subject that no sequence holds
+    // (source 0) in two hits is not counted; under a sort the sort's join (asked only then) decides.
     let sorted = ReportSort {
         hits: Some(4),
         ..ReportSort::default()
     };
-    assert!(sorted.sorts());
-    assert!(refuse_bioseq_in_hits(false, sorted).is_err());
-    // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats and the
-    // sorts, not the pairwise format unsorted. A subject that no sequence holds (source 0) in two
-    // hits is not counted; under a sort the sort's join (asked only then) decides.
-    let anchored = PairwiseView::QueryAnchored {
-        identity: true,
-        anchored: true,
-    };
     let unsorted = ReportSort::default();
-    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
-        hits_of_one_subject((runs, joined), sources, shown, || join)
+    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], sort, join| {
+        let (held, refusal) = hits_of_one_subject((runs, joined), sources, sort, || join);
+        (held, refusal.is_err())
     };
-    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
-    assert!(held && refusal.is_err());
-    let (held, refusal) = of(
-        &runs,
-        &joined,
-        &[],
-        (PairwiseView::Pairwise, unsorted),
-        false,
-    );
-    assert!(held && refusal.is_ok());
-    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
-    assert!(held && refusal.is_err());
+    assert_eq!(of(&runs, &joined, &[], unsorted, true), (true, false));
+    assert_eq!(of(&runs, &joined, &[], sorted, true), (true, false));
     let none = JoinedBioseqs::default();
     let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
-    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
-    assert!(!held && refusal.is_ok());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        true,
-    );
-    assert!(!held && refusal.is_err());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        false,
-    );
-    assert!(!held && refusal.is_ok());
+    let of = |runs, sort, join| of(runs, &none, &nowhere, sort, join);
+    assert_eq!(of(&[0, 1, 0], unsorted, true), (false, false));
+    assert_eq!(of(&[0, 1, 0], sorted, true), (false, true));
+    assert_eq!(of(&[0, 1, 0], sorted, false), (false, false));
+    assert_eq!(of(&[0, 1, 0, 1], sorted, true), (true, true));
+}
+
+/// `refuse_bioseq_in_rows`: one Bioseq in two of the hits that the query-anchored formats show, by
+/// their count after the sort; a hit past it, or a subject that no sequence holds, is not asked.
+#[test]
+fn one_bioseq_in_two_shown_hits_is_refused_in_query_anchored_rows() {
+    let hit = |id: &'static str, bits| vec![align_of((id, bits), "", "")];
+    const FIRST: &str = "genbank { name \"LOCN\" }";
+    const LATER: &str = "genbank { accession \"XY000002\", version 1 }";
+    const OTHER: &str = "local str \"other\"";
+    let hits = [hit(FIRST, 90), hit(OTHER, 50), hit(LATER, 10)];
+    let sort = ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    let mut pq = plan_of_hits(&hits, sort, 500);
+    pq.runs[2] = 0;
+    pq.hits_by_runs = true;
+    let refused = |sort, count| refuse_bioseq_in_rows(&pq, &[], (sort, false, count)).is_err();
+    assert!(refused(sort, 500) && refused(sort, 3) && !refused(sort, 2));
+    assert!(refused(ReportSort::default(), 3) && !refused(ReportSort::default(), 2));
+    let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
+    assert!(refuse_bioseq_in_rows(&pq, &nowhere, (sort, false, 500)).is_ok());
 }
 
 // Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one

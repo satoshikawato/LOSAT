@@ -336,7 +336,7 @@ struct PlannedQuery<'a> {
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
     /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
     /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
-    /// `refuse_bioseq_in_hits`). A Seq-align whose id does not match the one before opens a hit,
+    /// `refuse_bioseq_in_rows`). A Seq-align whose id does not match the one before opens a hit,
     /// whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record
     /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
     /// DBID s7wk-a11).
@@ -819,9 +819,8 @@ fn shown_sources<'a>(
         records.own_lines[own].set_title_of((q, run), Arc::clone(record));
     }
     refuse_shown_titles(planned, &records.title_refusals, table, psi_task)?;
-    // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
-    refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
+    refuse_description_lines((planned, table), sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
     let hit_reads = lines.into_inner().map_or_else(Vec::new, |(_, reads)| reads);
@@ -2081,7 +2080,7 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let (held_in_hits, refusal) =
-            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
+            hits_of_one_subject((&runs, &joined), &subjects.sources, sort, || {
                 sorted_hits_join(sort_inputs)
             });
         let refusal = refusal.and_then(|()| {
@@ -2098,7 +2097,7 @@ pub(super) fn print_object(
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
-        planned.push(PlannedQuery {
+        let pq = PlannedQuery {
             aligns,
             align_s_idx,
             runs,
@@ -2130,7 +2129,12 @@ pub(super) fn print_object(
             hit_lists: OnceLock::new(),
             may_list: AtomicBool::new(false),
             lists_in_scores: AtomicBool::new(false),
-        });
+        };
+        if held_in_hits && view != PairwiseView::Pairwise {
+            let count = if psi_task { usize::MAX } else { num_alignments };
+            refuse_bioseq_in_rows(&pq, &subjects.sources, (sort, tblastx, count))?;
+        }
+        planned.push(pq);
         // NCBI's display throws in this query's report: no later query's is made.
         if ended {
             break 'queries;
@@ -2992,12 +2996,12 @@ fn refuse_shown_titles(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
-/// Every subject of a query may print a description line (a superset of those that the counts
-/// show: the refusal is the same); checked once per unique subject source (`shown`). A subject
-/// that no Bioseq holds (`sources`: `SubjectSource::NoBioseq`), which has no OID or record to
-/// name, is `refuse_no_bioseq_lines`'.
+/// The refusals of the description lines that the tables print (`described_runs`; `table` as
+/// there), each of the Bioseq that names its hit; checked once per unique subject source
+/// (`shown`). A subject that no Bioseq holds (`sources`: `SubjectSource::NoBioseq`), which has no
+/// OID or record to name, is `refuse_no_bioseq_lines`'.
 fn refuse_description_lines(
-    planned: &[PlannedQuery<'_>],
+    (planned, table): (&[PlannedQuery<'_>], (ReportSort, bool, usize)),
     sources: &[SubjectSource],
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
@@ -3011,16 +3015,17 @@ fn refuse_description_lines(
             _ => shown.parsed.clone(),
         })
         .collect();
-    let reported = |q: usize| -> Vec<u32> {
-        let mut found = planned[q].runs[..planned[q].hits].to_vec();
-        found.dedup();
-        found
+    let reported = |q: usize| planned[q].runs.clone();
+    let described = |q: usize| -> Result<Vec<u32>> {
+        let pq = &planned[q];
+        let runs = described_runs(pq, table);
+        Ok(runs.into_iter().map(|run| pq.runs[run]).collect())
     };
     match db {
         Some(db) => refuse_described_lines(
             planned.len(),
             reported,
-            |q| Ok(reported(q)),
+            described,
             &source_parsed,
             |_| HitLoad::Loaded,
             |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
@@ -3030,7 +3035,7 @@ fn refuse_description_lines(
         None => refuse_described_records(
             planned.len(),
             reported,
-            |q| Ok(reported(q)),
+            described,
             &source_parsed,
             protein_subjects,
             PROGRAM,
@@ -3962,37 +3967,25 @@ fn write_query_range(
 /// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
-/// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
-/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
-/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
-/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+/// line DBID), which `refuse_bioseq_in_rows` and `refuse_unnamed_hits` ask of what the report
+/// shows, and the refusal, under `sort` and with a subject that no sequence holds in two hits, of
+/// the join of two hits that `sorted_join` finds (`sorted_hits_join`). A subject that no sequence
+/// holds (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored
+/// display mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],
-    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
+    sort: crate::report::hit_sort::ReportSort,
     sorted_join: impl FnOnce() -> bool,
 ) -> (bool, Result<()>) {
-    let held = |source: u32| {
-        !matches!(
-            sources.get(source as usize),
-            Some(SubjectSource::NoBioseq(_))
-        )
-    };
+    let hits = || runs.iter().copied().enumerate();
     let held_in_hits = bioseq_in_hits(
-        runs.iter()
-            .copied()
-            .enumerate()
+        hits()
             .chain(joined.hit_sources())
-            .filter(|&(_, source)| held(source)),
+            .filter(|&(_, source)| held_by_sequence(sources, source)),
     );
-    if held_in_hits {
-        return (
-            true,
-            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
-        );
-    }
-    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+    let mut unheld = hits().filter(|&(_, source)| !held_by_sequence(sources, source));
+    if sort.sorts() && bioseq_in_hits(&mut unheld) && sorted_join() {
         // Why no sequence holds it (`refuse_no_bioseq_lines`' words).
         let throws = |source: u32| {
             sources
@@ -4006,7 +3999,7 @@ fn hits_of_one_subject(
             "a local or SRA Seq-id"
         };
         return (
-            false,
+            held_in_hits,
             Err(refused(&format!(
                 "a query in which a subject that no sequence holds ({why}) is in two hits, with \
                  two hits of matching subject ids that the sort of -sorthits or -sorthsps (1 to \
@@ -4014,7 +4007,15 @@ fn hits_of_one_subject(
             ))),
         );
     }
-    (false, Ok(()))
+    (held_in_hits, Ok(()))
+}
+
+/// Whether a sequence holds the subject `source` of `sources` (not `SubjectSource::NoBioseq`).
+fn held_by_sequence(sources: &[SubjectSource], source: u32) -> bool {
+    !matches!(
+        sources.get(source as usize),
+        Some(SubjectSource::NoBioseq(_))
+    )
 }
 
 /// LOSAT's reason where a sort leaves the ids of one hit in an order in which they do not match
@@ -4046,8 +4047,9 @@ const SKIP_RENAMES: &str = "a hit that shows several Bioseqs, where NCBI BLAST+ 
 ///    (`gb||LOCN` and `gb|XY000002.1|`, joined in the archive by `gb|XY000002.1|LOCN` between
 ///    them): NCBI shows two hits (`SORT_SPLITS`);
 /// 2. a sort puts two hits of matching ids next to each other that the writer does not join, as
-///    in a query with a hit of several Bioseqs (`ParsedSubject::in_hit`): NCBI shows one
-///    (`SORT_JOINS`; of subjects that no sequence holds `hits_of_one_subject` asked it before);
+///    in a query with a hit of several Bioseqs (`ParsedSubject::in_hit`)
+///    or of one Bioseq in two hits: NCBI shows one (`SORT_JOINS`; of subjects that no sequence
+///    holds `hits_of_one_subject` asked it before);
 /// 3. outfmt 0, sorted or not, skips the hit's first Seq-aligns and the first that it shows is of
 ///    another Bioseq (`SKIP_RENAMES`).
 ///
@@ -4163,10 +4165,10 @@ fn shown_otherwise(
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (`hits` as there), which
-/// `refuse_hits` asks after `hits_of_one_subject` refused nothing. It reads the hits only where an id found a subject made for another id
-/// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
-/// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`
-/// show the line's GI.
+/// `refuse_hits` asks after `hits_of_one_subject` refused nothing. It reads the hits only where an
+/// id found a subject made for another id (`Subjects::found_by_other_ids`, which it asks first: a
+/// query makes no call where none did); else each hit's id is its subject's own, whose line is the
+/// subject's. `-html` and `-show_gis` show the line's GI.
 fn refuse_another_line_in_hits<'a>(
     subjects: &Subjects<'_>,
     hits: impl Iterator<Item = (u32, &'a ParsedSeqId)>,
@@ -4267,35 +4269,29 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Refuses the reports in which one Bioseq in two of a query's hits (ids of it that do not match,
-/// other hits between them, or a `-subject` Bioseq shown in the hit of another whose ids match and
-/// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
-/// that LOSAT shows: the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows
-/// NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits,
-/// whose first row takes the segment that its sort by length places first; LOSAT's rows are per
-/// hit, in the hits' order: NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`,
-/// AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16
-/// B1 of line DBID ad-DBID-96), and the sorts (`-sorthits`, `-sorthsps` 1 to 4,
-/// `ReportSort::sorts`), after which NCBI's description table and alignments join the Seq-aligns
-/// that follow each other where their ids match, which can make those hits one (NCBI BLAST+ 2.17.0
-/// on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with
-/// `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise format unsorted shows each hit
-/// as NCBI does.
-fn refuse_bioseq_in_hits(
-    apart_in_rows: bool,
-    sort: crate::report::hit_sort::ReportSort,
+/// Refuses the query-anchored formats (-outfmt 1 to 4) of a query where one Bioseq is in two of
+/// the hits whose alignments they show, the first `count` (after `sort`; `shown_aligns`): ids of
+/// it that do not match, other hits between them, or a `-subject` Bioseq shown in the hit of
+/// another whose ids match and in a hit of its own (`bioseq_in_hits`). NCBI's `CAlnMix` makes the
+/// rows per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first row
+/// takes the segment that its sort by length places first); LOSAT's rows are per hit, in the hits'
+/// order (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
+/// database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
+/// DBID ad-DBID-96). The pairwise format shows each hit as NCBI does; where a sort puts two hits
+/// of matching ids next to each other, `refuse_unnamed_hits` refuses it.
+fn refuse_bioseq_in_rows(
+    pq: &PlannedQuery<'_>,
+    sources: &[SubjectSource],
+    table: (ReportSort, bool, usize),
 ) -> Result<()> {
-    if apart_in_rows {
+    let shown = shown_aligns(pq, table).into_iter().map(|i| {
+        let source = pq.runs[pq.subject_of(i) as usize];
+        (pq.align_s_idx[i] as usize, source)
+    });
+    if bioseq_in_hits(shown.filter(|&(_, source)| held_by_sequence(sources, source))) {
         return Err(refused(
             "a query with one subject Bioseq in two hits, whose query-anchored rows NCBI BLAST+ \
              makes per Bioseq",
-        ));
-    }
-    if sort.sorts() {
-        return Err(refused(
-            "a query with one subject Bioseq in two hits under a sort of -sorthits or -sorthsps \
-             (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids that follow \
-             each other",
         ));
     }
     Ok(())
@@ -5899,7 +5895,7 @@ fn sorted_unread_refusal(
     ) else {
         return Err(sorted_table_scores_refusal());
     };
-    let table_reads_unread = groups
+    let table_reads_unread = joined_hits(&pq.aligns, groups)
         .iter()
         .take(num_descriptions)
         .filter_map(|group| group.first())

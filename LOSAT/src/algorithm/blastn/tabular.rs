@@ -216,12 +216,10 @@ pub(crate) fn query_coverage(
             return Err(exception);
         }
     }
-    let parsed = tab.subjects.parsed();
     Ok(crate::report::tabular::subject_coverage(
         &hit_list.hsplist_array,
         |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-        |previous, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx),
-        |previous, s_idx| crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx),
+        tab.subjects.parsed(),
     ))
 }
 
@@ -515,19 +513,18 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         Ok(())
     }
 
-    /// Writes to `sink` the part `part` of the report of the query `q_idx`, whose final hit list
-    /// is `hit_list`: its header where `part.header`, then the end of the run where
-    /// `InsertSubjectScores` throws (in every part), else its rows from `part.list` and
-    /// `part.hsp`, `part.rows` at most, and the query's last flush where the part reaches its end
-    /// (where no row is left). `coverage` is the query's `query_coverage` (`None`: made here,
-    /// after the header and before the first row). Each posts where the whole query's writer
-    /// would: the read of a subject at its list's first row (none for a part that starts after
-    /// it), the read of a title and the lookups at each row. A part that starts in a group of
-    /// lists after its first takes the group's `qcovs` and `qcovus` from its first list, as the
-    /// rows before it left them. A part that starts after the query's first row starts the
-    /// query's formatter afresh (`TabularRows`), which only the rows of a subject whose lookups
-    /// fail read (`TabularRows::last_found`): the report of a query with such a subject is one
-    /// part.
+    /// Writes to `sink` the part `part` of the report of the query `q_idx`, whose final hit list is
+    /// `hit_list`: its header where `part.header`, then the end of the run where
+    /// `InsertSubjectScores` throws (in every part), else its rows from `part.list` and `part.hsp`,
+    /// `part.rows` at most, and the query's last flush where the part reaches its end (where no row
+    /// is left). `coverage` is the query's `query_coverage` (`None`: made here, after the header
+    /// and before the first row). Each posts where the whole query's writer would: the read of a
+    /// subject at its list's first row (none for a part that starts after it), the read of a title
+    /// and the lookups at each row. A part that starts at a list that keeps its group's coverage
+    /// (`SubjectCoverage::Kept`) takes `qcovs` and `qcovus` from the group's first list, as the
+    /// rows before it left them. A part that starts after the query's first row starts the query's
+    /// formatter afresh (`TabularRows`), which only the rows of a subject whose lookups fail read
+    /// (`TabularRows::last_found`): the report of a query with such a subject is one part.
     pub(crate) fn write_query_lines<S: LineSink>(
         &mut self,
         q_idx: usize,

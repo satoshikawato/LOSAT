@@ -4,8 +4,8 @@
 
 use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
-    Run, TempFasta,
+    assert_later_receivers_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    db_search_volumes, fixture_sequence, reader_records, run_formats, Run, TempFasta,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -840,7 +840,8 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // db.x73.tbx.own_lcl.mp2d.*), fails outfmt 1 and 3 alone, and outfmt 0 and 6 write it. The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's
 // scope finds as the record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title
 // (rows db.x73.tx.disp.skip.ql.*), so no format refuses. The other formats of a call write as
-// their command lines alone (LOSAT Web's outfmt 0 beside the argv's 6).
+// their command lines alone (LOSAT Web's outfmt 0 beside the argv's 6), in the engine's own call
+// and in the library's, which gives a format that ends part-way its run alone.
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
     let own = [
@@ -857,6 +858,18 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
     assert_formats_as_alone(
         &own,
         &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+            ("6", false),
+            ("5", false),
+        ],
     );
     let skipped = [
         "losat",
@@ -1097,6 +1110,41 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "tests/db_search/x76/kcn.fa",
         "13-300",
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// Each format's receiver holds what its command line's run alone writes beside the lines that the
+// run of every format writes, the texts of its reads of the subjects too: the diagnostics without
+// the first format's receiver, with a later format's receiver, are the lines of that format's run
+// alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
+// tblastx, q0 (`t5/hd_q0.fna`) hits nds's `gb|DUP00001.1|`, whose lookup reads ndo_same's copy, of
+// a UTF8String title (the warning, at the batch's prefetch, which outfmt 6, 7, 0 and 5 make alike;
+// no frozen tblastx row of these volumes, whose tblastn rows show the warning there: each format's
+// run alone is LOSAT's; tests/db_search/README.md, item T5d fix 3).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
+    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+/// tblastx's command line of q0 (`t5/hd_q0.fna`) on `database` with NCBI's rows' `-evalue 1e-5
+/// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
+fn later_reads_argv(database: &str) -> [&str; 10] {
+    [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/t5/hd_q0.fna",
+        "-db",
+        database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]
 }
 
 // Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):

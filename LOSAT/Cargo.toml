@@ -28,6 +28,8 @@ exclude = [
     "src/**/tests_*.rs",
     "src/**/*_tests/",
     "src/utils/test_dir.rs",
+    # The entry points of the fuzz targets, compiled only under `cfg(losat_fuzz)` (LOSAT/fuzz).
+    "src/fuzz_entry.rs",
     "src/core/composition_adjustment/blosum62_joint_probs.inc.rs",
     "src/core/composition_adjustment/blosum62_start_freq_ratios.inc.rs",
 ]
@@ -221,15 +223,23 @@ panic = "abort"
 opt-level = 3
 
 # Optimized test code; the test profile keeps the dev profile's debug assertions
-# and overflow checks. CI builds it at opt-level 3 with line tables only
-# (CARGO_PROFILE_TEST_* in .github/workflows/ci.yml and platform-checks.yml): the
-# tests ran 5 % faster than at level 1, and line tables cut the build by a fifth.
+# and overflow checks. CI builds it at opt-level 3 (CARGO_PROFILE_TEST_* in
+# .github/workflows/ci.yml and platform-checks.yml): the tests ran 5 % faster than at
+# level 1. Line tables only: they cut the build by a fifth, and with full debug
+# information the wasm32 test binary passed the 1 GiB that Node compiles (#2285).
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 
 # Lint levels of every target of the package (lib, bins, tests, examples).
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose
 # uses `#[expect(lint, reason = "...")]` at that item instead of an entry here.
+
+[lints.rust]
+# The entry points of the fuzz targets (`fuzz_entry`): LOSAT/fuzz/build.rs sets this cfg; no
+# other build does. Not `cfg(fuzzing)`, which cargo-fuzz sets for every crate of a build, so
+# also for `losat` below a crate that its user fuzzes.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(losat_fuzz)"] }
 
 [lints.clippy]
 # NCBI's C functions are ported argument by argument (e.g. Blast_SemiGappedAlign,

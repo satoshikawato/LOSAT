@@ -514,6 +514,13 @@ fn choose_na_lookup_table(
     (lut_kind, lut_width)
 }
 
+/// The narrowest lookup word that a query batch of the word size `word_size` (at least 4, no
+/// discontiguous template) can get: `choose_na_lookup_table`'s width never falls as the table's
+/// entries grow.
+pub(crate) fn narrowest_lookup_word(word_size: usize) -> usize {
+    choose_na_lookup_table(word_size, 0, 0, false).1
+}
+
 /// Finalize task configuration with query-dependent parameters.
 /// Must be called after queries are loaded to enable adaptive lookup table selection.
 ///
@@ -782,6 +789,8 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
 
 /// Build lookup tables based on configuration. `x_keep`: the batch loop's keep of
 /// LOSAT_X_MBLUTKEEP for the megablast table (`lookup::x_mb_lut_keep`), `None` elsewhere.
+/// `x_kept_later`: a later build of the loop may take the megablast table from `x_keep` (no advice
+/// in its prefault round, `build_two_stage_lookup_kept`).
 pub(crate) fn build_lookup_tables<R: InputRecord>(
     config: &TaskConfig,
     args: &BlastnArgs,
@@ -792,6 +801,7 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
     subjects_packed: Option<&PackedRecords>,
     approx_table_entries: usize,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> (LookupTables, usize) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1231-1344
@@ -852,6 +862,7 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
             approx_table_entries,
             !config.mb_lookup,
             x_keep,
+            x_kept_later,
             x_scan_letters,
         ))
     } else {

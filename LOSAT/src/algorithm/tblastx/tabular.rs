@@ -334,16 +334,10 @@ pub(super) fn write_tblastx_tabular(
         let subject_of =
             |list: &std::ops::Range<usize>| hits[query_hits[list.start]].hit.s_idx as usize;
         let coverage = if needs.qcovs {
-            let parsed = subjects.parsed();
             crate::report::tabular::subject_coverage(
                 &lists,
                 |list| Some(subject_of(list)),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
+                subjects.parsed(),
             )
         } else {
             Vec::new()

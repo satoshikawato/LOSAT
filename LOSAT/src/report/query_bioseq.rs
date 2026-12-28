@@ -2473,14 +2473,22 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
             return Ok(false);
         }
         // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here; the
-        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error.
+        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error. A
+        // format of a call's shared search (`Diverges`) that diverges holds a mark of it, which
+        // diverges the format where `apply_alone` gives it to its check.
         let mut refusal = match &self.formats[format].refusal {
             FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
             FormatRefusal::FailsCallAt(place) => FormatRefusal::FailsCallAt(place.clone()),
+            FormatRefusal::Diverges(diverging) => FormatRefusal::Diverges(diverging.clone()),
             _ => FormatRefusal::FailsCall,
         };
         let written = refusal.check(checked)?;
-        if let FormatRefusal::Refused(error) = refusal {
+        let held = match refusal {
+            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Diverged(_) => Some(crate::api::alone::Diverging::mark()),
+            _ => None,
+        };
+        if let Some(error) = held {
             if self.alone.is_empty() {
                 self.alone.resize_with(self.formats.len(), || None);
             }
@@ -4750,17 +4758,15 @@ const HOLDS_THE_ID: &str = "which holds the id or one that the search takes as t
 /// [`DroppedQueries::refuse_batch_loads`], which reads `seqdb` alone) and for a reported
 /// sequence's Seq-align id (`DroppedReport::domain`): the database (`seqdb`), the lookup of its
 /// ids (`lookup`, `None` where its lookup files do not open), that lookup in its files with the
-/// accession table (`indexed`), the words that name its sequences in the refusal (`sequence`:
-/// [`DATABASE_SEQUENCE`] for `-db`), and the scope's other database (`other_database`:
-/// deltablast's `-db` for its domain database and the domain database for `-db`; `None` for
-/// psiblast's `-db`), whose reads post NCBI's warning of a UTF8String header too (once per
-/// process; `Unsure::Utf8`).
+/// accession table (`indexed`), and the words that name its sequences in the refusal (`sequence`:
+/// [`DATABASE_SEQUENCE`] for `-db`). NCBI's warning of a UTF8String header comes once per process
+/// (`Unsure::Utf8`): deltablast's domain database shares `-db`'s state of it
+/// (`crate::seqdb::SeqDb::share_utf8_post_of`), so `seqdb` alone tells whether the run posted it.
 pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) sequence: &'static str,
     pub(crate) seqdb: &'l crate::seqdb::SeqDb,
     pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
     pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
-    pub(crate) other_database: Option<&'l crate::seqdb::SeqDb>,
 }
 
 /// What a BLAST database's data loader serves NCBI's scope for a Seq-id
@@ -4918,9 +4924,8 @@ impl ScopeDatabase<'_, '_> {
             return Ok(Served::Unsure(Unsure::LookupFails));
         };
         // NCBI posts its warning of a UTF8String once per process: by either database of the
-        // scope.
-        let utf8_posted = self.seqdb.utf8_posted()
-            || self.other_database.is_some_and(|other| other.utf8_posted());
+        // scope, whose state they share (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = self.seqdb.utf8_posted();
         let loader_id = crate::report::db_subject::loader_seq_id(id);
         let answer = crate::algorithm::common::database::loader_oid(
             self.seqdb,

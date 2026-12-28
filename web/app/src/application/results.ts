@@ -4,10 +4,10 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, recordId, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import { RunCancelledError, type ProgramDescription } from 'losat/ports';
-import { recordName, subjectLength } from '../domain/dataset';
-import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
+import { foundQueries, queriesWithText, recordName, subjectLength } from '../domain/dataset';
+import { frame, hspLabel, out0Range, out0SubjectRange, out6Range, subjectSpan, translates, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
 import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
@@ -33,12 +33,13 @@ import {
   type SubjectSortKey,
   type ViewFilters,
 } from '../domain/result-index';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
 import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/subject-values';
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
 import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
+import type { HitRecord, HitRun, HitSource } from './sequence-files';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -603,6 +604,83 @@ export class ResultsBrowser {
   }
 
   /**
+   * What the FASTA files of HSPs of the loaded run take of them (application/sequence-files.ts), without reading anything:
+   * their records as the results show them, and their coordinates. Throws for an HSP that it does not have.
+   */
+  hitSources(ids: readonly HspId[]): readonly HitSource[] {
+    const { loaded } = this.state.get();
+    if (loaded === undefined) throw new Error('no run is shown, so it has no HSPs to take');
+    const { snapshot, record } = loaded.run;
+    const { table } = loaded.index;
+    const run: HitRun = {
+      runId: snapshot.runId,
+      number: snapshot.number,
+      program: snapshot.program,
+      ...(snapshot.database === undefined ? {} : { database: true }),
+      ...(snapshot.queryFile === undefined ? {} : { queryFile: snapshot.queryFile.flag }),
+    };
+    const foundAs = foundQueries(runInputRecords(loaded.run, 'query'), record.shownIds);
+    // One object for each record, which its HSPs share (a subject of thousands of HSPs is one record).
+    const made = { query: new Map<number, HitRecord>(), subject: new Map<number, HitRecord>() };
+    const recordOf = (role: 'query' | 'subject', position: number, row: number): HitRecord => {
+      let found = made[role].get(position);
+      if (found === undefined) {
+        const own = runInputRecord(loaded.run, role, position);
+        const unit = residueUnit(loaded.kinds[role]);
+        if (own === undefined) {
+          // The query of a PSSM or alignment file, and the subject of a database: as the outputs show them.
+          const length = role === 'query' ? table.queryLength[row]! : table.subjectLength[row]!;
+          found = { position, id: this.row(row, loaded)[role === 'query' ? 'qseqid' : 'sseqid'], length, unit };
+        } else {
+          const id = recordName(own.id, role, position, record.shownIds);
+          const query = role === 'subject' ? foundAs(position) : undefined;
+          found =
+            query === undefined
+              ? { position, id, length: own.length, unit }
+              : { position, id, length: subjectLength(own.length, position, record.shownIds), unit, foundAs: query };
+        }
+        made[role].set(position, found);
+      }
+      return found;
+    };
+    return ids.map((id) => {
+      const row = id.runId === snapshot.runId ? this.rowOf(loaded, id.qIdx, id.round, id.rank) : undefined;
+      if (row === undefined) throw new RangeError(`run ${snapshot.number} has no HSP ${hspLabel(id.qIdx, id.rank)}${id.round === 0 ? '' : ` in round ${id.round}`}`);
+      return {
+        id: { runId: id.runId, qIdx: id.qIdx, round: id.round, rank: id.rank },
+        run,
+        query: recordOf('query', table.qIdx[row]!, row),
+        subject: recordOf('subject', table.sIdx[row]!, row),
+        coordinates: {
+          q_start: table.qStart[row]!,
+          q_end: table.qEnd[row]!,
+          s_start: table.sStart[row]!,
+          s_end: table.sEnd[row]!,
+          query_frame: frame(table.queryFrame, row) ?? null,
+          subject_frame: frame(table.subjectFrame, row) ?? null,
+        },
+      };
+    });
+  }
+
+  /**
+   * Every HSP of the subjects in the selected query and round, whatever the view filters show: a subject's file has all of
+   * its HSPs; with `occurrence`, those of that pattern occurrence of a PHI-BLAST round alone. The subjects in the order
+   * given, the HSPs of each in the engine's order; none for a subject without HSPs there.
+   * One pass over the query's subjects, however many are asked for.
+   */
+  hspIdsOfSubjects(sIdxs: readonly number[], occurrence?: number): readonly HspId[] {
+    const { loaded, qIdx, round } = this.state.get();
+    if (loaded === undefined || qIdx === undefined) return [];
+    const { table } = loaded.index;
+    const { runId } = loaded.run.snapshot;
+    const shown = queryRound(loaded.index.queries.get(qIdx), round);
+    const group = occurrence === undefined ? shown : shown?.occurrences.find((one) => one.occurrence === occurrence);
+    const groups = new Map(group?.subjects.map((subject) => [subject.sIdx, subject.rows]));
+    return sIdxs.flatMap((sIdx) => (groups.get(sIdx) ?? []).map((row) => ({ runId, qIdx, round: table.round[row]!, rank: table.rank[row]! })));
+  }
+
+  /**
    * The outfmt 0 section of an HSP of the loaded run (its score lines and alignment), as written (a run
    * made with `-html`: the text that the HTML shows, `readOutfmt0`): the stored outfmt 0's, else the made text's
    * (`madeText`); undefined for an HSP that neither shows, or of another run. It rejects where the made text could
@@ -1027,10 +1105,11 @@ export class ResultsBrowser {
     const subjectRecords = runInputRecords(loaded.run, 'subject');
     const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
     if (byScore) this.scores ??= shownScores(table, loaded.out6);
-    const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
-      recordName(subjectRecords[subject.sIdx]?.id ?? '', 'subject', subject.sIdx, loaded.run.record.shownIds),
-      this.row(subject.rows[0]!).sseqid,
-    ]);
+    const filtered = filterQuery(query, state.filters, this.scores ?? table, ({ sIdx, rows }) => {
+      const { sseqid } = this.row(rows[0]!);
+      // A database's subject is no record of the run's input: its row shows only the sseqid, no name made from its number.
+      return sIdx < subjectRecords.count ? [recordName(recordId(subjectRecords, sIdx), 'subject', sIdx, loaded.run.record.shownIds), sseqid] : [sseqid];
+    });
     const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
     // The list shows the values of all HSPs of a subject, whatever the filters hide, and sorts by them.
     const unfiltered = new Map(query.subjects.map((subject) => [subject.sIdx, subject]));
@@ -1040,7 +1119,7 @@ export class ResultsBrowser {
       state.subjectSort,
       table,
       (sIdx) => {
-        const recordLength = subjectRecords[sIdx]?.length;
+        const recordLength = sIdx < subjectRecords.count ? subjectRecords.lengths[sIdx] : undefined;
         if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
@@ -1062,7 +1141,7 @@ export class ResultsBrowser {
     values: SubjectValues | undefined,
     hspSort: SortSpec<HspSortKey>,
   ): SubjectEntry {
-    const record: RecordKey | undefined = runInputRecords(loaded.run, 'subject')[shown.sIdx];
+    const record: RecordKey | undefined = runInputRecord(loaded.run, 'subject', shown.sIdx);
     const first = all.rows[0]!;
     const firstRow = this.row(first);
     return {
@@ -1103,9 +1182,9 @@ export class ResultsBrowser {
     const { table } = loaded.index;
     // Frames belong to the translated roles only (docs/web/results_columns.md "Frames": TBLASTN
     // and TBLASTX): the engine's BLASTP records carry frame 1 for both sequences.
-    const translated = (kind: SequenceKind) => kind === 'nucleotide' && loaded.run.snapshot.program !== 'blastn';
-    const queryFrame = translated(loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
-    const subjectFrame = translated(loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
+    const { program } = loaded.run.snapshot;
+    const queryFrame = translates(program, loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
+    const subjectFrame = translates(program, loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
     return {
       row,
       id: { runId: loaded.run.snapshot.runId, qIdx: table.qIdx[row]!, round: table.round[row]!, rank: table.rank[row]! },
@@ -1120,14 +1199,18 @@ export class ResultsBrowser {
     const text = (filters.queryText ?? '').toLowerCase();
     const entries: QueryEntry[] = [];
     const records = runInputRecords(loaded.run, 'query');
-    if (records.length > 0) {
-      records.forEach((record, qIdx) => {
+    if (records.count > 0) {
+      const { shownIds } = loaded.run.record;
+      // All names in one search; only the names of the queries with hits, one by one, where those alone are listed.
+      const found = text === '' || filters.queriesWithHitsOnly ? undefined : queriesWithText(records, text, shownIds);
+      for (let qIdx = 0; qIdx < records.count; qIdx++) {
         const group = loaded.index.queries.get(qIdx);
-        if (filters.queriesWithHitsOnly && group === undefined) return;
-        const id = recordName(record.id, 'query', qIdx, loaded.run.record.shownIds);
-        if (text !== '' && !id.toLowerCase().includes(text)) return;
-        entries.push({ qIdx, id, length: record.length, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
-      });
+        if (filters.queriesWithHitsOnly && group === undefined) continue;
+        if (found !== undefined && found[qIdx] !== 1) continue;
+        const id = recordName(recordId(records, qIdx), 'query', qIdx, shownIds);
+        if (found === undefined && text !== '' && !id.toLowerCase().includes(text)) continue;
+        entries.push({ qIdx, id, length: records.lengths[qIdx]!, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
+      }
       return entries;
     }
     const queryFile = loaded.run.snapshot.queryFile;
@@ -1256,7 +1339,7 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   if (loaded === undefined) return undefined;
   if (loaded.run.snapshot.prints !== undefined) return `printed-${loaded.run.snapshot.prints}`;
   if (loaded.run.snapshot.dryRun === true) return 'dry-run';
-  if (loaded.run.snapshot.queryFile === undefined && runInputRecords(loaded.run, 'query').length === 0) return 'empty-query';
+  if (loaded.run.snapshot.queryFile === undefined && runInputRecords(loaded.run, 'query').count === 0) return 'empty-query';
   if (loaded.limits.maxTargetSeqs === 0) return 'no-tabular-hits';
   if (loaded.tabularError !== undefined) return 'no-tabular-output';
   if (state.queries.length === 0) return 'no-queries';

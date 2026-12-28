@@ -1091,6 +1091,16 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         &own,
         &[("8", false), ("1", true), ("0", false), ("3", true)],
     );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+        ],
+    );
     let throws = [
         "losat",
         "blastx",
@@ -1102,7 +1112,9 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "1e-5",
         "-parse_deflines",
     ];
-    assert_formats_as_alone(&throws, &[("8", false), ("0", false), ("3", false)]);
+    let formats = [("8", false), ("0", false), ("3", false)];
+    assert_formats_as_alone(&throws, &formats);
+    super::support::assert_owned_formats_as_alone(&throws, &formats);
     let skipped = [
         "losat",
         "blastx",

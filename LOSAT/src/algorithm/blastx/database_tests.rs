@@ -182,6 +182,154 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
     assert_eq!(oids(batch.cut_lists(0, 2)), [0, 1, 2, 3]);
 }
 
+/// The run's scopes `span` of the query batches `batches`, one query each, whose Seq-id
+/// `-parse_deflines` reads.
+fn scopes_of_queries(
+    span: crate::blastinput::query_batch::QueryScopeSpan,
+    batches: &[&str],
+) -> crate::blastinput::query_batch::QueryScopes {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let mut scopes = crate::blastinput::query_batch::QueryScopes::new(span, "BLASTX");
+    for (first, id) in batches.iter().enumerate() {
+        let config = ReaderConfig::query("BLASTX", false, false).with_parse_deflines(true);
+        let fasta = format!(">{id} q\n{}\n", "ACGT".repeat(15));
+        let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        scopes.add_batch(&records, &[false], first).unwrap();
+    }
+    scopes
+}
+
+/// `BatchTitles::refuse_ids_of_queries` of the batch of the run's query `first`, which reports
+/// `ref|XX_000001.1|` (ordinal id 0) and `ref|XX_000009.1|` (1, with a tax id; without its version
+/// where not `versioned`), whose formatter keeps `cut` lists (`every_list`: its reports read all
+/// the same): whether nothing is refused, the sequences that no report reads and those of them
+/// that NCBI does not load.
+fn checked_past_cut(
+    database: &BlastxDatabase,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    first: usize,
+    (cut, every_list): (usize, bool),
+    versioned: bool,
+) -> (
+    bool,
+    std::collections::BTreeSet<usize>,
+    std::collections::BTreeSet<u32>,
+) {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let subject = |accession: &[u8], versioned: bool| {
+        let id = ParsedSeqId::Other(TextseqId {
+            accession: Some(accession.to_vec()),
+            version: versioned.then_some(1),
+            ..Default::default()
+        });
+        let line = BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![id],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        };
+        let set = DeflineSet {
+            deflines: vec![line],
+            utf8: false,
+        };
+        Arc::new(ParsedSubject::new(set).unwrap())
+    };
+    let titles = BatchTitles {
+        listed: (0..2)
+            .map(|oid| (oid, Some(Arc::from(&b"t"[..]))))
+            .collect(),
+        parsed: [
+            (0, subject(b"XX_000001", true)),
+            (1, subject(b"XX_000009", versioned)),
+        ]
+        .into(),
+        sources: BTreeMap::new(),
+        utf8: None,
+    };
+    let mut batches = one_query(&[(0, 90), (1, 80)]);
+    let shown = titles.cut_to_shown(database, &mut batches, (cut, every_list));
+    let mut finds = BatchFinds::of_batch(first, 1);
+    let run = crate::report::query_bioseq::SeenRun {
+        can_show: false,
+        known: 0..usize::MAX,
+        record: &|_| None,
+        skipped: &crate::report::query_bioseq::no_skipped,
+        protein: false,
+        writers: None,
+        shown: Default::default(),
+        taxdb: false,
+        found: crate::report::query_bioseq::NOT_COMPARED,
+        other_batches: None,
+    };
+    let checked = titles.refuse_ids_of_queries(
+        database,
+        (&batches, true, &shown),
+        &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
+        &mut finds,
+        &run,
+        "BLASTX",
+    );
+    (checked.is_ok(), shown.past, finds.unread)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
+// A sequence with a query's id past the formatter's cut is read by the batch's prefetch alone,
+// which leaves it out: no refusal of the find, and nothing of it is loaded (`BatchFinds::unread`).
+// Within the cut, or where the reports read every list, the find is refused (`can_show` off).
+#[test]
+fn a_query_found_past_the_cut_is_not_refused() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let scopes = scopes_of_queries(QueryScopeSpan::Batch, &["ref|XX_000009.1|"]);
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let check = |cut, every_list| checked_past_cut(&database, &scopes, 0, (cut, every_list), true);
+    assert_eq!(check(1, false), (true, [1].into(), [1].into()));
+    assert_eq!(check(1, true), (false, [].into(), [].into()));
+    assert_eq!(check(usize::MAX, false), (false, [].into(), [].into()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// In outfmt 5, whose scope NCBI keeps for the run, a sequence past the cut whose id only a later
+// batch's query has: the scope does not hold that query at the batch's prefetch, which loads the
+// sequence. At the later batch, and at one after it, the scope finds the query.
+#[test]
+fn a_later_batchs_query_leaves_the_sequence_past_the_cut_loaded() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|", "ref|XX_000006.1|"];
+    let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let check = |first| checked_past_cut(&database, &scopes, first, (1, false), true);
+    assert_eq!(check(0), (true, [1].into(), [].into()));
+    assert_eq!(check(1), (true, [1].into(), [1].into()));
+    assert_eq!(check(2), (true, [1].into(), [1].into()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// A sequence past the cut whose load writes a text of a damaged taxonomy database: LOSAT's prefetch
+// leaves the load out where the scope surely finds a query, and loads the sequence as NCBI's where
+// only a later batch's query has its id: neither is refused. A find by a weak key (an id without
+// the version of the query's) is, where the load writes a text.
+#[test]
+fn a_damaged_taxonomy_database_refuses_only_an_unsure_find_past_the_cut() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|"];
+    let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
+    let cwd = std::path::Path::new(".");
+    let damaged = open_with_taxdb("x16_taxid", Some("offset_last_past_end"), cwd);
+    assert!(damaged.taxdb.loads_write_texts(&damaged.db));
+    let check = |database: &BlastxDatabase, first, versioned| {
+        checked_past_cut(database, &scopes, first, (1, false), versioned)
+    };
+    assert_eq!(check(&damaged, 1, true), (true, [1].into(), [1].into()));
+    assert_eq!(check(&damaged, 0, true), (true, [1].into(), [].into()));
+    assert!(!check(&damaged, 1, false).0);
+    let without = open_with_taxdb("x16_taxid", None, cwd);
+    assert_eq!(check(&without, 1, false), (true, [1].into(), [1].into()));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTX's model joins two `-subject` records whose
 // Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
@@ -191,6 +339,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -247,7 +396,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -256,12 +405,16 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            ReportCut::uncut(),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
             (
-                &crate::seqid::relation::QueryIndex::default,
-                Default::default(),
+                shared::PrefetchQueries::new(
+                    0,
+                    Some(0),
+                    &crate::seqid::relation::QueryIndex::default,
+                ),
+                &Default::default(),
             ),
         )
         .unwrap();
@@ -338,7 +491,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -347,12 +500,16 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            ReportCut::uncut(),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
             (
-                &crate::seqid::relation::QueryIndex::default,
-                Default::default(),
+                shared::PrefetchQueries::new(
+                    0,
+                    Some(0),
+                    &crate::seqid::relation::QueryIndex::default,
+                ),
+                &Default::default(),
             ),
         )
         .unwrap();
@@ -375,7 +532,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 false,
                 crate::algorithm::common::database::RowLookups::None,
                 None,
-                (usize::MAX, false, false),
+                (usize::MAX, false, false, false),
             )
             .unwrap();
         [

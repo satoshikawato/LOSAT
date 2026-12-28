@@ -892,17 +892,32 @@ impl ScopeLog {
         self.peers[*self.at.get(&taken)?].ids.as_deref()
     }
 
+    /// The Seq-id with the handle `form` of the first record at hand that has one, in the order of
+    /// [`Self::records`].
+    pub(crate) fn first_id_of(&self, form: &[u8]) -> Option<&ParsedSeqId> {
+        let holders = self.holders.get(form)?.iter().map(|&at| &self.peers[at]);
+        let first = (holders.filter(|peer| peer.ids.is_some()))
+            .min_by_key(|peer| Self::order_of(peer.taken))?;
+        let &(place, _) = first.forms.iter().find(|(_, held)| held == form)?;
+        first.ids.as_ref()?.ids.get(place)
+    }
+
+    /// The place of the record `taken` among [`Self::records`].
+    fn order_of(taken: Taken) -> (u8, usize) {
+        match taken {
+            Taken::Record(index) => (0, index as usize),
+            Taken::Query(number) => (1, number),
+            Taken::Sequence(ordinal) => (2, ordinal as usize),
+        }
+    }
+
     /// The records of the log at hand with their ids: the `-subject` records, the queries, then the
     /// loaded sequences, each in order.
     pub(crate) fn records(&self) -> Vec<(Taken, &BelievedIds)> {
         let mut records: Vec<(Taken, &BelievedIds)> = (self.peers.iter())
             .filter_map(|peer| Some((peer.taken, peer.ids.as_deref()?)))
             .collect();
-        records.sort_by_key(|&(taken, _)| match taken {
-            Taken::Record(index) => (0, index as usize),
-            Taken::Query(number) => (1, number),
-            Taken::Sequence(ordinal) => (2, ordinal as usize),
-        });
+        records.sort_by_key(|&(taken, _)| Self::order_of(taken));
         records
     }
 }

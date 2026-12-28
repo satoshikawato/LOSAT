@@ -4,6 +4,7 @@ use super::super::{
 };
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
+use crate::seqid::mask_handle::TypesWritten;
 
 fn nucleotides(fasta: &[u8]) -> Vec<FastaRecord> {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -308,6 +309,23 @@ fn dust_binds_an_accession_alone_to_the_version_that_it_masks() {
     assert_eq!(scopes.dust_bound((0, 0), &bare), bound);
     let failed = warning("gb|ZZZ91010.1|", "gb|ZZZ91010|", "gb|ZZZ91010.2|");
     assert_eq!(warnings, failed);
+    // A `-subject` record's id of another accession alone makes the handle too, for each batch.
+    let batches = || [two, one].map(|query| nucleotides(query.as_bytes()));
+    for (subject, failed) in [
+        (">gb|ZZZ55555| s\nACGT\n", &failed[..]),
+        (">lcl|o s\nACGT\n", ""),
+    ] {
+        let subjects = nucleotides(subject.as_bytes());
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+            .with_batch_starts(true)
+            .with_subject_types(
+                TypesWritten::None,
+                subjects.iter().map(FastaRecord::believed),
+            );
+        let (_, refusal, warnings) =
+            read_beside(&mut scopes, &subjects, &batches(), (false, false));
+        assert_eq!((refusal, &warnings[..]), (None, failed), "{subject}");
+    }
 }
 
 // The queries of which the scope asks after the batch's reports whether DUST masks them, as the

@@ -172,6 +172,9 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-28 (review RVD2 V10), for the sequence `gb|KCW91004|` of `kb12c/kcn`: `dustvers` (`qn_dustvers.fna`)
   `gb|KCW55555|`, 120 random bases, `gb|KCW91004.2|`, the sequence's bases 1-240, and `gb|KCW91004.1|`, its bases 101-360
   and twenty `AT`; `dustversctl` (`qn_dustversctl.fna`) `dustvers` with `lcl|o` as the first Seq-id.
+- Added 2026-12-28 (fuzz cases st2 356, 462, 602): `dustverssub` (`qn_dustverstwo.fna`) `gb|KCW91004.2|` and `gb|KCW91004.1|`
+  of `dustvers`, both with twenty `AT`, for the `-subject` records of `sn_dustvers.fna`: `gb|KCW55555|` of `dustvers`, whose id
+  makes the handle `gb|KCW91004|`, and `lcl|s`, the sequence's bases 1-360.
 - Added 2026-12-28 (the reports in the scope's log, `report::lookup_order`; X = `KCW99999`, in no database): `ntoff`
   (`qn_ntoff.fna`) the letters of `dbnameoff` as `gb|X.1|KCNA` without a title and `gb|X.1|`; `ntoffmid` (`qn_ntoffmid.fna`)
   those with `lcl|m`, 120 random bases, between them. `ntrec` (`qn_ntrec.fna`) the same letters as `gi|7|gb|KCW55555|` and

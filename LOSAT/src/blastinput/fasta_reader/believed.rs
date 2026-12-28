@@ -34,6 +34,20 @@ use crate::seqid::rank::{best_rank_score, find_best, text_score};
 use crate::writedb::fasta_source::defline_ids::{parse_range, post_seq_id_warning_of, process_ids};
 use crate::writedb::fasta_source::reader::ReaderWarning;
 
+/// Whether NCBI's scope holds a Bioseq of its own for a query that LOSAT reads as a repeat of an
+/// earlier record: one accession and version under another handle (`ref|X.1|` after `gb|X.1|`, or
+/// `gb|X.1|NAME`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Apart {
+    /// No, or the ids are not a repeated query's.
+    #[default]
+    No,
+    Yes,
+    /// Yes, with the letters of the earlier record, so that a report that shows neither title nor
+    /// id tells the two not apart.
+    SameLetters,
+}
+
 /// The Seq-ids of a record that `-parse_deflines` read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BelievedIds {
@@ -56,10 +70,8 @@ pub struct BelievedIds {
     pub shared: Option<SharedRecord>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1185
     /// Of a repeated query's own ids (`RecordSource::own_ids`): whether NCBI keeps one of them
-    /// apart from the ids of the earlier record that its record shows (one accession and version
-    /// under another handle: `ref|X.1|` after `gb|X.1|`, or `gb|X.1|NAME`), so that its scope holds
-    /// a Bioseq of the query's own (`RecordSource::mark_apart`). False for every other record.
-    pub(crate) apart: bool,
+    /// apart from the ids of the earlier record that its record shows (`RecordSource::mark_apart`).
+    pub(crate) apart: Apart,
     /// Whether the reports show these ids as `-parse_deflines` shows a record's ids: false for the
     /// ids of a Bioseq that the reports show as a record without them, which only the record's
     /// Seq-id takes (`FastaRecord::keeping_bioseq_ids`, `RecordNames::seq_id`).
@@ -137,7 +149,7 @@ impl BelievedIds {
             local,
             strand,
             shared: None,
-            apart: false,
+            apart: Apart::No,
             shown: true,
             named_molecule: None,
             written_ids: false,

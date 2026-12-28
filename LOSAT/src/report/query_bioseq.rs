@@ -32,7 +32,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds};
 use crate::blastinput::query_batch::BatchOfFind;
 use crate::report::db_subject::{ParsedSubject, SamLookup};
 use crate::report::shown_bioseq::FoundBioseq;
@@ -92,7 +92,8 @@ impl<'r> QueryRecordRef<'r> {
     /// Whether this is a repeated query that NCBI's scope holds as a Bioseq of its own, whose title
     /// and letters the record does not hold (`BelievedIds::apart`).
     pub(crate) fn is_apart(self) -> bool {
-        self.believed.is_some_and(|believed| believed.apart)
+        self.believed
+            .is_some_and(|believed| believed.apart != Apart::No)
     }
 
     /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
@@ -328,6 +329,9 @@ pub struct FoundShown {
     /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]); `None` in every other
     /// run and where it masks none.
     dusted: Option<Box<DustedQueries>>,
+    /// Whether the reports of the walk are SAM alone, which shows of a found query its length and
+    /// letters.
+    letters_alone: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
@@ -1174,6 +1178,11 @@ impl FoundShown {
     /// with status 3, and so does LOSAT; psiblast's p5 to p7 crash, where LOSAT refuses). A single
     /// find keeps the span too: the first lookup's rule for a single find of a later batch than the
     /// first report's is line RG-XT's (item X7-2h).
+    ///
+    /// A query that NCBI's scope holds apart from the earlier one that LOSAT reads it as a repeat of
+    /// ([`QueryRecordRef::is_apart`]) is not written, but where the id was bound to a query before:
+    /// at the first lookup, in a batch before its own (outfmt 5), or by BLASTN's DUST. NCBI then
+    /// finds that query by the later one's own id too, as LOSAT does.
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
@@ -1187,7 +1196,7 @@ impl FoundShown {
         (span, known, first_lookup): (
             std::ops::Range<usize>,
             std::ops::Range<usize>,
-            impl FnOnce(std::ops::Range<usize>) -> std::ops::Range<usize>,
+            impl Fn(std::ops::Range<usize>) -> std::ops::Range<usize>,
         ),
         (record, skipped): (
             impl Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -1200,9 +1209,9 @@ impl FoundShown {
         let first = span.start;
         let held = (&record, skipped);
         let holders = self.span_holders(span.clone(), known.clone(), held)?;
-        let (holder, weak) = match holders.index.found(keys) {
+        let (mut holder, mut weak) = match holders.index.found(keys) {
             Some(Found::Several { weak: true }) => {
-                let span = first_lookup(span);
+                let span = first_lookup(span.clone());
                 self.span_holder(span, known.clone(), held, several, |holders| {
                     (holders.found(keys), reported)
                 })
@@ -1212,14 +1221,41 @@ impl FoundShown {
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
+        let of = |holder| holder_record(holder, first, &record, skipped);
+        let mut made = self.holder_bioseq((holder, weak), reported, &of, protein);
+        let apart = made.is_err() && of(holder).is_some_and(QueryRecordRef::is_apart);
+        if apart {
+            let looked_up = first_lookup(span.clone());
+            (holder, weak) = if holder >= looked_up.end {
+                self.span_holder(looked_up, known.clone(), held, several, |holders| {
+                    (holders.found(keys), reported)
+                })?
+            } else {
+                (self.dusts_holder(reported, span.end, &record)?, true)
+            };
+            made = self.holder_bioseq((holder, weak), reported, &of, protein);
+        }
+        let made = made?;
+        // Bound to an earlier query, the id is that query's in the query's own Seq-loc too.
+        let binds_own = |own: &BelievedIds| {
+            crate::seqid::mask_handle::with_handle_key(reported, |handle| {
+                crate::seqid::relation::has_handle(&own.best, handle)
+            }) == Some(true)
+        };
         let own_by_repeat = match repeat {
+            Some(_)
+                if apart
+                    && record(query)
+                        .and_then(|own| own.believed)
+                        .is_some_and(binds_own) =>
+            {
+                holder != query
+            }
             Some(scope) if holder != query => {
                 self.own_id_holder(query, scope, known, (&record, skipped))? == holder
             }
             _ => false,
         };
-        let record = |holder| holder_record(holder, first, &record, skipped);
-        let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
         self.note_in(to, made, |notes, made| {
             notes.add_pair(query, ordinal, made);
             if own_by_repeat {
@@ -1227,6 +1263,18 @@ impl FoundShown {
             }
         });
         Ok(())
+    }
+
+    /// The query, of those before `end`, to which BLASTN's DUST bound the reported id `id` at the
+    /// batch's set-up ([`DustedQueries::bound_to`]): `Err` where it bound it to none.
+    fn dusts_holder<'r>(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        end: usize,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> Result<usize, NotNoted> {
+        let dusted = self.dusted.as_mut().ok_or(NotNoted::NoHolder)?;
+        dusted.bound_to(id, end, record)?.ok_or(NotNoted::NoHolder)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
@@ -1544,6 +1592,13 @@ impl FoundShown {
         }
     }
 
+    /// Notes the reports of the walk (`letters_alone`).
+    fn note_letters_alone(&mut self, writers: Option<&FoundWriters<'_>>) {
+        self.letters_alone = writers.is_some_and(|writers| {
+            (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::Sam { .. }))
+        });
+    }
+
     /// Whether the scope holds several queries that DUST masks, of which one may bind an id of
     /// another's again ([`check_dusted_archive`]).
     pub(crate) fn dusts_several(&self) -> bool {
@@ -1813,7 +1868,8 @@ impl FoundShown {
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
     /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err`
-    /// where the record does not hold that Bioseq ([`QueryRecordRef::is_apart`]), a weak or name-only
+    /// where the record does not hold that Bioseq ([`QueryRecordRef::is_apart`]; its length and
+    /// letters may be the ones that the record holds, [`Apart::SameLetters`]), a weak or name-only
     /// find is not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids, or
     /// does not make the titles of its whole Bioseq that a report reads ([`NotNoted::Untitled`]).
     /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
@@ -1830,7 +1886,10 @@ impl FoundShown {
         let Some(found) = record(holder) else {
             return Err(NotNoted::NoHolder);
         };
-        if found.is_apart() || !holder_taken(weak, reported, found.believed) {
+        let same_letters = |own: &BelievedIds| own.apart == Apart::SameLetters;
+        let apart =
+            found.is_apart() && !(self.letters_alone && found.believed.is_some_and(same_letters));
+        if apart || !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
         let not_made = || match found.unmade_titles() {
@@ -4829,6 +4888,7 @@ pub(crate) fn check(
             .map(|_| span.clone());
         let first_lookup =
             |span| FirstReports::held_span(first, span, |query| scopes.batch_span_of(query));
+        seen.note_letters_alone(run.writers);
         seen.note_found(
             (query, repeat),
             ordinal,
@@ -4972,6 +5032,9 @@ fn check_display_find(
     // None where the display id is the Seq-align id: that lookup is the one of `check`.
     let found = finds.display_found(keys);
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
+    if found.is_some() {
+        seen.note_letters_alone(Some(writers));
+    }
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
             match subject.sam_lookup() {

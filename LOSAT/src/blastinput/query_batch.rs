@@ -2110,6 +2110,7 @@ impl RepeatQuery {
     ) {
         let own_runs = record.archive_lowercase_runs();
         let first_letters = first.archive_letters();
+        let same_letters = (record.archive_letters()).eq_ignore_ascii_case(first_letters);
         self.set_up_parts(
             &mut record.title,
             &mut record.sequence,
@@ -2122,6 +2123,9 @@ impl RepeatQuery {
             first_letters,
             own_runs,
         );
+        if let Some(source) = record.source.as_deref_mut().filter(|_| same_letters) {
+            source.mark_apart(same_letters);
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1102-1134 (the request's
@@ -2176,7 +2180,7 @@ impl RepeatQuery {
         defline.clone_into(&mut source.defline);
         let own_ids = std::mem::replace(&mut source.believed, believed.cloned());
         source.set_own_ids(own_ids);
-        source.mark_apart();
+        source.mark_apart(false);
         if !defline.is_empty() {
             source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }

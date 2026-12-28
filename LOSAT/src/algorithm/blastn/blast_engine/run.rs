@@ -10803,12 +10803,18 @@ fn check_batch_finds(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<Option<anyhow::Error>> {
     // DUST's binds decide what the lookups by a display id find, and an archive's messages. With
-    // `-db`, SAM's lookups alone read them (`query_bioseq::check`): those of outfmt 0 to 4 are
-    // noted there too, and nothing reads them.
+    // `-db`, SAM's lookups read them (`query_bioseq::check`; those of outfmt 0 to 4 are noted there
+    // too, and nothing reads them), and in every format the finds of a query that repeats another by
+    // its accession alone (`query_bioseq::FoundShown::note_found`).
     let binds = |&format: &BlastnOutputFormat| {
         looks_display_ids_up(format) || matches!(format, BlastnOutputFormat::Archive)
     };
-    if query_scopes.is_some() && args.dust.is_enabled() && output_formats.iter().any(binds) {
+    let repeats = matches!(source, SubjectSource::Database(_)) && {
+        use crate::blastinput::query_batch::QueryScopes;
+        !QueryScopes::repeats_in(query_scopes, start..usize::MAX).is_empty()
+    };
+    let reads_binds = output_formats.iter().any(binds) || repeats;
+    if query_scopes.is_some() && args.dust.is_enabled() && reads_binds {
         // `query_masks` of `coordination` puts the other masks into one list with DUST's.
         let unsure =
             args.lcase_masking || args.repeat_filter.is_some() || args.window_masker.is_some();

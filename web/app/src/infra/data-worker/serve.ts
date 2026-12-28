@@ -89,6 +89,8 @@ export function serveDataWorker(endpoint: RpcEndpoint, parts: DataWorkerParts): 
   const inputs = new Set<string>(DATASET_STORE_METHODS);
   serveRpc(endpoint, api, DATA_WORKER_METHODS, {
     memory: (method, cause) => (inputs.has(method) ? new InputMemoryError({ cause }) : undefined),
+    // It may have been a message of a run's output (below), which no call's answer tells.
+    unread: () => data.messageUnread(),
   });
   // The messages of runs' outputs, in the order they come: each goes to its run at once. They follow the answer of the
   // run's openRun, which waits for the session's storage; a message of a run that is not staged is dropped.

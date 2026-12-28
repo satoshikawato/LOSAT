@@ -161,9 +161,7 @@ export interface HspRecord {
  * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
  * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
  * records (and pattern occurrence of psiblast's PHI-BLAST round), in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
- * null for a subject for which NCBI's table has no row. One case is not NCBI's (§8): with `-sorthits` 1 to 4, copies of one
- * record (`-db` with the record in two databases) that only the sort brings next to each other keep a row each, where NCBI
- * joins them into one row.
+ * null for a subject for which NCBI's table has no row.
  */
 export interface SubjectScores {
   /** The numbers of the HSP records of the subject (`HspRecord`). */
@@ -256,6 +254,14 @@ export interface RuntimeInfo {
     readonly query?: RecordKeys;
     readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it says (ABI v2 §9 *database*). It decides which definition line of a database sequence gives the title that
+   * the run's outputs show: under a list, the first line that the list keeps; without one, the record's first line. False
+   * without a list and for a list that gave no ID (a list file of comments only; `-taxids` without the taxonomy file and
+   * without `-no_taxid_expansion`). Absent for a run of `-subject` and where the engine sent no answer.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /** One input of a run: the exact FASTA bytes of the run snapshot and their record table. */

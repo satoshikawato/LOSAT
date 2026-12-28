@@ -18,6 +18,9 @@
 //! 1,000 letters, most with masks (`write_volume_inputs`), at 1, 4 and 8 threads: the preliminary
 //! stage reads it in many blocks, split across the workers, and reads each block's masks once
 //! (`SeqDb::read_mask_block`); the rows are NCBI's (`dbmask_vols.<task>.6.out`).
+//!
+//! The last two tests damage a database's files (`Damaged`): masks or a length that do not read, in
+//! front of masks that LOSAT refuses or that the search reads.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -361,4 +364,194 @@ fn masked_searches_of_two_volumes_in_many_blocks_equal_ncbi_at_any_thread_count(
         std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(failed.is_empty(), "rows differ from NCBI's: {failed:?}");
+}
+
+/// A database of the sequences `lengths`, each with one mask, whose files a test damages.
+struct Damaged {
+    dir: PathBuf,
+    sequences: Vec<Vec<u8>>,
+}
+
+impl Damaged {
+    /// Makes the database `db` in a directory of its own (`name`).
+    fn new(name: &str, lengths: &[usize]) -> Self {
+        let dir = std::env::temp_dir().join(format!("losat-blastn-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut prng = Prng(20_261_227);
+        let sequences: Vec<Vec<u8>> = lengths
+            .iter()
+            .map(|&length| (0..length).map(|_| prng.letter()).collect())
+            .collect();
+        let (mut fasta, mut masks) = (String::new(), Vec::new());
+        for (i, sequence) in sequences.iter().enumerate() {
+            let letters = std::str::from_utf8(sequence).unwrap();
+            writeln!(fasta, ">d{i}\n{letters}").unwrap();
+            masks.push(format!(
+                "packed-int {{ {{ from 100, to 199, id local id {} }} }}",
+                i + 1
+            ));
+        }
+        std::fs::write(dir.join("db.fna"), fasta).unwrap();
+        let masks = format!(
+            "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"damaged\", \
+             masks {{ masks {{ {} }}, more FALSE }} }}\n",
+            masks.join(", ")
+        );
+        std::fs::write(dir.join("db.asnt"), masks).unwrap();
+        let output = losat()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", "db.fna", "-out"])
+            .args(["db", "-mask_data", "db.asnt"])
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            output.status.success(),
+            "makeblastdb: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Self { dir, sequences }
+    }
+
+    /// Changes the bytes of the database's file `db.<ext>`.
+    fn patch(&self, ext: &str, change: impl FnOnce(&mut [u8])) {
+        let path = self.dir.join(format!("db.{ext}"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        change(&mut bytes);
+        std::fs::write(&path, bytes).unwrap();
+    }
+
+    /// The place of entry `i` in the offset array that is `from_end` arrays before the file's end
+    /// (`.naa`: 1; `.nin`: 1 the ambiguities', 2 the letters'; big-endian, one entry more than
+    /// sequences).
+    fn entry(&self, bytes: &[u8], from_end: usize, i: usize) -> usize {
+        bytes.len() - 4 * (self.sequences.len() + 1) * from_end + 4 * i
+    }
+
+    /// Gives the entry `to` of an offset array the value of the entry `from` plus `add`; an entry
+    /// is `(from_end, i)` of `Damaged::entry`.
+    fn offset(&self, ext: &str, to: (usize, usize), from: (usize, usize), add: u32) {
+        self.patch(ext, |bytes| {
+            let at = self.entry(bytes, from.0, from.1);
+            let value = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) + add;
+            let to = self.entry(bytes, to.0, to.1);
+            bytes[to..to + 4].copy_from_slice(&value.to_be_bytes());
+        });
+    }
+
+    /// The start of sequence `i`'s masks in `.nac` and `.nab`: the count of algorithms, the
+    /// algorithm's id and its count of masks (big-endian), then the mask `[start, end)`.
+    fn blob(&self, i: usize) -> usize {
+        let bytes = std::fs::read(self.dir.join("db.naa")).unwrap();
+        let at = self.entry(&bytes, 1, i);
+        u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    }
+
+    /// Searches letters 1,000 to 1,600 of each sequence (its mask ends at 200): the exit status,
+    /// the rows and the standard error.
+    fn search(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let queries: String = self
+            .sequences
+            .iter()
+            .enumerate()
+            .map(|(i, letters)| {
+                let letters = std::str::from_utf8(&letters[1_000..1_600]).unwrap();
+                format!(">q{i}\n{letters}\n")
+            })
+            .collect();
+        std::fs::write(self.dir.join("q.fna"), queries).unwrap();
+        let output = losat()
+            .current_dir(&self.dir)
+            .args(["blastn", "-query", "q.fna", "-db", "db"])
+            .args(["-outfmt", "6 qseqid sseqid pident length"])
+            .args(args)
+            .output()
+            .expect("run losat blastn");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+}
+
+impl Drop for Damaged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// NCBI's read error of a damaged mask file (exit status 3 of BLAST+ 2.17.0).
+const MASK_READ_ERROR: &str = "Database memory map file error";
+
+// The long sequence's mask starts 100,000 letters past its end, which LOSAT refuses before the
+// search. Where the masks of the sequence before it do not read, NCBI ends with that read error at
+// one thread (with more it can crash); the check stops there, and the search must not cut the long
+// sequence by a mask not checked.
+#[test]
+fn a_sequence_after_masks_that_do_not_read_is_not_searched() {
+    let db = Damaged::new("db-unread-long", &[3_000, LONG, 3_000]);
+    let at = db.blob(1) + 12;
+    let (start, end) = (LONG as u32 + 100_000, LONG as u32 + 100_100);
+    for (ext, bytes_of) in [
+        ("nac", u32::to_le_bytes as fn(u32) -> [u8; 4]),
+        ("nab", u32::to_be_bytes),
+    ] {
+        db.patch(ext, |bytes| {
+            assert_eq!(bytes[at..at + 4], bytes_of(100), "{ext}");
+            bytes[at..at + 4].copy_from_slice(&bytes_of(start));
+            bytes[at + 4..at + 8].copy_from_slice(&bytes_of(end));
+        });
+    }
+    let hard = |threads| db.search(&["-db_hard_mask", "11", "-num_threads", threads]);
+    let index = std::fs::read(db.dir.join("db.nin")).unwrap();
+    // The long sequence's ambiguity offset past the next sequence's start: its length still reads.
+    db.offset("nin", (1, 1), (2, 2), 40);
+    for threads in ["1", "4"] {
+        let (code, rows, error) = hard(threads);
+        assert_eq!((code, rows.as_str()), (Some(1), ""), "{error}");
+        assert!(error.contains("the sequence of OID 1 (volume "), "{error}");
+    }
+    std::fs::write(db.dir.join("db.nin"), index).unwrap();
+    // The first sequence's mask entry past the next one, which fails its whole block's read.
+    db.offset("naa", (1, 0), (1, 1), 4);
+    for threads in ["1", "4"] {
+        let (code, rows, error) = hard(threads);
+        assert_eq!((code, rows.as_str()), (Some(3), ""), "{error}");
+        assert!(error.contains(MASK_READ_ERROR), "{error}");
+    }
+}
+
+// An ambiguity offset at the sequence's start gives NCBI a length below 0, one a byte further (that
+// byte 0) a length of 0: one thread passes over the sequence and searches the ones after it, but it
+// reads the sequence's masks first.
+#[test]
+fn a_sequence_without_a_length_does_not_end_the_check_of_the_masks() {
+    let db = Damaged::new("db-unread-length", &[3_000; 4]);
+    let index = std::fs::read(db.dir.join("db.nin")).unwrap();
+    let at = db.entry(&index, 2, 1);
+    let start = u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    db.patch("nsq", |bytes| bytes[start] = 0);
+    for (add, kind) in [
+        (1, "-db_hard_mask"),
+        (0, "-db_hard_mask"),
+        (0, "-db_soft_mask"),
+    ] {
+        db.offset("nin", (1, 1), (2, 1), add);
+        let (code, rows, error) = db.search(&[kind, "11"]);
+        assert_eq!((code, error.as_str()), (Some(0), ""), "{kind} {add}");
+        let expected: String = [0, 2, 3]
+            .iter()
+            .map(|i| format!("q{i}\td{i}\t100.000\t600\n"))
+            .collect();
+        assert_eq!(rows, expected, "{kind} {add}");
+    }
+    let at = db.blob(1) + 9;
+    for ext in ["nac", "nab"] {
+        db.patch(ext, |bytes| bytes[at] = 0x40);
+    }
+    for kind in ["-db_hard_mask", "-db_soft_mask"] {
+        let (code, rows, error) = db.search(&[kind, "11"]);
+        assert_eq!((code, rows.as_str()), (Some(3), ""), "{kind}: {error}");
+        assert!(error.contains(MASK_READ_ERROR), "{kind}: {error}");
+    }
 }

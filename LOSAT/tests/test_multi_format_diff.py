@@ -1023,8 +1023,8 @@ class NotRunTests(unittest.TestCase):
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,
-        # with a table in a later set. The cells of the split records (O2 and O3) are run without prefetch; other cells
-        # of the family (PHI-BLAST's reports, -subject records) may search with it.
+        # with a table in a later set. Of each shape of split records (O2 and O3) at least one cell is run without
+        # prefetch; the others, and those of PHI-BLAST's reports and -subject records, may search with it.
         cases, _ = diff.manifest_cases({}, set(diff.PROGRAMS))
         hlb = [case for case in cases if case.stem.startswith("db.hlb.")]
         split = {"blastp": ("multidb/xpP", "multidb/s95pP"), "psiblast": ("multidb/xpP", "multidb/s95pP"),

@@ -407,7 +407,7 @@ const ENTRIES: &str = "tests/fixtures/asn1/makeblastdb/in";
 /// The entries of the cases of the object manager and of the titles.
 const ENTRIES_OM: &str = "tests/fixtures/asn1/makeblastdb/in/om";
 const ENTRIES_D3C6: &str = "tests/fixtures/asn1/makeblastdb/in/d3c6";
-/// Seq-entries in BER as other encoders may write it.
+/// Seq-entries that probe the rules of the binary reader (lengths, tags, order of members).
 const ENTRIES_BER: &str = "tests/fixtures/asn1/ber";
 const MASKS: &str = "tests/seqdb/mask_parse";
 

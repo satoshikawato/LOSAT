@@ -2653,8 +2653,8 @@ fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
 // Line WQA D35, item E2: `-show_domain_hits` puts the domain database in the scope of the run,
-// whose loader looks names up where the run's reports, prefetch or PSSMs load a subject: by the rule
-// of `-db`'s database, the engine's too (`DeltaRun::open_side`).
+// whose loader looks names up where the run's reports, prefetch or PSSMs load a subject: by the
+// rule of `-db`'s database, the engine's too (`DeltaRun::open_side`).
 #[test]
 fn the_domain_database_of_shown_domain_hits_looks_names_up_where_the_run_does() {
     for (fmt, options, looks_up) in [

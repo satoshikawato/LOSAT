@@ -1002,8 +1002,8 @@ impl DbUse {
     }
 
     /// Whether the search of the report `report` looks the names of its subjects up
-    /// (`TaxNameReads::of_format`, the engines' rule, at the run's `PRE_FETCH_SEQS_LIMIT`): one of a
-    /// format that does not read, which ends the run, as if it did.
+    /// (`TaxNameReads::of_format`, the engines' rule, at the run's `PRE_FETCH_SEQS_LIMIT`): one of
+    /// a format that does not read, which ends the run, as if it did.
     fn reads_tax_names(self, report: SearchReport) -> bool {
         let limit = crate::algorithm::common::database::prefetch_seqs_limit();
         report

@@ -5485,8 +5485,8 @@ fn answers_at_open(
     ))
 }
 
-/// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of its
-/// subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
+/// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
+/// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
 /// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
 fn looks_tax_names_up(
     args: &BlastpArgs,

@@ -31,7 +31,7 @@ use rayon::prelude::*;
 
 use crate::algorithm::blastp::hsp::BlastCompoHeap;
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database as shared;
+use crate::algorithm::common::database::{self as shared, ScanEnd};
 pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Read};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -1033,6 +1033,11 @@ fn diag_offset_after(db: &SeqDb, range: BlockRange, mut diag_offset: i32, window
 /// EXPERIMENT (LOSAT_X_BPDBCUT): with more than one thread the blocks are cut by the
 /// database size and the thread count, and a failed search returns the one-thread order's
 /// error (`database/x_db_cut.rs`, exactness argument in its header).
+///
+/// Returns where a negative length stopped the scan, and what the search counted of the blocks up
+/// to there (`ScanEnd`). With more threads they can have searched later blocks by then: nothing of
+/// them reaches `sink` or the count, and what `process_subject` noted elsewhere of a sequence from
+/// that ordinal id on is the caller's to drop.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<S, K, P>(
     database: &BlastpDatabase,
@@ -1041,7 +1046,7 @@ pub(super) fn search_blocks<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -1082,7 +1087,7 @@ where
 }
 
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
-/// blocks per thread.
+/// blocks per thread. Returns what `search_blocks` returns.
 #[allow(clippy::too_many_arguments)]
 fn search_blocks_of<S, K, P>(
     database: &BlastpDatabase,
@@ -1093,7 +1098,7 @@ fn search_blocks_of<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -1136,7 +1141,7 @@ fn search_blocks_made<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -1156,6 +1161,7 @@ where
     ) && pool.enabled()
     {
         let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
+        let mut end = ScanEnd::default();
         let mut next_ordinal = 0u32;
         let mut diag_offset = window;
         loop {
@@ -1173,14 +1179,14 @@ where
             if round.is_empty() {
                 break;
             }
-            let found: Vec<Result<(Vec<BlastpSubjectResult>, bool)>> = pool.install(|| {
+            let found: Vec<Result<(Vec<BlastpSubjectResult>, ScanEnd)>> = pool.install(|| {
                 round
                     .par_iter()
                     .map_init(
                         new_scratch,
                         |scratch,
                          &(range, first_diag_offset)|
-                         -> Result<(Vec<BlastpSubjectResult>, bool)> {
+                         -> Result<(Vec<BlastpSubjectResult>, ScanEnd)> {
                             let block = read_search_block(db, range, database.program)?;
                             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                             let stopped = block.stopped_at_negative();
@@ -1202,7 +1208,8 @@ where
                                     ));
                                 }
                             }
-                            Ok((with_hits, stopped))
+                            let counted = std::mem::take(&mut scratch.counted);
+                            Ok((with_hits, ScanEnd::of_block(range, stopped, counted)))
                         },
                     )
                     .collect()
@@ -1210,17 +1217,17 @@ where
             // The subjects without HSP lists change no hit list, so the order of the
             // updates is the one-thread order.
             for block_results in found {
-                let (results, stopped) = block_results?;
+                let (results, block_end) = block_results?;
                 for mut subject_result in results {
                     sink.add(&mut subject_result);
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                if stopped {
-                    return Ok(());
+                if end.extend(block_end) {
+                    return Ok(end);
                 }
             }
         }
-        return Ok(());
+        return Ok(end);
     }
     #[cfg(any(
         not(feature = "parallel"),
@@ -1230,6 +1237,7 @@ where
 
     let mut scratch = new_scratch();
     let mut subject_result = BlastpSubjectResult::new(0);
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = read_search_block(db, range, database.program)?;
@@ -1244,12 +1252,13 @@ where
             );
             sink.add(&mut subject_result);
         }
-        if stopped {
+        let counted = std::mem::take(&mut scratch.counted);
+        if end.extend(ScanEnd::of_block(range, stopped, counted)) {
             break;
         }
         next_ordinal = range.end_ordinal();
     }
-    Ok(())
+    Ok(end)
 }
 
 /// The database sequences that the preliminary hit lists name, read by ordinal id after

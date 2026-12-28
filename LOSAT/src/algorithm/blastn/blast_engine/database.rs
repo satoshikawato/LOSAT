@@ -39,7 +39,7 @@ use rayon::prelude::*;
 use crate::algorithm::blastn::coordination::SubjectMetadata;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnHspList, BlastnOutputFormat};
 pub(super) use crate::algorithm::common::database::PreliminaryReadError;
-use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
+use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader, ScanEnd};
 use crate::blastinput::db_mask::{DbMaskOption, ResolvedMask};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -1366,6 +1366,20 @@ pub(super) struct PrelimBlock {
     /// The stored data of those sequences (held here, not behind a second reference: every sequence
     /// of every database search reads its place through it).
     sequences: SequenceBlock,
+    /// The initial hits that the word finder saved in the chunks of those sequences
+    /// (`prelim_subject::chunk_hsp_list`), which the block's scan hands over with its results
+    /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read.
+    pub(super) extensions: std::sync::atomic::AtomicU64,
+}
+
+impl PrelimBlock {
+    fn new(range: BlockRange, sequences: SequenceBlock) -> Self {
+        Self {
+            range,
+            sequences,
+            extensions: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
 }
 
 /// Sequence `i` of `block` as the preliminary stage reads it: its length and its stored 2-bit data,
@@ -1396,7 +1410,8 @@ fn block_subject<'a>(
 
 /// Reads the block `range` into the buffer `bytes` (`x_read_block`) and searches its sequences in
 /// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
-/// Whether the block stopped at a negative length is returned; the first read error ends the block.
+/// Returns whether the block stopped at a negative length and its count of initial hits; the first
+/// read error ends the block.
 /// The one loop over a block's sequences, for one thread, the rounds and the window
 /// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
 /// per sequence.
@@ -1407,12 +1422,12 @@ fn search_block<T, R>(
     scratch: &mut T,
     search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
     mut found: impl FnMut(u32, R),
-) -> Result<bool> {
+) -> Result<ScanEnd> {
     let read_error = |error| search_read_error(error, database.program);
     let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = sequences.stopped_at_negative();
-    let block = PrelimBlock { range, sequences };
+    let block = PrelimBlock::new(range, sequences);
     for i in 0..block.sequences.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -1424,8 +1439,9 @@ fn search_block<T, R>(
             found(ordinal, result);
         }
     }
+    let end = ScanEnd::of_block(range, stopped, block.extensions.into_inner());
     x_done_kept_block(block.sequences, bytes);
-    Ok(stopped)
+    Ok(end)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
@@ -1457,11 +1473,10 @@ fn search_block<T, R>(
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
 ///
-/// Returns where a negative length stopped the scan: the ordinal id after the last sequence of
-/// the block that holds it (`None`: the scan read every block). With `parallel` the threads can
-/// have searched later blocks by then, which NCBI's scan never reads: nothing of them reaches
-/// `merge`, and what `search` noted elsewhere of a sequence from that ordinal id on is the
-/// caller's to drop.
+/// Returns where a negative length stopped the scan, and the initial hits of the blocks up to there
+/// (`ScanEnd`). With `parallel` the threads can have searched later blocks by then: nothing of them
+/// reaches `merge` or the count, and what `search` noted elsewhere of a sequence from that ordinal
+/// id on is the caller's to drop (`SubjectPasses::prelim_into`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -1470,7 +1485,7 @@ pub(super) fn search_blocks<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<Option<u32>>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1542,7 +1557,7 @@ fn search_rounds<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<Option<u32>>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1551,6 +1566,7 @@ where
 {
     let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     loop {
         let mut round: Vec<BlockRange> = Vec::with_capacity(round_blocks);
@@ -1564,15 +1580,15 @@ where
         if round.is_empty() {
             break;
         }
-        let found: Vec<Result<(Vec<(u32, R)>, bool)>> = pool.install(|| {
+        let found: Vec<Result<(Vec<(u32, R)>, ScanEnd)>> = pool.install(|| {
             round
                 .par_iter()
                 .map_init(
                     || XWorker::new(new_scratch()),
-                    |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
+                    |worker, &range| -> Result<(Vec<(u32, R)>, ScanEnd)> {
                         let XWorker { scratch, bytes } = worker;
                         let mut kept = Vec::new();
-                        let stopped = search_block(
+                        let block_end = search_block(
                             database,
                             range,
                             bytes,
@@ -1582,25 +1598,25 @@ where
                                 kept.push((ordinal, result));
                             },
                         )?;
-                        Ok((kept, stopped))
+                        Ok((kept, block_end))
                     },
                 )
                 .collect()
         });
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
-        for (range, block_results) in round.iter().zip(found) {
-            let (kept, stopped) = block_results?;
+        for block_results in found {
+            let (kept, block_end) = block_results?;
             for (ordinal, result) in kept {
                 merge(ordinal, result);
             }
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-            if stopped {
-                return Ok(Some(range.end_ordinal()));
+            if end.extend(block_end) {
+                return Ok(end);
             }
         }
     }
-    Ok(None)
+    Ok(end)
 }
 
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
@@ -1616,7 +1632,7 @@ fn search_blocks_of<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<Option<u32>>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1668,9 +1684,10 @@ where
     let mut scratch = new_scratch();
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
-        let stopped = search_block(
+        let block_end = search_block(
             database,
             range,
             &mut bytes,
@@ -1678,12 +1695,12 @@ where
             search,
             &mut *merge,
         )?;
-        next_ordinal = range.end_ordinal();
-        if stopped {
-            return Ok(Some(next_ordinal));
+        if end.extend(block_end) {
+            break;
         }
+        next_ordinal = range.end_ordinal();
     }
-    Ok(None)
+    Ok(end)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203

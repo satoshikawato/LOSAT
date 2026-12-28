@@ -178,7 +178,7 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = sequences.stopped_at_negative();
-        let block = PrelimBlock { range, sequences };
+        let block = PrelimBlock::new(range, sequences);
         for i in 0..block.sequences.len() {
             if let Err(first) = block_subject(&block, i) {
                 return search_read_error(first, program);
@@ -210,7 +210,7 @@ pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<Option<u32>>
+) -> Result<super::ScanEnd>
 where
     R: Send + super::XWaitingBytes,
     I: Fn() -> T + Sync + Send,

@@ -2557,6 +2557,41 @@ impl FetchedUtf8 {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+/// How far NCBI's scan of a database read, as the drivers of a preliminary stage return it (of one
+/// block, or of all): NCBI's multithreaded scan ends at a sequence of negative length (a damaged
+/// index), and by the time LOSAT's threads reach it they can have searched later blocks. Nothing
+/// of those may reach the run: the drivers drop their hits and what they `counted`, and what the
+/// search of a sequence noted elsewhere (its error, its warning) counts only where `stopped_at` is
+/// `None` or past the sequence's ordinal id (the `end` of each note's reader).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScanEnd {
+    /// Where a negative length stopped the scan: the ordinal id after the block that the scan
+    /// stopped in or before. `None`: the scan read every block.
+    pub(crate) stopped_at: Option<u32>,
+    /// What the search counted of the sequences of the blocks up to there (BLASTN: the initial
+    /// hits; PHI-BLAST: the pattern hits).
+    pub(crate) counted: u64,
+}
+
+impl ScanEnd {
+    /// The end of the scan of the block `range`, where `stopped` says whether it stopped there.
+    pub(crate) fn of_block(range: crate::seqdb::BlockRange, stopped: bool, counted: u64) -> Self {
+        Self {
+            stopped_at: stopped.then(|| range.end_ordinal()),
+            counted,
+        }
+    }
+
+    /// Goes on with the blocks after these, whose scan ended at `next`; whether the scan stopped
+    /// there.
+    pub(crate) fn extend(&mut self, next: ScanEnd) -> bool {
+        self.stopped_at = next.stopped_at;
+        self.counted += next.counted;
+        self.stopped_at.is_some()
+    }
+}
+
 /// NCBI's fetches with `check_oid_exclusion` of a database search (line DBID item lineless2):
 /// under a negative seqid list (`SeqDb::excludes_lineless_at_fetch`), a sequence that
 /// the list keeps without any of its definition lines is excluded where the gapped traceback,
@@ -2647,9 +2682,8 @@ impl<'a> FetchExcluded<'a> {
 
     /// The first of the reads of `excludes` since the last call that took a UTF8String for a
     /// VisibleString (a batch takes its own after its search). With `end`, only a read of a
-    /// sequence before that ordinal id counts: where a negative length stopped the scan of a
-    /// multithreaded search, whose threads can have searched sequences from there on that NCBI's
-    /// scan never reads (the note kept is the one of the smallest ordinal id).
+    /// sequence before that ordinal id counts (`ScanEnd::stopped_at`; the note kept is the one of
+    /// the smallest ordinal id).
     pub(crate) fn take_utf8(&self, end: Option<u32>) -> Option<crate::seqdb::SeqLocation> {
         self.utf8
             .take()

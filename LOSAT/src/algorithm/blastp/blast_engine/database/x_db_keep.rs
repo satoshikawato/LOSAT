@@ -35,6 +35,7 @@
 
 use anyhow::Result;
 
+use crate::algorithm::common::database::ScanEnd;
 use crate::seqdb::{BlockRange, SeqDb, SequenceBlock};
 use crate::utils::threading::SearchPool;
 
@@ -95,7 +96,7 @@ pub(super) fn x_search_blocks_kept<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -142,6 +143,7 @@ where
     let mut scratch = new_scratch();
     let mut subject_result = BlastpSubjectResult::new(0);
     let mut bytes = Vec::new();
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
@@ -158,9 +160,10 @@ where
         }
         next_ordinal = range.end_ordinal();
         block.x_into_kept(&mut bytes);
-        if stopped {
+        let counted = std::mem::take(&mut scratch.counted);
+        if end.extend(ScanEnd::of_block(range, stopped, counted)) {
             break;
         }
     }
-    Ok(())
+    Ok(end)
 }

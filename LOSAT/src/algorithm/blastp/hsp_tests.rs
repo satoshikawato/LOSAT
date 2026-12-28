@@ -464,10 +464,6 @@ fn test_compo_heap_would_insert_uses_ncbi_score_and_subject_tie_breakers() {
 }
 
 /// A fixed xorshift sequence below `bound`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 fn xorshift_below(state: &mut u64, bound: usize) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 7;
@@ -719,6 +715,143 @@ fn test_fill_results_from_compo_heaps_builds_hitlist_via_hitlist_update() {
     assert_eq!(hit_list.hsplist_count, 2);
     assert_eq!(hit_list.hsplist_array[0].oid, 2);
     assert_eq!(hit_list.hsplist_array[1].oid, 1);
+}
+
+/// The capacity of a compo heap's list form (`None` in its heap form).
+fn compo_list_capacity(heap: &BlastCompoHeap) -> Option<usize> {
+    heap.array.as_ref().map(Vec::capacity)
+}
+
+/// A compo heap as `BlastCompoHeap::new` made it before line ANONMEM (item ANON-RPSQ): its
+/// list's `min(100, heap_threshold) + 1` records allocated at once, record 0 pushed.
+fn compo_heap_allocated_at_start(heap_threshold: usize, ecutoff: f64) -> BlastCompoHeap {
+    let mut array = Vec::with_capacity(COMPO_HEAP_INITIAL_CAPACITY.min(heap_threshold) + 1);
+    array.push(BlastCompoHeapRecord::default());
+    BlastCompoHeap {
+        n: 0,
+        heap_threshold,
+        ecutoff,
+        worst_evalue: 0.0,
+        array: Some(array),
+        heap_array: None,
+        x_ends_early: true,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:421-424
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-468
+// Line ANONMEM, item ANON-RPSQ: a heap that no match enters (rpsblast's per-query heaps) holds no
+// records: `new` allocates none, `pop` of the empty heap returns before the conversion (which
+// would push record 0), `fill_results_from_compo_heaps` leaves it so; the first insert allocates
+// NCBI's first records: one more than the smaller of 100 and the threshold.
+#[test]
+fn an_untouched_compo_heap_holds_no_records_until_its_first_insert() {
+    for heap_threshold in [1, 2, 99, 100, 101, 500] {
+        let mut heap = BlastCompoHeap::new(heap_threshold, 0.002);
+        assert_eq!(compo_list_capacity(&heap), Some(0));
+        assert!(heap.records().is_empty());
+        // At `n` 0 below the threshold `would_insert` answers before the root, without the
+        // conversion.
+        assert!(heap.would_insert(10.0, 1, 0));
+        assert!(!heap.filled_to_cutoff());
+        assert!(heap.pop().is_none());
+        assert!(heap.pop().is_none());
+        assert_eq!(compo_list_capacity(&heap), Some(0), "{heap_threshold}");
+        assert!(heap.heap_array.is_none());
+        assert_eq!(heap.clone().array.map(|array| array.capacity()), Some(0));
+        let mut heaps = vec![heap.clone(), heap.clone()];
+        let lists = fill_results_from_compo_heaps(heap_threshold, &mut heaps);
+        assert!(lists
+            .iter()
+            .all(|list| list.as_ref().is_some_and(|list| list.hsplist_count == 0)));
+        assert!(heaps
+            .iter()
+            .all(|heap| compo_list_capacity(heap) == Some(0) && heap.heap_array.is_none()));
+        let list = BlastpHspList {
+            oid: 4,
+            query_index: 0,
+            hsps: vec![BlastpHsp::from_hit(make_hit(60, 1, 10, 1, 10))],
+            best_evalue: 1e-5,
+        };
+        heap.insert(list, 1e-5, 60, 4);
+        assert_eq!(
+            compo_list_capacity(&heap),
+            Some(COMPO_HEAP_INITIAL_CAPACITY.min(heap_threshold) + 1),
+            "{heap_threshold}"
+        );
+        assert_eq!(heap.records().len(), 1);
+        assert_eq!(heap.pop().map(|list| list.oid), Some(4));
+        assert!(heap.pop().is_none());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:294-352
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-468
+// Line ANONMEM, item ANON-RPSQ: a heap that allocates its records at its first insert answers,
+// keeps and pops as the heap that allocated them at its start: the same `would_insert` answers,
+// records, worst E-values and fills, and the same lists in the same order, ties of E-value and
+// score included, filled to the threshold where it is 102 or less, past the first 101 records
+// where it is above.
+#[test]
+fn a_compo_heap_allocated_at_its_first_insert_pops_the_lists_of_one_allocated_at_its_start() {
+    const ECUTOFF: f64 = 0.002;
+    let evalues = [1e-30, 1e-5, ECUTOFF, 0.004, 0.01, 1.0, 10.0];
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let list = |oid: u32, evalue: f64| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: Vec::new(),
+        best_evalue: evalue,
+    };
+    let keys = |heap: &BlastCompoHeap| -> Vec<(f64, i32, u32, Option<u32>)> {
+        heap.records()
+            .iter()
+            .map(|record| {
+                (
+                    record.best_evalue,
+                    record.best_score,
+                    record.subject_index,
+                    record.hsplist.as_ref().map(|list| list.oid),
+                )
+            })
+            .collect()
+    };
+    for heap_threshold in [1, 3, 100, 101, 102, 150, 500] {
+        let mut lazy = BlastCompoHeap::new(heap_threshold, ECUTOFF);
+        let mut eager = compo_heap_allocated_at_start(heap_threshold, ECUTOFF);
+        for oid in 0..400u32 {
+            let evalue = evalues[xorshift_below(&mut state, evalues.len())];
+            let score = xorshift_below(&mut state, 4) as i32;
+            let subject = xorshift_below(&mut state, 50) as u32;
+            let answer = lazy.would_insert(evalue, score, subject);
+            assert_eq!(answer, eager.would_insert(evalue, score, subject));
+            if answer {
+                lazy.insert(list(oid, evalue), evalue, score, subject);
+                eager.insert(list(oid, evalue), evalue, score, subject);
+            }
+            assert_eq!(keys(&lazy), keys(&eager));
+            assert_eq!(
+                (lazy.n, lazy.worst_evalue.to_bits(), lazy.filled_to_cutoff()),
+                (
+                    eager.n,
+                    eager.worst_evalue.to_bits(),
+                    eager.filled_to_cutoff()
+                )
+            );
+        }
+        // To the threshold where it is 102 or less, past the first 101 records where it is above.
+        assert!(
+            lazy.n >= heap_threshold.min(102),
+            "{heap_threshold}: {}",
+            lazy.n
+        );
+        let popped = |heap: &mut BlastCompoHeap| -> Vec<(u32, u64)> {
+            std::iter::from_fn(|| heap.pop())
+                .map(|list| (list.oid, list.best_evalue.to_bits()))
+                .collect()
+        };
+        assert_eq!(popped(&mut lazy), popped(&mut eager), "{heap_threshold}");
+    }
 }
 
 // `BlastpHsp` stays 168 bytes (64-bit) while carrying `PhiOccurrenceIndex` in `subject_frame`

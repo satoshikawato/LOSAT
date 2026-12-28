@@ -1622,9 +1622,10 @@ impl DiagTarget {
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_aux.hpp:252
 /// Whether the messages of `program`'s run go where its diagnostics go (the file of
 /// `-logfile`): tblastx, rpsblast and rpstblastn, whose application makes its
-/// `CBlastAppDiagHandler` in `Run`, after `-logfile` set up the diagnostics. blastn, blastp, blastx, tblastn and psiblast
-/// hold theirs as a member, made with the application before `AppMain` from the handler of
-/// `cerr` (`replays_to_stderr`): their run's messages go to `cerr` whatever the `-logfile`.
+/// `CBlastAppDiagHandler` in `Run`, after `-logfile` set up the diagnostics. blastn, blastp,
+/// blastx, tblastn, psiblast and deltablast hold theirs as a member, made with the application
+/// before `AppMain` from the handler of `cerr` (`replays_to_stderr`): their run's messages go to
+/// `cerr` whatever the `-logfile`.
 /// NCBI BLAST+ 2.17.0 (line RG `E/SURVEY_E1.md`): `-max_target_seqs 1`'s warning, a missing
 /// `-query` and `-evalue 0` go to `log.txt` in tblastx and rpsblast and to stderr in the others;
 /// rpstblastn as tblastx (PS12a's probes of 2026-11-13, `PR/ws/ps12a/probe_e1_rpstbn.py`).
@@ -2193,7 +2194,8 @@ fn preparse_start<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Option<OsString>, bo
 /// diagnostics (`write_config_load`): `cerr`, the `-logfile` file, or nowhere. A configuration
 /// whose `<program>.ini` throws ends the application with exit status 2, after the exception's
 /// report and then the report again (replayed to `cerr` in programs with a `CBlastAppDiagHandler`,
-/// `replays_to_stderr`, and not replayed in segmasker or convert2blastmask, `replays_collected`).
+/// `replays_to_stderr`, and not replayed in segmasker, convert2blastmask or blastdbcheck,
+/// `replays_collected`).
 #[derive(Clone, Debug)]
 pub struct ApplicationStart {
     /// The program whose start this is (the name of its `.ini`).
@@ -2308,10 +2310,11 @@ impl ApplicationStart {
 
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a
     /// load, `Ok(Some(2))` when the program's `.ini` (or the file of `-conffile`) threw (the
-    /// application then exits with that status, having posted the report and then the replay),
-    /// `Ok(Some(255))` when the file of `-conffile` is not a file (NCBI's post, then its abort),
-    /// `Err` with LOSAT's refusal. The replay goes to `target`, except in the programs whose
-    /// application holds a `CBlastAppDiagHandler` (`replays_to_stderr`).
+    /// application then exits with that status, having posted the report and then, in the
+    /// programs of `replays_collected`, the replay), `Ok(Some(255))` when the file of `-conffile`
+    /// is not a file (NCBI's post, then its abort), `Err` with LOSAT's refusal. The replay goes to
+    /// `target`, except in the programs whose application holds a `CBlastAppDiagHandler`
+    /// (`replays_to_stderr`).
     pub fn write_config_load(
         &self,
         target: &mut DiagTarget,
@@ -2353,33 +2356,39 @@ impl ApplicationStart {
     }
 }
 
-/// Whether `program`'s application gives the messages it collected before its diagnostics were
-/// set up to `cerr` when it ends after a failed configuration load, whatever its `-logfile`:
-/// those whose application holds a `CBlastAppDiagHandler` as a member (blastn, blastp, blastx,
-/// tblastn, psiblast). The handler takes the default handler (`cerr`) when the application is
-/// made, before `AppMain`, and puts it back when the application ends, before the collected
-/// messages are posted; tblastx, rpsblast and rpstblastn make theirs in `Run`, and makeblastdb and
-/// blastdbcmd have none, so their messages go to the `-logfile` target.
-///
-/// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:80 (likewise c++/src/app/blast/blastp_app.cpp:80,
-/// blastx_app.cpp:80, tblastn_app.cpp:79, psiblast_app.cpp:122 `m_bah`)
-/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_aux.hpp:252
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1181-1187
-/// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:94 (in `Run`; likewise
-/// rpsblast_app.cpp:113)
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:258-261
+// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:238-241
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1544-1547
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:750-753 (`x_TryMain`, after a failed
 // `x_TryInit` too)
 /// Whether `program`'s application posts again, when it ends after a failed configuration load,
 /// the messages it collected before its diagnostics were set up (the replay of
-/// `write_config_load`): not segmasker or convert2blastmask, whose `Exit` takes the diagnostic
-/// stream away before (NCBI BLAST+ 2.17.0 segmasker, the official release and the conda build,
-/// `-conffile` of a malformed file: the report once, exit status 2; dustmasker writes it twice;
-/// fixtures `conf_malformed`).
+/// `write_config_load`): not segmasker, convert2blastmask or blastdbcheck, whose `Exit` takes the
+/// diagnostic stream away before (NCBI BLAST+ 2.17.0 segmasker, the official release and the
+/// conda build, `-conffile` of a malformed file: the report once, exit status 2; dustmasker
+/// writes it twice; fixtures `conf_malformed`; NCBI BLAST+ 2.17.0 blastdbcheck, the official
+/// release and the conda build, `blastdbcheck.ini` or `-conffile` of a malformed file: the report
+/// once, exit status 2, on the standard error or once in the file of `-logfile`; blastdbcheck's
+/// fixtures `conf_malformed`, `conf_malformed_log`).
 fn replays_collected(program: &str) -> bool {
-    !matches!(program, "segmasker" | "convert2blastmask")
+    !matches!(program, "segmasker" | "convert2blastmask" | "blastdbcheck")
 }
 
+/// Whether `program`'s application gives the messages it collected before its diagnostics were
+/// set up to `cerr` when it ends after a failed configuration load, whatever its `-logfile`:
+/// those whose application holds a `CBlastAppDiagHandler` as a member (blastn, blastp, blastx,
+/// tblastn, psiblast, deltablast). The handler takes the default handler (`cerr`) when the
+/// application is made, before `AppMain`, and puts it back when the application ends, before the
+/// collected messages are posted; tblastx, rpsblast and rpstblastn make theirs in `Run`, and
+/// makeblastdb and blastdbcmd have none, so their messages go to the `-logfile` target.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:80 (likewise
+/// c++/src/app/blast/blastp_app.cpp:80, blastx_app.cpp:80, tblastn_app.cpp:79, psiblast_app.cpp:122
+/// and deltablast_app.cpp:109 `m_bah`)
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_aux.hpp:252
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1181-1187
+/// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:94 (in `Run`; likewise
+/// rpsblast_app.cpp:113)
 fn replays_to_stderr(program: &str) -> bool {
     matches!(
         program,

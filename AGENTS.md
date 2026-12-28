@@ -649,6 +649,11 @@ remains subject to all the requirements above.
 - Prefer explicit types over inference in public APIs.
 - Explain every deviation from the NCBI implementation, and every performance
   optimization and why it is safe, in a code comment.
+- Beyond citations (rule 4), safety comments and the public API's documentation, say in a new
+  comment only why the code is as it is, briefly (Owner 2026-12-26); existing comments stay. The
+  Rust source of a release's packages, their examples aside, has no other comments than those and
+  license notices (`scripts/release_source.py`): the reasons are read in the repository, on the
+  tag's parent.
 - A line or stage ID (`DI-8f`, `SF S3`) or an Owner decision that the repository cites for the
   first time gets its row in the same pull request, in that pull request's own file next to the
   registry: `docs/decisions/LINE_IDS.d/<PR number>.md` or `docs/decisions/OWNER_DECISIONS.d/<PR number>.md`

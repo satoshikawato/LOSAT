@@ -139,13 +139,13 @@ test('Run LOSAT on the makeblastdb tab waits for one download that fails, and sa
   await expect(line).toHaveText(words('no data yet, asked again'), { timeout: 20_000 });
   await expect(page.getByTestId('losat-unavailable')).toHaveText(failed(serial.path), { timeout: 30_000 });
   await expect(line).toHaveCount(0);
-  console.log('first', JSON.stringify(site.asked.filter((p) => p.startsWith('/engine/'))));
-  const before = requests(site, serial.path);
+  // One failed download is three requests, whichever worker asks.
+  expect(requests(site, serial.path)).toBe(3);
   await page.getByTestId('mk-run-losat').click();
   await expect(line).toHaveText(orAskedAgain(words('no data yet')), { timeout: 20_000 });
   await expect(page.getByTestId('mk-message')).toHaveText(failed(serial.path), { timeout: 40_000 });
   await expect(line).toHaveCount(0);
-  console.log('press', requests(site, serial.path) - before);
+  expect(requests(site, serial.path)).toBe(6);
 });
 
 test('a server that is gone for three seconds in the middle of the engine file does not end the download', async ({ page, site }) => {

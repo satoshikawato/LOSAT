@@ -11427,10 +11427,15 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
     ] {
         assert_eq!(last(batches, fields(list), false), wanted, "{list}");
     }
-    // A query of letters that the first does not have, which LOSAT searches in the first's: a table of
-    // the search's rows alone is written as before, but not under a range (review RVQLY Y8).
+    // A query of letters that the first does not have, which LOSAT searches in the first's: a table that
+    // shows neither's letters is written as before, but not under a range (review RVQLY Y8).
     let batches = "gb|KCW91010.1|KCNB %gb|KCW91010.1|KCNA";
-    for (list, wanted) in [("6 saccver", "0"), ("6 slen", "!"), ("6 qseq", "!")] {
+    for (list, wanted) in [
+        ("6 saccver", "0"),
+        ("6 slen", "0"),
+        ("6 qseq", "!"),
+        ("6 sseq", "!"),
+    ] {
         assert_eq!(last(batches, fields(list), true), wanted, "{list}");
     }
     let ranged = found_by_reporter((own, batches), table(), (true, false, true), true);

@@ -358,8 +358,7 @@ struct HiddenParts {
     reporter_ids: HiddenIds,
     /// The length of the reporting query's Bioseq.
     reporter_length: bool,
-    /// Whether the rows of a reporting query that LOSAT searches in an earlier one's letters stay as
-    /// before ([`Self::in_search`]).
+    /// The letters of the reporting query, beyond the rows of its search ([`Self::in_search`]).
     reporter_letters: bool,
 }
 
@@ -382,7 +381,7 @@ impl HiddenParts {
         reporter: true,
         reporter_ids: HiddenIds::All,
         reporter_length: true,
-        reporter_letters: false,
+        reporter_letters: true,
     };
 
     /// What the lookups `lookup` of a display id do not show of the query found: the description
@@ -424,16 +423,16 @@ impl HiddenParts {
             reporter: self.reporter && other.reporter,
             reporter_ids: self.reporter_ids.min(other.reporter_ids),
             reporter_length: self.reporter_length && other.reporter_length,
-            ..Self::ALL
+            reporter_letters: self.reporter_letters && other.reporter_letters,
         }
     }
 
-    /// These of the reports of a search with a `-query_loc` range (`ranged`) or without one: without
-    /// one, reports that show nothing of either query but the rows of the search were written before,
-    /// also of a query whose letters LOSAT does not search (line RG-XT's ruling of 2026-12-29).
+    /// These of the reports of a search with a `-query_loc` range (`ranged`) or without one. The rows of
+    /// a query that LOSAT searches in the letters of another one may be NCBI's: without a range they
+    /// were written before, and stay so (line RG-XT's ruling of 2026-12-29); under one they were refused.
     fn in_search(self, ranged: bool) -> Self {
         Self {
-            reporter_letters: !ranged && self == Self::ALL,
+            reporter_letters: self.reporter_letters && !ranged,
             ..self
         }
     }
@@ -3363,6 +3362,7 @@ impl FoundWriters<'_> {
                 length: false,
                 letters: !target_letters,
                 reporter_length: false,
+                reporter_letters: !target_letters,
                 ..HiddenParts::ALL
             },
             FoundWriter::Table(None) => {
@@ -3370,12 +3370,14 @@ impl FoundWriters<'_> {
                 HiddenParts {
                     length: blastn,
                     letters: blastn,
+                    reporter_letters: blastn,
                     ..HiddenParts::ALL
                 }
             }
             FoundWriter::Table(Some(spec)) if spec.kind == TabularKind::TaxReport => organisms,
             FoundWriter::Table(Some(spec)) => {
                 let fields = found_fields(spec, self.program, 1);
+                let letters = !(fields.letters || fields.throws);
                 HiddenParts {
                     ids: ids(
                         spec,
@@ -3384,7 +3386,7 @@ impl FoundWriters<'_> {
                     ),
                     title: true,
                     length: !(fields.length || fields.frames || fields.throws),
-                    letters: !(fields.letters || fields.throws),
+                    letters,
                     reporter: spec.kind != TabularKind::Commented,
                     reporter_ids: ids(spec, &[QuerySeqId], &[QueryGi]),
                     // `qcovhsp` is of the length searched, the query's own.
@@ -3393,7 +3395,7 @@ impl FoundWriters<'_> {
                         QueryCovSubject,
                         QueryCovUniqSubject,
                     ]),
-                    ..HiddenParts::ALL
+                    reporter_letters: letters && !spec.has(QuerySeq),
                 }
             }
             // Their labels are an accession and its version, or with `-show_gis` the GI.

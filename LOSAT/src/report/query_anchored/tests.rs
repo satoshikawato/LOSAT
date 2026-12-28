@@ -2439,7 +2439,7 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
 // Line RG-XT item qloc-ownid: the query and a sequence that NCBI's scope finds as it are one Bioseq,
 // of which `CAlnMix` keeps one Seq-id, so a mask of the query is on its row whichever of the
 // Bioseq's ids the two were aligned by (`gi|77|gb|X.1|` and `gb|X.1|`; NCBI BLAST+ 2.17.0, `ordm.py`
-// of h/lead149/QLV: TBLASTN's outfmt 1 to 4 wrote the masked letters in upper case).
+// of h/lead149/QLV: TBLASTN's outfmt 1 to 4).
 #[test]
 fn the_rows_of_the_querys_own_bioseq_have_its_id() {
     use crate::report::seqid::SeqId;

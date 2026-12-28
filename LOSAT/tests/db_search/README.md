@@ -4682,7 +4682,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qnn_dust_disp_{three,rep,among}.fna`: the pair with a third query of `gb|AAQ00004.1|`, with the first twice, and between two
   queries `gb|KCW91010.1|` of 200 bases (rows `db.qlo.bn.apart.dust.disp.{three.f3,rep.f4,among.f0}`).
   `qnn_apart_within.fna`: bases 1-360 and 1-240, of which the default table shows neither names nor lengths (row
-  `db.qlo.bn.apart.within.f6`).
+  `db.qlo.bn.apart.within.f6`); `qpp_apart_within.faa`: all residues and 1-80, whose `qcovhsp` is of the length searched
+  (row `db.qlo.bp.apart.within.qcovhsp.f6`). Of `qnn_apart.fna` and `qpp_apart.faa` a table of GIs or of `sallacc` shows
+  nothing that the two have unlike (rows `db.qlo.{bn,bp}.apart.{gis,sallacc}.f6`). `qpp_apart_other.faa`: `KCNB first` (residues
+  from 51), `rep reports` (all) and `KCNC second` (all but the last 50), which LOSAT searches in the first's letters: a table of
+  accessions has one row for each query (row `db.qlo.bp.apart.other.f6`).
   `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
   letters of `lcl|kcb5`: NCBI's third section is the second query's, LOSAT refuses the run (rows
   `db.qlo.{bp,tx}.apart.loc.f6.reject`, `db.qlo.bn.sub.apart.after.f6.reject`, there after the first batch).
@@ -4728,6 +4732,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   masked too`, the first and the last bases of the record `gb|KCW91010.1|` of `../x76/kcn.fa` with 60 of `AT`, in query batches of
   one: NCBI has read `gb|AAQ00004|`, an ID of the same series without a version, so its third archive holds the warning that
   `gb|AAQ99010|` is resolved to the first query (row `db.qlo.bn.sub.dust.unposted.f11.reject`).
+  `qnn_dust_unposted_ref.fna`: so of RefSeq accessions: `ref|NM_000010.2| masked` (200 random bases and 60 of `AT`),
+  `gi|91011|gb|AAQ00004| finds` (bases 1-360 of `sn_sevd.fa`, whose IDs it has), `ref|NM_000099| of the series` (200 random
+  bases) and `ref|NM_000010.1| masked too` (160 and 60 of `AT`), under `-query_loc 31-330` (row
+  `db.qlo.bn.sub.dust.unposted.ref.f11.reject`).
 - `sn_ver.fa`: the letters of `sn_sevd.fa` as `>gi|91011|gb|AAQ00004.1| subject with a version`. `qnn_names_bound.fna`:
   `gb|AAQ00004.1|NMX first` (100 random bases, then bases 1-200 of the record), `lcl|rep reports` and `gb|AAQ00004.1| second`
   (90 random bases), in query batches of one: the first batch's description line binds the record's display ID to the first

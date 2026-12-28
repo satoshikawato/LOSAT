@@ -542,7 +542,14 @@ pub(super) fn pssm_prelim(
         (None, mut prelim_filter) => {
             let mut scratch = new_scratch();
             let mut subject_result = BlastpSubjectResult::new(0);
+            let stop = pool.stop();
+            #[cfg(test)]
+            stop.note("PSSM subjects");
             for (s_idx, subject) in subjects.iter().enumerate() {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+                if stop.asked() {
+                    break;
+                }
                 process_subject(
                     &mut scratch,
                     s_idx,
@@ -563,6 +570,7 @@ pub(super) fn pssm_prelim(
         }
     };
     searched?;
+    pool.stop().check()?;
     subject_space_overflow.check()?;
     window_past.check(args.app.name())
 }

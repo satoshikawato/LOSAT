@@ -1120,7 +1120,7 @@ where
         .map_err(|error| shared::search_read_error(error, database.program))?;
     // EXPERIMENT (LOSAT_X_BPDBCUT): `database/x_db_cut.rs`.
     if x_db_cut::x_bp_db_cut() {
-        return x_db_cut::x_search_blocks_cut(
+        x_db_cut::x_search_blocks_cut(
             database,
             pool,
             window,
@@ -1128,18 +1128,22 @@ where
             new_scratch,
             process_subject,
             sink,
-        );
+        )?;
+    } else {
+        search_blocks_of(
+            database,
+            pool,
+            window,
+            BLOCK_BYTES,
+            BLOCKS_PER_THREAD,
+            new_scratch,
+            process_subject,
+            sink,
+        )?;
     }
-    search_blocks_of(
-        database,
-        pool,
-        window,
-        BLOCK_BYTES,
-        BLOCKS_PER_THREAD,
-        new_scratch,
-        process_subject,
-        sink,
-    )
+    // The loops end as at the last block when the caller asks to stop: outside them, so that the
+    // cut does not take the stop for a block that cannot be read.
+    pool.stop().check()
 }
 
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
@@ -1204,6 +1208,7 @@ where
     P: PrelimSink,
 {
     let db = &database.db;
+    let stop = pool.stop();
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1249,6 +1254,10 @@ where
                             let mut with_hits = Vec::new();
                             let mut subject_result = BlastpSubjectResult::new(0);
                             for i in 0..block.len() {
+                                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+                                if stop.asked() {
+                                    break;
+                                }
                                 let s_idx = range.first_ordinal as usize + i;
                                 process_subject(
                                     scratch,
@@ -1268,6 +1277,9 @@ where
                     )
                     .collect()
             });
+            if stop.asked() {
+                return Ok(());
+            }
             // The subjects without HSP lists change no hit list, so the order of the
             // updates is the one-thread order.
             for block_results in found {
@@ -1287,16 +1299,20 @@ where
         not(feature = "parallel"),
         all(target_arch = "wasm32", not(feature = "wasm-threads"))
     ))]
-    let _ = (pool, window, blocks_per_thread);
+    let _ = (window, blocks_per_thread);
 
     let mut scratch = new_scratch();
     let mut subject_result = BlastpSubjectResult::new(0);
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+    'blocks: while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = read_search_block(db, range, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
         for i in 0..block.len() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
+            if stop.asked() {
+                break 'blocks;
+            }
             process_subject(
                 &mut scratch,
                 range.first_ordinal as usize + i,

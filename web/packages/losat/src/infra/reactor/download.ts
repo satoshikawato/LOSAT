@@ -23,7 +23,7 @@ export const DOWNLOAD_STALL_MS = 30_000;
  * others within a millisecond, and a connection that is gone for a second would end the download: so the three requests
  * reach over at least ten seconds.
  */
-const RETRY_MS: readonly number[] = [2000, 8000];
+export const RETRY_MS: readonly number[] = [2000, 8000];
 
 /** `onProgress` is not called before this many milliseconds: a file that comes from the browser's cache tells nothing. */
 const FIRST_PROGRESS_MS = 1000;

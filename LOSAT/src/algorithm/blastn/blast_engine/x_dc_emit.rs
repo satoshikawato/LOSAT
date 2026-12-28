@@ -9,7 +9,7 @@ use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
 };
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
-use crate::algorithm::blastn::lookup::DiscTemplates;
+use crate::algorithm::blastn::lookup::{DiscTemplates, XPvView};
 
 const fn form() -> u8 {
     match option_env!("DCFORM") {
@@ -159,6 +159,7 @@ fn block<C: Cells, O: SeedOut, const PIECE: bool>(
     x: &Inputs<'_>,
     cells: C,
     words: &[(u32, u32)],
+    heads: &mut [(u32, u32, C::Head); MASK + 1],
     s_range: u32,
     cut: &Cut,
     out: &mut O,
@@ -166,7 +167,6 @@ fn block<C: Cells, O: SeedOut, const PIECE: bool>(
     for w in words {
         cells.ahead(w.1);
     }
-    let mut heads = [(0u32, 0u32, C::Head::default()); MASK + 1];
     let mut m = 0usize;
     for &(s, cell) in words {
         let (h, any) = cells.head(cell);
@@ -273,15 +273,33 @@ pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     let cut = Cut::new(&from);
     // (the subject's half of the bounds test: a word past it has no seed)
     let end = (job.end as i64).min(x.s_len as i64 - word as i64) as i32;
+    let mut heads = [(0u32, 0u32, C::Head::default()); MASK + 1];
+    words_in_blocks(x, disc, pv, [from.s as i32, end], &mut |words| {
+        block::<C, O, PIECE>(x, cells, words, &mut heads, s_range, &cut, out)
+    });
+    cut.stop.get()
+}
+
+/// The words whose presence bit is set, in the scan's order, in blocks to `on_block`, until it says
+/// stop. One instance for every table and list (`on_block` is called once per `BLOCK` words).
+#[inline(never)]
+fn words_in_blocks(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    pv: XPvView<'_>,
+    range: [i32; 2],
+    on_block: &mut dyn FnMut(&[(u32, u32)]) -> bool,
+) {
     let mut words = [(0u32, 0u32); MASK + 1];
     let mut n = 0usize;
+    let mut go = true;
     disc_word_scan_subject_until(
         choose_disc_scan_subject(disc.template_type, disc.two_templates),
         x.search_seq_packed,
         disc.template_type,
         disc.second_template_type,
         disc.template_length as i32,
-        [from.s as i32, end],
+        range,
         &mut |s_off, index, index2| {
             let hit = pv.has_hits(u64::from(index));
             if BRANCHLESS {
@@ -292,29 +310,26 @@ pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
                     n += usize::from(pv.has_hits(u64::from(index2)));
                 }
             } else {
-                let hit2 = index2.is_some_and(|i| pv.has_hits(u64::from(i)));
-                if !hit && !hit2 {
-                    return true;
-                }
                 if hit {
                     words[n & MASK] = (s_off as u32, index);
                     n += 1;
                 }
-                if let (Some(index2), true) = (index2, hit2) {
-                    words[n & MASK] = (s_off as u32, index2 | SECOND);
-                    n += 1;
+                if let Some(index2) = index2 {
+                    if pv.has_hits(u64::from(index2)) {
+                        words[n & MASK] = (s_off as u32, index2 | SECOND);
+                        n += 1;
+                    }
                 }
             }
             if n < BLOCK {
                 return true;
             }
-            let go = block::<C, O, PIECE>(x, cells, &words[..n & MASK], s_range, &cut, out);
+            go = on_block(&words[..n & MASK]);
             n = 0;
             go
         },
     );
-    if !PIECE || cut.go() {
-        block::<C, O, PIECE>(x, cells, &words[..n & MASK], s_range, &cut, out);
+    if go && n != 0 {
+        on_block(&words[..n & MASK]);
     }
-    cut.stop.get()
 }

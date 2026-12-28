@@ -350,6 +350,7 @@ pub fn disc_word_scan_subject(
 /// max_hits`, blast_nascan.c:1447-1454) with the next offset in `scan_range[0]`; a scan started
 /// again from any word's offset gives the words from that one on, as NCBI's next call does.
 /// EXPERIMENT (LOSAT_X_SEEDPIECE): the strips paths' seed pieces (`x_pair_seed_piece.rs`).
+#[inline(always)]
 pub(crate) fn disc_word_scan_subject_until(
     kind: DiscScanSubjectKind,
     packed: &[u8],
@@ -381,6 +382,7 @@ pub(crate) fn disc_word_scan_subject_until(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2202-2273
+#[inline(always)]
 fn mb_disc_word_scan_subject_1(
     packed: &[u8],
     template_type: DiscTemplateType,
@@ -489,6 +491,7 @@ fn mb_disc_word_scan_subject_1(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2289-2367
+#[inline(always)]
 fn mb_disc_word_scan_subject_two_templates_1(
     packed: &[u8],
     template_type: DiscTemplateType,
@@ -688,6 +691,7 @@ fn x_index_11_18_3(lo: u32, hi: u32) -> u32 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2366-2479
+#[inline(always)]
 fn mb_disc_word_scan_subject_11_18_1(
     packed: &[u8],
     mut scan_range: [i32; 2],
@@ -845,6 +849,7 @@ fn x_index_11_21_3(lo: u32, hi: u32) -> u32 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2481-2598
+#[inline(always)]
 fn mb_disc_word_scan_subject_11_21_1(
     packed: &[u8],
     mut scan_range: [i32; 2],

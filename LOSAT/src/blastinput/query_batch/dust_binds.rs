@@ -680,7 +680,9 @@ impl QueryScopes {
         };
         let shares = |scope: &QueryScope| scope.index.shares_kinds();
         let alone = forms & MATCH_FORMS_ACCESSION == MATCH_FORMS_ACCESSION;
-        if !alone && !(earlier.is_none() && counted.scope.as_ref().is_some_and(shares)) {
+        // Else a sequence that an earlier batch loaded may have the accession alone.
+        let of_batch = || earlier.is_none() && counted.scope.as_ref().is_some_and(shares);
+        if !(alone || of_batch()) {
             return several;
         }
         if earlier.is_some() && self.versions_before.is_none() {

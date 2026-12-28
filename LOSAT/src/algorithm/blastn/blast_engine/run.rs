@@ -9764,6 +9764,7 @@ fn scope_asks<'r>(
     args.parse_deflines
         .then(|| crate::blastinput::query_batch::DustAsks {
             masks: args.dust.is_enabled().then_some(masks),
+            masks_wait: searches_dusts_masks(args),
             requested: args.strategy.is_some(),
             archive,
             earlier,
@@ -9775,6 +9776,11 @@ fn scope_asks<'r>(
             orders,
             loaded,
         })
+}
+
+/// Whether DUST's masks are all that the search has of a query: no other mask joins them.
+fn searches_dusts_masks(args: &BlastnArgs) -> bool {
+    !args.lcase_masking && args.window_masker.is_none() && args.repeat_filter.is_none()
 }
 
 /// What the reports of the formats `outputs` ask NCBI's scope, by format (`scope_asks`).
@@ -9842,19 +9848,16 @@ fn tell_batch_reports(
 
 /// Tells the run's scopes which queries of the batch just searched DUST masks, of those that they
 /// ask for after its reports (`QueryScopes::ask_deferred`): `ordinals`, the input record of each
-/// searched query, with the search's masks `query_masks`. These are DUST's where no other mask
-/// joins them; else, and in a batch without them, DUST reads such a query again as the next batch
-/// is read.
+/// searched query, with the search's masks `query_masks`, where these are DUST's
+/// (`searches_dusts_masks`; else DUST read the queries before the search). In a batch without them
+/// DUST reads such a query again as the next batch is read.
 fn tell_dusted_queries(
     args: &BlastnArgs,
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     ordinals: &[usize],
     query_masks: &[Vec<MaskedInterval>],
 ) {
-    let of_dust = query_masks.len() == ordinals.len()
-        && !args.lcase_masking
-        && args.window_masker.is_none()
-        && args.repeat_filter.is_none();
+    let of_dust = query_masks.len() == ordinals.len() && searches_dusts_masks(args);
     if let Some(scopes) = scopes.filter(|scopes| of_dust && scopes.defers()) {
         scopes.ask_deferred(|record| {
             let query = ordinals.binary_search(&record);

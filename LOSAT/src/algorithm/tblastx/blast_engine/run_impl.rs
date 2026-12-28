@@ -5341,6 +5341,7 @@ fn with_scope_asks<R>(
     }
     f(Some(&DustAsks {
         masks: None,
+        masks_wait: true,
         requested: args.strategy.is_some(),
         archive: false,
         earlier: &|records, masked| {

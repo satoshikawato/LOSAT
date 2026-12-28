@@ -180,9 +180,9 @@ pub(crate) struct ScopeLog {
     binds: bool,
     /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
     told_queries: Vec<usize>,
-    /// The queries whose synonyms may be asked after the batch ([`Self::defer`]), each with the
-    /// record that its lookup took.
-    deferred: Vec<(usize, Taken)>,
+    /// The queries whose synonyms are, or may be, asked after the batch ([`Self::defer`]), each with
+    /// the record that its lookup took.
+    deferred: Vec<(Option<usize>, Taken)>,
     /// What the synonyms asked since [`Self::take_asked`] did.
     asked: Asked,
     /// Each lookup (`R`) and each asking for synonyms (`S`), in order, for the tests of the order.
@@ -708,7 +708,7 @@ impl ScopeLog {
 
     /// The synonyms of the record `of` may be asked now: what each handle that nothing resolved and
     /// that they would bind to it is, is not known from now on.
-    fn may_ask_synonyms(&mut self, of: Taken) {
+    pub(crate) fn may_ask_synonyms(&mut self, of: Taken) {
         let mut asked = self.clone();
         asked.ask_synonyms(of);
         for (form, held) in &asked.resolved {
@@ -783,9 +783,10 @@ impl ScopeLog {
         (self.at.get(&of)).is_some_and(|&at| self.peers[at].asked)
     }
 
-    /// Whether the synonyms of the query `query` are asked is told after the batch's reports
-    /// ([`Self::take_deferred`]); they are those of the record `taken`, which its lookup took.
-    pub(crate) fn defer(&mut self, query: usize, taken: Taken) {
+    /// The synonyms of the record `taken`, which a query's lookup took, are asked after the batch's
+    /// reports ([`Self::take_deferred`]); where `query` names that query, only if they are told
+    /// then to be asked of it.
+    pub(crate) fn defer(&mut self, query: Option<usize>, taken: Taken) {
         self.deferred.push((query, taken));
     }
 
@@ -795,7 +796,7 @@ impl ScopeLog {
     }
 
     /// The queries deferred, in order, which are none then.
-    pub(crate) fn take_deferred(&mut self) -> Vec<(usize, Taken)> {
+    pub(crate) fn take_deferred(&mut self) -> Vec<(Option<usize>, Taken)> {
         std::mem::take(&mut self.deferred)
     }
 

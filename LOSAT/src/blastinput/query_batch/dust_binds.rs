@@ -53,6 +53,10 @@ mod scope_warnings;
 pub(crate) struct DustAsks<'r> {
     /// Whether DUST masks a letter of a query's searched interval; `None` where none reads them.
     pub(crate) masks: Option<&'r dyn Fn(&[u8]) -> bool>,
+    /// Whether `masks` of a query may wait until its batch is searched: the caller tells the
+    /// search's masks then (`QueryScopes::ask_deferred`), or has every record of the batches before
+    /// at hand (`earlier`).
+    pub(crate) masks_wait: bool,
     /// Whether NCBI wrote the batch's request (`-export_search_strategy`) before its set-up, whose
     /// Bioseqs look each searched query's own id up: DUST then finds each resolved to its own
     /// record.
@@ -207,14 +211,22 @@ impl QueryScopes {
     /// `ask_deferred` by DUST's reading of the queries.
     pub(super) fn dust_deferred(&mut self, asks: &DustAsks<'_>) {
         let deferred = self.take_deferred();
-        let numbers: Vec<usize> = deferred.iter().map(|&(query, _)| query).collect();
-        let read = self.read_earlier(&numbers, asks);
-        let masked = (deferred.into_iter().zip(read))
-            .filter(|(_, read)| read.as_ref().is_some_and(|read| read.masked));
-        self.ask_masked(masked.map(|((_, taken), _)| taken));
+        let numbers: Vec<usize> = deferred.iter().filter_map(|&(query, _)| query).collect();
+        let mut read = self.read_earlier(&numbers, asks).into_iter();
+        let mut masked = Vec::new();
+        let log = (self.adding.log.as_deref_mut()).expect("a log deferred the queries");
+        for (query, taken) in deferred {
+            match query.map(|_| read.next().flatten()) {
+                None => masked.push(taken),
+                Some(Some(read)) if read.masked => masked.push(taken),
+                Some(Some(_)) => {}
+                Some(None) => log.may_ask_synonyms(taken),
+            }
+        }
+        self.ask_masked(masked.into_iter());
     }
 
-    fn take_deferred(&mut self) -> Vec<(usize, Taken)> {
+    fn take_deferred(&mut self) -> Vec<(Option<usize>, Taken)> {
         let log = self.adding.log.as_deref_mut();
         log.map_or_else(Vec::new, ScopeLog::take_deferred)
     }
@@ -224,7 +236,7 @@ impl QueryScopes {
     /// letter: as the search's masks of the batch do.
     pub(crate) fn ask_deferred(&mut self, masked: impl Fn(usize) -> bool) {
         let deferred = self.take_deferred();
-        let masked = deferred.into_iter().filter(|&(query, _)| masked(query));
+        let masked = (deferred.into_iter()).filter(|&(query, _)| query.is_none_or(&masked));
         self.ask_masked(masked.map(|(_, taken)| taken));
     }
 
@@ -779,13 +791,15 @@ impl QueryScopes {
             if log.has_asked(taken) {
                 return Dusted::No;
             }
-            if peer.of_several {
-                if masks(&letters[from..to]) {
+            let own = record == before + peer.place;
+            if !peer.of_several && own && asks.masks_wait {
+                // The search masks the query's letters: DUST is not asked twice of them.
+                log.defer(Some(record), taken);
+            } else if (peer.of_several || own) && masks(&letters[from..to]) {
+                if peer.of_several {
                     return Dusted::Masks(taken);
                 }
-            } else if record == before + peer.place {
-                // The search masks the query's letters: DUST is not asked twice of them.
-                log.defer(record, taken);
+                log.defer(None, taken);
             }
             Dusted::No
         });

@@ -487,6 +487,7 @@ fn with_dust<R>(
     };
     f(Some(&DustAsks {
         masks: Some(&|letters| dust.masks(letters)),
+        masks_wait: true,
         requested: false,
         archive: false,
         earlier: &|records, masked| {

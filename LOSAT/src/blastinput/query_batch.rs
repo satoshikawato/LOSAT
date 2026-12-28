@@ -1736,11 +1736,12 @@ pub(crate) fn index_of_bioseq_ids(
 /// repeats (`Meets::Repeat`'s earlier record), ascending and distinct: the records that a later
 /// batch's repeat reads (`RepeatQuery::first_input`), which an input that cannot be read again
 /// keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated ids. Uses one hash map
-/// over the records' scope keys (`defline_set::scope_keys`): records that LOSAT refuses
-/// (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
-/// (never missed), and a record never lists itself. Of the records that share a key, each that
-/// is the first with its handle is listed where a later one has the key: that one may repeat it
-/// (`gb|X.1|KCNA`, `emb|X.1|`, then `emb|X.1|`), and DUST's warnings name it (`DustAsks::earlier`).
+/// over the records' scope keys (`defline_set::scope_keys`), an accession's whatever its version:
+/// records that LOSAT refuses (`believed::duplicate_id`) or that share only a key with an earlier
+/// record may be listed (never missed), and a record never lists itself. Of the records that share
+/// a key, each that is the first with its handle is listed where a later one has the key: that one
+/// may repeat it (`gb|X.1|KCNA`, `emb|X.1|`, then `emb|X.1|`), and what DUST and the reports asked
+/// of it may decide the later one's reading (`DustAsks::earlier`; `gb|X.2|` before `gb|X.1|` too).
 pub(crate) fn repeated_earlier_ids<'a>(
     believed: impl IntoIterator<
         Item = (
@@ -1793,7 +1794,11 @@ pub(crate) fn repeated_earlier_ids<'a>(
                 }
             }
             keys.clear();
-            crate::seqid::defline_set::scope_keys(id, &mut keys);
+            match crate::seqid::id_scope::version_keys(id) {
+                // The key of either kind of version stands for the accession.
+                Some((own, other)) => keys.push(own.min(other)),
+                None => crate::seqid::defline_set::scope_keys(id, &mut keys),
+            }
             for &key in &keys {
                 match seen_other.entry(key) {
                     Entry::Occupied(entry) => {

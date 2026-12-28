@@ -74,6 +74,7 @@ fn read_beside(
     };
     let asks = DustAsks {
         masks: Some(&masks),
+        masks_wait: true,
         requested,
         archive,
         earlier: &earlier,

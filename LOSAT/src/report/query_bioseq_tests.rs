@@ -11024,6 +11024,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
         };
         let asks = DustAsks {
             masks: Some(&|letters| letters == b"AAA"),
+            masks_wait: true,
             requested: false,
             archive: false,
             earlier: &earlier,

@@ -118,6 +118,7 @@ fn read(run: &Run<'_>) -> Read {
     };
     let asks = DustAsks {
         masks: if run.dust { Some(&masks) } else { None },
+        masks_wait: true,
         requested: false,
         archive: false,
         earlier: &earlier,

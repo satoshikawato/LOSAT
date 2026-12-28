@@ -3807,6 +3807,10 @@ fn each_first_record_of_a_handle_is_kept_for_a_later_one_of_its_key() {
     assert_eq!(of(&[named, other, "gb|KCW91010.1|KCNB"]), [0, 1]);
     assert_eq!(of(&[named, "lcl|a", other]), [0]);
     assert_eq!(of(&[named, "lcl|a", "gb|KCW91011.1|"]), [0; 0]);
+    // An accession of another version, or alone: DUST and the reports may bind one to the other.
+    for later in ["gb|KCW91010.2|", "gb|KCW91010|", "ref|kcw91010.3|"] {
+        assert_eq!(of(&[named, "lcl|a", later]), [0], "{later}");
+    }
 }
 
 // Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope tells

@@ -856,7 +856,8 @@ export class ResultsBrowser {
     const known = this.state.get().headings.get(sIdx);
     if (known !== undefined) return Promise.resolve(known);
     const range = out0SubjectRange(loaded.index.table, row);
-    if (range !== undefined) return this.headingRead(loaded, sIdx, range);
+    // The empty heading of a skipped alignment is that row's alone: another row can have the subject's.
+    if (range !== undefined) return range[1] > range[0] ? this.headingRead(loaded, sIdx, range) : Promise.resolve('');
     const token = this.loadToken;
     return this.madeRange(loaded, row, 'heading', false).then((made) =>
       made === undefined || token !== this.loadToken ? undefined : this.headingRead(loaded, sIdx, made.range, made.id),
@@ -1277,9 +1278,12 @@ const UNMATCHED = "its alignments in blast_formatter's text are not those of the
  * An alignment that outfmt 0 skips has an empty heading: a row with text goes first.
  */
 function headingRow(table: HspTable, subject: SubjectGroup): number {
-  const ranges = subject.rows.map((row) => out0SubjectRange(table, row));
-  const text = ranges.findIndex((range) => range !== undefined && range[1] > range[0]);
-  return subject.rows[text >= 0 ? text : Math.max(0, ranges.findIndex((range) => range !== undefined))]!;
+  const { out0SubjectStart: start, out0SubjectEnd: end } = table;
+  return (
+    subject.rows.find((row) => start[row]! >= 0 && end[row]! > start[row]!) ??
+    subject.rows.find((row) => out0SubjectRange(table, row) !== undefined) ??
+    subject.rows[0]!
+  );
 }
 
 /** Why the made text is not shown after a cancel of its job (`madeText`). */

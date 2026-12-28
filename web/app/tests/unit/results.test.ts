@@ -341,16 +341,21 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
   it('takes the description of a subject from a row that has a heading where its first alignment is skipped (an empty one)', async () => {
     const line = 'Sequence with id s2 no longer exists in database...alignment skipped\n';
     const specs = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, out0: { heading: '', section: line } } : spec));
-    const { results } = setup({ specs, argv: PHI_ARGV, result: PHI_RESULT });
-    await results.open('r1');
-    results.selectRound(1);
-    results.requestHeadings([0, 1, 2]);
-    await settle();
-    await settle();
-    const { headings } = results.state.get();
-    expect(headings.get(2)).toBe('> s2 subject number 2\nLength=500\n\n');
-    // No row of subject 0 has a heading with text.
-    expect(headings.get(0) ?? '').toBe('');
+    // Also where the skipped alignment is selected, and its own heading read, before the list asks.
+    for (const selected of [undefined, 2]) {
+      const { results } = setup({ specs, argv: PHI_ARGV, result: PHI_RESULT });
+      await results.open('r1');
+      results.selectRound(1);
+      if (selected !== undefined) results.selectSubject(selected);
+      await settle();
+      results.requestHeadings([0, 1, 2]);
+      await settle();
+      await settle();
+      const { headings } = results.state.get();
+      expect(headings.get(2)).toBe('> s2 subject number 2\nLength=500\n\n');
+      // No row of subject 0 has a heading with text.
+      expect(headings.get(0) ?? '').toBe('');
+    }
   });
 
   it('keeps the description of a subject that an outfmt 0 of its own search shows in one occurrence only', async () => {

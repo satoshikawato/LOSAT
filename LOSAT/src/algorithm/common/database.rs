@@ -4034,7 +4034,8 @@ impl BatchPrefetch {
     /// TBLASTN report that would read a found subject's throw is refused (its call spans the
     /// query batches): `report::pairwise`'s
     /// `TblastnSections::thrown` and the `-html` rows of `write_blastn_description_table` (its
-    /// lines ask the report's, `describes_thrown_in`), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
+    /// lines ask the report's, `describes_thrown_in`), `TblastnDatabase::open_for_rows` and
+    /// `subject_read_texts`,
     /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
     /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
     /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is line RG-KB's item x73-finds, the

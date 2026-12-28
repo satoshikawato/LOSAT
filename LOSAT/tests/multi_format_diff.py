@@ -182,6 +182,9 @@ RECORD_SET_LISTS = [
 ]
 # Lines of warnings that a program posts, each whole.
 OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
+# Lines of warnings and of numbered error posts (`Error: (803.7) ...`) before a run's own error, which follows them.
+POSTS_BEFORE_ERROR = re.compile(
+    rb"(?:(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
@@ -483,18 +486,18 @@ def lead_format(formats: tuple[str, ...], argv: Sequence[str]) -> int:
 
 def posts_before_error(lead: Result) -> bytes:
     """What the call's first format (`lead_format`), of the run alone `lead`, posts before a failing format's error: its
-    whole standard error where it writes alone, else its warnings before its own error (`OWN_WARNINGS`)."""
+    whole standard error where it writes alone, else its posts before its own error (`POSTS_BEFORE_ERROR`)."""
     if lead.rc == 0:
         return lead.stderr
-    warnings = OWN_WARNINGS.match(lead.stderr)
-    return warnings.group() if warnings else b""
+    posts = POSTS_BEFORE_ERROR.match(lead.stderr)
+    return posts.group() if posts else b""
 
 
 def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
     """Whether the standard error `multi` of a failed library call is that of its first refused format's run alone,
-    `alone`. `lead`: the standard error of the call's first format, where that one writes alone and the refused format
-    is a later one: its posts are the call's, and the refused format's own warnings (`OWN_WARNINGS`) before its error go
-    to no one (`-sorthits` beside a format above 4)."""
+    `alone`. `lead`: the posts of the call's first format (`posts_before_error`), where that one is not the refused
+    format: they are the call's, and the refused format's own warnings (`OWN_WARNINGS`) before its error go to no one
+    (`-sorthits` beside a format above 4); None where it is the refused format."""
     if lead is None:
         return multi == alone
     if not multi.startswith(lead):

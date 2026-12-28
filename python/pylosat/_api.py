@@ -288,9 +288,10 @@ class SubjectHits:
     list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
     tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
     bit score the row shows. Subjects that the table shows in one row each have that row's values,
-    whatever `outfmt` is: those that follow each other in the hits, in the search's order or as
-    `sorthits` and `sorthsps` sort them, and whose Seq-align ids NCBI BLAST+ takes for one sequence
-    (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). psiblast's table
+    whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
+    them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
+    takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
+    `gb|X00001.1|`). A subject whose HSPs are in two rows has the first of them. psiblast's table
     has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no order):
     a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
     the row shows the first in the hit list's order. The PHI-BLAST round of a

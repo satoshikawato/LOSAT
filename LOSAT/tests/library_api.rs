@@ -7092,13 +7092,50 @@ impl<'a> NcbiTable<'a> {
         }
     }
 
+    /// For three hits whose ids match in a chain that `-sorthsps` parts (`hs3-3`, `hs3-4`): the
+    /// first row, from 0, that holds an HSP of each of them, in the search's order gb|JHT00001.1|,
+    /// gb|JHT00001| (which NCBI's lookup names as the first) and gb|JHT00001.2|. The scores and
+    /// ranges of the HSPs in NCBI's report, whose alignments are in the table's order, say which
+    /// HSP is in which row.
+    fn first_rows(&self) -> Option<[usize; 3]> {
+        match self.name.split_once('.').unwrap() {
+            // The HSPs of the first two are in both rows, those of the third in the first row: the
+            // second row is no sequence's.
+            ("hs3-3", "tblastx") => Some([0, 0, 0]),
+            ("hs3-3", "blastn") => Some([0, 0, 0]),
+            ("hs3-3", _) => Some([1, 1, 0]),
+            ("hs3-4", _) => Some([0, 1, 1]),
+            _ => None,
+        }
+    }
+
+    /// The names of the sequences of each query's rows, each with its row's cells: in the order of
+    /// the hits for those of `first_rows`, else by the rows.
+    fn expected(&self) -> Vec<(usize, &'static str, Vec<String>)> {
+        if let Some(rows) = self.first_rows() {
+            assert_eq!(self.queries.len(), 1, "{}", self.name);
+            let names = ["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"];
+            return (names.into_iter().zip(rows))
+                .map(|(name, row)| (0, name, self.queries[0][row].1.clone()))
+                .collect();
+        }
+        let mut expected = Vec::new();
+        for (q_idx, rows) in self.queries.iter().enumerate() {
+            for (shown, cells) in rows {
+                let sequences = self.sequences(shown);
+                expected.extend(sequences.iter().map(|name| (q_idx, *name, cells.clone())));
+            }
+        }
+        expected
+    }
+
     /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
     fn refusal(&self) -> Option<&'static str> {
         let by_id = "have Seq-align ids that NCBI BLAST+ takes for one sequence";
         let by_sort = "as -sorthits and -sorthsps sort them";
         match self.name.split_once('.').unwrap() {
             ("so", _) | ("hs", "tblastx") => None,
-            ("joined" | "hs3", _) => Some(by_id),
+            ("joined" | "hs3" | "hs3-3" | "hs3-4", _) => Some(by_id),
             _ => Some(by_sort),
         }
     }
@@ -7112,8 +7149,9 @@ impl<'a> NcbiTable<'a> {
 /// 2.17.0, whether or not the sequences are copies of one record. The pairs, by the search's
 /// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
 /// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
-/// `-sorthsps 2` (`hs`). The call is not refused, whatever tables it writes, and writes what a
-/// call that does not ask writes; the batches, which write outfmt 6, have the same rows (those
+/// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
+/// `hs3-4`), where a sequence that has HSPs in both has the values of the first. The call is not
+/// refused, whatever tables it writes, and writes what a call that does not ask writes; the batches, which write outfmt 6, have the same rows (those
 /// of `kb12i` are refused by that format, asked or not). A call whose own format is 0,
 /// which writes the names and the letters of the sequences, is refused as without the rows where
 /// they are not copies.
@@ -7142,14 +7180,7 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
         let names = String::from_utf8(named.reports[0].bytes.clone()).unwrap();
         let names: Vec<&str> = names.lines().collect();
         assert_eq!(names.len(), named.hsps.len(), "{context}");
-        let mut expected: Vec<(usize, &str, Vec<String>)> = Vec::new();
-        for (q_idx, rows) in table.queries.iter().enumerate() {
-            for (shown, cells) in rows {
-                let sequences = table.sequences(shown);
-                expected.extend(sequences.iter().map(|name| (q_idx, *name, cells.clone())));
-            }
-        }
-        expected.sort();
+        let mut expected = table.expected();
         let rows: Vec<(usize, usize, TableRow)> = named
             .queries()
             .flat_map(|query| query.subjects())
@@ -7168,7 +7199,10 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             found.push((*q_idx, names[first], table.cells(row)));
             first += subject.hsps.len();
         }
-        found.sort();
+        if table.first_rows().is_none() {
+            found.sort();
+            expected.sort();
+        }
         if found != expected {
             differences.push(format!(
                 "{context}\n  LOSAT {found:?}\n  NCBI  {expected:?}"
@@ -7251,7 +7285,65 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
         compared += 1;
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
-    assert_eq!(compared, 31);
+    assert_eq!(compared, 41);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
+/// The rows of three `-subject` records under `-parse_deflines` whose ids match in a chain, the
+/// first and the third not: `-sorthsps 3` and `4` put an HSP of the third next to one of the
+/// first, where NCBI's table starts a new row. The cells are those of NCBI BLAST+ 2.17.0
+/// (`-outfmt 0`, 2026-12-28); the sequences are those of the `hs3` searches of
+/// `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
+#[test]
+fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
+    let read = |path: &str| std::fs::read_to_string(engine_tests(path)).unwrap();
+    let query = read("db_search/ids/psort_qs.faa");
+    let subjects = read("db_search/ids/psort_hs.faa")
+        .replace(">gb|JHT00001.1| record one\n", ">pdb|1ABC|AA\n")
+        .replace(">gb|JHT00001| record one again\n", ">pdb|1ABC|\n")
+        .replace(">gb|JHT00001.2| record one, new\n", ">pdb|1ABC|BB\n");
+    assert_eq!(subjects.matches(">pdb|1ABC|").count(), 3);
+    let whole = ["130", "289", "100%", "9e-45", "97%"];
+    let (first, last) = (
+        ["58.2", "58.2", "24%", "2e-16", "100%"],
+        ["130", "231", "100%", "9e-45", "97%"],
+    );
+    let (one, two) = (
+        ["130", "130", "60%", "9e-45", "97%"],
+        ["100", "158", "48%", "1e-32", "92%"],
+    );
+    for (sort, expected) in [
+        ("0", [whole; 3]),
+        ("3", [last, last, first]),
+        ("4", [one, two, two]),
+    ] {
+        let options = [
+            "-parse_deflines",
+            "-evalue",
+            "1e-3",
+            "-sorthits",
+            "0",
+            "-sorthsps",
+            sort,
+        ];
+        let search = validate(Program::Blastp, &options).unwrap();
+        let records = read_input_records(&search, query.as_bytes(), subjects.as_bytes()).unwrap();
+        let outcome =
+            run_collect(&search, records.inputs().subject_rows(true), &["6 sseqid"]).unwrap();
+        let rows: Vec<(usize, [String; 5])> = (outcome.queries())
+            .flat_map(|query| query.subjects())
+            .map(|subject| {
+                let row = outcome.subject_row(&subject).expect("the subject's row");
+                (subject.s_idx, table_cells(row))
+            })
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|cells| cells.map(str::to_string))
+            .enumerate()
+            .collect();
+        assert_eq!(rows, expected, "-sorthsps {sort}");
+    }
 }
 
 /// The rows of the description table of a database sequence for whose Seq-align id NCBI finds no

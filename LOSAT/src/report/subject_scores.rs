@@ -141,8 +141,9 @@ impl SubjectScores {
     /// The values of each subject of the hit list `hits` (each query's HSPs one after the other,
     /// as the reports print them), in the order of the subjects' first HSPs. `query_length`: the
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
-    /// whose HSPs NCBI's table shows in the row of another (their Seq-align ids match and they follow
-    /// each other in the hit list, or as `-sorthits` and `-sorthsps` sort it) has that row's values.
+    /// whose HSPs NCBI's table shows in the row of another (their Seq-align ids match and their HSPs
+    /// follow each other as `report.sort` orders them) has that row's values; one whose HSPs are in
+    /// two rows has the first of them.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,
@@ -220,7 +221,7 @@ fn push_table(
     let Some(group) = QueryGroup::sorted(
         &indexed,
         &[],
-        joins,
+        &joins,
         report.sort,
         (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
     ) else {
@@ -230,19 +231,27 @@ fn push_table(
         query_length: query_length(q_idx as usize),
         tblastx: report.tblastx,
     };
-    let rows: std::collections::HashMap<u32, Option<TableRow>> = group
-        .subject_hits
-        .iter()
-        .map(|(&shown, hsps)| {
-            let throws = pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
-            (shown, (!throws).then(|| table_row(hsps, columns)))
+    // NCBI's loop over the sorted Seq-aligns: a row ends where an id does not match the one before
+    // it, also inside a hit, whose ids match in a chain that `-sorthsps` can part.
+    let mut hits_of: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> = Default::default();
+    let mut row_of = std::collections::HashMap::new();
+    let (mut row, mut before) = (0, None);
+    for (_, hit) in group.hsps() {
+        let own = hit.hit.s_idx;
+        if before.is_some_and(|before| before != own && !joins(before, own)) {
+            row += 1;
+        }
+        before = Some(own);
+        hits_of.entry(row).or_default().push(hit);
+        // A subject whose HSPs are in two rows has the first of them.
+        row_of.entry(own).or_insert(row);
+    }
+    let rows: Vec<Option<TableRow>> = (0..=row)
+        .map(|row| {
+            let throws = pairwise::table_reads_throw(report.reads, row, &hits_of);
+            (!throws).then(|| table_row(&hits_of[&row], columns))
         })
         .collect();
-    // The row of each subject: that of the hit that shows its HSPs.
-    let mut shown_in = std::collections::HashMap::new();
-    for (shown, hit) in group.hsps() {
-        shown_in.entry(hit.hit.s_idx).or_insert(shown);
-    }
     let mut listed = std::collections::HashSet::new();
     for s_idx in query.iter().map(|hit| hit.hit.s_idx) {
         if listed.insert(s_idx) {
@@ -250,7 +259,7 @@ fn push_table(
                 q_idx,
                 s_idx,
                 occurrence,
-                row: rows[&shown_in[&s_idx]],
+                row: rows[row_of[&s_idx] as usize],
             });
         }
     }

@@ -16,14 +16,14 @@
   on the rows of the later ones. In `psiblast`, each round's subject has that round's values, and in
   the PHI-BLAST round of a pattern search, which has a table per pattern occurrence, those of its
   occurrence (`percent_identity` is 0 there: NCBI's PHI-BLAST search counts no identities for the
-  table to read). Subjects that the table shows in one row each have that row's values, whatever
-  the formats: those that follow each other in the hits, in the search's order or as `-sorthits`
-  and `-sorthsps` sort them, and whose Seq-align IDs NCBI BLAST+ takes for one sequence (copies of
-  one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). LOSAT Web's description table
-  has these values too; before, two such database sequences that are not copies of one record each
-  had values of their own. The row is empty (`None`) where the search was not asked and where
-  NCBI's table has no row for the subject. In the PHI-BLAST round,
-  `QueryHits::subjects()` / `QueryHits.subjects()` now give a subject one entry for each
-  occurrence, whether the search asks or not; before, two occurrences' entries that follow each
-  other were one. Otherwise a search that does not ask runs as before. See
+  table to read). Subjects that the table shows in one row each have that row's values, whatever the
+  formats: those whose HSPs follow each other in the order in which the table reads them (the
+  search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align IDs NCBI BLAST+ takes for
+  one sequence (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). A
+  subject whose HSPs are in two rows has the first of them. LOSAT Web's description table has these
+  values too. The row is empty (`None`) where the search was not asked and where NCBI's table has no
+  row for the subject. In the PHI-BLAST round, `QueryHits::subjects()` / `QueryHits.subjects()` now
+  give a subject one entry for each occurrence, whether the search asks or not; before, two
+  occurrences' entries that follow each other were one. Otherwise a search that does not ask runs as
+  before. See
   [Python (`pylosat`)](docs/manual/src/libraries/python.md#results).

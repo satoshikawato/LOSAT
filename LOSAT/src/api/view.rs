@@ -183,9 +183,10 @@ impl Outcome {
     /// blastn, blastp, blastx, tblastn and tblastx; psiblast applies neither (NCBI's psiblast sets
     /// no sort of its reports), and its row shows the first of the two in the order of the hit
     /// list. Subjects that the table shows in one row each have that row's values, whatever the
-    /// formats: those that follow each other in the hits, in the search's order or as `-sorthits`
-    /// and `-sorthsps` sort them, and whose Seq-align ids NCBI BLAST+ takes for one sequence
-    /// (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`).
+    /// formats: those whose HSPs follow each other in the order in which the table reads them (the
+    /// search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes
+    /// for one sequence (copies of one record in two databases, or `gb|X00001|` and
+    /// `gb|X00001.1|`). A subject whose HSPs are in two rows has the first of them.
     /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
     /// -sorthits 0` writes for each round, and a subject of each round has that round's. The
     /// PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a

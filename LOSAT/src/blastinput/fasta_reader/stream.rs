@@ -4,6 +4,7 @@
 //! The stream and its pushback buffers were checked against an independent C++ oracle of the
 //! pinned stream behaviour (`LOSAT/tests/unit/blastx_stage_e_io_stream_expected.tsv`); every
 //! program's reader, BLASTX's too, reads through them.
+use super::BytesReader;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
@@ -393,17 +394,25 @@ fn file_available(file: &mut crate::blastinput::input_files::InputFile) -> std::
 // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:235-236
 // Bytes in memory are read as a regular file with the same bytes (`file_available`): the
 // readable-byte hint is the number of bytes not yet taken from them.
-fn bytes_available(rest: &mut &[u8]) -> std::io::Result<usize> {
-    Ok(rest.len())
+fn bytes_available<R: BytesReader>(rest: &mut R) -> std::io::Result<usize> {
+    Ok(rest.left())
 }
 
-impl<'a> FastaStream<&'a [u8]> {
-    /// A stream over bytes in memory that reads them as `from_file` reads a regular file
-    /// with the same bytes (the same refills of the pushback buffers, so the same lines).
-    pub(crate) fn from_bytes(input: &'a [u8]) -> Self {
+impl<R: BytesReader> FastaStream<R> {
+    /// A stream over an input's bytes (`InputBytes::reader`) that reads them as `from_file` reads
+    /// a regular file with the same bytes (the same refills of the pushback buffers, so the same
+    /// lines).
+    pub(crate) fn from_reader(input: R) -> Self {
         let mut stream = Self::new(input);
         stream.backend_available = Some(bytes_available);
         stream
+    }
+}
+
+impl<'a> FastaStream<&'a [u8]> {
+    /// `from_reader` of bytes in memory.
+    pub(crate) fn from_bytes(input: &'a [u8]) -> Self {
+        Self::from_reader(input)
     }
 }
 

@@ -699,6 +699,11 @@ pub trait Sink {
     fn record(&mut self, record: ScanRecord);
     /// Whether the sink needs nothing more of the input, which ends the reading.
     fn done(&self) -> bool;
+
+    /// The next bytes of the line of the defline of the record that comes next (`record`), without
+    /// its end of line.
+    #[inline]
+    fn defline(&mut self, _bytes: &[u8]) {}
 }
 
 impl Sink for Vec<ScanRecord> {
@@ -715,6 +720,72 @@ impl Sink for Vec<ScanRecord> {
     #[inline]
     fn done(&self) -> bool {
         false
+    }
+}
+
+/// The lines of the deflines that may not be `>` and the record's title, by record.
+pub type DeflineLines = Vec<(usize, Box<[u8]>)>;
+
+/// The records, with the deflines that `register` reads again for the archive
+/// (`store::read_deflines`).
+#[derive(Default)]
+pub struct WithDeflines {
+    pub records: Vec<ScanRecord>,
+    pub lines: DeflineLines,
+    /// The line of the record that comes next.
+    line: Vec<u8>,
+    /// Whether every line is kept: with `-parse_deflines` a title starts after the ids.
+    every: bool,
+}
+
+impl WithDeflines {
+    pub fn new(config: ReaderConfig) -> Self {
+        Self {
+            every: config.parse_deflines,
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether the reader's title of the defline `line`, read without its ids, is surely what follows
+/// the `>`: the title goes to the first control byte and has no white space at its ends.
+fn is_title(line: &[u8]) -> bool {
+    match line {
+        [b'>'] => true,
+        [b'>', b'?', ..] => false,
+        [b'>', title @ ..] => {
+            title.first() != Some(&b' ')
+                && title.last() != Some(&b' ')
+                && !title.iter().fold(false, |found, &byte| found | (byte < b' '))
+        }
+        _ => false,
+    }
+}
+
+impl Sink for WithDeflines {
+    #[inline]
+    fn data(&mut self, _bytes: &[u8], _residues: &Residues) {}
+
+    #[inline]
+    fn letters(&mut self, _letter: u8, _count: u32) {}
+
+    fn record(&mut self, record: ScanRecord) {
+        if !self.line.is_empty() && (self.every || !is_title(&self.line)) {
+            self.lines
+                .push((self.records.len(), self.line.as_slice().into()));
+        }
+        self.line.clear();
+        self.records.push(record);
+    }
+
+    #[inline]
+    fn done(&self) -> bool {
+        false
+    }
+
+    #[inline]
+    fn defline(&mut self, bytes: &[u8]) {
+        self.line.extend_from_slice(bytes);
     }
 }
 
@@ -844,6 +915,7 @@ impl<S: Sink> Records<S> {
                     if let Some(current) = self.current.as_mut() {
                         title.bytes(now, &mut current.id);
                     }
+                    self.sink.defline(now);
                 }
                 LineState::Data { check, .. } => {
                     if let Some(check) = check {
@@ -943,6 +1015,7 @@ impl<S: Sink> Records<S> {
                 let mut current = Builder::new(self.line_start, self.line_start, true);
                 let mut title = Title::default();
                 title.bytes(prefix.after(skip), &mut current.id);
+                self.sink.defline(prefix.after(0));
                 self.current = Some(current);
                 self.state = LineState::Title(title);
             }

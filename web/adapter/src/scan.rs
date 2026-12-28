@@ -13,8 +13,10 @@ mod ncbi;
 
 use losat::web_adapter::ReaderConfig;
 
+use crate::input::Input;
+
 pub(crate) use ncbi::Tally;
-pub use ncbi::{NcbiScanner, ReaderStop, Residues, Scanned, Sink};
+pub use ncbi::{DeflineLines, NcbiScanner, ReaderStop, Residues, Scanned, Sink, WithDeflines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRecord {
@@ -131,11 +133,33 @@ impl Scanner {
     }
 }
 
-/// Scans a whole input at once with the reader `config`.
-pub fn scan_ncbi(input: &[u8], config: ReaderConfig) -> Result<Scanned, ScanError> {
+/// Scans a whole input with the reader `config`.
+pub fn scan_ncbi<'a>(
+    input: impl Into<Input<'a>>,
+    config: ReaderConfig,
+) -> Result<Scanned, ScanError> {
     let mut scanner = NcbiScanner::new(config);
-    scanner.feed(input);
+    feed_input(&mut scanner, input.into());
     scanner.finish()
+}
+
+/// `scan_ncbi`, with the lines of the deflines that may not be `>` and the title.
+pub fn scan_with_deflines(
+    input: Input<'_>,
+    config: ReaderConfig,
+) -> Result<(Scanned, DeflineLines), ScanError> {
+    let mut scanner = NcbiScanner::with_sink(config, WithDeflines::new(config));
+    feed_input(&mut scanner, input);
+    let (WithDeflines { records, lines, .. }, stop) = scanner.end()?;
+    Ok((Scanned { records, stop }, lines))
+}
+
+/// Feeds `input` to `scanner` until the scan has failed or ended its records.
+fn feed_input<S: Sink>(scanner: &mut NcbiScanner<S>, input: Input<'_>) {
+    input.pieces(|piece| {
+        scanner.feed(piece);
+        scanner.failure().is_none()
+    });
 }
 
 /// Writes the *scan* answer (docs/web/abi_v2.md §9, version 23): the records as columns 0 to 7 of

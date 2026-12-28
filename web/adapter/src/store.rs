@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex};
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    input_id_scope, read_all, read_query_records, FastaInputSource, IdScope, ParseErrorCode,
-    ReadError, ReaderConfig, RecordSource,
+    input_id_scope, read_all, read_query_records, FastaInputSource, IdScope, InputBytes,
+    ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };
 
 use crate::columns::{ColumnWriter, IDS, LENGTHS, SHOWN_IDS};
 use crate::imported::Supplied;
+use crate::input::Input;
 use crate::json;
 use crate::run::Program;
 use crate::scan;
@@ -133,39 +134,38 @@ pub(crate) fn reader_error(error: ReadError) -> String {
 /// archive's Bioseq shows the defline as read (`report::archive::defline_of`), which the CLI's
 /// reader keeps when the run writes the archive (`ReaderConfig::with_defline`), and else `>` and
 /// the title, which the title does not give for a defline with a control byte (the title ends
-/// there), white space after the `>` or at the end. The index scan (`scanned`, which `check_scan`
-/// matched with the records) tells the deflines whose line is not `>` and the title (a line never
-/// holds a line end, so the line without its line end is the defline as read when it is `>` and the
-/// title). The reader reads each of those lines alone, keeping the defline; the letters are not
-/// read again, so the registration of any input holds what a reader without the archive holds. A
-/// line that the reader alone reads as another title is read in the whole input instead.
+/// there), white space after the `>` or at the end. The index scan (`scan_with_deflines`, which
+/// `check_scan` matched with the records) kept those lines (`lines`), and with `-parse_deflines`
+/// every line. The reader reads each of them alone, keeping the defline; the input is not read
+/// again, so the registration of any input holds what a reader without the archive holds. A line
+/// that the reader alone reads as another title is read in the whole input instead.
 fn read_deflines(
-    bytes: &[u8],
+    input: Input<'_>,
     config: ReaderConfig,
-    scanned: &[scan::ScanRecord],
+    lines: &scan::DeflineLines,
     records: &[FastaRecord],
 ) -> Result<KeptDeflines, ReadError> {
     let made = |line: &[u8], title: &[u8]| line.first() == Some(&b'>') && &line[1..] == title;
     let mut quiet = |_: &[u8]| Ok(());
     let mut deflines = Vec::new();
-    for (index, (scan, record)) in scanned.iter().zip(records).enumerate() {
-        let range = scan.header_offset as usize..scan.sequence_offset as usize;
-        let line = &bytes[range.clone()];
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() || made(line, &record.title) {
+    for (index, line) in lines {
+        // The scan can hold records past the reader's error (`check_scan`).
+        let Some(record) = records.get(*index) else {
+            break;
+        };
+        if made(line, &record.title) {
             continue;
         }
-        let mut alone = FastaInputSource::from_bytes(&bytes[range], config.with_defline(true));
+        let mut alone = FastaInputSource::from_bytes(line, config.with_defline(true));
         let read = alone.next_sequence(&mut quiet).ok();
         let Some(kept) = read.filter(|kept| kept.title == record.title) else {
-            return read_all_deflines(bytes, config, records.len());
+            return read_all_deflines(input, config, records.len());
         };
         if let Some(defline) = kept
             .archive_defline()
             .filter(|defline| !made(defline, &record.title))
         {
-            deflines.push((index, defline.into()));
+            deflines.push((*index, defline.into()));
         }
     }
     Ok(deflines)
@@ -175,12 +175,12 @@ fn read_deflines(
 /// deflines that `>` and the title do not give.
 #[cold]
 fn read_all_deflines(
-    bytes: &[u8],
+    input: Input<'_>,
     config: ReaderConfig,
     count: usize,
 ) -> Result<KeptDeflines, ReadError> {
     let made = |line: &[u8], title: &[u8]| line.first() == Some(&b'>') && &line[1..] == title;
-    let mut source = FastaInputSource::from_bytes(bytes, config.with_defline(true));
+    let mut source = FastaInputSource::from_reader(input.reader(), config.with_defline(true));
     let mut quiet = |_: &[u8]| Ok(());
     let mut deflines = Vec::new();
     let mut index = 0;
@@ -205,9 +205,9 @@ fn read_all_deflines(
     Ok(deflines)
 }
 
-/// Reads `bytes` with the program's reader for `role`, with NCBI's data loaders on or off
+/// Reads `input` with the program's reader for `role`, with NCBI's data loaders on or off
 /// (`data_loaders`, the run's setting: `[BLAST] DATA_LOADERS` of its registry), checks the records
-/// against the index scan of the same bytes (plan TD-8), keeps them, writes their columns on stream
+/// against the index scan of the same input (plan TD-8), keeps them, writes their columns on stream
 /// 16 (`write_columns`), and returns the handle and the *register* JSON.
 ///
 /// The scan (`scan/ncbi.rs`, with the same reader) comes first: it fails on the reader's refusals,
@@ -218,44 +218,45 @@ fn read_all_deflines(
 /// subject before its first query; a query's records as the CLI's query batches read them
 /// (`read_query_records`): the records before the reader's error, and the error (`QueryEnd`),
 /// which a run meets in the batch that reads the record, after the reports of the batches before,
-/// and which the response gives (`reader_error`, line WQA's D10, 2026-11-19).
+/// and which the response gives (`reader_error`, line WQA's D10, 2026-11-19). An input that the host
+/// fails to give in one of these readings is the host's failure (`Input::whole`), whatever the
+/// reading made of it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_scope_src.cpp:78-80
-pub fn register(
+pub fn register<'a>(
     program: &str,
     role: u32,
     data_loaders: bool,
     parse_deflines: bool,
-    bytes: &[u8],
+    input: impl Into<Input<'a>>,
 ) -> Result<(u32, String), String> {
+    let input = input.into();
     let program = Program::parse(program)?;
     let role_name = role_name(role)?;
     let config = reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines);
     // The reader's refusal, in its words: the reader refuses there too, after it held what it read
     // of the record (a record of 2^31 letters does not fit in the browser).
-    let scanned = scan::scan_ncbi(bytes, config).map_err(|error| error.message().to_string())?;
+    let (scanned, lines) = input
+        .whole(scan::scan_with_deflines(input, config))?
+        .map_err(|error| error.message().to_string())?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:211-216
     // A query of white space only is NCBI's `Query is Empty!` at run time; a query of blank and
     // comment lines only has a first batch without a query, NCBI's `Empty CBlastQueryVector`
     // at run time too (`QueryEnd::BlankLines`).
     let (records, end) = if role == ROLE_QUERY {
-        read_query_records(bytes, config)
+        input.whole(read_query_records(&input, config))?
     } else {
-        let records = read_all(
-            &mut FastaInputSource::from_bytes(bytes, config),
-            &mut |_| Ok(()),
-        )
-        .map_err(reader_error)?;
+        let mut source = FastaInputSource::from_reader(input.reader(), config);
+        let records = input
+            .whole(read_all(&mut source, &mut |_| Ok(())))?
+            .map_err(reader_error)?;
         (records, QueryEnd::Input)
     };
     check_scan(role_name, &scanned, &records, &end)?;
-    let deflines = read_deflines(
-        bytes,
-        config.with_archive_unknown(),
-        &scanned.records,
-        &records,
-    )
-    .map_err(reader_error)?;
+    let config = config.with_archive_unknown();
+    let deflines = input
+        .whole(read_deflines(input, config, &lines, &records))?
+        .map_err(reader_error)?;
     write_columns(
         &mut ColumnWriter::new(),
         0,
@@ -372,7 +373,7 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:188-213
-/// Reads the query and subject FASTA bytes of the run of `words` (program name first) together, as
+/// Reads the query and subject FASTA inputs of the run of `words` (program name first) together, as
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
@@ -381,7 +382,7 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 /// writes (stream 13) too (`run::record_files`), and those that `-parse_deflines` reads from a
 /// first word with a range get the archive's and the strategy's Seq-hist alignment from them (line
 /// RG-XT unit U11). The records are checked
-/// against the index scans of the same bytes, as `register` checks them, and kept under a query
+/// against the index scans of the same inputs, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* answer of each, the query
 /// as input 0 and the subject as input 1 of the columns on stream 16, with each record's shown ID
@@ -406,15 +407,19 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 /// the query is read alone (with the ids of its deflines and the argv's data loaders), and the subject handle is 0, with `null`
 /// for the subject in the JSON (line WQA D12a, 2026-11-20).
 ///
+/// A failure of the host to give an input comes before what the reading made of it, as in
+/// `register`.
+///
 /// The run of an argv whose search strategy file fails to import ends at the import, at the start
 /// of its run, before it reads any input (`run::import_failure`): where the command line's run
 /// writes the error archive (`Failure::has_output`) nothing is read (`register_unread`); without
 /// one the import's error is the error here, as in `validate`.
-pub fn register_inputs(
+pub fn register_inputs<'a>(
     words: &[&str],
-    query: &[u8],
-    subject: &[u8],
+    query: impl Into<Input<'a>>,
+    subject: impl Into<Input<'a>>,
 ) -> Result<(u32, u32, String), String> {
+    let (query, subject) = (query.into(), subject.into());
     // An import that fails with an output (the error archive) reads no input; without one it is
     // the argv's error (`parse_imported`), as in `validate`.
     if crate::run::import_failure(words).is_some_and(|failure| failure.has_output()) {
@@ -449,26 +454,27 @@ pub fn register_inputs(
             if texts.queries.is_empty() {
                 query
             } else {
-                &texts.queries
+                Input::from(&texts.queries)
             },
             if texts.subjects.is_empty() {
                 subject
             } else {
-                &texts.subjects
+                Input::from(&texts.subjects)
             },
         ),
         None => (query, subject),
     };
-    let read = |query: &[u8], subject: &[u8]| {
-        losat::web_adapter::read_search_inputs(
+    let read = |query: Input<'_>, subject: Input<'_>| {
+        let read = losat::web_adapter::read_search_inputs(
             program.api(),
             &command,
             Some(crate::run::record_files(words)),
             data_loaders,
-            query,
-            subject,
-        )
-        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())
+            &query,
+            &subject,
+        );
+        let read = query.whole(subject.whole(read)?)?;
+        Ok(read.map_err(|error| String::from_utf8_lossy(&error.text()).into_owned()))
     };
     // The errors of the subjects and of the queries, each in the form of a run's error, with what
     // the run of an imported strategy writes before them.
@@ -476,11 +482,11 @@ pub fn register_inputs(
     let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
     let scan = |role: u32| {
-        let bytes = if role == ROLE_QUERY { query } else { subject };
-        scan::scan_ncbi(
-            bytes,
+        let input = if role == ROLE_QUERY { query } else { subject };
+        input.whole(scan::scan_ncbi(
+            input,
             reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines),
-        )
+        ))
     };
     // A database is read by the run, not here: its subject scan is empty and is not checked.
     let subject_scan = if database {
@@ -489,7 +495,7 @@ pub fn register_inputs(
             stop: None,
         })
     } else {
-        scan(ROLE_SUBJECT)
+        scan(ROLE_SUBJECT)?
     };
     if !database
         && subject_scan
@@ -504,21 +510,21 @@ pub fn register_inputs(
             stop: None,
         })
     } else {
-        scan(ROLE_QUERY)
+        scan(ROLE_QUERY)?
     };
     let (subject_scan, query_scan) = match (subject_scan, query_scan) {
         (Ok(subject_scan), Ok(query_scan)) => (subject_scan, query_scan),
         (Err(scan::ScanError::Refused { message, record }), _) => {
             // The CLI reads the subjects whole first: the query is not read.
             return Err(subject_error(
-                read(b"", &subject[..record as usize])
+                read(Input::Bytes(b""), subject.prefix(record as usize))?
                     .err()
                     .unwrap_or(message),
             ));
         }
         (Ok(_), Err(scan::ScanError::Refused { message, record })) => {
             // The query records before the refused one: an error that ends them comes first.
-            return Err(match read(&query[..record as usize], subject) {
+            return Err(match read(query.prefix(record as usize), subject)? {
                 Err(error) => subject_error(error),
                 Ok(records) => query_error(match records.query_end {
                     QueryEnd::Error(error) => {
@@ -530,7 +536,7 @@ pub fn register_inputs(
             });
         }
     };
-    let records = read(query, subject).map_err(subject_error)?;
+    let records = read(query, subject)?.map_err(subject_error)?;
     let id_scope = input_id_scope(&records);
     let losat::api::InputRecords {
         query: queries,

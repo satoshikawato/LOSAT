@@ -13,8 +13,8 @@ use super::error::Error;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
-    read_all, read_queries, FastaInputSource, FastaRecord, ParseErrorCode, QueryRecords, ReadError,
-    ReaderConfig,
+    read_all, read_queries, FastaInputSource, FastaRecord, InputBytes, ParseErrorCode,
+    QueryRecords, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
 use crate::blastinput::query_batch::QueryReading;
@@ -603,20 +603,23 @@ impl QueryEnd {
     }
 }
 
-/// The query records of `bytes` as the command line reads its `-query` file with `config`, and
+/// The query records of the input `bytes` as the command line reads its `-query` file with `config`, and
 /// how the reading ended: NCBI's `IsIStreamEmpty` first (white space only: no record, the end of
 /// the input), then the batches' reading (`fasta_reader::read_queries`), which stops at the
 /// reader's first error. LOSAT Web's `register` reads a query so (`web_adapter`).
-pub fn read_query_records(bytes: &[u8], config: ReaderConfig) -> (Vec<FastaRecord>, QueryEnd) {
-    read_query_source(FastaInputSource::from_bytes(bytes, config), bytes)
+pub fn read_query_records<I: InputBytes + ?Sized>(
+    bytes: &I,
+    config: ReaderConfig,
+) -> (Vec<FastaRecord>, QueryEnd) {
+    read_query_source(FastaInputSource::from_reader(bytes.reader(), config), bytes)
 }
 
 /// `read_query_records` of a source made of `bytes`.
-fn read_query_source<R: std::io::Read>(
+fn read_query_source<R: std::io::Read, I: InputBytes + ?Sized>(
     mut source: FastaInputSource<R>,
-    bytes: &[u8],
+    bytes: &I,
 ) -> (Vec<FastaRecord>, QueryEnd) {
-    if crate::blastinput::input_files::is_blank(bytes) {
+    if bytes.is_blank() {
         return (Vec::new(), QueryEnd::Input);
     }
     let QueryRecords { records, end } = read_queries(&mut source);
@@ -752,27 +755,27 @@ fn strand_word(strand: Option<SeqLocStrand>) -> &'static str {
 /// search meets in its batch, as the command line's batches read the queries
 /// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
 /// `register_inputs` (`web/adapter`, docs/web/abi_v2.md §4).
-pub fn read_search_inputs(
+pub fn read_search_inputs<I: InputBytes + ?Sized>(
     program: Program,
     command: &Commands,
     files: Option<RecordFiles>,
     data_loaders: bool,
-    query: &[u8],
-    subject: &[u8],
+    query: &I,
+    subject: &I,
 ) -> Result<InputRecords, InputError> {
     // The records carry the options of this reading (`InputRecords::read_options`), from the
     // values its reader takes.
     let read_options = ReadOptions::of(program, command);
     let parse_deflines = read_options.parse_deflines();
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
-    let source = |role: Role, bytes| {
+    let source = |role: Role, bytes: &I| {
         let config =
             reader_config(program, role, files, data_loaders).with_parse_deflines(parse_deflines);
         let config = match strand_of(command) {
             Some(strand) if role == Role::Query => config.with_strand(strand),
             _ => config,
         };
-        let mut source = FastaInputSource::from_bytes(bytes, config);
+        let mut source = FastaInputSource::from_reader(bytes.reader(), config);
         source.set_id_scope(scope.clone());
         source
     };

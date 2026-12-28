@@ -2061,10 +2061,10 @@ impl ReportOutputs<'_> {
     /// writes them, nor where the format is refused before its first report). The posts without a
     /// match are then in the call's diagnostics, as lines of every format's run, so the other
     /// search's formats lack none of those lines, but would have a post of this search's formats
-    /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote in the first search
-    /// (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's warning of
-    /// a UTF8String header at outfmt 5's prefetch, which the later search's formats post at its
-    /// read); the later search's diagnostics hold no such line where the caller has receivers
+    /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote
+    /// in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's
+    /// warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
+    /// post at its read); the later search's diagnostics hold no such line where the caller has receivers
     /// (`later_receivers`). Where it has none the later search's posts without a match (also a
     /// later format's writer's own lines and the archive's posts) follow the first search's in the
     /// call's diagnostics. Its `-html` posts come after them. The hit list and the observer's

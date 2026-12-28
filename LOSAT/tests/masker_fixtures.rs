@@ -3826,6 +3826,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Examining 5 or more matches",
         losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
+    // An id for which NCBI's scope kept another Bioseq in a joined hit of an earlier query heads a
+    // hit (row d75_ag_0sh1_np: it follows that Bioseq again, and the report is written).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_af_0sh1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
     // A query location without a version that matches several `-subject` Bioseqs: NCBI takes the
     // best of those loaded before it.
     RefusedRow {

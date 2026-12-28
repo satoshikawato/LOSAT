@@ -4153,9 +4153,10 @@ fn joined_reads<'i>(
 /// each to the next (empty: no join shows) and whether a join is refused, `None` where the report
 /// ends at the sort; it is asked only under a sort where a subject is in two hits or ids of the
 /// query share a key (`ids_shared`). The query-anchored views count joined hits, whose rows are
-/// each Bioseq's (`CAlnMixSequences::BuildRows`: its further rows follow its first). A subject that no sequence holds
-/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
-/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+/// each Bioseq's (`CAlnMixSequences::BuildRows`: its further rows follow its first; row
+/// `d75_ja015_1sh1d1a1`). A subject that no sequence holds (`SubjectSource::NoBioseq`) has no
+/// Bioseq of which NCBI makes rows (its query-anchored display mixes only the Seq-aligns whose
+/// subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],

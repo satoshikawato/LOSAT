@@ -7599,7 +7599,7 @@ fn copies_of_one_record_share_the_first_copys_row() {
 }
 
 // Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3`): a call's walk notes the
-// reports whose batch's prefetch loaded the subjects and noted their rows (`RowReads`), so that a
+// reports whose batch's prefetch loaded the subjects and noted their rows (`ReportReads`), so that a
 // subject shown in another subject's hit whose loads note no row is a Bioseq of its own in those
 // reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`), batch by
 // batch; adjacent runs of reports join.
@@ -7656,15 +7656,45 @@ fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it(
         [0, 1, 2, 3].map(|report| mixed.anchored_bioseq_in(report, 0, 1)),
         [1, 0, 1, 1]
     );
-    assert_eq!(mixed.row_reads.first, Some((0, 1)));
-    assert_eq!(mixed.row_reads.more, [(2, 4)]);
+    // The runs of reports read alike, each with its end, its batch and whether its rows are noted:
+    // reports of other batches are other runs.
+    let runs = |loads: &HitLoads| {
+        (loads.reads.first.iter().chain(&loads.reads.more))
+            .map(|run| (run.end, run.batch, run.one_by_one, run.noted))
+            .collect::<Vec<_>>()
+    };
+    let mixed_runs = [
+        (1, 0, false, true),
+        (2, 1, true, false),
+        (3, 2, false, true),
+        (4, 3, false, true),
+    ];
+    assert_eq!(runs(&mixed), mixed_runs);
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|report| {
+            let read = mixed.prefetch_of_report(report)?;
+            Some((read.batch, read.one_by_one))
+        }),
+        [
+            Some((Some(0), false)),
+            Some((Some(1), true)),
+            Some((Some(2), false)),
+            Some((Some(3), false)),
+            None
+        ]
+    );
     // The one report read one by one may come last: the walk's loop over the reports notes it
-    // there (`RowReads::one_by_one`).
+    // there (`ReportReads::one_by_one`).
     let last = walk(&[(0, false), (0, false), (1, true)]);
-    assert!(last.row_reads.one_by_one && mixed.row_reads.one_by_one);
-    assert!(!bulk.row_reads.one_by_one);
-    assert_eq!(last.row_reads.first, Some((0, 2)));
-    assert!(last.row_reads.more.is_empty());
+    assert!(last.reads.one_by_one && mixed.reads.one_by_one);
+    assert!(!bulk.reads.one_by_one);
+    assert_eq!(runs(&last), [(2, 0, false, true), (3, 1, true, false)]);
+    assert_eq!(runs(&bulk), [(2, 0, false, true)]);
+    assert_eq!(
+        bulk.reads.more.capacity(),
+        0,
+        "one batch's reads allocate nothing"
+    );
     assert_eq!(
         [0, 1, 2].map(|report| last.anchored_bioseq_in(report, 0, 1)),
         [1, 1, 0]

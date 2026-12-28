@@ -659,7 +659,8 @@ fn made_order<'p>(
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
 pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
-    crate::seqid::mask_handle::with_handle_key(id, handle_hash)
+    #[expect(clippy::redundant_closure)] // a closure, which the compiler builds into the loop
+    crate::seqid::mask_handle::with_handle_key(id, |key| handle_hash(key))
 }
 
 /// [`handle_key`] of a Textseq-id with the accession of `id` alone, without its version, name and
@@ -676,7 +677,9 @@ pub(crate) fn accession_key(id: &ParsedSeqId) -> Option<HandleKey> {
     )
 }
 
-/// The [`HandleKey`] of the bytes `key` of a handle's key.
+/// The [`HandleKey`] of the bytes `key` of a handle's key (built into its callers: every report
+/// makes the keys of its subjects' Seq-ids).
+#[inline(always)]
 fn handle_hash(key: &[u8]) -> HandleKey {
     use std::hash::{Hash, Hasher};
     let mut low = std::hash::DefaultHasher::new();
@@ -10924,7 +10927,12 @@ impl PrefetchAnswer {
 
     /// The batch's number (`ReportRead::batch`).
     pub fn batch(self) -> Option<usize> {
-        (self.batch != Self::UNNUMBERED).then_some(self.batch as usize)
+        Self::batch_numbered(self.batch)
+    }
+
+    /// The batch that [`PrefetchAnswer::number`] numbers `number`.
+    fn batch_numbered(number: u32) -> Option<usize> {
+        (number != Self::UNNUMBERED).then_some(number as usize)
     }
 
     /// What the batch's prefetch gave for the subject.
@@ -11383,9 +11391,10 @@ pub struct HitLoads {
     /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
     /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
     rows: rustc_hash::FxHashMap<usize, Option<usize>>,
-    /// How the reports read the subjects of their rows of outfmt 1 to 4: which reports' rows their
-    /// batch's prefetch noted ([`HitLoads::anchored_bioseq_in`]).
-    row_reads: RowReads,
+    /// How each report of the walk reads its subjects ([`HitLoads::prefetch_of_report`]), and
+    /// which reports' rows of outfmt 1 to 4 their batch's prefetch noted
+    /// ([`HitLoads::anchored_bioseq_in`]).
+    reads: ReportReads,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
     /// (`ShownInstead::written`, the record writers of line DBID hr-2a: the tables of outfmt 6,
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18; of hr-2b: the pairwise reports, outfmt 0
@@ -11412,56 +11421,115 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
-    /// How each report of the call reads its subjects, by report ([`HitLoads::prefetch_of_report`]):
-    /// empty for loads not made by a call's walk.
-    reads: Vec<ReportRead>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
-/// How a call's reports read the subjects of their query-anchored rows (outfmt 1 to 4,
-/// [`HitLoads::anchored_bioseq_in`]): the reports whose batch's prefetch loaded the subjects and
-/// noted the rows ([`HitLoads::note_rows`] with `bulk`), as runs of reports (first, end) in their
-/// order, and whether some report of the call reads its subjects one by one
-/// (`ReportRead::one_by_one`: its prefetch off or failed). The reports of the batches that
-/// prefetch one after another are one run, so most calls have the first run alone and allocate
-/// nothing.
+/// How a walk's reports read their subjects ([`ReportRead`]) and which of them have rows of the
+/// query-anchored formats (outfmt 1 to 4, [`HitLoads::anchored_bioseq_in`]) that their batch's
+/// prefetch noted ([`HitLoads::note_rows`] with `bulk`), as runs of reports alike in both, in
+/// their order: the reports of one query batch are one run, so most calls have the first run
+/// alone and allocate nothing.
 #[derive(Clone, Debug, Default)]
-struct RowReads {
+struct ReportReads {
     /// The first run.
-    first: Option<(u32, u32)>,
+    first: Option<ReadRun>,
     /// The runs after it.
-    more: Vec<(u32, u32)>,
+    more: Vec<ReadRun>,
+    /// Whether the rows of some run are noted.
+    noted: bool,
+    /// Whether the walk came to a report that reads its subjects one by one
+    /// (`ReportRead::one_by_one`: its prefetch off or failed).
     one_by_one: bool,
 }
 
-impl RowReads {
-    /// The reports `reports` (one batch's) whose rows their batch's prefetch noted.
-    fn note_prefetched(&mut self, reports: std::ops::Range<usize>) {
-        let (first, end) = (reports.start as u32, reports.end as u32);
-        match self.more.last_mut().or(self.first.as_mut()) {
-            Some(last) if last.1 == first => last.1 = end,
-            Some(_) => self.more.push((first, end)),
-            None => self.first = Some((first, end)),
+// The size of the record of the rows alone that it took the place of: a run whose reports are of
+// one batch holds nothing on the heap for it.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ReportReads>() == 40);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<ReportReads>() == 28);
+
+/// One run of [`ReportReads`]: the reports from the end of the run before (0 for the first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadRun {
+    /// The report after its last.
+    end: u32,
+    /// `ReportRead::batch`, numbered as [`PrefetchAnswer::number`] numbers it.
+    batch: u32,
+    one_by_one: bool,
+    prefetch_fails: bool,
+    /// Whether the batch's prefetch noted the rows of its reports.
+    noted: bool,
+}
+
+impl ReportReads {
+    /// Takes the reports `reports` after those held, their rows noted or not.
+    fn extend(&mut self, reports: &[(ReportRead, ReportKeys)], noted: bool) {
+        self.noted |= noted && !reports.is_empty();
+        for (read, _) in reports {
+            let last = self.more.last_mut().or(self.first.as_mut());
+            let run = ReadRun {
+                end: last.as_ref().map_or(0, |last| last.end) + 1,
+                batch: PrefetchAnswer::number(read.batch)
+                    .expect("a query batch's number is a query's index"),
+                one_by_one: read.one_by_one,
+                prefetch_fails: read.prefetch_fails,
+                noted,
+            };
+            match last {
+                Some(last)
+                    if run
+                        == (ReadRun {
+                            end: run.end,
+                            ..*last
+                        }) =>
+                {
+                    last.end = run.end
+                }
+                Some(_) => self.more.push(run),
+                None => self.first = Some(run),
+            }
         }
+    }
+
+    /// The number of the reports held.
+    fn len(&self) -> usize {
+        (self.more.last().or(self.first.as_ref())).map_or(0, |last| last.end as usize)
+    }
+
+    /// Takes the reports of the walk's `reports` up to `end`, the first of them held already: the
+    /// rows of the others are not noted.
+    fn fill(&mut self, reports: &[(ReportRead, ReportKeys)], end: usize) {
+        self.extend(&reports[self.len()..end], false);
+    }
+
+    /// The run of report `report`.
+    fn run(&self, report: usize) -> Option<ReadRun> {
+        let first = self.first?;
+        if report < first.end as usize {
+            return Some(first);
+        }
+        let at = self.more.partition_point(|run| run.end as usize <= report);
+        self.more.get(at).copied()
+    }
+
+    /// How report `report` reads its subjects.
+    fn read(&self, report: usize) -> Option<ReportRead> {
+        let run = self.run(report)?;
+        Some(ReportRead {
+            one_by_one: run.one_by_one,
+            batch: PrefetchAnswer::batch_numbered(run.batch),
+            prefetch_fails: run.prefetch_fails,
+        })
     }
 
     /// Whether the batch's prefetch of report `report` loaded its subjects and noted its rows:
     /// for every report of a call whose prefetch noted rows and none of whose reports reads one
     /// by one (the number by which a writer names the section's query is not read there), else
-    /// for the reports of those runs, by the call's report numbers (as [`HitLoads::scope_of`]
-    /// reads them).
+    /// for the reports of the noted runs, by the call's report numbers (as
+    /// [`HitLoads::scope_of`] reads them).
     fn prefetched(&self, report: usize) -> bool {
-        let Some(first) = self.first else {
-            return false;
-        };
-        if !self.one_by_one {
-            return true;
-        }
-        let after = self
-            .more
-            .partition_point(|&(start, _)| start as usize <= report);
-        let (start, end) = after.checked_sub(1).map_or(first, |at| self.more[at]);
-        (start as usize..end as usize).contains(&report)
+        self.noted && (!self.one_by_one || self.run(report).is_some_and(|run| run.noted))
     }
 }
 
@@ -11912,7 +11980,7 @@ impl HitLoads {
     /// of each of its HSP lists (or HSPs) in the report's order (`None` for an entry that shows
     /// nothing). There is one report per query of the call, numbered by it (a query without hits
     /// gives one without entries), as the writers number the queries: the `_in` answers
-    /// ([`HitLoads::anchored_row_in`]) and `RowReads` read that number. Each load asks NCBI's
+    /// ([`HitLoads::anchored_row_in`]) and `ReportReads` read that number. Each load asks NCBI's
     /// places ([`ScopeWalk`], after the loads `before` of the run: its record of the batches,
     /// rounds and calls before these reports; [`LoadsBefore::none`] for the run's first reports),
     /// which give the subject itself, another sequence (`HitLoad::Shown`) or a lookup that throws.
@@ -12086,7 +12154,6 @@ impl HitLoads {
         // of the walk in place without copying or sorting, consumed by `note_with`.
         let ids =
             (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
-        loads.reads = reports.iter().map(|(read, _)| *read).collect();
         (loads, ids)
     }
 
@@ -12147,6 +12214,7 @@ impl HitLoads {
             FormatThrow::Refused(why) => {
                 loads.refused = Some(why);
                 loads.unordered(walk, (reports, call), &parsed);
+                loads.reads.fill(reports, reports.len());
                 // Their order unknown, such loads give the record nothing sure.
                 walk.take_held();
                 return loads;
@@ -12370,7 +12438,8 @@ impl HitLoads {
                             })),
                             true,
                         );
-                        loads.row_reads.note_prefetched(report..end);
+                        loads.reads.fill(reports, report);
+                        loads.reads.extend(&reports[report..end], true);
                     }
                 }
                 if !ended.get() {
@@ -12403,9 +12472,9 @@ impl HitLoads {
                     continue;
                 }
             } else {
-                // Some report of the call reads its subjects one by one (`RowReads`): every report
+                // Some report of the call reads its subjects one by one (`ReportReads`): every report
                 // reaches this test, and nothing in this walk reads the flag.
-                loads.row_reads.one_by_one = true;
+                loads.reads.one_by_one = true;
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
@@ -12686,6 +12755,7 @@ impl HitLoads {
             loads.scoped.own = Default::default();
             loads.scoped.watched = Default::default();
         }
+        loads.reads.fill(reports, reports.len());
         loads
     }
 
@@ -13742,7 +13812,7 @@ impl HitLoads {
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
             // By report: no key to rename.
-            row_reads: self.row_reads,
+            reads: self.reads,
             writes_shown: self.writes_shown,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
@@ -13759,7 +13829,6 @@ impl HitLoads {
                 .collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
-            reads: self.reads,
         }
     }
 
@@ -14086,9 +14155,9 @@ impl HitLoads {
     }
 
     /// How the report `report` of the call reads its subjects (its batch's prefetch,
-    /// [`ReportRead`]): `None` where these loads are not a call's walk, or it has no such report.
+    /// [`ReportRead`]): `None` where no walk made these loads, or its call has no such report.
     pub fn prefetch_of_report(&self, report: usize) -> Option<ReportRead> {
-        self.reads.get(report).copied()
+        self.reads.read(report)
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run
@@ -14477,7 +14546,8 @@ impl HitLoads {
     #[cfg(test)]
     pub(crate) fn with_prefetched_rows(held: &[(usize, usize)]) -> Self {
         let mut loads = Self::with_held_rows(held);
-        loads.row_reads.note_prefetched(0..1);
+        let report = [(ReportRead::from(false), ReportKeys::Entries(Vec::new()))];
+        loads.reads.extend(&report, true);
         loads
     }
 
@@ -14745,7 +14815,7 @@ impl HitLoads {
         let noted = |key| self.anchored_row_in(report, key).flatten();
         match noted(own) {
             Some(row) => row,
-            None if own == head || self.row_reads.prefetched(report) => own,
+            None if own == head || self.reads.prefetched(report) => own,
             None => noted(head).unwrap_or(head),
         }
     }

@@ -7364,9 +7364,10 @@ pub(super) fn report_values<'a>(
     // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
     // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the
-    // formatter's cut (`RecordReads`); those that the reports of a batch that reads one by one
-    // read, by the rows of each format (`first_report_rows`), below. None where the run's reads
-    // cannot be refused (`BlastpReports::records_reads`).
+    // formatter's cut (`RecordReads`). The reads of a batch that reads one by one follow after
+    // PHI-BLAST's split (`FormatReads::add_run_reads`, from the readings that `report_values`
+    // keeps), a pairwise report's by `pairwise_read_order`. None where the run's reads cannot be
+    // refused (`BlastpReports::records_reads`).
     let mut record_reads = (args.parse_deflines
         && listed_titles.is_none()
         && setup.reports.records_reads())

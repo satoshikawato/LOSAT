@@ -1752,6 +1752,10 @@ fn parsed_shown(
                 .map(|format| super::stage_e_report::format_number(format.outfmt)),
             limit,
         ),
+        scopes_apart: shared::FormatBatches::scopes_apart(
+            formats.iter().map(format_prefetch),
+            limit,
+        ),
     }
 }
 
@@ -1797,11 +1801,12 @@ pub(super) type PrefetchStop = (
 
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
-/// one whose prefetch the walk of the reports' loads takes (`loads`, `loads_format`), the first that
-/// prefetches where the first format does not (`later`, `shared::FormatBatches::later_prefetch`), the
-/// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`; the run's one reader
-/// of the limit: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1, and the
-/// record of the batches before a batch's prefetch takes it, `loaded_before`, review 6, R6-N1;
+/// one whose prefetch the walk of the reports' loads takes (`loads`, `loads_format`), the first
+/// that prefetches where the first format does not (`later`,
+/// `shared::FormatBatches::later_prefetch`), the run's `PRE_FETCH_SEQS_LIMIT`, read once
+/// (`shared::prefetch_seqs_limit`; the run's one reader of the limit: each batch asks `off`, the
+/// run `prefetches_subjects`, review 5, R5a-N1, and the record of the batches before a batch's
+/// prefetch takes it, `loaded_before`, review 6, R6-N1;
 /// `app::check_prefetch_environment` reads the value only to refuse one that NCBI cannot
 /// convert), and what the reports show of the reported sequences at it (`parsed_shown`), for
 /// every batch and the reported sequences (`reported_subjects`).
@@ -2666,7 +2671,8 @@ fn report_loads(
     }));
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     // Outfmt 5 keeps one scope over the call's batches, another format one for each.
-    let after = after_throw(formats.all, call).over_batches(batches.len() > 1);
+    let after = after_throw(formats.all, call)
+        .over_batches(batches.len() > 1, formats.prefetch.shown.scopes_apart);
     // A pairwise report's reads, of the subjects' lengths (`pairwise_read_order`), where its
     // batch reads them one by one.
     let pairwise_keys = |query: usize| -> Result<Option<crate::report::db_subject::PairwiseReads>> {

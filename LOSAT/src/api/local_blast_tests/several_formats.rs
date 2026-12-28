@@ -334,6 +334,61 @@ fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
     assert_owned_formats_as_alone(&argv, &[xml, table]);
     assert_owned_formats_as_alone(&argv, &[table, xml]);
     assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
+    // A table of fields that read nothing of a sequence: its prefetch stops alike.
+    let query_fields = ("6 qseqid evalue", true);
+    assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
+    assert_owned_formats_as_alone(&argv, &[query_fields, xml]);
+}
+
+/// [`a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides`] for outfmt 8, which NCBI
+/// prefetches for at `PRE_FETCH_SEQS_LIMIT=2147483647` alone.
+#[test]
+fn outfmt_8_beside_outfmt_5_stops_at_its_prefetch_without_a_limit() {
+    let test = "outfmt_8_beside_outfmt_5_stops_at_its_prefetch_without_a_limit";
+    let environment = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "2147483647")];
+    if !in_child(module_path!(), test, &environment) {
+        return;
+    }
+    let database = multidb(&["ldan", "ldqn"]);
+    let query = multidb(&["mix2_q.fna"]);
+    let argv = [
+        "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-10",
+    ];
+    assert_owned_formats_as_alone(&argv, &[("5", false), ("8", true)]);
+}
+
+/// [`a_table_beside_outfmt_5_loads_what_an_earlier_query_hides`] for a sequence whose lookup finds
+/// nothing: LOSAT refuses the table's run alone at the batch whose query does not hide it, and so
+/// the table of the call.
+#[test]
+fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds() {
+    let test = "a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let records = read_records("tests/db_search/ids/nlook.fna".as_ref());
+    let letters = records[2].seq().to_vec();
+    let own = "nat|NA000002.1| named annotation track id";
+    let file = TempFasta::new(
+        "no_lookup.fna",
+        &[(own, letters.as_slice()), ("qx", letters.as_slice())],
+    );
+    let query = file.0.display().to_string();
+    for program in ["blastn", "tblastx"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            &query,
+            "-db",
+            "tests/db_search/ids/nlook_v5",
+            "-parse_deflines",
+            "-evalue",
+            "1e-20",
+        ];
+        assert_owned_formats_as_alone(&argv, &[("5", false), ("6", true)]);
+        assert_owned_formats_as_alone(&argv, &[("6", true), ("5", false)]);
+    }
 }
 
 /// A table of fields that read nothing of a sequence before one that reads it, in batches of one

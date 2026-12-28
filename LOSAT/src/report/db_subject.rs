@@ -9931,11 +9931,10 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
 /// several batches the two scopes may give a subject different records, so BLASTN, BLASTX, TBLASTN
 /// and TBLASTX refuse each subject that another sequence may answer for
-/// ([`FormatThrow::over_batches`], `scope_mixed`; the library then runs each format alone); BLASTP
-/// walks once for each answer ([`FormatAnswers`]). The
-/// call's searches by hit list size each walk with their own formats' answer
-/// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
-/// run (review 3 of line DBID pfoff-4, L1).
+/// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
+/// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
+/// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
+/// format's own NCBI run (review 3 of line DBID pfoff-4, L1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunThrow {
     pub after: AfterThrow,
@@ -9957,9 +9956,6 @@ pub struct RunThrow {
     pub bioseq_mixed: bool,
     pub first_row_ends: bool,
     pub keeps_scope: bool,
-    /// Whether some format of a call of the library keeps one scope for the run (outfmt 5) and
-    /// another empties its own after each query batch ([`FormatThrow::and`]).
-    pub scope_mixed: bool,
 }
 
 impl RunThrow {
@@ -9974,7 +9970,6 @@ impl RunThrow {
             bioseq_mixed: false,
             first_row_ends: false,
             keeps_scope: after == AfterThrow::WritesHit,
-            scope_mixed: false,
         }
     }
 
@@ -10044,8 +10039,7 @@ impl RunThrow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThrowRefusal {
     /// A call of the library whose formats NCBI's runs of each end apart after the throw
-    /// (`FormatThrow::and`, `RunThrow::stops_apart`), or read in different scopes over several
-    /// query batches (`FormatThrow::over_batches`): outfmt 0, outfmt 1 to 4, the formats that
+    /// (`FormatThrow::and`, `RunThrow::stops_apart`): outfmt 0, outfmt 1 to 4, the formats that
     /// end the run there (outfmt 13 and 14, and the tables that read the subject after its subject
     /// block, at the rows that read it), outfmt 15 and 16 (which post the error on standard error)
     /// and the other formats (those that read nothing of the subject among them), in one search
@@ -10055,13 +10049,17 @@ pub enum ThrowRefusal {
     Format,
     /// `Format` beside other formats of a call of the library that read the subjects.
     FormatBeside,
+    /// A call of the library over several query batches whose formats read in different scopes
+    /// (outfmt 5 in the run's, the others in each batch's: [`FormatThrow::over_batches`]), whatever
+    /// else its formats refuse.
+    Scopes,
 }
 
 impl ThrowRefusal {
     /// Whether formats that load in orders of their own share the reports
     /// ([`HitLoads::unordered`]).
     pub fn of_several(self) -> bool {
-        matches!(self, ThrowRefusal::Mixed | ThrowRefusal::FormatBeside)
+        self != ThrowRefusal::Format
     }
 
     /// The reason of two formats of one call that refuse for `self` and `other`.
@@ -10079,7 +10077,7 @@ impl ThrowRefusal {
     pub fn words(self) -> &'static str {
         match self {
             ThrowRefusal::Format | ThrowRefusal::FormatBeside => "LOSAT does not write that for outfmt 17",
-            ThrowRefusal::Mixed => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them) or reads in different scopes (outfmt 5 in one scope for the run, the others in one for each query batch), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs may end with different exit statuses or standard errors, where the call has one result and one standard error",
+            ThrowRefusal::Mixed | ThrowRefusal::Scopes => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them) or reads in different scopes (outfmt 5 in one scope for the run, the others in one for each query batch), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs may end with different exit statuses or standard errors, where the call has one result and one standard error",
         }
     }
 }
@@ -10271,9 +10269,6 @@ impl FormatThrow {
                         || one.bioseq_apart(Some(other)),
                     first_row_ends: one.first_row_ends || other.first_row_ends,
                     keeps_scope: one.keeps_scope || other.keeps_scope,
-                    scope_mixed: one.scope_mixed
-                        || other.scope_mixed
-                        || one.keeps_scope != other.keeps_scope,
                 })
             }
         }
@@ -10292,15 +10287,15 @@ impl FormatThrow {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// This answer of a call's formats for reports of a run of several query batches (`several`):
-    /// where the formats keep different scopes (outfmt 5 the run's, every other one batch's:
-    /// `RunThrow::scope_mixed`), a refusal (`ThrowRefusal::Mixed`), whose loads assume no order
+    /// where the formats read in different scopes (`scopes_apart`,
+    /// `common::database::FormatBatches::scopes_apart`: outfmt 5 in the run's, every other one in
+    /// each batch's), a refusal (`ThrowRefusal::Scopes`), whose loads assume no order
     /// ([`HitLoads::of_call`]). In a run of one batch the two scopes are one.
-    pub fn over_batches(self, several: bool) -> Self {
-        match self {
-            FormatThrow::Writes(run) if several && run.scope_mixed => {
-                FormatThrow::Refused(ThrowRefusal::Mixed)
-            }
-            answer => answer,
+    pub fn over_batches(self, several: bool, scopes_apart: bool) -> Self {
+        if several && scopes_apart {
+            FormatThrow::Refused(ThrowRefusal::Scopes)
+        } else {
+            self
         }
     }
 
@@ -13155,11 +13150,11 @@ impl HitLoads {
     /// refuses a throw (`FormatThrow::of_outfmt`'s refusal is of outfmt 17, which those programs
     /// refuse before).
     ///
-    /// The formats of a call whose runs alone end or read apart ([`ThrowRefusal::of_several`]) load in
-    /// orders of their own, some in the batches' prefetch and some one by one, some in a scope that
-    /// still finds an earlier batch's query and some not: there every subject of `reports` is
-    /// taken as read one by one, those that a query hides ([`CallReads::found`],
-    /// [`HitLoads::found_apart`]) among them.
+    /// The formats of a call whose runs alone end or read apart ([`ThrowRefusal::of_several`]) load
+    /// in orders of their own, some in the batches' prefetch and some one by one: there every
+    /// subject of `reports` is taken as read one by one; where some also read in a scope that still
+    /// finds an earlier batch's query and some not ([`HitLoads::scopes_apart`]), those that a query
+    /// hides ([`CallReads::found`]) among them.
     #[inline(never)]
     fn unordered<'p>(
         &mut self,
@@ -13172,6 +13167,7 @@ impl HitLoads {
         // The end of the batch whose prefetch ran last (`batch_end`).
         let mut prefetched_end = None;
         let mixed = self.refused.is_some_and(ThrowRefusal::of_several);
+        let apart = self.scopes_apart();
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
@@ -13183,8 +13179,8 @@ impl HitLoads {
                 // The reads after a report (`CallReads::after`) load one by one too.
                 for key in keys
                     .keys()
-                    .filter(|&key| mixed || !call.found(report, key))
                     .chain(call.prefetched(report).iter().copied().filter(|_| mixed))
+                    .filter(|&key| apart || !call.found(report, key))
                     .chain(call.after(report).iter().copied())
                 {
                     if seen.insert(key) {
@@ -13849,17 +13845,21 @@ impl HitLoads {
         self.found.has(report, key)
     }
 
-    /// Whether the formats of a call that load in orders of their own
-    /// ([`ThrowRefusal::of_several`], [`HitLoads::unordered`]) may write the subject `subject` (`key`), which the scope of the
-    /// batch of report `report` finds as a query in some of them, apart from each other: a format
-    /// whose scope does not hold that query loads it, and another sequence may answer that load,
-    /// or its lookup throws.
+    /// Whether the reports are of several query batches, of formats that read in different scopes
+    /// ([`FormatThrow::over_batches`]).
+    pub fn scopes_apart(&self) -> bool {
+        self.refused == Some(ThrowRefusal::Scopes)
+    }
+
+    /// Whether formats that read in different scopes ([`HitLoads::scopes_apart`]) may write the
+    /// subject `subject` (`key`), which the scope of the batch of report `report` finds as a query
+    /// in some of them, apart from each other: a format whose scope does not hold that query loads
+    /// it, and another sequence may answer that load, or the lookup throws or gives what LOSAT
+    /// refuses in that format's run alone ([`ParsedSubject::fetched`]).
     pub fn found_apart(&self, report: usize, key: usize, subject: &ParsedSubject) -> bool {
-        self.refused.is_some_and(ThrowRefusal::of_several)
+        self.scopes_apart()
             && self.found(report, key)
-            && (self.shown.contains_key(&key)
-                || subject.lookup_throws().is_some()
-                || subject.prefetch_stops().is_some())
+            && (self.shown.contains_key(&key) || subject.fetched(true, HitLoad::Loaded).is_err())
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a

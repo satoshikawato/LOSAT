@@ -472,6 +472,25 @@ fn a_calls_loads_and_later_stop_are_of_its_formats() {
             );
         }
     }
+    // Outfmt 5 keeps one scope for the run; beside it a format that reads or prefetches the
+    // subjects reads them in another (outfmt 8 at the limit `INT_MAX` alone, the archive never).
+    for (outfmts, apart, unlimited) in [
+        (&[5, 6][..], true, true),
+        (&[17, 8, 5], true, true),
+        (&[5, 8], false, true),
+        (&[5, 11], false, false),
+        (&[5, 5], false, false),
+        (&[0, 6], false, false),
+        (&[5], false, false),
+    ] {
+        for (limit, expected) in [(None, apart), (Some(1), apart), (Some(i32::MAX), unlimited)] {
+            assert_eq!(
+                FormatBatches::scopes_apart(of(outfmts), limit),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
 }
 
 // Line DBID dlz-thr-f0: a batch's prefetch fails at a reported subject whose lookup throws on its

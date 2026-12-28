@@ -1425,6 +1425,10 @@ pub(crate) fn parsed_shown(
                 .map(|format| format.report_format().map_or(-1, |format| format as i32)),
             limit,
         ),
+        scopes_apart: shared::FormatBatches::scopes_apart(
+            formats.iter().map(|format| format.prefetch_format()),
+            limit,
+        ),
     }
 }
 
@@ -1535,8 +1539,8 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// number of queries; `writers`: the reports as line RG item X7 sorts them,
 /// `shared::ShownHolders`). Where each batch's reports are a call of their own, the call's batch is
 /// recorded after that walk, with the walk's loads that NCBI's places answered with another
-/// sequence and its order ([`note_loaded`]). Over several batches formats of different scopes refuse
-/// what may differ (`FormatThrow::over_batches`, `shared::refuse_found_apart`).
+/// sequence and its order ([`note_loaded`]). Over several batches formats of different scopes
+/// refuse what may differ (`FormatThrow::over_batches`, `shared::refuse_found_apart`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1578,7 +1582,7 @@ pub(crate) fn reported_subjects(
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
     // holds every batch: `report_stream::Writes::Whole`).
-    let after = after.over_batches(spans.len() > 1);
+    let after = after.over_batches(spans.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,

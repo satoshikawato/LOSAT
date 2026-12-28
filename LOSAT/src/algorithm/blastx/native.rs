@@ -1185,6 +1185,9 @@ pub(super) struct ReportedAsks {
     /// Of several formats, the first that prefetches where the call's first does not
     /// (`FormatBatches::later_prefetch`), whose stop ends the call's one search.
     later: Option<crate::algorithm::common::database::PrefetchFormat>,
+    /// Whether two of the formats read in different scopes over several query batches
+    /// (`FormatBatches::scopes_apart`).
+    scopes_apart: bool,
     /// What the tables read of a holder besides its record (`shared::HolderTables`).
     holder_tables: crate::algorithm::common::database::HolderTables,
     /// Whether the reports may read the reported sequences one by one
@@ -1202,10 +1205,10 @@ pub(super) struct ReportedAsks {
     titles: crate::algorithm::common::database::TitleReads,
 }
 
-/// What the walk of the batches' loads and its note into the run's record follow: the prefetch, the
-/// rows of the reports that read a subject where the prefetch is off (`TabularSpec::subject_fetch`),
-/// and whether NCBI's XML stream can cut the reports (`xml`: outfmt 5 alone,
-/// `common::database::XmlCuts`).
+/// What the walk of the batches' loads and its note into the run's record follow: the prefetch,
+/// the rows of the reports that read a subject where the prefetch is off
+/// (`TabularSpec::subject_fetch`), and whether NCBI's XML stream can cut the reports (`xml`: outfmt
+/// 5 alone, `common::database::XmlCuts`).
 #[derive(Clone, Copy)]
 struct LoadsFormat {
     prefetch: crate::algorithm::common::database::PrefetchFormat,
@@ -1300,6 +1303,7 @@ impl ReportedAsks {
             ),
             loads: None,
             later: None,
+            scopes_apart: false,
             holder_tables: crate::algorithm::common::database::HolderTables::of(
                 crate::blastinput::app::Program::Blastx,
                 matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
@@ -1394,6 +1398,10 @@ impl ReportedAsks {
                 prefetches(),
                 limit,
             );
+            asks.scopes_apart = crate::algorithm::common::database::FormatBatches::scopes_apart(
+                prefetches(),
+                limit,
+            );
             asks.prefetched = Self::at(&options[walked], limit).prefetched;
             asks.one_by_one = Self::at(first, limit).one_by_one;
         }
@@ -1426,6 +1434,7 @@ impl ReportedAsks {
             one_by_one: self.one_by_one || other.one_by_one,
             loads: self.loads.or(other.loads),
             later: self.later.or(other.later),
+            scopes_apart: self.scopes_apart || other.scopes_apart,
             holder_tables: self.holder_tables.or(other.holder_tables),
             throw: self.throw.and(other.throw),
             changed_by_load_throws: self.changed_by_load_throws || other.changed_by_load_throws,
@@ -2036,9 +2045,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let loads_format = asks.loads.unwrap_or_else(|| LoadsFormat::of(options));
     let loads_prefetch = prefetch.in_format(loads_format.prefetch, results, options.gapped);
     // Outfmt 5 keeps one scope over the run's batches, another format one for each.
-    let throw = asks
-        .throw
-        .over_batches(queries_before > 0 || run_queries != Some(queries.len()));
+    let throw = asks.throw.over_batches(
+        queries_before > 0 || run_queries != Some(queries.len()),
+        asks.scopes_apart,
+    );
     let prefetch_queries = &crate::algorithm::common::database::PrefetchQueries::new(
         0,
         Some(queries_before),

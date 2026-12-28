@@ -2254,8 +2254,8 @@ pub(super) fn read_titles(
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
 /// taxids; the batches of the reports' loads (`loads_format`) prefetch the subjects. It reads
-/// `PRE_FETCH_SEQS_LIMIT` once (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
-/// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
+/// `PRE_FETCH_SEQS_LIMIT` once (`shared::prefetch_seqs_limit`); the run makes it once and hands it
+/// to its batches (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
 pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
@@ -2308,6 +2308,10 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             output_formats
                 .iter()
                 .map(|format| format.report_format() as i32),
+            limit,
+        ),
+        scopes_apart: shared::FormatBatches::scopes_apart(
+            output_formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }
@@ -3042,7 +3046,7 @@ pub(super) fn reported_subjects(
         .with_calls_before(database.taxdb.unrecorded_calls());
     // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
     // holds every batch: `x_rpt_stream` streams one format alone).
-    let after = after.over_batches(batches.len() > 1);
+    let after = after.over_batches(batches.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         hit_lists,
         &prefetch,

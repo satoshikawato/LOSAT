@@ -6849,7 +6849,8 @@ impl BioseqRecords {
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-            let mut titles = made.then(|| scope.made_titles(bioseq, subject, &ids));
+            let make_titles = || scope.made_titles(bioseq, subject, &ids);
+            let mut titles = made.then(make_titles);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject: the
@@ -6946,7 +6947,7 @@ impl BioseqRecords {
                         _ => crate::seqid::defline_set::replaces_an_id(&defline.ids),
                     });
                     if bioseq_titled && titles.is_none() {
-                        titles = Some(scope.made_titles(bioseq, subject, &ids));
+                        titles = Some(make_titles());
                     }
                     if let (true, Some(&Err(what))) = (bioseq_titled, titles.as_ref()) {
                         return Err(refused(&format!("a subject Bioseq {what}")));
@@ -6998,7 +6999,7 @@ impl BioseqRecords {
                     );
                     let id = crate::report::defline::listed_subject_id(replaced, || {
                         if row && subject_ids {
-                            titles = Some(scope.made_titles(bioseq, subject, &ids));
+                            titles = Some(make_titles());
                         }
                         match &titles {
                             Some(Ok(titles)) => titles.title(false).map(|title| {
@@ -7026,7 +7027,7 @@ impl BioseqRecords {
                 }
                 _ => {
                     if row && subject_id_reads_title(&ids, title, parse_local) {
-                        titles = Some(scope.made_titles(bioseq, subject, &ids));
+                        titles = Some(make_titles());
                     }
                     if let Some(&Err(what)) = titles.as_ref().filter(|_| made || subject_ids) {
                         records

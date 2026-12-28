@@ -1757,10 +1757,11 @@ pub(super) fn print_object(
     // before the error.
     let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
     let num_descriptions = formatting.counts.num_descriptions;
+    let num_alignments = formatting.counts.num_alignments;
     let deferred = (&formatting.counts, sort, tblastx);
     // The hits that NCBI's report reads (its description table, then its alignments): without a
     // sort the first `shown` of each query, the later ones from `unread_from` on.
-    let shown_hits = num_descriptions.max(formatting.counts.num_alignments);
+    let shown_hits = num_descriptions.max(num_alignments);
     let unread_from = if sort.sorts() { usize::MAX } else { shown_hits };
     'queries: for (q, set) in sets.iter().enumerate() {
         let sources_before = subjects.begin_query();
@@ -1835,25 +1836,9 @@ pub(super) fn print_object(
             stopped = Some((q, unresolved_block(block_query), false));
             break 'queries;
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1517-1530
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4278
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
-        // The description table reads the ranges of both rows of each Std-seg Seq-align of a hit
-        // (`std_range_stops`), then converts each to a Dense-seg (the alignment length of the
-        // hit's line), hit by hit among its first `-num_descriptions` hits; without a sort when
-        // the Seq-id of the next hit's first Seq-align is read, or after the query's last: the
-        // error of the hit's first range that does not read, else of its first conversion that
-        // throws, ends the report after the query's preamble (`stopped`; `range_failed`: the
-        // hit's stop is a range's). Under `-sorthits` or `-sorthsps` the sort and the table read
-        // the hits in the sorted order (`sorted_conversions` of the Seq-aligns that do not
-        // convert or whose ranges do not read, `failed`).
-        // A conversion past the table is the alignment display's (`validate_object_hits`),
-        // which reads no range first.
-        let mut unconverted: Option<Stop> = None;
-        let mut range_failed = false;
+        // The query's Std-seg Seq-aligns that do not read or convert: without a sort (`std_reads`),
+        // and under one (`failed`, for `sorted_conversions`).
+        let mut std_reads = StdReads::default();
         let mut failed = SortFailures::default();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1574
         // Under `-sorthits 3`, whether the `seq_` scores of a Seq-align do not read: the sort reads
@@ -1861,9 +1846,6 @@ pub(super) fn print_object(
         let mut sorted_unread_table = false;
         // With it, the `seq_` scores that it reads (`PlannedQuery::seq_scores`).
         let mut seq_table = Vec::new();
-        let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
-        // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
-        let mut placeholders = Placeholders::new();
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
         // The hits that the report reads (and so loads), known before the lookups.
@@ -1882,7 +1864,7 @@ pub(super) fn print_object(
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
                 Err(_)
-                    if unconverted.is_some()
+                    if std_reads.unconverted.is_some()
                         || !failed.failures.is_empty()
                         || !failed.range_failures.is_empty() =>
                 {
@@ -1930,21 +1912,15 @@ pub(super) fn print_object(
             let same_hit =
                 matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
             // The table processes the run of `unconverted` now, in its own order of reads
-            // (`table_end`): its error is the first of those, else only NCBI's alignment display
-            // reads the run's segments (`display_end`).
-            if !same_hit && unconverted.is_some() {
+            // (`table_end`): its error is the first of those, else the display's (`end_run`).
+            if !same_hit && std_reads.unconverted.is_some() {
                 catch_up_tables!(runs.len());
-                if end.is_none() {
-                    end = display_end(
-                        (&aligns, &align_s_idx),
-                        runs.len() - 1,
-                        formatting.counts.num_alignments,
-                        tblastx,
-                        &mut placeholders,
-                    );
-                }
-                unconverted = None;
-                range_failed = false;
+                std_reads.end_run(
+                    (&aligns, &align_s_idx),
+                    runs.len() - 1,
+                    num_alignments,
+                    tblastx,
+                );
             }
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
@@ -2008,8 +1984,8 @@ pub(super) fn print_object(
                 &align,
                 (align_s_idx.len(), s_idx),
                 (sort, view, tblastx),
-                (num_descriptions, formatting.counts.num_alignments),
-                (&mut unconverted, &mut range_failed, &mut end),
+                (num_descriptions, num_alignments),
+                &mut std_reads,
                 &mut failed,
             ) {
                 catch_up_tables!(s_idx);
@@ -2036,9 +2012,9 @@ pub(super) fn print_object(
         // where the sort does not reach its end: the report then ends at the sort, before any
         // table or alignment).
         let front = front_global(sort_inputs, first_global);
-        // With `end`, the table processes every run before the alignment display reads one
-        // (`validate_object_hits` reads none past `end`).
-        if table_steps && (check_table_eager || end.is_some()) {
+        // With an `end`, the table processes every run before the alignment display reads one
+        // (`validate_object_hits` reads none past it).
+        if table_steps && (check_table_eager || std_reads.end.is_some()) {
             catch_up_tables!(runs.len());
         } else if has_disc {
             // Only under a sort (unsorted, the loop refuses one where the table does not run).
@@ -2076,40 +2052,38 @@ pub(super) fn print_object(
                 sort_inputs,
                 (
                     if sorted_table { num_descriptions } else { 0 },
-                    formatting.counts.num_alignments,
+                    num_alignments,
                 ),
             )? {
-                SortedConversions::Stop(stop) => unconverted = Some(stop),
+                SortedConversions::Stop(stop) => {
+                    stopped = Some((q, super::archive::stop_error(stop), true));
+                    break 'queries;
+                }
                 SortedConversions::Display {
                     at,
                     exception,
-                    placeholders: sorted,
+                    placeholders,
                 } => {
-                    end = Some((at, exception));
-                    placeholders = sorted;
+                    std_reads.end = Some((at, exception));
+                    std_reads.placeholders = placeholders;
                 }
-                SortedConversions::Never(sorted) => placeholders = sorted,
+                SortedConversions::Never(placeholders) => std_reads.placeholders = placeholders,
             }
         }
-        // Without a sort, the table processes the query's last run, with `unconverted`, now
-        // (`table_end`): its first error ends the report, else only NCBI's alignment display reads
-        // the run's segments (`display_end`).
-        if let Some(stop) = unconverted {
+        // Without a sort, the table processes the query's last run, with `unconverted`, now, as
+        // each run before it in the loop.
+        if std_reads.unconverted.is_some() {
             catch_up_tables!(runs.len());
-            if sort.sorts() {
-                stopped = Some((q, super::archive::stop_error(stop), true));
-                break 'queries;
-            }
-            if end.is_none() {
-                end = display_end(
-                    (&aligns, &align_s_idx),
-                    runs.len() - 1,
-                    formatting.counts.num_alignments,
-                    tblastx,
-                    &mut placeholders,
-                );
-            }
+            std_reads.end_run(
+                (&aligns, &align_s_idx),
+                runs.len() - 1,
+                num_alignments,
+                tblastx,
+            );
         }
+        let StdReads {
+            end, placeholders, ..
+        } = std_reads;
         let ended = end.is_some();
         let hits = runs.len();
         let (held_in_hits, refusal) =
@@ -2195,7 +2169,7 @@ pub(super) fn print_object(
         inputs.database.map(|(name, _)| name),
         &[inputs.choice.number],
     )?;
-    let display = (formatting.counts.num_alignments, view, html);
+    let display = (num_alignments, view, html);
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
@@ -2260,7 +2234,7 @@ pub(super) fn print_object(
                 formatting.formatting.report_sort(),
                 [
                     num_descriptions,
-                    formatting.counts.num_alignments,
+                    num_alignments,
                     formatting.formatting.line_length(),
                 ],
                 nucleotide,
@@ -3292,6 +3266,53 @@ fn merge_adds_rows(align: &ReadAlign<'_>, tblastx: bool) -> bool {
         .is_some_and(|(width, minus)| AddFlags::of(tblastx, width, minus) == AddFlags::PreserveRows)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1517-1530
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4278
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// How far the report reads the Std-seg Seq-aligns of one query. The description table reads the
+/// ranges of both rows of each Std-seg Seq-align of a hit (`std_range_stops`), then converts each
+/// to a Dense-seg (the alignment length of the hit's line), hit by hit among its first
+/// `-num_descriptions` hits; without a sort when the Seq-id of the next hit's first Seq-align is
+/// read, or after the query's last: the error of the hit's first range that does not read, else of
+/// its first conversion that throws, ends the report after the query's preamble. A conversion past
+/// the table is the alignment display's (`validate_object_hits`), which reads no range first.
+/// Under `-sorthits` or `-sorthsps` the sort and the table read the hits in the sorted order:
+/// `sorted_conversions` gives `end` and `placeholders`.
+#[derive(Default)]
+struct StdReads {
+    /// The stop of the run that is being read, where the table reads it.
+    unconverted: Option<Stop>,
+    /// Whether that run's stop is a range's.
+    range_failed: bool,
+    /// Where the alignment display's first exception ends the report (`PlannedQuery::end`).
+    end: Option<(usize, crate::ncbi_exception::NcbiException)>,
+    /// The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
+    placeholders: Placeholders,
+}
+
+impl StdReads {
+    /// Ends the run `run`, the last of the query's Seq-aligns `reads` so far, whose stop the
+    /// description table did not meet (`table_end`): only NCBI's alignment display reads its
+    /// segments (`display_end`).
+    fn end_run(
+        &mut self,
+        reads: (&[ReadAlign<'_>], &[u32]),
+        run: usize,
+        num_alignments: usize,
+        tblastx: bool,
+    ) {
+        if self.end.is_none() {
+            let placeholders = &mut self.placeholders;
+            self.end = display_end(reads, run, num_alignments, tblastx, placeholders);
+        }
+        self.unconverted = None;
+        self.range_failed = false;
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
 // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
@@ -3310,11 +3331,7 @@ fn plan_std_align(
     (at, s_idx): (usize, usize),
     (sort, view, tblastx): (ReportSort, PairwiseView, bool),
     (num_descriptions, num_alignments): (usize, usize),
-    (unconverted, range_failed, end): (
-        &mut Option<Stop>,
-        &mut bool,
-        &mut Option<(usize, crate::ncbi_exception::NcbiException)>,
-    ),
+    std_reads: &mut StdReads,
     failed: &mut SortFailures,
 ) -> Result<()> {
     if align.variant() != "std" {
@@ -3324,13 +3341,13 @@ fn plan_std_align(
         return sorted_std_reads(align, at, tblastx, failed);
     }
     let table_reads = s_idx < num_descriptions;
-    if table_reads && !*range_failed {
+    if table_reads && !std_reads.range_failed {
         if let Some(stops) = std_range_stops(align)? {
-            *unconverted = stops.into_iter().flatten().next();
-            *range_failed = true;
+            std_reads.unconverted = stops.into_iter().flatten().next();
+            std_reads.range_failed = true;
         }
     }
-    if unconverted.is_none() && table_reads {
+    if std_reads.unconverted.is_none() && table_reads {
         let converted = align.dense_seg(tblastx);
         // The description table converts without TBLASTX's translation: a Seq-align that only
         // the translation fails is the alignment display's, as below (under a sort,
@@ -3346,24 +3363,24 @@ fn plan_std_align(
                          translation",
                     ));
                 }
-                if end.is_none()
+                if std_reads.end.is_none()
                     && s_idx < num_alignments
                     && !super::archive::is_serial_exception(&exception)
                 {
-                    *end = Some((at, exception));
+                    std_reads.end = Some((at, exception));
                 }
             }
             Err(_) if display_only => {}
-            Err(ReadStop::Stop(stop)) => *unconverted = Some(stop),
+            Err(ReadStop::Stop(stop)) => std_reads.unconverted = Some(stop),
             Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
         }
-    } else if end.is_none() && unconverted.is_none() && s_idx < num_alignments {
+    } else if std_reads.end.is_none() && std_reads.unconverted.is_none() && s_idx < num_alignments {
         // Past the description table, the alignment display converts each Seq-align as it
         // reaches it: the first that throws ends the report there, the later ones are never
         // converted. A stop of another kind is `validate_object_hits`'s.
         if let Err(ReadStop::Stop(Stop::Exception(exception))) = align.dense_seg(tblastx) {
             if !super::archive::is_serial_exception(&exception) {
-                *end = Some((at, exception));
+                std_reads.end = Some((at, exception));
             }
         }
     }

@@ -982,19 +982,19 @@ pub(crate) fn check_setup_letters(
     bioseq: Bioseq<'_>,
     protein: bool,
 ) -> Result<SubjectSetup, RenderError> {
-    let length = seq_vector::SeqMap::of(bioseq)?.length()?;
+    let map = seq_vector::SeqMap::of(bioseq)?;
+    let length = map.length()?;
     if length == 0 {
         return Ok(SubjectSetup::Empty);
     }
-    let inst = bioseq.value().field(member::bioseq::INST);
     letters_in(
-        inst,
+        map.pieces(),
         length,
         if protein { NCBISTDAA } else { NCBI4NA },
         &mut Checks,
     )?;
     if protein {
-        invalid_residues(inst, length)?;
+        invalid_residues(map.pieces(), length)?;
     }
     Ok(SubjectSetup::Read)
 }
@@ -1019,23 +1019,23 @@ const INVALID_RESIDUES: ThrowSite = ThrowSite {
     function: Some("BLAST::ncbi::blast::GetSequenceProtein"),
 };
 
-/// `GetSequenceProtein`'s check of the letters of a protein's map up to `length` (which read in
+/// `GetSequenceProtein`'s check of the letters of a protein's map, `pieces`, up to `length` (which read in
 /// NCBIstdaa, `check_setup_letters`): a letter whose code is past NCBIstdaa's 28 (an ncbieaa
 /// letter other than `A`-`Z`, `-` and `*`, an IUPACaa letter other than `A`-`Z`, an NCBIstdaa
 /// code past 27; probes `of6_s_*` of agent E3, 2026-11-27) throws `Invalid residues found at
 /// positions` with the first 20 positions (`,... (only first 20 shown)` past them). Gaps read as
 /// code 0 (`-`), a residue.
-fn invalid_residues(inst: V<'_>, length: u32) -> Result<(), RenderError> {
+fn invalid_residues(pieces: &[Piece<'_>], length: u32) -> Result<(), RenderError> {
     const SHOWN: usize = 20;
     let mut positions: Vec<u64> = Vec::new();
     let mut more = false;
     let mut position = 0u64;
-    for piece in sequence_map(inst, length)? {
+    for piece in pieces {
         if position >= u64::from(length) {
             break;
         }
         let needed = (position + u64::from(piece.length())).min(u64::from(length)) - position;
-        if let Piece::Data(data, _) = piece {
+        if let Piece::Data(data, _) = *piece {
             let (bytes, _) = data_bytes(data);
             let source = coding(data.choice().0);
             let valid = |code: u8| match source {
@@ -1127,6 +1127,27 @@ impl Piece<'_> {
     }
 }
 
+/// Values of which most Bioseqs have `N` (a sequence map of one segment), held in place then.
+enum Few<T, const N: usize> {
+    Held([T; N]),
+    Many(Vec<T>),
+}
+
+impl<T, const N: usize> std::ops::Deref for Few<T, N> {
+    type Target = [T];
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        match self {
+            Few::Held(values) => values,
+            Few::Many(values) => values,
+        }
+    }
+}
+
+/// The segments of a sequence map.
+type Pieces<'a> = Few<Piece<'a>, 1>;
+
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:708-714
 /// The throw of a map whose segments end before the Bioseq's length (`dl_sum_long`: `cannot
 /// locate segment at 9`). NCBI's kind is `eSeqDataError`, the text of `eDataError`.
@@ -1151,21 +1172,25 @@ fn append_letters(
     protein: bool,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
-    letters_in(inst, length, if protein { NCBIEAA } else { IUPACNA }, out)
+    letters_in(
+        &sequence_map(inst, length)?,
+        length,
+        if protein { NCBIEAA } else { IUPACNA },
+        out,
+    )
 }
 
-/// [`append_letters`] in the coding `target`: ncbieaa or NCBIstdaa for a protein (whose letters
+/// [`append_letters`] of the sequence map `pieces` in the coding `target`: ncbieaa or NCBIstdaa for a protein (whose letters
 /// are written as ncbieaa), IUPACna or NCBI4na for a nucleotide (written as IUPACna); the coding
 /// sets the number of the throw of a coding that does not convert.
 fn letters_in(
-    inst: V<'_>,
+    pieces: &[Piece<'_>],
     length: u32,
     target: u32,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
     let protein = matches!(target, NCBIEAA | NCBISTDAA);
-    let pieces = sequence_map(inst, length)?;
-    out.reserve(written_letters(&pieces, length));
+    out.reserve(written_letters(pieces, length));
     let mut position = 0u32;
     for piece in pieces {
         if position >= length {
@@ -1183,7 +1208,7 @@ fn letters_in(
             ));
         };
         let needed = end.min(length) - position;
-        match piece {
+        match *piece {
             Piece::Gap(_) if out.checks_only() => {}
             Piece::Gap(_) => {
                 let gap =
@@ -1217,9 +1242,9 @@ fn letters_in(
 /// Bioseqs (`seg`, `ref`, a delta's locations) are refused: NCBI fails to find those Bioseqs
 /// (`n_seg`, `n_delta_loc`: `Cannot resolve lcl|Other: unknown`), in a message LOSAT does not
 /// reproduce.
-fn sequence_map(inst: V<'_>, length: u32) -> Result<Vec<Piece<'_>>, RenderError> {
+fn sequence_map(inst: V<'_>, length: u32) -> Result<Pieces<'_>, RenderError> {
     if let Some(data) = inst.get(member::seq_inst::SEQ_DATA) {
-        return Ok(vec![data_piece(data, length)]);
+        return Ok(Few::Held([data_piece(data, length)]));
     }
     if let Some(ext) = inst.get(member::seq_inst::EXT) {
         return match ext.choice() {
@@ -1235,18 +1260,19 @@ fn sequence_map(inst: V<'_>, length: u32) -> Result<Vec<Piece<'_>>, RenderError>
                     }
                     _ => Err(far_pointer()),
                 })
-                .collect(),
-            ("map", _) => Ok(vec![Piece::Gap(length)]),
+                .collect::<Result<_, _>>()
+                .map(Few::Many),
+            ("map", _) => Ok(Few::Held([Piece::Gap(length)])),
             _ => Err(far_pointer()),
         };
     }
     match inst.field(member::seq_inst::REPR).int() {
-        REPR_VIRTUAL | REPR_MAP => Ok(vec![Piece::Gap(length)]),
-        REPR_NOT_SET if length == 0 => Ok(vec![Piece::Gap(0)]),
+        REPR_VIRTUAL | REPR_MAP => Ok(Few::Held([Piece::Gap(length)])),
+        REPR_NOT_SET if length == 0 => Ok(Few::Held([Piece::Gap(0)])),
         REPR_NOT_SET => Err(seq_map_error(
             "CSeq_inst.length of sequence without data should be 0",
         )),
-        _ if length != 0 => Ok(vec![Piece::Gap(length)]),
+        _ if length != 0 => Ok(Few::Held([Piece::Gap(length)])),
         _ => Err(seq_map_error(
             "CSeq_inst.repr of sequence without data should be not_set",
         )),

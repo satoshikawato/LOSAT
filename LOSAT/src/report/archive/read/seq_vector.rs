@@ -18,10 +18,10 @@
 //! changes nothing that a later read depends on: it is left out.
 
 use super::{
-    coding, data_bytes, seq_length, sequence_map, Bioseq, NcbiException, Piece, RenderError,
-    ThrowSite, INCOMPATIBLE_CODINGS, INVALID_LENGTH, INVALID_SEQ_POS, IUPACAA, IUPACNA,
-    KCACHE_SIZE, MOL_AA, NA2_TO_IUPACNA, NA4_TO_IUPACNA, NCBI2NA, NCBI4NA, NCBIEAA, NCBISTDAA,
-    NO_SEGMENT, OUT_OF_RANGE, REPR_MAP, REPR_VIRTUAL, V,
+    coding, data_bytes, seq_length, sequence_map, Bioseq, Few, NcbiException, Piece, Pieces,
+    RenderError, ThrowSite, INCOMPATIBLE_CODINGS, INVALID_LENGTH, INVALID_SEQ_POS, IUPACAA,
+    IUPACNA, KCACHE_SIZE, MOL_AA, NA2_TO_IUPACNA, NA4_TO_IUPACNA, NCBI2NA, NCBI4NA, NCBIEAA,
+    NCBISTDAA, NO_SEGMENT, OUT_OF_RANGE, REPR_MAP, REPR_VIRTUAL, V,
 };
 use crate::report::serial::asn_types::table::member;
 use crate::sequence::stdaa_letters::protein_fasta_letters;
@@ -36,11 +36,11 @@ const CACHE: u32 = KCACHE_SIZE as u32;
 /// (`queries::sequence_map`) and their positions as the map resolves them, each from the one
 /// before.
 pub(crate) struct SeqMap<'a> {
-    pieces: Vec<Piece<'a>>,
+    pieces: Pieces<'a>,
     /// `starts[i]`: the position of piece `i`, for each piece up to the first of
     /// `kInvalidSeqPos` letters (`first_invalid`, whose length every resolution throws: `Invalid
     /// sequence length`); without one, one more: the end of the last piece.
-    starts: Vec<u32>,
+    starts: Few<u32, 2>,
     first_invalid: Option<usize>,
     /// `m_SeqLength` as the constructor sets it: the Bioseq's length, `kInvalidSeqPos` where it
     /// declares 4294967295 (`GetLength` then resolves every segment).
@@ -109,7 +109,7 @@ impl<'a> SeqMap<'a> {
                     "CSeq_inst.ext.map with unset CSeq_inst.length",
                 ))
             }
-            (true, None, REPR_VIRTUAL) => (vec![Piece::Gap(0)], 0),
+            (true, None, REPR_VIRTUAL) => (Few::Held([Piece::Gap(0)]), 0),
             (true, None, REPR_MAP) => {
                 return Err(map_throw(
                     269,
@@ -118,28 +118,7 @@ impl<'a> SeqMap<'a> {
             }
             _ => (sequence_map(inst, declared)?, declared),
         };
-        let mut starts = Vec::with_capacity(pieces.len() + 1);
-        let mut first_invalid = None;
-        let mut at = 0u32;
-        for (i, piece) in pieces.iter().enumerate() {
-            starts.push(at);
-            let length = piece.length();
-            if length == INVALID_SEQ_POS {
-                first_invalid = Some(i);
-                break;
-            }
-            at = match at.checked_add(length) {
-                Some(end) if end != INVALID_SEQ_POS => end,
-                _ => {
-                    return Err(RenderError::Unsupported(
-                        "a Bioseq whose segments pass 2^32 - 2 letters".into(),
-                    ))
-                }
-            };
-        }
-        if first_invalid.is_none() {
-            starts.push(at);
-        }
+        let (starts, first_invalid) = Self::starts(&pieces)?;
         let protein = bioseq.molecule() == MOL_AA;
         // A protein's letters can be `-` whatever their coding: only a nucleotide map's data are
         // tested (by the variant's index, `iupacna`).
@@ -156,6 +135,41 @@ impl<'a> SeqMap<'a> {
             declared,
             protein,
         })
+    }
+
+    /// The positions of `pieces` and the first of them of `kInvalidSeqPos` letters (`starts`,
+    /// `first_invalid`).
+    fn starts(pieces: &[Piece<'_>]) -> Result<(Few<u32, 2>, Option<usize>), RenderError> {
+        if let [piece] = pieces {
+            return Ok(match piece.length() {
+                INVALID_SEQ_POS => (Few::Many(vec![0]), Some(0)),
+                length => (Few::Held([0, length]), None),
+            });
+        }
+        let mut starts = Vec::with_capacity(pieces.len() + 1);
+        let mut at = 0u32;
+        for (i, piece) in pieces.iter().enumerate() {
+            starts.push(at);
+            let length = piece.length();
+            if length == INVALID_SEQ_POS {
+                return Ok((Few::Many(starts), Some(i)));
+            }
+            at = match at.checked_add(length) {
+                Some(end) if end != INVALID_SEQ_POS => end,
+                _ => {
+                    return Err(RenderError::Unsupported(
+                        "a Bioseq whose segments pass 2^32 - 2 letters".into(),
+                    ))
+                }
+            };
+        }
+        starts.push(at);
+        Ok((Few::Many(starts), None))
+    }
+
+    /// The segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
     }
 
     /// `GetLength`: the declared length, else the end of the last segment, whose resolution

@@ -3072,8 +3072,10 @@ fn skipped_version_reports(
     text.split("\nQuery= ")
         .skip(1)
         .map(|report| {
+            // The first line is the query's own title, which may be the accession too.
             let lines = report
                 .lines()
+                .skip(1)
                 .filter(|line| line.starts_with("AAQ00001"))
                 .filter_map(title)
                 .collect();

@@ -299,23 +299,30 @@ pub(crate) fn leading_bytes(haystack: &[u8], byte: u8) -> usize {
     at + haystack[at..].iter().take_while(|&&b| b == byte).count()
 }
 
-/// The bytes of `haystack` that are `byte` (the ends of line of a text that an object stream
-/// counts for its line number). Each chunk of at most 255 bytes is counted in a byte, which no
-/// chunk can overflow, in a loop without an early exit that the compiler's loop vectorizer turns
-/// into vector compares and byte sums: the ends of line of a 20,102-byte archive cost 11.9k
-/// instructions (callgrind) against 95.5k for `filter(..).count()` (19 instructions per 4 bytes).
+/// How many bytes of `haystack` `test` (no branch) holds for. Each chunk of at most 255 bytes is
+/// counted in a byte, which no chunk can overflow, in a loop without an early exit that the
+/// compiler's loop vectorizer turns into vector compares and byte sums: the ends of line of a
+/// 20,102-byte archive cost 11.9k instructions (callgrind) against 95.5k for
+/// `filter(..).count()` (19 instructions per 4 bytes).
 #[inline]
-pub(crate) fn count_byte(haystack: &[u8], byte: u8) -> usize {
+pub(crate) fn count_where(haystack: &[u8], test: impl Fn(u8) -> bool) -> usize {
     haystack
         .chunks(usize::from(u8::MAX))
         .map(|chunk| {
             usize::from(
                 chunk
                     .iter()
-                    .fold(0u8, |count, &b| count + u8::from(b == byte)),
+                    .fold(0u8, |count, &b| count + u8::from(test(b))),
             )
         })
         .sum()
+}
+
+/// The bytes of `haystack` that are `byte` (the ends of line of a text that an object stream
+/// counts for its line number).
+#[inline]
+pub(crate) fn count_byte(haystack: &[u8], byte: u8) -> usize {
+    count_where(haystack, |b| b == byte)
 }
 
 /// The bytes of `block` that are `byte`, as the high bits of the bytes of two words: bit

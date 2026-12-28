@@ -1,0 +1,83 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+s1 subject one                                                        225      225    100%   1e-63  99%       
+s2 subject two                                                        212      212    99%    1e-59  97%       
+
+
+
+Query_1  1    CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  60
+0        101  ............................................................  160
+1        102   .......................................C...................  160
+
+Query_1  61   AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+0        161  C...........................................................  220
+1        161  C...................A.......................................  220
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 108003
+
+
+Query= q2 query two
+
+Length=100
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+s2 subject two                                                        181      181    100%   2e-50  98%       
+nowhere Unknown                                                       192      385    80%    7e-54  99%       
+s1 subject one                                                        192      192    50%    7e-54  99%       
+
+
+
+Query_2  1    AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACT  60
+1        231  ..............................A.............................  290
+0        231  ..................................................            280
+
+Query_2  61   CCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA  100
+1        291  ..........A.............................  330
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 108003
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

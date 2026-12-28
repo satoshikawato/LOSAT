@@ -42,11 +42,12 @@ fn a_warning_is_in_losats_words_and_the_id_stays_as_it_is() {
         String::from_utf8(message).unwrap(),
         "q1 CSeqVector_CI: a:  q1 CSeqVector_CI: a: Sequence letters: cannot locate segment at 30 "
     );
-    // sorted by NCBI's text, then mapped; the no-hit suffix follows
-    let message = xml_message(b"Q", &[warning, "A".into()], false).unwrap();
+    // beside another message it keeps the order it is given in, NCBI's (`sorted_query_messages`);
+    // the no-hit suffix follows
+    let message = xml_message(b"Q", &[KA.into(), warning], false).unwrap();
     assert_eq!(
         String::from_utf8(message).unwrap(),
-        "Q:  Q: A Sequence letters: cannot locate segment at 30  No hits found"
+        format!("Q:  Q: {KA} Sequence letters: cannot locate segment at 30  No hits found")
     );
 }
 

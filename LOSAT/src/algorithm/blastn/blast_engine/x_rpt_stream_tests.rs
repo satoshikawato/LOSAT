@@ -108,7 +108,7 @@ fn checked_as(
         metadata: super::super::subject_metadata_from_records(subjects, |index| {
             subjects[index].sequence.len()
         }),
-        packed: Vec::new(),
+        packed: std::sync::OnceLock::from(super::super::PackedRecords::default()),
     };
     let batching = QueryBatching {
         fixed: Some(batch_size),

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, overload
 
 from . import _pylosat
-from ._pylosat import HspTable
+from ._pylosat import HspTable, TableRow
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -270,13 +270,52 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 
 @dataclass(frozen=True)
 class SubjectHits:
-    """The HSPs of one query against one subject in one round."""
+    """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
+    with `phi_pattern`, round 1 gives a subject one entry for each pattern occurrence that found
+    it."""
 
     q_idx: int
     s_idx: int
     hsps: HspTable
     round: int = 1
     """The round of the HSPs (`Hsp.round`): 1 in a search without rounds."""
+    row: TableRow | None = None
+    """The values of the subject's row in NCBI's description table of this query and round (the
+    columns Max Score, Total Score, Query Cover, E value and Per. Ident; `-outfmt 0 -sorthits`
+    writes them as Score (Bits), Total Score, Query cover, E Value and Max Ident), where the
+    search was asked for them (`subject_rows=True` of `Search.run` and `Search.batches`): those of
+    the table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit
+    list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
+    tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
+    bit score the row shows. Subjects that the table shows in one row each have that row's values,
+    whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
+    them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
+    takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
+    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. psiblast's
+    table has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
+    order): a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
+    the row shows the first in the hit list's order. The PHI-BLAST round of a
+    `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
+    its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
+    table because the query's first occurrence has no hits. In that round `percent_identity` is 0:
+    NCBI's PHI-BLAST search counts no identities for the table to read (the `Hsp`s count those of
+    the alignment).
+
+    Query Cover is the table's: in percent of the query record's length (the report's `Length=`
+    line; for a query id repeated under `parse_deflines`, its first record's), not of the
+    `query_loc` range that `qcovs` and `Hsp.query_length` take; rounded to a whole percent, 99
+    where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
+    which the PHI-BLAST round names where such records come before the query it searched. The
+    `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
+    there. Where the table shows in one row subjects whose Seq-ids match but which are not one
+    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of
+    them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
+    cover on the rows of the first and `N/A` on those of the later ones.
+
+    `None`: where the search was not asked for them, and where NCBI's table has no row for the
+    subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
+    empty or starts with a gap, TBLASTN's HSP whose Std-segs have no accurate lengths, BLASTN's
+    gapped HSP whose query row lies left of the record)."""
 
 
 @dataclass(frozen=True)
@@ -294,15 +333,26 @@ class QueryHits:
     """The statistics of the rounds of the view, from its first round (`rounds`)."""
 
     def subjects(self) -> list[SubjectHits]:
-        """The subjects with HSPs for this query, in the order of the hit list, round after round
-        (a subject found again in a later round comes again there)."""
+        """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
+        in hit-list order.
+
+        In multi-round `psiblast`, a subject found again in a later round comes back as another
+        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
+        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
+        for each.
+        """
         return [
-            SubjectHits(self.q_idx, s_idx, hsps, round)
-            for s_idx, round, hsps in self.hsps._subjects()
+            SubjectHits(self.q_idx, s_idx, hsps, round, row)
+            for s_idx, round, hsps, row in self.hsps._subjects()
         ]
 
     def subject(self, s_idx: int) -> SubjectHits | None:
-        """The HSPs of this query against subject `s_idx` in the first round where it has any."""
+        """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
+
+        In multi-round `psiblast`, its round is the first round in this view with hits for
+        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
+        is 1, this one holds the HSPs of the first pattern occurrence that found it.
+        """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 
     def rounds(self) -> list[QueryHits]:
@@ -421,8 +471,12 @@ class Batch:
 class Batches(Iterator[Batch]):
     """A search of one query batch at a time; each step searches one batch.
 
-    Leaving the loop stops the search, and Ctrl-C does so between two batches. The GIL is released
-    while a batch runs.
+    Leaving the loop stops the search, and Ctrl-C does so between two batches: its
+    `KeyboardInterrupt` carries nothing, and the batches before keep their diagnostics. A step that
+    fails raises `LosatError` with what the failing batch wrote before the failure in
+    `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
+    call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
+    error.diagnostics_bytes`. The GIL is released while a batch runs.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -539,12 +593,19 @@ class Search:
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Outcome:
         """Runs the search; `outfmt` names the reports, as the values of `-outfmt`.
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
-        path. The GIL is released. Without reports, Ctrl-C stops the search between two query
-        batches. With reports the engine runs in one call, and Ctrl-C takes effect when it returns.
+        path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
+        description table (`SubjectHits.row`); without it the search makes none. The GIL is
+        released. Without reports, Ctrl-C stops the search between two query batches; its
+        `KeyboardInterrupt` carries nothing. With reports the engine runs in one call, and Ctrl-C
+        takes effect when it returns. A failure raises `LosatError` with what the call wrote before
+        it: `diagnostics_bytes`, and with reports `reports`, the bytes of each requested report up to
+        the failure (a search that fails in a later query batch has written the reports of the
+        batches before, as the command line has; a format whose search did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
         reports, hsps, stats, rounds, diagnostics = _pylosat.run(
@@ -554,6 +615,7 @@ class Search:
             _subject(subject),
             formats,
             _pattern(phi_pattern),
+            subject_rows,
         )
         return Outcome(
             [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
@@ -572,7 +634,8 @@ class Search:
 
         Outfmt 13 and 14 come through here: their side files lie next to `path`. Returns what the
         command line writes to its standard error (`FileOutcome`). `phi_pattern` as `run`'s. The
-        GIL is released.
+        GIL is released. A failure raises `LosatError` with the diagnostics written before it in
+        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it.
         """
         return FileOutcome(
             _pylosat.run_to_file(
@@ -592,9 +655,12 @@ class Search:
         subject: Sequences | Database,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` as `run`'s."""
+        `phi_pattern` and `subject_rows` as `run`'s. A failure of the inputs or of the search's
+        start raises `LosatError` here (a start's with the messages it wrote in
+        `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`)."""
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -602,13 +668,18 @@ class Search:
                 _query(query),
                 _subject(subject),
                 _pattern(phi_pattern),
+                subject_rows,
             )
         )
 
 
 @dataclass(frozen=True)
 class ToolOutput:
-    """What a database program writes: its standard output and its standard error."""
+    """What a database program writes: its standard output and its standard error.
+
+    A program that fails writes them too: its exception holds them in `output_bytes` and
+    `diagnostics_bytes` (`LosatError`).
+    """
 
     bytes: bytes
     """The standard output's bytes."""
@@ -644,7 +715,9 @@ def blastdbcmd(*words: str, input: bytes | str = b"") -> ToolOutput:
 
     `input` is what the command line reads as standard input (`-entry_batch -`, `-ipg_batch -`,
     `-taxidlist -`), so a batch of ids can be given from memory. A failure raises `SearchError`
-    with what the command line writes to its standard error. The GIL is released.
+    with what the command line writes to its standard error; an id of a batch that is not found
+    fails so (`Skipped`, exit status 1 on the command line) after the records of the others are
+    written, which the exception's `output_bytes` holds. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blastdbcmd(list(words), data))

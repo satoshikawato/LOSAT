@@ -1,0 +1,5 @@
+TITLE dmh1
+DBLIST dmh
+SEQIDLIST dm1.txt
+NSEQ 3
+LENGTH 60

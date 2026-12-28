@@ -194,14 +194,18 @@ impl NameBlockers<'_> {
     /// Whether NCBI's handle tree `tree` surely blocks (`Some(true)`), surely leaves open
     /// (`Some(false)`) or may block (`None`, `Unknown`) the name match of a `pir` or `prf`
     /// accession alone whose packed prefix (`mask_handle::textseq_pack_prefix`) is `prefix`
-    /// (`None`: it does not pack, and nothing blocks it; [`only_name_lookup`]).
+    /// (`None`: it does not pack, and nothing blocks it; [`only_name_lookup`]). Known handles
+    /// answer only for a tree whose accessions they keep (`UnpackedAccessions::keeps`); of
+    /// another they know nothing (`None`, line RG-KB item 12i-d2).
     fn blocks_packed(self, tree: u8, prefix: Option<&[u8]>) -> Option<bool> {
         let Some(prefix) = prefix else {
             return Some(false);
         };
         match self {
             NameBlockers::Unknown => None,
-            NameBlockers::Known(held, moment) => Some(held.blocks_until(tree, prefix, moment)),
+            NameBlockers::Known(held, moment) => held
+                .keeps(tree)
+                .then(|| held.blocks_until(tree, prefix, moment)),
         }
     }
 }
@@ -474,9 +478,10 @@ pub(crate) fn weak_match_holds_with(
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
 /// NCBI's weak match of the pair of [`weak_match_holds_with`]: `Some(true)` where it surely takes
 /// `query`'s id, `Some(false)` where it surely does not, and `None` where only the name lookup of
-/// a `pir` or `prf` accession alone that packs would take it and `blockers` do not tell whether
-/// the name's tree blocks that lookup (`NameBlockers::Unknown`). [`AddedHandles::finds`] keeps
-/// such a handle as one that may be in NCBI's set of matching handles.
+/// a `pir` or `prf` accession alone that packs would take it ([`only_name_match`]) and `blockers`
+/// do not tell whether the name's tree blocks that lookup (`NameBlockers::Unknown`, or known
+/// handles that do not keep that tree, [`NameBlockers::blocks_packed`]). [`AddedHandles::finds`]
+/// keeps such a handle as one that may be in NCBI's set of matching handles.
 fn weak_match_with(
     reported: &ParsedSeqId,
     query: &ParsedSeqId,
@@ -506,22 +511,50 @@ fn weak_match_with(
             return Some(true);
         }
     }
-    match only_name_lookup(reported) {
-        Some((accession, prefix))
-            if held.accession.is_none()
-                && held.version.is_none()
-                && held.release.is_none()
-                && held
-                    .name
-                    .as_deref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(accession)) =>
-        {
-            blockers
-                .blocks_packed(handle_tree(query), prefix)
-                .map(|blocks| !blocks)
-        }
-        _ => Some(false),
-    }
+    only_name_match(reported, query).map_or(Some(false), |(tree, prefix)| {
+        blockers.blocks_packed(tree, prefix).map(|blocks| !blocks)
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
+/// Whether NCBI's scope can get a Bioseq with the ids `bioseq` for `id` by the name match of a
+/// `pir` or `prf` accession alone (`eOnlyName`, [`only_name_match`]) where no id of it finds `id`
+/// by its own keys: one of its ids has that name and nothing else (a database load built of the
+/// line that holds `id` by its local form, `lcl|AB12|gb||AB12` for `pir|AB12|`; line RG-KB item
+/// 12i-d2). The other weak matches of its ids are not excluded (`pir|AB12.1|` matches too: an
+/// accession without a version matches each version of it, seq_id_tree.cpp:1469-1479); the scope
+/// gets the same Bioseq whichever match finds it.
+/// An accession that does not pack asks the name match too (NCBI BLAST+ 2.17.0 writes the Bioseq
+/// of `lcl|ABCDE12|gb||ABCDE12` for `pir|ABCDE12|`, rows `kb12id2_al6_*`).
+/// Whether the match holds is [`loaded_find`]'s.
+pub(crate) fn found_by_name_alone(bioseq: &[ParsedSeqId], id: &ParsedSeqId) -> bool {
+    bioseq
+        .iter()
+        .all(|held| !matches!(scope_find_keys(held, id), KeysFind::Own))
+        && bioseq
+            .iter()
+            .any(|held| only_name_match(id, held).is_some())
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// Where `reported` is a `pir` or `prf` accession alone ([`only_name_lookup`]) and `query` an id
+/// with that name and nothing else (`eOnlyName`): the handle tree of `query` (`handle_tree`) and
+/// the accession's packed prefix (`None`: it does not pack), whose unpacked accessions in that
+/// tree skip the match ([`NameBlockers`]).
+fn only_name_match<'a>(
+    reported: &'a ParsedSeqId,
+    query: &ParsedSeqId,
+) -> Option<(u8, Option<&'a [u8]>)> {
+    let (accession, prefix) = only_name_lookup(reported)?;
+    let held = query.textseq()?;
+    (held.accession.is_none()
+        && held.version.is_none()
+        && held.release.is_none()
+        && held
+            .name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(accession)))
+    .then(|| (handle_tree(query), prefix))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
@@ -531,15 +564,30 @@ fn weak_match_with(
 /// skips a handle that the one it holds is better than): both in one tree
 /// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
 /// a version where `other` has none or a lower one. Ids of no text tree have no version.
-pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-    use super::mask_handle::handle_tree;
-    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
-        return false;
-    };
-    handle_tree(better) == handle_tree(other)
-        && text
-            .version
-            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+fn better_handle(better: HandleRank, other: HandleRank) -> bool {
+    better.tree == other.tree && better.version > other.version
+}
+
+/// What NCBI's walk of the handles that an id matches weakly asks of one ([`weak_match_ends_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HandleRank {
+    /// `mask_handle::handle_tree`.
+    pub(crate) tree: u8,
+    /// `None` without one, as every id of no text tree is.
+    pub(crate) version: Option<i32>,
+    /// `mask_handle::mask_handle_order` of its packed value.
+    pub(crate) order: u64,
+}
+
+impl HandleRank {
+    pub(crate) fn of(id: &ParsedSeqId) -> Self {
+        use super::mask_handle::{mask_handle_order, mask_handle_packed};
+        Self {
+            tree: handle_tree(id),
+            version: id.textseq().and_then(|text| text.version),
+            order: mask_handle_order(mask_handle_packed(id)),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -556,8 +604,11 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 /// in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
 /// `tpg|X.2|`, two trees). The one owner of this choice: the archive's listed record
 /// (`report::db_subject::archive_listed`), blast_formatter's `-subject` Bioseqs and loaded
-/// database sequences (line DBID item s7wk-a11), and the query Bioseqs added one by one
-/// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB).
+/// database sequences (line DBID item s7wk-a11), the query Bioseqs added one by one
+/// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB),
+/// the Bioseqs makeblastdb's feature lookups find (`writedb::asn_defline`, through
+/// [`weak_match_ends`]; item wm-wdb of line RG-KB), and the database sequences that a run's scope
+/// loaded (`report::db_subject::IdMatch::best`, through [`weak_match_ends_of`]).
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
     weak_match_choice_of(held, |_| true)
 }
@@ -570,14 +621,43 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
 ) -> Option<T> {
-    use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
-    let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
-    // `better_handle` holds only within one text tree.
-    let tree = |at: usize| held[at].0.textseq().map(|_| handle_tree(held[at].0));
+    let mut holders = weak_match_ends_of(&ranks(held), sure)
+        .into_iter()
+        .map(|at| at.map(|at| held[at].1));
+    let first = holders.next()??;
+    holders.all(|holder| holder == Some(first)).then_some(first)
+}
+
+/// Every holder at which NCBI's walk of [`weak_match_choice`] may end among `held` (every handle
+/// sure), each once, in the order of `held`; `None` where the walk takes no handle (`held` is
+/// empty). For makeblastdb's feature lookups (`writedb::asn_defline`), which keep every pick of a
+/// tie rather than one holder.
+pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Vec<Option<T>> {
+    let mut ends = Vec::new();
+    for at in weak_match_ends_of(&ranks(held), |_| true) {
+        let holder = at.map(|at| held[at].1);
+        if !ends.contains(&holder) {
+            ends.push(holder);
+        }
+    }
+    ends
+}
+
+fn ranks<T>(held: &[(&ParsedSeqId, T)]) -> Vec<HandleRank> {
+    held.iter().map(|(id, _)| HandleRank::of(id)).collect()
+}
+
+/// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
+/// end, `None` first where it may take none.
+pub(crate) fn weak_match_ends_of(
+    held: &[HandleRank],
+    sure: impl Fn(usize) -> bool,
+) -> Vec<Option<usize>> {
+    let better = |a: usize, b: usize| better_handle(held[a], held[b]);
     let mut order: Vec<(u64, usize)> = held
         .iter()
         .enumerate()
-        .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
+        .map(|(at, handle)| (handle.order, at))
         .collect();
     order.sort_unstable();
     // The handles that the walk may have taken after the groups so far (`None`: none yet). A
@@ -585,15 +665,14 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
     // than `m` (it takes only a handle that the one before is not better than), so the walk ends
     // at a member `m` exactly where the members that `m` is not better than can come first and
-    // leave a handle not better than `m`: where another member is of another tree than `m` (or of
-    // none; walked last of them, it leaves a handle of its tree), or where no sure member is better
-    // than `m` and the one before is not either (the members that `m` is better than come after
-    // it). It ends at the one before where that one is better than every sure member.
+    // leave a handle not better than `m`: where another member is of another tree than `m` (walked
+    // last of them, it leaves a handle of its tree), or where no sure member is better than `m` and
+    // the one before is not either (the members that `m` is better than come after it). It ends at
+    // the one before where that one is better than every sure member.
     let mut taken: Vec<Option<usize>> = vec![None];
     for group in order.chunk_by(|a, b| a.0 == b.0) {
         let members = || group.iter().map(|&(_, at)| at);
-        let apart =
-            |m: usize| members().any(|o| o != m && (tree(o).is_none() || tree(o) != tree(m)));
+        let apart = |m: usize| members().any(|o| held[o].tree != held[m].tree);
         let topped = |m: usize| members().any(|o| sure(o) && better(o, m));
         let mut next = Vec::new();
         for &before in &taken {
@@ -611,9 +690,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
         next.dedup();
         taken = next;
     }
-    let mut holders = taken.into_iter().map(|at| at.map(|at| held[at].1));
-    let first = holders.next()??;
-    holders.all(|holder| holder == Some(first)).then_some(first)
+    taken
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -972,10 +1049,18 @@ impl ScopeIndex {
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
-    /// counts a later record with that id (`query_batch::Meets::Repeat`). Asked with own keys
-    /// only: a weak key (`kind_keys`), in the same store, gives its first Bioseq too.
+    /// counts a later record with that id (`query_batch::Meets::Repeat`). A weak key
+    /// (`kind_keys`), in the same store, gives its first Bioseq too: `holds_before` asks with
+    /// those as well.
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.get(key).map(|held| (held >> 1) as usize)
+    }
+
+    /// Whether a Bioseq numbered below `end` has one of the keys `keys`: a key holds its first
+    /// Bioseq ([`Held`]), so one that a later Bioseq has too answers as in a store that ends there.
+    fn holds_before(&self, keys: &[u64], end: usize) -> bool {
+        keys.iter()
+            .any(|&key| self.first_holder(key).is_some_and(|item| item < end))
     }
 
     /// The first Bioseq that holds `id` itself (an own key, `defline_set::scope_keys`): the least
@@ -1640,13 +1725,15 @@ pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for 
 /// else the handles of the rest of the run decide (another database sequence loaded or reported
 /// before, a query read with `-parse_deflines`): `Unsure`, which LOSAT refuses (line RG-KB item
 /// 12i-c: NCBI 2.17.0 gets `lcl|AB12|gb||AB12 ^A pir|AB12` for `pir|AB12` alone, and not where
-/// `gb|AB34|NAMEX` is reported in the same run). Where the lookup knows the handles' unpacked
-/// accessions (`blockers`: `NameBlockers::Known`, which hold those of `registered`; line RG-F3
-/// item WKF), they decide that skipped match ([`weak_match_holds_with`]), and nothing is
-/// `Unsure`; the other callers ask with `NameBlockers::Unknown`. Both answers take the one owner
-/// of the blocker rule, `mask_handle::UnpackedAccessions` (line RG-KB item 12i-d, decision
-/// KB-12id-1): an `Unknown` lookup asks it of the handles of `registered` alone, which are a part
-/// of the run's at any lookup: a block there is sure, an open tree is not.
+/// `gb|AB34|NAMEX` is reported in the same run). Where the lookup knows the run's handles'
+/// unpacked accessions in that tree (`blockers`: `NameBlockers::Known`, line RG-F3 item WKF),
+/// they decide that skipped match with those of `registered`, which the load registers before
+/// the scope matches its Bioseq (a caller may ask before it notes the load's ids), and nothing is
+/// `Unsure` (line RG-KB item 12i-d2: blast_formatter's database loads); the search programs ask
+/// with `NameBlockers::Unknown`. Both answers take the one owner of the blocker rule,
+/// `mask_handle::UnpackedAccessions` (line RG-KB item 12i-d, decision KB-12id-1): an `Unknown`
+/// lookup asks it of the handles of `registered` alone, which are a part of the run's at any
+/// lookup: a block there is sure, an open tree is not.
 pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     bioseq: &[ParsedSeqId],
     registered: impl Fn() -> I,
@@ -1660,23 +1747,33 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
         match scope_find_keys(held, id) {
             KeysFind::None => {}
             KeysFind::Own => return LoadedFind::Found,
-            KeysFind::Weak if weak_match_holds_with(id, held, blockers) => {
+            KeysFind::Weak if weak_match_holds_with(id, held, NameBlockers::Unknown) => {
                 return LoadedFind::Found
             }
-            // The keys widen the exact rule of the pair: no match, except NCBI's skipped
-            // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
-            // decide (known handles have decided it above).
-            KeysFind::Weak if matches!(blockers, NameBlockers::Known(..)) => {}
-            // Not known: the sequence's own handles (`registered`) are held at the lookup. Where
-            // the match holds with them alone, the rest of the run's handles decide (`Unsure`);
-            // where they block it, or the pair has no such match, it is not found.
             KeysFind::Weak => {
+                // The keys widen the exact rule of the pair: no match, except NCBI's skipped
+                // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's
+                // handles decide.
+                let Some((tree, Some(prefix))) = only_name_match(id, held) else {
+                    continue;
+                };
+                // The sequence's own handles (`registered`) are held at the lookup: where they
+                // block the match, it is not found; else the run's handles `blockers` decide,
+                // and where they are not known for that tree, the scope gets it or not by them
+                // (`Unsure`).
                 let own: &UnpackedAccessions = own_handles.get_or_insert_with(|| {
                     UnpackedAccessions::of(
                         registered().filter_map(super::mask_handle::unpacked_accession),
                     )
                 });
-                unsure |= weak_match_holds_with(id, held, NameBlockers::Known(own, own.now()));
+                if own.blocks(tree, prefix) {
+                    continue;
+                }
+                match blockers.blocks_packed(tree, Some(prefix)) {
+                    Some(false) => return LoadedFind::Found,
+                    Some(true) => {}
+                    None => unsure = true,
+                }
             }
         }
     }
@@ -2157,6 +2254,15 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// Whether a query numbered below `end` has one of the keys `keys` (of the keys alone, which
+    /// number no query: any query).
+    fn holds_before(self, keys: &[u64], end: usize) -> bool {
+        match self {
+            QueryFinds::Keys(set) => set.holds_any(keys),
+            QueryFinds::Index(index) => index.shown.holds_before(keys, end),
+        }
+    }
+
     /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
     /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
     /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.
@@ -2167,6 +2273,38 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+// `common::database::stop_lookup_unsure`: the formatter keeps its scope after a batch in outfmt
+// 5 only)
+/// The queries that NCBI's scope holds at the prefetch of a batch, as a scope of `-parse_deflines`
+/// queries has their ids (`query_batch::QueryScopes::at_prefetch`): in the run's scope those of
+/// the batch and of the batches before it, numbered below `end`; a query of a later batch, which
+/// the scope may hold already, is none of them, and hides no other that has the same id.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FindsAtPrefetch<'a> {
+    finds: QueryFinds<'a>,
+    end: usize,
+}
+
+impl<'a> FindsAtPrefetch<'a> {
+    /// The queries of `finds` numbered below `end` (every query of the keys alone).
+    pub(crate) fn new(finds: QueryFinds<'a>, end: usize) -> Self {
+        Self { finds, end }
+    }
+
+    /// Whether these queries surely find a reported sequence with the keys `keys`:
+    /// [`QueryIndex::surely_finds`] of an index of them.
+    pub(crate) fn surely_finds(self, keys: &ReportedKeys) -> bool {
+        self.finds.holds_before(&keys.own, self.end)
+    }
+
+    /// Whether these queries find a reported sequence with the keys `keys`, by the id itself or
+    /// weakly: whether [`QueryIndex::found`] of an index of them is `Some`.
+    pub(crate) fn finds(self, keys: &ReportedKeys) -> bool {
+        self.surely_finds(keys) || self.finds.holds_before(&keys.weak, self.end)
     }
 }
 

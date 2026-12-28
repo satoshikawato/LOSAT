@@ -768,19 +768,19 @@ pub fn read_search_inputs<I: InputBytes + ?Sized>(
     let read_options = ReadOptions::of(program, command);
     let parse_deflines = read_options.parse_deflines();
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
-    let source = |role: Role, bytes: &I| {
+    let source = |role: Role, reader| {
         let config =
             reader_config(program, role, files, data_loaders).with_parse_deflines(parse_deflines);
         let config = match strand_of(command) {
             Some(strand) if role == Role::Query => config.with_strand(strand),
             _ => config,
         };
-        let mut source = FastaInputSource::from_reader(bytes.reader(), config);
+        let mut source = FastaInputSource::from_reader(reader, config);
         source.set_id_scope(scope.clone());
         source
     };
-    let subject = read_source(source(Role::Subject, subject), Role::Subject)?;
-    let (query, query_end) = read_query_source(source(Role::Query, query), query);
+    let subject = read_source(source(Role::Subject, subject.reader()), Role::Subject)?;
+    let (query, query_end) = read_query_source(source(Role::Query, query.reader()), query);
     Ok(InputRecords {
         query,
         query_end,

@@ -145,7 +145,7 @@ fn an_input_of_the_host_registers_as_its_bytes() {
     for text in texts() {
         for (program, role) in [("blastn", 0), ("blastn", 1), ("blastp", 0), ("blastp", 1)] {
             for (loaders, ids) in [(true, false), (false, false), (true, true)] {
-                let what = format!("{program} {role} {loaders} {ids} {:?}", text.escape_ascii());
+                let what = format!("{program} {role} {loaders} {ids} {}", text.escape_ascii());
                 let what = &what[..what.len().min(200)];
                 let of_bytes = captured::register(program, role, loaders, ids, &text);
                 let held = of_bytes.as_ref().ok().and_then(|(handle, _)| kept(*handle));

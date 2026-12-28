@@ -464,7 +464,9 @@ pub fn register_inputs<'a>(
         ),
         None => (query, subject),
     };
-    let read = |query: Input<'_>, subject: Input<'_>| {
+    let read = |query: Input<'_>,
+                subject: Input<'_>|
+     -> Result<Result<losat::api::InputRecords, String>, String> {
         let read = losat::web_adapter::read_search_inputs(
             program.api(),
             &command,

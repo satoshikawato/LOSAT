@@ -1939,9 +1939,9 @@ of a row is one argument, so a cell with spaces is a list of names). `multidb/` 
   differ from the subject's own.
 - `xnN` / `vnN`, `s140nN` / `bnP` / `bnU` (line DBID hlb 2e; rows `db.hlb.tn.*`; `make_tblastn_hlb.py MAKEBLASTDB` builds
   them): nucleotide back-translations of the protein sets `xpP`, `vpP`, `pP` and `pU`, for TBLASTN: two records of one
-  accession in two databases (`"xnN vnN"`), and one Seq-id in two volumes (`"s140nN bnP bnU"`). `"xnN vnN"` (BLASTN, TBLASTX) and `"xpP vpP"`
-  (BLASTX), with the letters of `xnN.fa` and `vnN.fa` as queries, are also the cells `scope.split.*` of
-  `tests/multi_format_diff.py` and the calls of `src/api/local_blast_tests/several_formats.rs`.
+  accession in two databases (`"xnN vnN"`), and one Seq-id in two volumes (`"s140nN bnP bnU"`). `"xnN vnN"` (BLASTN,
+  TBLASTX) and `"xpP vpP"` (BLASTX), with the letters of `xnN.fa` and `vnN.fa` as queries, are also the cells
+  `scope.split.*` of `tests/multi_format_diff.py` and the calls of `src/api/local_blast_tests/several_formats.rs`.
 
 The ncbi rows search `taxfilter/q.fna` (BLASTN, BLASTX, TBLASTX) or `taxfilter/q.faa` (BLASTP, TBLASTN, PSIBLAST) and cover:
 two names in outfmt 0, 5, 6, 7, 8, 11, 15 and 16 (`bn`), the other order (`bn.rev`), a name twice (`dup`), Galaxy's call with

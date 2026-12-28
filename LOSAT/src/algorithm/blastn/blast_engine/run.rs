@@ -12391,15 +12391,7 @@ fn write_reports_untimed(
                 &mut hit_lists,
                 letters,
                 (
-                    // A call that hands over the description table's values joins as outfmt 0
-                    // does (`common::database::JoinedHits`).
-                    subjects.parsed.with_subject_scores(
-                        crate::api::local_blast::wants_subject_scores(
-                            outputs.hits.is_some(),
-                            outputs.observer.as_deref(),
-                        ),
-                        args.formatting.report_sort(),
-                    ),
+                    subjects.parsed,
                     database::prefetch_format(output_formats),
                     &found_writers(output_formats, false),
                 ),

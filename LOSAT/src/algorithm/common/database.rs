@@ -6050,8 +6050,7 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 ///   `-sorthsps` with the HSPs of both subjects in one order, which may begin with either. So
 ///   there those are checked in full, whatever the lines: LOSAT, which does not join them, does
 ///   not know which line shows such a hit, nor which alignment is the first;
-/// - every hit of any other report, and of every query where the run hands over the values of the
-///   description table (`JoinedHits::handed`), one more outfmt 0 report that no load ends.
+/// - every hit of any other report.
 ///
 /// And which of the two checks a query needs:
 /// - where the sort puts the hits in another order, any two may become neighbours: with no two
@@ -6081,14 +6080,11 @@ where
     S: IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
     I: IntoIterator<Item = (u32, T)>,
 {
-    let reached = loads.reaches(report);
-    if !reached && joined.handed.is_none() {
+    if !loads.reaches(report) {
         return Ok(());
     }
     let shown = loads.joining_hits(report);
-    let search_order = if joined.handed.is_some()
-        || (sorts.iter().flatten()).any(|joining| joining.sort.sorts())
-    {
+    let search_order = if (sorts.iter().flatten()).any(|joining| joining.sort.sorts()) {
         usize::MAX
     } else {
         shown
@@ -6098,19 +6094,6 @@ where
         joining.hits = joining.hits.min(shown);
         (joining.hits > 0).then_some(joining)
     });
-    let (joined, sorts) = match joined.handed {
-        Some(sort) => {
-            let hits = usize::MAX;
-            let table = crate::report::pairwise::JoiningSort { sort, hits };
-            let joined = JoinedHits {
-                by_previous: true,
-                by_first: joined.by_first && reached,
-                ..joined
-            };
-            (joined, table.added_to(sorts))
-        }
-        None => (joined, sorts),
-    };
     let sorts_hits = (sorts.iter().flatten()).any(|joining| joining.sort.sorts_hits());
     if sorts_hits {
         let ids: Vec<_> = subjects()
@@ -6613,31 +6596,11 @@ pub(crate) struct JoinedHits {
     /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or `qcovus`
     /// (`TabularNeeds::joins_subjects`): with the hit's first.
     pub(crate) by_first: bool,
-    /// The sorts of NCBI's description table where the run hands its values over
-    /// (`api::local_blast::wants_subject_scores`; no command line does): with the one before it,
-    /// as outfmt 0's.
-    pub(crate) handed: Option<crate::report::hit_sort::ReportSort>,
 }
 
 impl JoinedHits {
     pub(crate) fn any(self) -> bool {
-        self.by_previous || self.by_first || self.handed.is_some()
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
-    /// With the description table whose values the run hands over where `handed`, its hits sorted
-    /// by `sort` as `report::subject_scores::TableReport::sort` sorts them: one row, and its
-    /// values, for the hits that outfmt 0 joins.
-    pub(crate) fn with_subject_scores(
-        self,
-        handed: bool,
-        sort: crate::report::hit_sort::ReportSort,
-    ) -> Self {
-        Self {
-            handed: self.handed.or(handed.then_some(sort)),
-            ..self
-        }
+        self.by_previous || self.by_first
     }
 
     /// Of the formats of either of two calls.
@@ -6645,7 +6608,6 @@ impl JoinedHits {
         Self {
             by_previous: self.by_previous || other.by_previous,
             by_first: self.by_first || other.by_first,
-            handed: self.handed.or(other.handed),
         }
     }
 }
@@ -6818,19 +6780,6 @@ impl ParsedShown {
     /// nothing of the subject, without the prefetch, write the Seq-align id alone.
     pub(crate) fn resolves_subject(self) -> bool {
         self.reads_bioseq() || self.prefetched
-    }
-
-    /// What the reports show, with the joins of the description table whose values the run hands
-    /// over where `handed` ([`JoinedHits::with_subject_scores`]).
-    pub(crate) fn with_subject_scores(
-        self,
-        handed: bool,
-        sort: crate::report::hit_sort::ReportSort,
-    ) -> Self {
-        Self {
-            joined: self.joined.with_subject_scores(handed, sort),
-            ..self
-        }
     }
 }
 

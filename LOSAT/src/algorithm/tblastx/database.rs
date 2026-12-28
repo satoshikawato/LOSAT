@@ -1363,7 +1363,6 @@ pub(crate) fn parsed_shown(
             by_first: formats
                 .iter()
                 .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
-            handed: None,
         },
         sam: formats
             .iter()

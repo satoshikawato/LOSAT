@@ -1225,7 +1225,6 @@ impl ReportedAsks {
                     || options
                         .tabular
                         .is_some_and(|spec| spec.needs().joins_subjects()),
-                handed: None,
             },
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
@@ -1331,19 +1330,6 @@ impl ReportedAsks {
             limit,
         );
         asks
-    }
-
-    /// What the reports ask of a call that also hands over the values of the description table
-    /// where `handed`, its hits sorted by `sort` (`JoinedHits::with_subject_scores`).
-    pub(super) fn with_subject_scores(
-        self,
-        handed: bool,
-        sort: crate::report::hit_sort::ReportSort,
-    ) -> Self {
-        Self {
-            joined: self.joined.with_subject_scores(handed, sort),
-            ..self
-        }
     }
 
     /// What two reports of one batch ask.

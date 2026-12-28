@@ -816,12 +816,10 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
 const BY_PREVIOUS: JoinedHits = JoinedHits {
     by_previous: true,
     by_first: false,
-    handed: None,
 };
 const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
     by_first: true,
-    handed: None,
 };
 
 /// `check_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`, `-sorthsps`), and

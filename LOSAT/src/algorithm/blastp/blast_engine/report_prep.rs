@@ -3954,17 +3954,7 @@ fn check_answer_reports(
             BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
             _ => false,
         }),
-        handed: None,
-    }
-    // The values of the description table that the call hands over, also PHI-BLAST's: as for its
-    // outfmt 0, the check reads the query's one hit list, not each occurrence's.
-    .with_subject_scores(
-        crate::api::local_blast::wants_subject_scores(
-            prep.outputs.hits.is_some(),
-            prep.outputs.observer.as_deref(),
-        ),
-        args.sort,
-    );
+    };
     if joined.any() {
         let sorts = (format_plans.iter())
             .filter_map(|&plan| pairwise_reading(args, plan))

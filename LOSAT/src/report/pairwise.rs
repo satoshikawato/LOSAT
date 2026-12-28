@@ -419,23 +419,6 @@ pub struct JoiningSort {
     pub hits: usize,
 }
 
-impl JoiningSort {
-    /// `sorts`, a call's sorts, with this one: of two with one sort, the larger number of hits
-    /// holds. A call has at most two sorts: outfmt 0's, and that of outfmt 1 to 4, which do not
-    /// read `-sorthsps` (`PairwiseView::report_sort`).
-    pub(crate) fn added_to(self, mut sorts: [Option<Self>; 2]) -> [Option<Self>; 2] {
-        // The place of the same sort, else the first free one.
-        let place = sorts
-            .iter_mut()
-            .find(|own| own.is_none_or(|own| own.sort == self.sort));
-        if let Some(place) = place {
-            let hits = place.map_or(self.hits, |own| own.hits.max(self.hits));
-            *place = Some(Self { hits, ..self });
-        }
-        sorts
-    }
-}
-
 /// How a pairwise report (outfmt 0 to 4) reads the subjects of each query, for the models of its
 /// reads made before it is written (`x_pairwise_par::QueryGroup::read_order`): the order of its
 /// sorted hits (`sort`, `PairwiseView::report_sort` of `-sorthits` and `-sorthsps`) and what it
@@ -452,11 +435,23 @@ pub struct PairwiseReading {
 
 impl PairwiseReading {
     /// The reading of a call of several pairwise formats: this one, the first format's, with the
-    /// sort of `later`, a later format's (`JoiningSort::added_to`).
+    /// sort of `later`, a later format's, where it differs; of two formats with one sort, the
+    /// larger number of hits holds. A call has at most two sorts: outfmt 0's, and that of outfmt 1
+    /// to 4, which do not read `-sorthsps` (`PairwiseView::report_sort`).
     pub(crate) fn with_later(self, later: Self) -> Self {
+        let mut joining_sorts = self.joining_sorts;
+        for JoiningSort { sort, hits } in later.joining_sorts.into_iter().flatten() {
+            // The place of the same sort, else the first free one.
+            let place = joining_sorts
+                .iter_mut()
+                .find(|own| own.is_none_or(|own| own.sort == sort));
+            if let Some(place) = place {
+                let hits = place.map_or(hits, |own| own.hits.max(hits));
+                *place = Some(JoiningSort { sort, hits });
+            }
+        }
         Self {
-            joining_sorts: (later.joining_sorts.into_iter().flatten())
-                .fold(self.joining_sorts, |sorts, sort| sort.added_to(sorts)),
+            joining_sorts,
             ..self
         }
     }

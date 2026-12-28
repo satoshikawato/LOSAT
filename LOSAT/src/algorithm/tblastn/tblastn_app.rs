@@ -2699,23 +2699,6 @@ fn own_query_warnings(
     (query_warning_lines, later_lines)
 }
 
-/// The prefetch of the query batches of the run that writes `outputs` (`database::RunPrefetch`):
-/// of its formats, at the run's limit. A run that hands over the description table's values
-/// (`api::local_blast::wants_subject_scores`) joins as outfmt 0 does
-/// (`common::database::JoinedHits`).
-fn run_prefetch(
-    outputs: &ReportOutputs<'_>,
-    sort: crate::report::hit_sort::ReportSort,
-) -> RunPrefetch {
-    RunPrefetch::of(&outputs.formats).with_subject_scores(
-        crate::api::local_blast::wants_subject_scores(
-            outputs.hits.is_some(),
-            outputs.observer.as_deref(),
-        ),
-        sort,
-    )
-}
-
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -3147,7 +3130,7 @@ fn search(
         // NCBI's fetches with `check_oid_exclusion` of the redo and the traceback, one check for
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
-        let prefetch = run_prefetch(outputs, resolved.formatting.report_sort());
+        let prefetch = super::database::RunPrefetch::of(&outputs.formats);
         let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there

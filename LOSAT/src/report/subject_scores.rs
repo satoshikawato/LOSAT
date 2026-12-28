@@ -132,8 +132,8 @@ pub(crate) struct TableReport<'a> {
     /// Whether the report is TBLASTX's (`SortColumns::tblastx`).
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
-    /// The subjects with parsed Seq-ids by subject index: which subjects one row shows
-    /// (`db_subject::rank_joins_in_hit`).
+    /// The subjects with parsed Seq-ids by subject index: which subjects one row shows, those whose
+    /// Seq-align ids match (`db_subject::rank_read_join`).
     pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
 }
 
@@ -141,8 +141,8 @@ impl SubjectScores {
     /// The values of each subject of the hit list `hits` (each query's HSPs one after the other,
     /// as the reports print them), in the order of the subjects' first HSPs. `query_length`: the
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
-    /// whose HSPs the report shows in the row of another (copies of one record that follow each
-    /// other in the hit list, or that `-sorthits` puts next to each other) has that row's values.
+    /// whose HSPs NCBI's table shows in the row of another (their Seq-align ids match and they follow
+    /// each other in the hit list, or as `-sorthits` and `-sorthsps` sort it) has that row's values.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,
@@ -196,6 +196,8 @@ impl SubjectScores {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 /// Appends the values of each subject of the table of `query` (the HSPs of one query, or of one
 /// pattern occurrence's result), in the order of the subjects' first HSPs: the table of the
 /// query `q_idx` (`SubjectScores::q_idx`), whose length the Query Cover divides by, and of the
@@ -207,8 +209,12 @@ fn push_table(
     report: &TableReport<'_>,
     query_length: &impl Fn(usize) -> usize,
 ) {
+    // NCBI's join asks the two Seq-align ids alone, and a row's values read none of the subjects'
+    // records: matching ids are one row here also where outfmt 0 refuses the two
+    // (`common::database::check_joined_hits`), whose names and letters it would have to write.
     let joins = |previous: u32, s_idx: u32| {
-        super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
+        super::db_subject::rank_read_join(report.parsed, previous as usize, s_idx as usize)
+            != super::db_subject::ReadJoin::Apart
     };
     let indexed: Vec<_> = query.iter().enumerate().collect();
     let Some(group) = QueryGroup::sorted(

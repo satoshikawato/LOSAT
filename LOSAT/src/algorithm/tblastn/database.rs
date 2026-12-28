@@ -1581,7 +1581,6 @@ fn parsed_shown(
                     || super::tabular::tabular_spec(format.outfmt)
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
-            handed: None,
         },
         sam: false,
         taxonomy: formats.iter().any(|format| {
@@ -1675,19 +1674,6 @@ impl RunPrefetch {
             format,
             limit,
             shown: parsed_shown(formats, format, limit),
-        }
-    }
-
-    /// The same prefetch of a run that also hands over the values of the description table where
-    /// `handed`, its hits sorted by `sort` (`shared::ParsedShown::with_subject_scores`).
-    pub(super) fn with_subject_scores(
-        self,
-        handed: bool,
-        sort: crate::report::hit_sort::ReportSort,
-    ) -> Self {
-        Self {
-            shown: self.shown.with_subject_scores(handed, sort),
-            ..self
         }
     }
 

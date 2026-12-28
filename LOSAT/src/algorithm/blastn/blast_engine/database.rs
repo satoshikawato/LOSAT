@@ -2252,7 +2252,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
                         .tabular_spec()
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
-            handed: None,
         },
         sam: output_formats
             .iter()

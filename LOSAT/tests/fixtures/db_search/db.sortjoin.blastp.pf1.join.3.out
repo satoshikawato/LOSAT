@@ -1,0 +1,102 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: pjoin_abc (three databases, parsed Seq-ids)
+           8 sequences; 1,800 total letters
+
+
+
+Query= pjq query of the joined records
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHA00001.1 joined record one                                          422     2e-157
+JHA00006.1 twin of record one                                         422     2e-157
+JHA00001.1 joined record one                                          422     2e-157
+JHA00002.1 other record two                                           280     6e-101
+JHA00004.1 distant record four                                        223     2e-78 
+JHA00003.1 two-piece record three                                     196     2e-66 
+
+
+
+Query_1     1    MDFGGHYYFCTKTTEGRHMTGMMRMRHITEADLHTSIEPNCDSFHWLKCWEMHQISAWSG  60
+JHA00001.1  1    ............................................................  60
+JHA00001.1  1    ............................................................  60
+JHA00001.1  1    ............................................................  60
+JHA00006.1  1    ............................................................  60
+JHA00002.1  1    ..E.PPS....PG.Q....L...........W.C...MM....A.L......K....TFV  60
+JHA00004.1  1    ...FQGA.P.G..SS.EQ..SK..D.Q..D..R..F..R...QHN.IF.IKG.GCKG..P  60
+JHA00003.1  1    ............................................................  60
+JHA00003.1  1    ............................................................  60
+
+Query_1     61   CFTEPETEYNFGMCCHGTQCNKWIMWRSWNQISDVEEVWLPCMNNVW--LYVMSEKTKFA  118
+JHA00001.1  61   ...............................................--...........  118
+JHA00001.1  61   ...............................................--...........  118
+JHA00001.1  61   ...............................................--...........  118
+JHA00006.1  61   ...............................................--...........  118
+JHA00002.1  61   .WC......D...........I..R.L........CSL.I..L.S.L--..Y....W...  118
+JHA00004.1  61   .....FCAQ.MIQ.H.N....G..C..F....V.IADY.IIW.....--..YW...K..F  118
+JHA00003.1  61   ..............................VPI.LNK                         97
+JHA00003.1  61   ..............................VPI.LNK                         97
+JHA00003.1  185                      .A.FF.ME.GVVDEDCRY.------C.KAFIN........  218
+JHA00003.1  185                      .A.FF.ME.GVVDEDCRY.------C.KAFIN........  218
+
+Query_1     119  NNVNIGKGMQRCHAQHTRGNYCSIQDWPHPPYDYVPQGEVDTSELTGPSSTCLTWVDIRL  178
+JHA00001.1  119  ............................................................  178
+JHA00001.1  119  ............................................................  178
+JHA00001.1  119  ............................................................  178
+JHA00006.1  119  ............................................................  178
+JHA00002.1  119  ...K..G.R.Y.V.T.....E..PD.IRM......G.YI......Q....W.K....H.M  178
+JHA00004.1  119  .V....W.LE.G...F...I..ELA.E..D....L.H...P.....E..R.....F.G.Y  178
+JHA00003.1  219  ............................................................  278
+JHA00003.1  219  ............................................................  278
+
+Query_1     179  LQVCEACVRWGEYLFNNWMDDD  200
+JHA00001.1  179  ......................  200
+JHA00001.1  179  ......................  200
+JHA00001.1  179  ......................  200
+JHA00006.1  179  ......................  200
+JHA00002.1  179  ...............RP.....  200
+JHA00004.1  179  WW..QH...SW...E.....Y.  200
+JHA00003.1  279  ......................  300
+JHA00003.1  279  ......................  300
+
+
+Lambda      K        H        a         alpha
+   0.323    0.136    0.501    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 250800
+
+
+  Database: pjoin_abc (three databases, parsed Seq-ids)
+    Posted date:  Nov 3, 2026  9:36 PM
+  Number of letters in database: 1,800
+  Number of sequences in database:  8
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

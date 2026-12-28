@@ -201,14 +201,16 @@ fn scopes_of_queries(
 }
 
 /// `BatchTitles::refuse_ids_of_queries` of the batch of the run's query `first`, which reports
-/// `ref|XX_000001.1|` (ordinal id 0) and `ref|XX_000009.1|` (1, with a tax id), whose formatter
-/// keeps `cut` lists (`every_list`: its reports read all the same): whether nothing is refused,
-/// the sequences that no report reads and those of them that NCBI does not load.
+/// `ref|XX_000001.1|` (ordinal id 0) and `ref|XX_000009.1|` (1, with a tax id; without its version
+/// where not `versioned`), whose formatter keeps `cut` lists (`every_list`: its reports read all
+/// the same): whether nothing is refused, the sequences that no report reads and those of them
+/// that NCBI does not load.
 fn checked_past_cut(
     database: &BlastxDatabase,
     scopes: &crate::blastinput::query_batch::QueryScopes,
     first: usize,
     (cut, every_list): (usize, bool),
+    versioned: bool,
 ) -> (
     bool,
     std::collections::BTreeSet<usize>,
@@ -216,10 +218,10 @@ fn checked_past_cut(
 ) {
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
-    let subject = |accession: &[u8]| {
+    let subject = |accession: &[u8], versioned: bool| {
         let id = ParsedSeqId::Other(TextseqId {
             accession: Some(accession.to_vec()),
-            version: Some(1),
+            version: versioned.then_some(1),
             ..Default::default()
         });
         let line = BlastDefline {
@@ -238,7 +240,11 @@ fn checked_past_cut(
         listed: (0..2)
             .map(|oid| (oid, Some(Arc::from(&b"t"[..]))))
             .collect(),
-        parsed: [(0, subject(b"XX_000001")), (1, subject(b"XX_000009"))].into(),
+        parsed: [
+            (0, subject(b"XX_000001", true)),
+            (1, subject(b"XX_000009", versioned)),
+        ]
+        .into(),
         sources: BTreeMap::new(),
         utf8: None,
     };
@@ -278,7 +284,7 @@ fn a_query_found_past_the_cut_is_not_refused() {
     use crate::blastinput::query_batch::QueryScopeSpan;
     let scopes = scopes_of_queries(QueryScopeSpan::Batch, &["ref|XX_000009.1|"]);
     let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
-    let check = |cut, every_list| checked_past_cut(&database, &scopes, 0, (cut, every_list));
+    let check = |cut, every_list| checked_past_cut(&database, &scopes, 0, (cut, every_list), true);
     assert_eq!(check(1, false), (true, [1].into(), [1].into()));
     assert_eq!(check(1, true), (false, [].into(), [].into()));
     assert_eq!(check(usize::MAX, false), (false, [].into(), [].into()));
@@ -295,10 +301,33 @@ fn a_later_batchs_query_leaves_the_sequence_past_the_cut_loaded() {
     let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|", "ref|XX_000006.1|"];
     let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
     let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
-    let check = |first| checked_past_cut(&database, &scopes, first, (1, false));
+    let check = |first| checked_past_cut(&database, &scopes, first, (1, false), true);
     assert_eq!(check(0), (true, [1].into(), [].into()));
     assert_eq!(check(1), (true, [1].into(), [1].into()));
     assert_eq!(check(2), (true, [1].into(), [1].into()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// A sequence past the cut whose load writes a text of a damaged taxonomy database: LOSAT's prefetch
+// leaves the load out where the scope surely finds a query, and loads the sequence as NCBI's where
+// only a later batch's query has its id: neither is refused. A find by a weak key (an id without
+// the version of the query's) is, where the load writes a text.
+#[test]
+fn a_damaged_taxonomy_database_refuses_only_an_unsure_find_past_the_cut() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|"];
+    let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
+    let cwd = std::path::Path::new(".");
+    let damaged = open_with_taxdb("x16_taxid", Some("offset_last_past_end"), cwd);
+    assert!(damaged.taxdb.loads_write_texts(&damaged.db));
+    let check = |database: &BlastxDatabase, first, versioned| {
+        checked_past_cut(database, &scopes, first, (1, false), versioned)
+    };
+    assert_eq!(check(&damaged, 1, true), (true, [1].into(), [1].into()));
+    assert_eq!(check(&damaged, 0, true), (true, [1].into(), [].into()));
+    assert!(!check(&damaged, 1, false).0);
+    let without = open_with_taxdb("x16_taxid", None, cwd);
+    assert_eq!(check(&without, 1, false), (true, [1].into(), [1].into()));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766

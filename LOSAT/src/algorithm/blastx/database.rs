@@ -724,9 +724,11 @@ impl BatchTitles {
     /// finds a query for it there (`BatchQueries::at_prefetch`), NCBI's prefetch loads nothing of
     /// it (`BatchFinds::unread`); where only a later batch's query has its id (outfmt 5), the scope
     /// does not hold that query yet, and NCBI loads the sequence, whose ids its data loader then
-    /// keeps. Either way what LOSAT does not write of the find is no refusal. Refused is only a
-    /// find that is not noted (whose sequence LOSAT's prefetch may then load) of a sequence whose
-    /// load writes a text (`ParsedSubject::load_writes_text`).
+    /// keeps. Either way what LOSAT does not write of the find is no refusal, and LOSAT's prefetch
+    /// loads as NCBI's (`shared::prefetch_selection` leaves out a load that would write a text where
+    /// the scope surely finds a query). Refused is only a find that is neither noted nor sure
+    /// (`PrefetchFind::Unsure`), whose sequence LOSAT's prefetch loads, of a sequence whose load
+    /// writes a text (`ParsedSubject::load_writes_text`).
     pub(crate) fn refuse_ids_of_queries(
         &self,
         database: &BlastxDatabase,
@@ -736,6 +738,7 @@ impl BatchTitles {
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         app: &str,
     ) -> Result<()> {
+        use crate::blastinput::query_batch::PrefetchFind;
         let first = finds.first;
         // Each reported list with the query of its report and whether that report reads it.
         let lists = batches.iter().flat_map(|batch| {
@@ -770,17 +773,19 @@ impl BatchTitles {
                 checked?;
                 continue;
             }
-            let noted = finds.notes(ordinal);
-            if checked.is_err()
-                && !noted
-                && subject.load_writes_text(database.taxdb.loads_write_texts(&database.db))
-            {
+            let held = if finds.notes(ordinal) {
+                PrefetchFind::Query
+            } else if checked.is_ok() {
+                PrefetchFind::Nothing
+            } else {
+                queries.at_prefetch(query, subject)
+            };
+            let writes_text =
+                || subject.load_writes_text(database.taxdb.loads_write_texts(&database.db));
+            if held == PrefetchFind::Unsure && writes_text() {
                 checked?;
-            } else if noted
-                || checked.is_err()
-                    && queries.at_prefetch(query, subject)
-                        != crate::blastinput::query_batch::PrefetchFind::Nothing
-            {
+            }
+            if held != PrefetchFind::Nothing {
                 finds.unread.insert(ordinal);
             }
         }

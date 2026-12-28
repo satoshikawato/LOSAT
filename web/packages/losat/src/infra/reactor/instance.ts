@@ -145,9 +145,14 @@ function notDownloaded(asset: ReactorAsset, why: string, cause?: unknown): Unava
   return new UnavailableError(`LOSAT could not download its engine file ${asset.url} (${why})`, cause === undefined ? undefined : { cause });
 }
 
-/** Imports that are neither WASI nor the shared memory: `losat_host.emit` (ABI v2 §3). */
-function hostImports(emit: (stream: number, ptr: number, len: number) => void): WebAssembly.Imports {
-  return { losat_host: { emit } };
+/** Imports that are neither WASI nor the shared memory: `losat_host.emit` and `losat_host.input_read` (ABI v2 §3), of the instance's binding. */
+export function hostImports(abi: () => Pick<ReactorAbi, 'emit' | 'inputRead'>): WebAssembly.Imports {
+  return {
+    losat_host: {
+      emit: (stream: number, ptr: number, len: number) => abi().emit(stream, ptr, len),
+      input_read: (input: number, offset: number, ptr: number, len: number) => abi().inputRead(input, offset, ptr, len),
+    },
+  };
 }
 
 function checkVersion(abi: ReactorAbi): ReactorAbi {
@@ -164,7 +169,7 @@ export async function instantiateSerial(module: WebAssembly.Module, directory?: 
   const wasi = createWasi(directory);
   const bound: { abi?: ReactorAbi } = {};
   const instance = await WebAssembly.instantiate(module, {
-    ...hostImports((stream, ptr, len) => bound.abi!.emit(stream, ptr, len)),
+    ...hostImports(() => bound.abi!),
     wasi_snapshot_preview1: wasi.imports,
   });
   const exports = instance.exports as unknown as AbiExports;
@@ -224,7 +229,7 @@ export async function instantiateThreadedMain(
   const wasi = createWasi(directory);
   const bound: { abi?: ReactorAbi } = {};
   const instance = await WebAssembly.instantiate(module, {
-    ...hostImports((stream, ptr, len) => bound.abi!.emit(stream, ptr, len)),
+    ...hostImports(() => bound.abi!),
     env: { memory },
     wasi: { 'thread-spawn': spawn },
     wasi_snapshot_preview1: wasi.imports,
@@ -237,8 +242,8 @@ export async function instantiateThreadedMain(
 
 /**
  * Instantiates the threaded module for one thread (a thread worker). The instance shares
- * the memory; it must not run `_initialize`, and its `losat_host.emit` is never called
- * (the engine formats on the calling thread, ABI v2 §5), so calling it is an error.
+ * the memory; it must not run `_initialize`, and its `losat_host` imports are never called
+ * (the engine formats, and reads the inputs, on the calling thread, ABI v2 §3, §5), so calling one is an error.
  */
 export async function instantiateThread(
   module: WebAssembly.Module,
@@ -247,7 +252,7 @@ export async function instantiateThread(
 ): Promise<{ readonly start: (tid: number, startArg: number) => void }> {
   const instance = await WebAssembly.instantiate(module, {
     ...hostImports(() => {
-      throw new Error('losat_host.emit is not available on a thread of the search pool');
+      throw new Error('losat_host is not available on a thread of the search pool');
     }),
     env: { memory },
     wasi: { 'thread-spawn': () => -1 },

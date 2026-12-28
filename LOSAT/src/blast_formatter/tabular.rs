@@ -4628,7 +4628,7 @@ impl<'db> Subjects<'db> {
             }
             When::Sorted | When::Unordered => {
                 let read = self.last.map(|key_at| (key_at, self.when));
-                if Self::reads_load(scope)
+                if scope.own_finds.at_reads
                     && self.further.last().copied() != read
                     && scope.subjects_matched_weakly(id).is_some()
                 {
@@ -5345,7 +5345,9 @@ impl<'db> Subjects<'db> {
     /// shows the Bioseq of `gb|AB000013|` for both). A read of the alignments has before it those
     /// that the driver looked up before, and `end_query` asks whether the table loads the better
     /// match before it (`best_match_loaded`). Under a sort the reads before are those that the
-    /// driver looked up before, and `own_key_found_other` decides the others.
+    /// driver looked up before, and `own_key_found_other` decides the others. With query locations
+    /// the hits' reads load the Bioseqs in the same way; one that a location loaded is a query's,
+    /// found before this (`query_source`).
     fn loaded_by_own_key(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -5357,7 +5359,7 @@ impl<'db> Subjects<'db> {
             When::Alignments | When::Letters => !self.unnoted.contains(&index),
             _ => self.is_loaded(index),
         };
-        if matches!(self.when, When::Unordered | When::Never) || !Self::reads_load(scope) {
+        if matches!(self.when, When::Unordered | When::Never) || !scope.own_finds.at_reads {
             return at;
         }
         match scope.subject_ids.finds_itself(own) {

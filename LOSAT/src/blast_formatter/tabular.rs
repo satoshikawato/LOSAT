@@ -9321,6 +9321,9 @@ pub(super) struct SubjectScope {
     /// Whether the report makes the title of each Bioseq, by [`place_of`]
     /// ([`Self::made_title`]).
     titled: Vec<bool>,
+    /// The `-subject` Bioseqs by the accessions (lower case) of their text ids, made by the first
+    /// title that asks ([`Self::bind_titled`]).
+    by_accession: Option<FxHashMap<Vec<u8>, Vec<usize>>>,
     /// What those titles can change ([`Self::note_risk`]).
     risk: Option<TitleRisk>,
     /// Whether the archive file has more than one object ([`RunRisk`]).
@@ -9830,6 +9833,7 @@ impl SubjectScope {
             tied: TiedSubjects::default(),
             turn: 0,
             titled: Vec::new(),
+            by_accession: None,
             risk: None,
             several: false,
             shared: false,
@@ -9974,7 +9978,7 @@ impl SubjectScope {
             self.titled[place] =
                 lines || !untitled(bioseq) || held.deflines_field(source).is_none();
             if self.shared && self.titled[place] && place < held.subjects.len() {
-                self.bind_titled((bioseq, place));
+                self.bind_titled(held, (bioseq, place));
             }
         }
     }
@@ -9985,22 +9989,78 @@ impl SubjectScope {
     /// all in XML2/JSON's one scope, so that a later object, before which NCBI adds the
     /// `-subject` Bioseqs again, still finds the Bioseq by an id that no lookup asked. Line
     /// RG-F3 item WKF-L3, cells `c2t_31_26` and `e137_1` (NCBI BLAST+ 2.17.0 rc 0, each twice).
-    fn bind_titled(&mut self, (bioseq, place): (Bioseq<'_>, usize)) {
+    ///
+    /// Besides its own handles: of an accession with a version, the form without name and release,
+    /// which `GetSynonyms` makes; and each handle of a `-subject` Bioseq that one of its ids matches
+    /// in reverse (`reverse_matches_text`). A handle that only a Seq-align not looked up yet names
+    /// is not made then (cells `r21_wk4` and `r21_wb4`). One that a query Bioseq finds is left as
+    /// it is: the report's header can have looked it up before.
+    fn bind_titled(&mut self, held: ScopeHeld<'_, '_>, (bioseq, place): (Bioseq<'_>, usize)) {
         if !untitled(bioseq) {
             return;
         }
-        let turn = self.turn;
         for id in bioseq.ids() {
-            let Some(handle) = self.ids.entry(id).handle else {
+            self.note_titled(None, id, place);
+            let Some(text) = id.textseq() else {
                 continue;
             };
-            let state = self.state_mut(handle);
-            let answered = state.queries.is_some()
-                || (state.resolved.as_ref()).is_some_and(|(answer, _)| KeptAnswers::keeps(answer));
-            if !answered {
-                state.titled.get_or_insert((place, turn));
+            if is_acc_ver(id) && (text.name.is_some() || text.release.is_some()) {
+                let mut bare = id.clone();
+                if let Some(text) = bare.textseq_mut() {
+                    (text.name, text.release) = (None, None);
+                }
+                self.note_titled(Some(held), &bare, place);
+            }
+            let Some(accession) = text.accession.as_ref() else {
+                continue;
+            };
+            let holders = (self.by_accession)
+                .get_or_insert_with(|| {
+                    let mut places: FxHashMap<Vec<u8>, Vec<usize>> = FxHashMap::default();
+                    for (at, subject) in held.subjects.iter().enumerate() {
+                        for text in subject.ids().filter_map(ParsedSeqId::textseq) {
+                            if let Some(accession) = &text.accession {
+                                (places.entry(accession.to_ascii_lowercase()).or_default())
+                                    .push(at);
+                            }
+                        }
+                    }
+                    places
+                })
+                .get(&accession.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default();
+            for other in holders.iter().flat_map(|&at| held.subjects[at].ids()) {
+                let matched = self.ids.entry(other).handle.is_some_and(|handle| {
+                    // The key of another id than a local one: `1`, then `mask_handle_key_into`'s.
+                    let key = self.ids.handle_key(handle).strip_prefix(&[1]);
+                    (key.and_then(text_handle_of_key))
+                        .is_some_and(|text| reverse_matches_text(id, &text))
+                });
+                if matched {
+                    self.note_titled(Some(held), other, place);
+                }
             }
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3134-3155
+    /// Notes the `-subject` Bioseq at `place`, whose title is made now, for the handle of `id` that
+    /// no lookup of the object answered before, a conflict too (`x_InitBioseq_Info`); with
+    /// `queries`, not for one that a query Bioseq finds.
+    fn note_titled(&mut self, queries: Option<ScopeHeld<'_, '_>>, id: &ParsedSeqId, place: usize) {
+        let entry = self.ids.entry(id);
+        let Some(handle) = entry.handle else {
+            return;
+        };
+        let holds = queries.and_then(|held| held.queries_hold);
+        if self.state(Some(handle)).is_some_and(HandleState::is_bound)
+            || holds.is_some_and(|holds| holds(&entry, id, self.blockers()).is_some())
+        {
+            return;
+        }
+        let turn = self.turn;
+        (self.state_mut(handle).titled).get_or_insert((place, turn));
     }
 
     /// Notes, after the lookups of the plan `plan`, whether the titles that the report makes can
@@ -10077,29 +10137,60 @@ impl SubjectScope {
         }
         for (at, (id, answer)) in locations.iter().zip(&answers).enumerate() {
             let handle = self.ids.entry(id).handle;
-            let bound = self.state(handle).is_some_and(HandleState::is_bound);
-            self.turn = u32::try_from(at).map_or(u32::MAX, |at| at.saturating_add(1));
-            self.keep(held.subjects, handle.filter(|_| !bound), answer);
+            let is_bound = self.state(handle).is_some_and(HandleState::is_bound);
+            // A hit of an earlier result set can have bound the handle.
+            let earlier = handle.and_then(|handle| bound.get(&handle).copied());
+            self.turn = u32::try_from(at)
+                .map_or(u32::MAX, |at| at.saturating_add(1))
+                .min(earlier.unwrap_or(u32::MAX));
+            self.keep(held.subjects, handle.filter(|_| !is_bound), answer);
         }
-        // Of two locations' Bioseqs that hold one handle, the first location's was found first
-        // (cell `c2t_l31_19`, NCBI BLAST+ 2.17.0 rc 0, twice), not the first added.
-        let mut first_of: FxHashMap<u32, usize> = FxHashMap::default();
-        for answer in &answers {
+        // A handle looked up at turn `t` finds, of the Bioseqs that the first `t` locations found,
+        // those that hold it, of several the first added (cells `c2t_l31_19`, `r21_frab1` and
+        // `r21_Grabc1`, NCBI BLAST+ 2.17.0 rc 0).
+        let mut holders: FxHashMap<u32, Vec<(usize, usize)>> = FxHashMap::default();
+        for (set, answer) in answers.iter().enumerate() {
             let (Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. })) =
                 answer
             else {
                 continue;
             };
             for id in held.subjects[*at].ids() {
-                let Some(handle) = self.ids.entry(id).handle else {
-                    continue;
-                };
-                let first = *first_of.entry(handle).or_insert(*at);
-                let free = !self.state(Some(handle)).is_some_and(HandleState::is_bound);
-                if let Some(&turn) = bound.get(&handle).filter(|_| free && first > *at) {
-                    self.state_mut(handle).resolved = Some((Ok(Some(Finds::One(first))), turn));
+                let handle = self.ids.entry(id).handle;
+                let is_bound = self.state(handle).is_some_and(HandleState::is_bound);
+                if let Some(handle) =
+                    handle.filter(|handle| !is_bound && bound.contains_key(handle))
+                {
+                    holders.entry(handle).or_default().push((set, *at));
                 }
             }
+        }
+        for (handle, holders) in holders {
+            let turn = bound[&handle];
+            let (now, later): (Vec<_>, Vec<_>) = holders
+                .into_iter()
+                .partition(|&(set, _)| set < turn as usize);
+            let mut now: Vec<usize> = now.into_iter().map(|(_, at)| at).collect();
+            now.sort_unstable();
+            now.dedup();
+            let Some((&first, others)) = now.split_first() else {
+                continue;
+            };
+            let mut answer = first_added(held.subjects, first, others.iter().copied(), self.tied);
+            // NCBI warns where it makes the title of a later untitled holder.
+            let value = |at: usize| held.subjects[at].value().value;
+            let untitled_later = (later.iter().map(|&(_, at)| at))
+                .filter(|&at| value(at) != value(first) && held.subjects[at].title().is_none());
+            let mut untitled: Vec<usize> = untitled_later.collect();
+            if !untitled.is_empty() && !matches!(answer, Ok(Some(Finds::Several))) {
+                if let Err(SubjectMiss::UntitledTie { untitled: ties, .. }) = &answer {
+                    untitled.extend(ties);
+                }
+                untitled.sort_unstable();
+                untitled.dedup();
+                answer = Err(SubjectMiss::UntitledTie { first, untitled });
+            }
+            self.state_mut(handle).resolved = Some((answer, turn));
         }
         // The handles that the lookups bound stay bound for the later objects, to that Bioseq.
         let hits = self.risk.as_ref().filter(|_| self.shared && !self.readded);

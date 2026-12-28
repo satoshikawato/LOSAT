@@ -392,8 +392,8 @@ pub(crate) fn x_search_internal_serial<'a>(
 
 /// `x_search_internal_serial` for one unit of a reader batch of several, prepared in phase 1
 /// (`reader_batch.rs`); `None`: `records` are the reader batch (or the whole batch is one unit).
-/// `scan_end` as in `x_search_unit_in_pool`; `stop` is that of the caller's pool. Its callers are the several-batches-at-a-time paths,
-/// which need a pool (`parallel`).
+/// `scan_end` as in `x_search_unit_in_pool`; `stop` is that of the caller's pool. Its callers are
+/// the several-batches-at-a-time paths, which need a pool (`parallel`).
 #[cfg(feature = "parallel")]
 pub(crate) fn x_search_unit_serial<'a>(
     records: &[FastaRecord],

@@ -490,6 +490,10 @@ where
     // The reference's `sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx)`.
     // `allow_parallel` goes to the sort (tblastx/x_link_sort.rs).
     lap.lap(LinkStage::Reset);
+    // The list of a stopped search may be long, and nothing reads it: it is dropped before the sorts.
+    if linking_params.stop.asked() {
+        return Vec::new();
+    }
     sort_in_place(&mut hits, compare, x_link_sort::Site::First(allow_parallel));
     lap.lap(LinkStage::Sort);
 
@@ -521,6 +525,9 @@ where
     // The reference's empty/singleton shortcut, then its final sorts and replay.
     if results.len() <= 1 {
         return results;
+    }
+    if linking_params.stop.asked() {
+        return Vec::new();
     }
     let replayed = replay_in_place(results, &mut lap, allow_parallel);
     lap.lap(LinkStage::Replay);

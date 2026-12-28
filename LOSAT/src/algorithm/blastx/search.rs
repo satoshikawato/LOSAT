@@ -875,6 +875,8 @@ fn x_compute_chunk(
     x_parts: usize,
     stop: Stop<'_>,
 ) -> Result<Option<(Vec<ContextParameters>, Vec<(usize, SubjectComputation)>)>> {
+    // Before the lookup table's build.
+    stop.check()?;
     let batch = &chunk.prepared;
     let mut params = score_block_for(batch, options.scoring);
     if !params.iter().any(|p| p.valid) {

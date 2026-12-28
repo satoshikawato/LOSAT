@@ -275,9 +275,9 @@ pub struct Batches<'a> {
 /// item X7-6).
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
-/// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
-/// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. Where a PSSM save of psiblast's run failed after the batch that made it (a file
+/// asking for the next batch. A batch that fails gives its error (`Error::Search`, or
+/// `Error::Stopped` where the caller stopped it) and ends the iterator: the batches before it
+/// stand, as the reports that the command line has written by then do. Where a PSSM save of psiblast's run failed after the batch that made it (a file
 /// whose write fails only at the run's end, `-out_ascii_pssm` on a full device), the last batch is
 /// followed by that error (`Error::Search`, `BLAST failed to write output`), as the command line
 /// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header

@@ -9,7 +9,9 @@ use super::stop_support::{
     FORMATS,
 };
 use super::support::{fixture_sequence, temp_path};
-use crate::api::{run, run_collect, validate, Error, Program, Search, StopSignal};
+use crate::api::{
+    run, run_collect, run_collect_written, validate, Error, Program, Search, StopSignal,
+};
 
 /// A TBLASTX case.
 fn case(queries: &[&[u8]], subjects: &[&[u8]]) -> Case {
@@ -212,6 +214,30 @@ fn a_stop_from_a_writer_ends_the_report() {
             );
             assert_eq!(result, Err(Error::Stopped), "outfmt {outfmt}");
             assert!(!writer.1.is_empty());
+        }
+    });
+}
+
+/// A stopped call keeps the diagnostics that its search wrote, with one format and with several.
+#[test]
+fn a_stopped_call_keeps_its_diagnostics() {
+    watched("a_stopped_call_keeps_its_diagnostics", || {
+        let a = fixture_sequence("LC738884.fasta");
+        let b = fixture_sequence("LC741431.fasta");
+        let case = case(&[part(&a, 0, 3_000), b""], &[part(&b, 0, 4_000)]);
+        let search = &search(1);
+        for formats in [&["6"][..], &["6", "0"], &["6", "0", "5"]] {
+            let counting = StopSignal::at_look(0);
+            let whole =
+                run_collect(search, case.inputs().stop(&counting), formats).expect("search");
+            let text = String::from_utf8_lossy(&whole.diagnostics);
+            assert!(text.contains("contains no data"), "{text}");
+            // The last look comes after the engine, which has written every message.
+            let signal = StopSignal::at_look(counting.looks());
+            let failed = run_collect_written(search, case.inputs().stop(&signal), formats)
+                .expect_err("stopped");
+            assert_eq!(failed.error, Error::Stopped, "{formats:?}");
+            assert_eq!(failed.diagnostics, whole.diagnostics, "{formats:?}");
         }
     });
 }

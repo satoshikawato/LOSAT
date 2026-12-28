@@ -255,6 +255,7 @@ fn link_one_slice(group: &mut [UngappedHit], args: &GroupArgs<'_>, pool: &mut Bu
             args.log_k_by_ctx,
             &mut pool.lh_helpers,
             &mut pool.hsp_links,
+            args.linking_params.stop,
         );
         group.clone_from_slice(&linked);
     } else {

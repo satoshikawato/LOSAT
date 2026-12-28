@@ -617,6 +617,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             &log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
+                            linking_params.stop,
                         )
                     } else {
                         link_hsp_group_incremental(
@@ -670,6 +671,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     &log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             } else {
                 link_hsp_group_incremental(
@@ -719,6 +721,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     &log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             } else {
                 link_hsp_group_incremental(
@@ -1089,6 +1092,7 @@ fn link_hsp_group_incremental(
             log_k_by_ctx,
             pool_lh_helpers,
             pool_hsp_links,
+            stop,
         )
     });
     let linked = super::linking_incr::link_hsp_group_incr(
@@ -1156,6 +1160,7 @@ fn link_hsp_group_incremental_slice(
             log_k_by_ctx,
             pool_lh_helpers,
             pool_hsp_links,
+            stop,
         )
     });
     super::linking_incr::link_hsp_group_incr_slice(
@@ -1208,6 +1213,7 @@ fn link_hsp_group_ncbi(
     log_k_by_ctx: &[f64],                // Pre-computed log(K) per context
     pool_lh_helpers: &mut Vec<LhHelper>, // Thread-local pool for lh_helper reuse
     pool_hsp_links: &mut Vec<HspLink>,   // Thread-local pool for hsp_link reuse
+    stop: Stop<'_>,
 ) -> Vec<UngappedHit> {
     if group_hits.is_empty() {
         return group_hits;
@@ -1506,6 +1512,10 @@ fn link_hsp_group_ncbi(
     // (blast_parameters.c:1076).
 
     while remaining > 0 {
+        // A group of a long subject takes seconds: a look at its start and every 256 rounds.
+        if selection_round.is_multiple_of(256) && stop.asked() {
+            break;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:603-652
         // Diagnostic logs preserve the incoming `path_changed` value so we can
         // distinguish NCBI's cached-path selection from a full DP recomputation.

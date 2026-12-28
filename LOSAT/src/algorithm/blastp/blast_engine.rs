@@ -14052,7 +14052,9 @@ fn search_call<'a>(
         reports.x_prolog,
         reports.call_requests,
         &x_ahead,
-    )?;
+    )
+    // As after the call's own scan, above.
+    .inspect_err(|_| x_ih_pool::release())?;
     prelim_run::close_stream(&args, &mut preliminary_hit_lists, &mut x_compact_hit_lists);
     let t_search = crate::utils::xtiming::clock();
     prelim_run::sort_preliminary_lists(

@@ -226,7 +226,15 @@ pub(super) fn stop_while_written(
             if signal.is_stopped() {
                 assert_eq!(result, Err(Error::Stopped));
             }
-            let cut = std::fs::read(path).expect("the -out file");
+            // A stop before the engine starts makes no file.
+            let cut = match std::fs::read(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(signal.is_stopped(), "no -out file, outfmt {outfmt}");
+                    Vec::new()
+                }
+                read => read.expect("the -out file"),
+            };
+            let _ = std::fs::remove_file(path);
             assert!(
                 whole.starts_with(&cut),
                 "-out, outfmt {outfmt} at look {at}"

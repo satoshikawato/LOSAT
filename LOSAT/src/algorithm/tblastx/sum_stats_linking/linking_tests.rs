@@ -862,6 +862,7 @@ fn link_with_both_kernels(
         &log_k,
         &mut helpers,
         &mut links,
+        crate::utils::stop::Stop::NONE,
     );
     let (actual, stats) = link_hsp_group_incr_with(
         hits,
@@ -897,10 +898,11 @@ const VERIFIED: [IncrOptions; 2] = [
 
 /// A caller that stops the search before a group leaves it as it was; one that stops it in the
 /// group's 256th round leaves the chains made before, and the kernel links the next group as ever.
+/// The literal port does the same, with its second look after 256 rounds.
 #[test]
 fn a_stopped_group_keeps_its_hsps() {
     use crate::utils::stop::{Stop, StopSignal};
-    let (_, contexts, log_k) = fast_test_contexts();
+    let (params, contexts, log_k) = fast_test_contexts();
     let cutoffs = fast_test_cutoffs();
     // 600 HSPs too far apart to link: a round each.
     let spec: Vec<_> = (0..600)
@@ -944,6 +946,29 @@ fn a_stopped_group_keeps_its_hsps() {
 
         assert_eq!(format!("{:?}", link(None, options).0), format!("{whole:?}"));
     }
+    let port = |signal: Option<StopSignal>| {
+        let group = link_hsp_group_ncbi(
+            hits.clone(),
+            &params,
+            &cutoffs,
+            0.5,
+            false,
+            300_000,
+            &contexts,
+            &[0; 6],
+            &[49; 6],
+            &[9_372_428_362; 6],
+            &log_k,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            Stop::of(&signal),
+        );
+        assert_eq!(group.len(), hits.len());
+        group.iter().filter(|hit| hit.e_value.is_finite()).count()
+    };
+    assert_eq!(port(None), 600);
+    assert_eq!(port(Some(StopSignal::at_look(1))), 0);
+    assert_eq!(port(Some(StopSignal::at_look(2))), 256);
 }
 
 /// The HSP of a fixed test, found by its query and subject start.
@@ -1308,6 +1333,7 @@ fn kernels_add_sums_beyond_int4() {
             &log_k,
             &mut helpers,
             &mut links,
+            crate::utils::stop::Stop::NONE,
         )
     };
     let link_incr = |hits: Vec<UngappedHit>, cutoffs: &LinkHspCutoffs, wide_keys| {

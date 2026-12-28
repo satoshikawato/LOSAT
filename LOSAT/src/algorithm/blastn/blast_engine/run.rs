@@ -8688,6 +8688,7 @@ fn index_pre_search(
     {
         return Ok(());
     }
+    let signal = crate::utils::stop::current();
     batch_index_seeds(
         args,
         subjects,
@@ -8695,8 +8696,7 @@ fn index_pre_search(
         query_contexts,
         context_valid,
         word_size,
-        // The run ends at this pre-search, whose volumes nothing else reads.
-        crate::utils::stop::Stop::NONE,
+        crate::utils::stop::Stop::of(&signal),
     )
     .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }

@@ -135,6 +135,7 @@ fn reference_groups(sorted: &[UngappedHit], call: &Call<'_>, use_legacy: bool) -
                 call.log_k_by_ctx,
                 &mut pools.lh_helpers,
                 &mut pools.hsp_links,
+                call.linking_params.stop,
             )
         } else {
             link_hsp_group_incremental(

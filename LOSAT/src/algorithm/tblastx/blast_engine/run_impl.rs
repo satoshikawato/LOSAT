@@ -5580,6 +5580,8 @@ fn run_batch_loop(
                 }
                 batch
             }
+            // The caller stopped the search: no report of the batches before is made for it.
+            Err(error) if error.is::<crate::utils::stop::Stopped>() => return Err(error),
             Err(error) if error.is::<SubjectsUnreadable>() || error.is::<XReadError>() => {
                 // NCBI's read error or LOSAT's refusal of an unreadable database
                 // (`unreadable_batch_error`): after the batches before and the batch's messages.
@@ -7519,6 +7521,11 @@ fn search_query_batch<S: TbxScore>(
             sc,
         );
         x_lap.lap(XStage::FrameLoop);
+        // The part lists of a stopped search go no further; the batch ends at the check after the
+        // subject loop.
+        if parallel_pool.stop().asked() {
+            combined_ungapped_hits = Vec::new();
+        }
 
         // Dispatch point 5 of the seed release, the batch pipe's seed-stage end and the helped
         // mode of the linking calls (`subject_link::end_subject_seed_stage`). The guard
@@ -7600,6 +7607,9 @@ fn search_query_batch<S: TbxScore>(
             window,
             &mut x_lap,
         );
+        if parallel_pool.stop().asked() {
+            prelinked_ungapped_hits = Vec::new();
+        }
         // The re-evaluation's fetch of a subject with HSPs, which the negative seqid list may
         // exclude before its letters are read (`subject_loop::SubjectEmit::reevaluation_fetch_keeps`).
         if !prelinked_ungapped_hits.is_empty() && !subject_emit.reevaluation_fetch_keeps(s_idx) {

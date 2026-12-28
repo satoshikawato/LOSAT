@@ -914,6 +914,18 @@ impl<'a> ReportOutputs<'a> {
             given,
             call,
         } = self.shared_search(run);
+        // A search that the caller stopped ends the call: no format is run alone, and the call's
+        // diagnostics hold what the search posted before the stop.
+        let result = match result {
+            Err(error) if error.is::<crate::utils::stop::Stopped>() => {
+                let written = self.call_posts(None, &posts);
+                self.take_shared(shared, &call);
+                call.strategy.end();
+                written?;
+                return Err(error);
+            }
+            result => result,
+        };
         let failed = match (result, failed_at) {
             (Ok(()), _) => None,
             // A format's own error failed the call at its place: only the formats before it that

@@ -151,7 +151,7 @@ impl<'r> Texts<'r> {
     }
 
     /// Whether the lines of `failed` (`warnings`) are surely NCBI's, in their order and text: no
-    /// two handles that do not pack for one id, and no Seq-id whose text NCBI may take from
+    /// two handles for one id that both pack or both do not, and no Seq-id whose text NCBI may take from
     /// another of the run. Reads every record of the batches before.
     pub(super) fn exact(&self, failed: &[FailedBind]) -> bool {
         if failed.is_empty() {
@@ -169,7 +169,10 @@ impl<'r> Texts<'r> {
             infos.one_text(id) && (self.first_ids || mask_handle::handle_fasta_is_own(id))
         };
         failed.chunk_by(same_id).all(|same| {
-            same.iter().filter(|bind| !packs(&bind.handle)).count() < 2
+            // Two handles of one accession that pack have one number too (`gb|X.1|`, `gb|X|`).
+            let packed = same.iter().filter(|bind| packs(&bind.handle)).count();
+            packed < 2
+                && same.len() - packed < 2
                 && same.iter().all(|bind| {
                     [Taken::Query(bind.record), bind.held]
                         .into_iter()

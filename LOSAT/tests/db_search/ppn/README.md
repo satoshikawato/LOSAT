@@ -159,3 +159,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-28 (#2186 joined with #2244): `dustskip` (`qn_dustskip.fna`) `gb|KCW91010.1|KCNZ`, 40 random bases, which
   `-query_loc 60-900` skips, then the records of `dust`: DUST binds the sequence's id to the first searched query, the scope's
   second record.
+- Added 2026-12-28 (the scope's log, `seqid::scope_log`; letters of `dust`'s records, X = `KCW91010`): `dustgi`
+  (`qn_dustgi.fna`) `gi|77|gb|X.1|`, then `gb|X.1|KCNB`, both with the masked letters; `dustrec` (`qn_dustrec.fna`)
+  `gb|X.1|KCNA`, then `gb|X.1|KCNC` with the masked letters, for the `-subject` record `gb|X.1|KCNB` of
+  `sn_dustrec.fna` (record 1's letters), whose handle exists before the queries.

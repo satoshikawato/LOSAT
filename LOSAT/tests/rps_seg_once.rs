@@ -7,12 +7,12 @@
 //! SEG runs than frames, fewer than window copies, and as many for three volumes as for one; `=0`
 //! prints no such line.
 //!
-//! The queries are made here (`write_queries`). The first has, in one frame of each strand, copies
+//! The queries are made here (`write_queries`). `q1` has, in one frame of each strand, copies
 //! of the profiles of `rps_mini` far enough apart to be windows of their own, some with every
 //! fourth residue replaced and a run of Q inside (SEG masks it), one of each strand unchanged (near
 //! identical: no SEG).
-//! The second has one masked copy in frame +1 at another place, where the first's intervals would
-//! not mask it.
+//! `q2`, in the same query batch, has one masked copy in frame +1 at another place, where the
+//! intervals of `q1` would not mask it.
 
 use std::fs;
 use std::io::Read as _;
@@ -70,8 +70,10 @@ fn diverged(profile: &str) -> Vec<u8> {
     residues
 }
 
-/// `q.fna`: `q1` with four copies in frame +1, then three on the other strand, and `q2` with one
-/// copy in frame +1, 100 residues from its start.
+/// `q.fna`: `q2` with one copy in frame +1, 100 residues from its start, then `q1` with four copies
+/// in frame +1 and three on the other strand. The short one comes first so that both are in one
+/// query batch, which ends at the first record that brings it to 10,000 letters: the intervals are
+/// kept for each batch, by query and frame.
 fn write_queries(dir: &Path) {
     let mut prng = Prng(7);
     let mut query = Vec::new();
@@ -103,7 +105,7 @@ fn write_queries(dir: &Path) {
     let mut second = prng.spacer();
     second.truncate(300);
     second.extend(back_translated(&diverged(PROFILES[2])));
-    let fasta = [b">q1\n", query.as_slice(), b"\n>q2\n", &second, b"\n"].concat();
+    let fasta = [b">q2\n", second.as_slice(), b"\n>q1\n", &query, b"\n"].concat();
     fs::write(dir.join("q.fna"), fasta).unwrap();
 }
 

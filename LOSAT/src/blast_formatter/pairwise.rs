@@ -856,7 +856,12 @@ fn shown_sources<'a, 'db>(
             crate::report::db_subject::check_pairwise_records(subject, protein_subjects, PROGRAM)?;
         }
     }
-    refuse_shown_titles(planned, &records.title_refusals, table, psi_task)?;
+    let headings = match display.1 {
+        PairwiseView::Pairwise => display.0,
+        PairwiseView::QueryAnchored { .. } => 0,
+    };
+    let refusals = &records.title_refusals;
+    refuse_shown_titles(planned, refusals, &shown, table, (headings, psi_task))?;
     let sources = &subjects.sources;
     refuse_description_lines((planned, table), sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
@@ -3057,32 +3062,37 @@ fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The first hit, in the report's order, of a Bioseq whose titles LOSAT does not make
-/// (`refusals`, `BioseqRecords::title_refusals`) among the hits that the report shows, refused:
-/// NCBI makes a subject's title for its description line (a hit among a query's first
-/// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
-/// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
-/// report (`every_hit`), every hit counts as shown, each by the Bioseq that names it after the sort
-/// (`first_runs`; `table` as there). The walk is over the refused Bioseqs: none where LOSAT makes
-/// every title.
+/// (`refusals`, `BioseqRecords::title_refusals`) among the hits whose title the report shows,
+/// refused: NCBI makes a subject's title for its description line (`described_runs`, `table` as
+/// there), but not where the line shows another Bioseq's (`shown`: `described_by_other`), and for
+/// its alignment heading, which only outfmt 0 has (the first `headings` hits; 0 at outfmt 1 to
+/// 4). In a PSI-BLAST report (`every_hit`) every hit counts as shown. The walk is over the
+/// refused Bioseqs: none where LOSAT makes every title. Line RG-F3 item WKF-L3, review 20 (cells
+/// `r20_n4` to `r20_n6`, NCBI BLAST+ 2.17.0 with its warning only where it makes the title).
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
     refusals: &[super::tabular::TitleRefusal],
-    (sort, tblastx, _): (ReportSort, bool, usize),
-    every_hit: bool,
+    shown: &[SourceShown],
+    table: (ReportSort, bool, usize),
+    (headings, every_hit): (usize, bool),
 ) -> Result<()> {
     if refusals.is_empty() {
         return Ok(());
     }
     for pq in planned {
-        let shown = if every_hit || sort.sorts() {
-            first_runs(pq, (sort, tblastx, usize::MAX))
-        } else {
-            (0..pq.hits.min(pq.unread_from)).collect()
-        };
+        let count = if every_hit { usize::MAX } else { headings };
+        let headed = first_runs(pq, (table.0, table.1, count));
+        let described = described_runs(pq, table);
         if let Some((_, what)) = refusals
             .iter()
             .filter_map(|refusal| {
-                let first = (shown.iter()).position(|&run| pq.runs[run] as usize == refusal.at)?;
+                let of = |runs: &[usize]| {
+                    (runs.iter()).position(|&run| pq.runs[run] as usize == refusal.at)
+                };
+                let parsed = shown[refusal.at].parsed.as_ref();
+                let own_line = !parsed.is_some_and(|parsed| parsed.described_by_other());
+                let line = own_line.then(|| of(&described)).flatten();
+                let first = [of(&headed), line].into_iter().flatten().min()?;
                 Some((first, refusal.what))
             })
             .min_by_key(|&(first, _)| first)

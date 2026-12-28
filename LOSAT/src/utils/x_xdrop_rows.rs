@@ -1,6 +1,7 @@
 //! Row control of the X-drop SIMD kernels, as macros: they expand inside the target-feature
 //! function itself, so that each backend's blocks keep their masks and order of operations.
-//! `xdrop_rows!` is the row loop of every kernel on 8-bit and 16-bit lanes (AVX2, NEON, 128-bit).
+//! `xdrop_rows!` is the row loop of the 8-bit and 16-bit kernels that `x_extra_dispatch` runs
+//! (AVX2, NEON2, 128-bit); blastn's score-only kernel (`x_xdrop_ntso.rs`) has its own.
 //! `align_body32_rows` of `xdrop_simd.rs` (32-bit lanes) does the same steps in its own code, with
 //! a survivor bitmap, rows of its own and the test of clamped scores: keep the two in step.
 
@@ -231,9 +232,9 @@ macro_rules! xdrop_wide_dispatch {
 // that the default entry keeps one traceback body. `$max_m`: the largest matrix score (8-bit lanes).
 // SAFETY: the caller checks the features required by the row function.
 macro_rules! xdrop_128_entry {
-    ($vis:vis fn $entry:ident $(, $max_m:ident)? => $rows:ident, $bytes:ident) => {
+    (fn $entry:ident $(, $max_m:ident)? => $rows:ident, $bytes:ident) => {
         #[inline(always)]
-        $vis unsafe fn $entry<const TB: bool>(
+        unsafe fn $entry<const TB: bool>(
             q: &RowSeq<'_>,
             s: &ColSeq<'_>,
             scores: &Scores<'_>,
@@ -306,8 +307,9 @@ macro_rules! xdrop_costs {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:415-432,457-460,3061-3085
 // Stored value = score - base + bias. Every value that can still matter (>= best - X) stays exact
 // after subtracting a gap cost, and anything derived from -inf stays below every threshold.
-// The additional limit of the prefix ramp stays at each call site, since even at equal lane widths
-// the kernels use different unsigned intermediates. `fits_16bit` repeats the `i16` test.
+// The additional limit of the prefix ramp is not here, since even at equal lane widths the kernels
+// use different unsigned intermediates: `fits_8bit` tests it for the 8-bit 128-bit kernel (`body8`),
+// each other kernel at its head. `fits_16bit` repeats the `i16` test.
 macro_rules! xdrop_bounds {
     (i16; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
         => $goe:ident, $x:ident, $bias:ident, $limit_rebase:ident) => {

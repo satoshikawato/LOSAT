@@ -1,1 +1,1 @@
-- Internal refactor: the two old 128-bit X-drop kernels (8-bit and 16-bit lanes) are deleted; one 128-bit kernel remains on every target, and calls whose row gap does not fit 8-bit lanes run on 16-bit lanes. Results do not change.
+- Internal refactor: the two old 128-bit X-drop kernels (8-bit and 16-bit lanes) are deleted. The calls the old 8-bit one still ran (`blastn` with a gap extension cost of 9 or more, for example) run on the 16-bit lanes of the other kernels. Results do not change.

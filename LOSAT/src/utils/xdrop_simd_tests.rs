@@ -828,8 +828,7 @@ pub(super) fn nucleotide_problem(rng: &mut Rng, scale: i32, len: usize) -> Probl
     Problem { q, s, n, m }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:541-557
-// A kernel's result against that of the scalar loops (`reference`): offsets, score, fence flag,
+// No NCBI counterpart: a kernel's result against that of the scalar loops (`reference`): offsets, score, fence flag,
 // edit script and, where no fence ended the call, cell count.
 pub(super) fn assert_scalar(
     tag: &str,
@@ -856,174 +855,10 @@ pub(super) fn only_row_gap_too_wide(p: &Problem, go: i32, ge: i32, x: i32) -> bo
     x.max(goe) + goe + 2 * max_m < 127 && 15 * ge - go > 128
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:541-557
-// Gap extensions of 9..=63 on calls whose values fit 8-bit lanes and whose row gap does not
-// (`only_row_gap_too_wide`), which `fits_8bit` leaves to the 16-bit kernels: `xdrop_align` and the
-// dispatch of each kernel file, forward and reversed, score-only and traceback, in both trace
-// layouts, with fences and with rows that move, against the scalar loops.
-#[test]
-fn row_gap_past_8bit_lanes_matches_scalar_loops() {
-    const ROUTES: [&str; 3] = ["xdrop_align", "x_w128", "256-bit"];
-    let mut rng = Rng(0x6A09_E667_F3BC_C909);
-    let mut sc = XdropScratch::new();
-    // calls run: [route][so / tb][byte / four-bit trace][forward / reversed]
-    let mut runs = [[[[0usize; 2]; 2]; 2]; 3];
-    let mut by_ge = [0usize; 64];
-    let (mut gaps, mut long_gaps, mut fences, mut moved) = (0usize, 0usize, 0usize, 0usize);
-    for case in 0..900 {
-        let ge = if case % 3 == 0 {
-            9 + rng.below(4) as i32
-        } else {
-            9 + (case as i32 * 7) % 55
-        };
-        let n = if rng.below(2) == 0 { 16 } else { 28 };
-        let len = 1 + rng.below(if case % 10 == 0 { 2500 } else { 300 }) as usize;
-        let mut p = random_problem(&mut rng, n, 1, len);
-        // the costs and twice the best letter score share the 127 values above the zero
-        let cap = (63 - ge).min(9);
-        for v in p.m.iter_mut() {
-            *v = (*v).min(cap);
-        }
-        let go = rng.below((15 * ge - 128).min(64 - cap - ge) as u64) as i32;
-        let x_max = 126 - (go + ge) - 2 * cap;
-        // mostly the largest X-drop, which lets the most gaps through
-        let x = x_max - rng.below(if case % 4 == 0 { x_max as u64 } else { 3 }) as i32;
-        assert!(
-            only_row_gap_too_wide(&p, go, ge, x),
-            "go={go} ge={ge} x={x}"
-        );
-        let len1 = p.q.len();
-        let mut len2 = p.s.len();
-        if len2 == 0 {
-            continue;
-        }
-        for tb in [false, true] {
-            let mut sentinel = false;
-            if tb {
-                match rng.below(6) {
-                    0 => {
-                        p.s.push(FENCE_SENTRY);
-                        sentinel = true;
-                    }
-                    1 if len2 > 3 => {
-                        let k = 1 + rng.below(len2 as u64 - 1) as usize;
-                        p.s[k] = FENCE_SENTRY;
-                    }
-                    2 if len2 > 3 => {
-                        len2 = 1 + rng.below(len2 as u64 - 1) as usize;
-                        sentinel = rng.below(2) == 0;
-                    }
-                    _ => {}
-                }
-            }
-            let want = reference(&p, len1, len2, go, ge, x, tb, sentinel);
-            let scores = Scores::Flat { data: &p.m, n };
-            assert_eq!(fits_8bit(&scores, go, ge, x), None);
-            for rev in [false, true] {
-                let rd = row_data(&p.q, usize::from(rev));
-                let rows = row_seq(&rd, usize::from(rev), len1);
-                let mut cd = p.s.clone();
-                if rev {
-                    cd.reverse();
-                }
-                let cols = col_seq(&cd, rev, if sentinel { usize::MAX } else { len2 });
-                for (route, name) in ROUTES.iter().enumerate() {
-                    for nib in [false, true] {
-                        sc.x_test_rows([Some(128), Some(320), None][case % 3]);
-                        sc.x_nib = nib;
-                        let Some(r) = row_gap_route(
-                            route, &rows, &cols, &scores, len1, len2, go, ge, x, tb, &mut sc,
-                        ) else {
-                            continue;
-                        };
-                        let tag = format!(
-                            "{name} case {case} tb={tb} nib={nib} rev={rev} go={go} ge={ge} x={x} \
-                             len1={len1} len2={len2}"
-                        );
-                        let r = r.unwrap_or_else(|| panic!("{tag}: declined"));
-                        assert_scalar(&tag, &r, &sc.ops, &want);
-                        runs[route][usize::from(tb)][usize::from(nib)][usize::from(rev)] += 1;
-                        by_ge[ge as usize] += 1;
-                        fences += usize::from(r.fence_hit);
-                        moved += usize::from(sc.x_sh > 0);
-                        let is_gap = |op: &&(u8, u32)| op.0 != SCRIPT_SUB;
-                        gaps += sc.ops.iter().filter(is_gap).count();
-                        long_gaps += sc.ops.iter().filter(is_gap).filter(|op| op.1 > 1).count();
-                    }
-                }
-            }
-        }
-    }
-    eprintln!(
-        "row gap past 8-bit lanes: runs[route][so/tb][byte/nibble][fwd/rev]={runs:?} gaps={gaps} \
-         long_gaps={long_gaps} fences={fences} moved={moved}"
-    );
-    if !x_kernels_run() {
-        return;
-    }
-    // the 256-bit kernels run on aarch64 and on a CPU with AVX2
-    #[cfg(target_arch = "x86_64")]
-    let wide = x_avx2::available();
-    #[cfg(not(target_arch = "x86_64"))]
-    let wide = cfg!(target_arch = "aarch64");
-    for (route, by_tb) in runs.iter().enumerate() {
-        let least = if route < 2 || wide { 300 } else { 0 };
-        assert!(
-            by_tb.iter().flatten().flatten().all(|&k| k >= least),
-            "{}: {by_tb:?}",
-            ROUTES[route]
-        );
-    }
-    assert!(by_ge[9..].iter().all(|&k| k > 0), "gap_extend {by_ge:?}");
-    assert!(
-        gaps > 0 && long_gaps > 0 && fences > 0 && moved > 0,
-        "gaps {gaps}, longer than one {long_gaps}, fences {fences}, moved {moved}"
-    );
-}
-
-// No NCBI counterpart: one call through `xdrop_align` (0), the dispatch of `x_xdrop_w128.rs` (1) or
-// that of the target's 256-bit kernels (2). Outer None: this CPU or target has no such kernels.
-fn row_gap_route(
-    route: usize,
-    q: &RowSeq<'_>,
-    s: &ColSeq<'_>,
-    m: &Scores<'_>,
-    len1: usize,
-    len2: usize,
-    go: i32,
-    ge: i32,
-    x: i32,
-    tb: bool,
-    sc: &mut XdropScratch,
-) -> Option<Option<XdropResult>> {
-    if !x_kernels_run() {
-        return None;
-    }
-    match route {
-        0 => Some(xdrop_align(q, s, m, len1, len2, go, ge, x, tb, tb, sc)),
-        #[cfg(any(
-            target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128"),
-            target_arch = "aarch64"
-        ))]
-        // SAFETY: `x_kernels_run` is `x_w128::available`.
-        1 => Some(unsafe { x_w128::align(q, s, m, len1, len2, go, ge, x, tb, tb, sc) }),
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: AVX2 is detected in the guard.
-        2 if x_avx2::available() => {
-            Some(unsafe { x_avx2::align(q, s, m, len1, len2, go, ge, x, tb, tb, true, true, sc) })
-        }
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: NEON is a baseline feature of the aarch64 targets.
-        2 => Some(unsafe { x_neon2::align(q, s, m, len1, len2, go, ge, x, tb, tb, sc) }),
-        _ => None,
-    }
-}
-
 // No NCBI counterpart: the row letters of a problem in one of the forms the callers pass
 // (`RowSeq`): 0 bytes forward, 1 bytes reversed, 2 NCBI2NA packed forward, 3 packed reversed
 // (letters 0..3), with `get(a) == q[a - 1]` (`row_seq`).
-fn row_data(q: &[u8], form: usize) -> Vec<u8> {
+pub(super) fn row_data(q: &[u8], form: usize) -> Vec<u8> {
     match form {
         0 => q.to_vec(),
         1 => q.iter().rev().copied().collect(),
@@ -1045,7 +880,7 @@ fn row_data(q: &[u8], form: usize) -> Vec<u8> {
     }
 }
 
-fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
+pub(super) fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
     match form {
         0 => RowSeq::Bytes {
             data,
@@ -1067,7 +902,7 @@ fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
 
 // No NCBI counterpart: the column letters forward or reversed (`ColSeq`), with
 // `get(k) == p.s(k, len2, sentinel)`.
-fn col_seq(data: &[u8], rev: bool, zero_from: usize) -> ColSeq<'_> {
+pub(super) fn col_seq(data: &[u8], rev: bool, zero_from: usize) -> ColSeq<'_> {
     if rev {
         ColSeq {
             data,

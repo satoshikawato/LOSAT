@@ -270,9 +270,9 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
 /// largest score of a BLASTNA matrix (its first cell): the value-range test of the shared 8-bit
 /// kernels (`fits_8bit` of `xdrop_simd.rs`: `max(x_drop, goe) + goe + 2 * reward <= 126`, `goe` =
 /// `gap_open + gap_extend`; its row-gap test holds for every `gap_extend` up to 8) and the bound of
-/// the prefix maximum (head of this file). The caller asks
-/// it first, so a call the lanes cannot hold pays these few instructions. `gap_open` and `reward` at
-/// most 62 and 63 follow from the test and keep the sums inside `i32`.
+/// the prefix maximum (head of this file). The caller asks it first, so a call the lanes cannot
+/// hold pays these few instructions. `gap_open` and `reward` at most 62 and 63 follow from the test
+/// and keep the sums inside `i32`.
 #[inline(always)]
 pub(crate) fn holds(gap_open: i32, gap_extend: i32, x_drop: i32, reward: i32) -> bool {
     if !(1..=8).contains(&gap_extend)

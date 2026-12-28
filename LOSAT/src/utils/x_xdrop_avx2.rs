@@ -20,7 +20,8 @@
 //!   keep every value that can still matter inside the lane. Lookup tables have the bytes of
 //!   `build_row_table`.
 //! - Diagonal, column gap, X-drop test and script bits: NCBI's operations, 16 or 32 lanes at a
-//!   time.
+//!   time (one script bit differs past the band and changes nothing: item 1 at the head of
+//!   `x_xdrop_w128.rs`).
 //! - Row gap (`score_gap_row`): the C loop carries `max(score - gap_open_extend, score_gap_row -
 //!   gap_extend)` from cell to cell, over a block
 //!   `F[i] = max(max_{j<i} (v[j] - (i-1-j)*gap_extend), carry - i*gap_extend)` with

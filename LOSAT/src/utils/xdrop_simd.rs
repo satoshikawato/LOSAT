@@ -596,7 +596,7 @@ impl XdropScratch {
             tab_ok: 0,
             dirty: 0,
             trace: XTrace::new(),
-            surv: vec![0; 64],
+            surv: Vec::new(),
             ops: Vec::new(),
             x_sh: 0,
             x_nib: x_dp_nibble(),
@@ -633,7 +633,6 @@ impl XdropScratch {
             self.h8b.resize(n, 0);
             self.e8.resize(n, 0);
             self.sb.resize(n, 0);
-            self.surv.resize(n / 32 + 8, 0);
         }
     }
 
@@ -696,8 +695,6 @@ impl XdropScratch {
         (self.ha, self.hb, self.e) = (Rows::new(n), Rows::new(n), Rows::new(n));
         (self.h8a, self.h8b, self.e8) = (Rows::new(n), Rows::new(n), Rows::new(n));
         self.sb = Rows::new(n);
-        // `grow` sizes `surv` to the rows it makes and may have shrunk it below `n`
-        self.surv = vec![0; n / 32 + 8];
         (self.dirty, self.dirty8, self.sb_filled) = (0, 0, 0);
         (self.fence_k, self.bad_k, self.x_sh) = (usize::MAX, usize::MAX, 0);
     }
@@ -3139,10 +3136,10 @@ mod kernel {
     x86_entry32!(align32_sse, "ssse3,sse4.1");
 }
 
-/// No NCBI counterpart: whether the vector kernels of this file (`mod kernel`) are compiled for
-/// the target: x86_64, wasm32 built with simd128, and aarch64 (NEON). The call sites run the
-/// scalar port of the X-drop where it is false, because `xdrop_align` returns `None` for every
-/// call there and would only build the kernel's tables before the scalar port runs.
+/// No NCBI counterpart: whether the vector kernels are compiled for the target: x86_64, wasm32
+/// built with simd128, and aarch64 (NEON). The call sites run the scalar port of the X-drop where
+/// it is false, because `xdrop_align` returns `None` for every call there and would only build the
+/// kernel's tables before the scalar port runs.
 pub(crate) const KERNEL_COMPILED: bool = cfg!(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -3220,8 +3217,8 @@ pub(crate) fn fits_8bit(
         return None;
     }
     // The row gap as a prefix maximum needs v + 16 * gap_extend to fit the unsigned lane, with
-    // v <= 127 - goe (item 2 at the head of `x_xdrop_w128.rs`). The 16-bit lanes hold every problem
-    // refused here: goe <= 63 there (x >= goe), so gap_extend is far below their limit.
+    // v <= 127 - goe (item 2 at the head of `x_xdrop_w128.rs`). The 16-bit lanes hold these gap
+    // costs: goe <= 63 here (x >= goe), so gap_extend is far below their limit.
     if 127 - goe as i64 + 16 * gap_extend as i64 > 255 {
         return None;
     }
@@ -3453,7 +3450,7 @@ fn align_32bit(
     }
 }
 
-// EXPERIMENT: 256-bit AVX2 kernels (16 x i16, 32 x i8), x86_64 only. A child
+// 256-bit AVX2 kernels (16 x i16, 32 x i8), x86_64 only. A child
 // module, so that it uses this module's private items (lookup tables, scratch, traceback walk)
 // without changing them.
 #[cfg(target_arch = "x86_64")]
@@ -3532,8 +3529,8 @@ fn x_extra_switches() -> u8 {
 /// score-only and `s_BlastAlignPackedNucl`; `tb == true`: `ALIGN_EX`), on aarch64 those of
 /// `x_xdrop_neon2.rs`; a call they decline, and every call elsewhere, runs on the 128-bit kernels
 /// (`x_xdrop_w128.rs`). Each file's head says why its kernels return what the C functions return.
-/// LOSAT_X_DPCAPTURE records every Nth call of a thread
-/// (inputs and result); the call itself runs through `xdrop_align` unchanged.
+/// LOSAT_X_DPCAPTURE records every Nth call of a thread (inputs and result); the call itself runs
+/// through `xdrop_align` unchanged.
 ///
 /// `None`: no kernel for the target or the CPU, or a problem they decline: the scalar port runs.
 #[inline]

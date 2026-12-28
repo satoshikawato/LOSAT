@@ -1,9 +1,9 @@
-//! The 128-bit kernels of the X-drop dynamic programming of `xdrop_simd.rs`: 8 lanes of 16 bits
-//! and 16 lanes of 8 bits, with (`TB`) and without the traceback. Written once over the 128-bit
-//! `arch` layer of `xdrop_simd.rs`, so the same code is built for x86_64 (SSE4.1 and AVX-128 entry
-//! points, chosen at run time), for wasm32 simd128 and for aarch64 NEON. They run every call on
-//! wasm32 and on an x86_64 CPU without AVX2, and elsewhere the calls the 256-bit kernels
-//! (`x_xdrop_avx2.rs`, `x_xdrop_neon2.rs`) decline.
+//! The 128-bit kernels of the X-drop dynamic programming of `xdrop_simd.rs`: 8 lanes of 16 bits and
+//! 16 lanes of 8 bits, with (`TB`) and without the traceback. Written once over the 128-bit `arch`
+//! layer of `xdrop_simd.rs`, so the same code is built for x86_64 (SSE4.1 and AVX-128 entry points,
+//! chosen at run time), for wasm32 simd128 and for aarch64 NEON. They run every 8-bit and 16-bit
+//! call of `xdrop_align` on wasm32 and on an x86_64 CPU without AVX2, and elsewhere the calls the
+//! wider kernels (`x_xdrop_avx2.rs`, `x_xdrop_neon2.rs`) decline or do not get.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-635
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:652-673
@@ -21,13 +21,16 @@
 //! can still matter inside the lane), and lookup tables have the bytes of `build_row_table`. The
 //! rest, item by item:
 //!
-//! 1. The band. A row's blocks start at `first_b_index` and run, in steps of 16 lanes, until the
-//!    row gap entering the next step is below the threshold or `B` (or the fence) ends. Lanes past
+//! 1. The band. A row's blocks start at `first_b_index` and run, in steps of 16 lanes, through the
+//!    band (`b_size`) and on until the row gap entering the next step is below the threshold, or to
+//!    the end of `B` (or the fence). Lanes past
 //!    `b_size` have no diagonal and no column gap, so their score is the row gap, which only falls:
 //!    they survive exactly as far as NCBI's loop extends the band, and not at all when the last
 //!    cell of the band was dropped. The first and the last lane that passed the X-drop test, kept
 //!    in two scalars while the row runs (`lo_surv`, `hi_surv`), are therefore NCBI's
-//!    `first_b_index` and the end of its next band.
+//!    `first_b_index` and the end of its next band. In the cells past `b_size` the lanes also set
+//!    SCRIPT_EXTEND_GAP_A where NCBI stores SCRIPT_GAP_IN_A alone (blast_gapalign.c:661); the walk
+//!    comes from such a cell to another SCRIPT_GAP_IN_A either way (blast_gapalign.c:701).
 //! 2. Row gap (`score_gap_row`). The C loop carries
 //!    `max(score - gap_open_extend, score_gap_row - gap_extend)` from cell to cell. Over a block of
 //!    `L` lanes that is `F[i] = max(max_{j<i} (v[j] - (i-1-j)*g), carry - i*g)` with `g` =
@@ -517,7 +520,8 @@ pub(super) unsafe fn run16<const TB: bool>(
 }
 
 /// No NCBI counterpart: the 8-bit kernel in the build the CPU runs (see `run16`). `max_m` is the
-/// largest matrix score (`fits_8bit`).
+/// largest matrix score as `fits_8bit` returned it for this call: the lanes hold no call it
+/// refuses, and only a debug build checks that again.
 ///
 /// # Safety
 /// `available()` must be true.

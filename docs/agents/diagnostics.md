@@ -918,10 +918,10 @@ Same values, faster computation:
   same. The fuzz tests against the scalar NCBI loops run each kernel with rows of 128 and 320 lanes to start with
   and with rows that hold every column (`x_test_rows`), and every family and lane width moves rows there
   (20,000 cases); `band_window_keeps_every_result` compares rows of 128 lanes to start with against every
-  column on long problems. All eight kernels move their rows: the six kernels of these three
-  families and the two NEON2 kernels (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default on
-  aarch64; their fuzz and window tests run in the platform checks; the two 8-bit and 16-bit kernels
-  of `xdrop_simd.rs` itself were deleted on 2026-12-29, the six others move their rows). Memory on the workstation
+  column on long problems. All six kernels on 8-bit and 16-bit
+  lanes move their rows: AVX2, DPW128 and NEON2 (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default
+  on aarch64; its fuzz and window tests run in the platform checks). Until 2026-12-29 the two older
+  ones of `xdrop_simd.rs`, now deleted, did too. Memory on the workstation
   (dev cd8e0f89 / this switch / `=0`, max RSS MiB, `v4-B/results/b16c/mem1/`, same output): Sakai x
   EDL933 `-subject` blastn 16 threads 592-597 / 526-550 / 575-622, dc-megablast 16 threads 689-736 /
   614-630 / 651-684, 4 threads 289-292 / 268-272 / 296-303 (blastn 4 threads and 1 thread, the D.
@@ -1023,10 +1023,11 @@ Same values, faster computation:
   row gap as a prefix maximum with a two-operation carry, the first lane's missing diagonal as a
   lane mask, column residues copied 16 at a time, row tables of `Rows28` / `Flat` matrices built
   with vector instructions, byte shifts in the form V8 compiles to `palignr`)
-  (`utils/x_xdrop_w128.rs`). Since 2026-12-29 they are the only 128-bit kernels on 8-bit and 16-bit
-  lanes (the two older ones of `utils/xdrop_simd.rs` were deleted; no result changed): they run
-  every such call on wasm32 simd128 and on an x86_64 CPU without AVX2 (SSE4.1), and on an AVX2
-  machine or aarch64 the calls the 256-bit or NEON2 kernels, which keep priority, decline. A call
+  (`utils/x_xdrop_w128.rs`). Since 2026-12-29 they are the only 128-bit kernels of `xdrop_align` on
+  8-bit and 16-bit lanes (the two older ones of `utils/xdrop_simd.rs` were deleted; no result
+  changed): they run every such call on wasm32 simd128 and on an x86_64 CPU without AVX2 (SSE4.1),
+  and on an AVX2 machine or aarch64 the calls the 256-bit or NEON2 kernels, which keep priority,
+  decline. blastn's score-only calls that DPNTSO takes do not come here. A call
   whose row gap does not fit the 8-bit lanes (`127 - (gap_open + gap_extend) + 16 * gap_extend > 255`)
   counts as not fitting 8 bits (`fits_8bit`) and runs on 16-bit lanes; a call no kernel takes runs
   the scalar port.

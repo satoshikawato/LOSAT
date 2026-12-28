@@ -1375,6 +1375,32 @@ impl FoundShown {
         holders.taken(found, (record, skipped), several)
     }
 
+    /// Whether the query of `span` that holds the own key of the Seq-align id of `subject`, alone, is
+    /// the one that NCBI's scope takes by the handles of the ids ([`SpanHolders::first_added`]): not
+    /// `gb|X|NAME` for `gb|X|` beside a query `gb|X.1|`. `true` where the key finds no one query.
+    fn takes_own_handle<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+        subject: &ParsedSubject,
+    ) -> bool {
+        use crate::seqid::relation::Found;
+        let Ok(holders) = self.span_holders(span, known, held) else {
+            return false;
+        };
+        match holders.index.found(subject.reported_keys()) {
+            Some(Found::Query { item, weak: false }) => {
+                let holder = holders.holder(item);
+                holders.first_added(subject.alignment_id(), held) == Some(holder)
+            }
+            _ => true,
+        }
+    }
+
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]
     /// reads them; a query by its holder's number, never a later batch's): `Err` where `known`
     /// does not hold the whole span.
@@ -4716,6 +4742,16 @@ pub(crate) fn check(
             };
         }
     };
+    if let (Named::Database(oid), Some(ranged)) = (named, scopes.ranged()) {
+        let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
+        if ranged.refuses_sequence(&mut ids) {
+            return Err(crate::algorithm::common::database::parsed_refusal(
+                oid(),
+                crate::blastinput::ranged_finds::REFUSED,
+                program,
+            ));
+        }
+    }
     if let Named::Twin(_) = named {
         return check_twin(
             seen,
@@ -4778,6 +4814,7 @@ pub(crate) fn check(
     // (`own_record_of_another_batch`).
     let later_own_id = batch == BatchOfFind::Later && !found.weak();
     let later_span = later_own_id.then(|| span.clone());
+    let ranged = scopes.ranged().map(|ranged| (ranged, span.clone()));
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
     let throws_in_read = run.loads_found
@@ -4803,6 +4840,17 @@ pub(crate) fn check(
             (named.of_several(), to),
         )
     });
+    let noted = match (noted, ranged) {
+        (Some(Ok(())), Some((ranged, span))) => {
+            let held = (&record, run.skipped);
+            let shown = seen.takes_own_handle(span, run.known.clone(), held, subject);
+            Some(match shown && !ranged.refuses_find() {
+                true => Ok(()),
+                false => Err(NotNoted::NoHolder),
+            })
+        }
+        (noted, _) => noted,
+    };
     if noted == Some(Ok(())) && !later_own_id {
         if !earlier_batch(
             named,

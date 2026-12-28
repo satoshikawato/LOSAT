@@ -1466,7 +1466,11 @@ impl SubjectFinds {
         // The finds that the run refuses together (`ApartMet`): the earliest by a display id of one
         // query of a later batch, and of one of a pair kept apart.
         let (mut late, mut paired) = (None, None);
+        let ranged = repeats.ranged.filter(|ranged| ranged.takes_records());
         for (index, subject) in subjects {
+            if let Some(ranged) = ranged {
+                ranged.note_record(subject.bioseq_ids());
+            }
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries.record_found(keys);
@@ -1850,6 +1854,8 @@ pub(crate) struct QueryScopes {
     /// The queries that they have read for the finds of several queries; empty in a run without
     /// such a find.
     holders: std::sync::Mutex<QueryHolders>,
+    /// With a `-query_loc` range: what the refusal of the run's finds reads of its ids.
+    ranged: Option<crate::blastinput::ranged_finds::RangedFinds>,
 }
 
 /// A query of `QueryScopes::repeats` by the input records of the run (`QueryScopes::repeats_read`).
@@ -1889,6 +1895,8 @@ pub(crate) struct RepeatsRead<'s> {
     from: usize,
     met: Option<&'s ApartMet>,
     holders: Option<&'s std::sync::Mutex<QueryHolders>>,
+    /// `QueryScopes::ranged`, which the `-subject` records join.
+    ranged: Option<&'s crate::blastinput::ranged_finds::RangedFinds>,
 }
 
 /// The queries of a run that hold a key by which one of its `-subject` records is looked up
@@ -3089,6 +3097,7 @@ impl QueryScopes {
             repeats_read: Vec::new(),
             apart_met: ApartMet::default(),
             holders: Default::default(),
+            ranged: None,
         }
     }
 
@@ -3210,6 +3219,7 @@ impl QueryScopes {
         query_range: Option<crate::blastinput::seq_range::SequenceRange>,
     ) -> Self {
         self.reading.query_range = query_range;
+        self.ranged = query_range.map(|_| Default::default());
         self
     }
 
@@ -3506,6 +3516,9 @@ impl QueryScopes {
         let mut keys = Vec::new();
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
+            if let (Some(ranged), Some(believed)) = (&self.ranged, believed) {
+                ranged.note_query(&believed.ids, is_searched);
+            }
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
@@ -3612,12 +3625,15 @@ impl QueryScopes {
             QueryScopeSpan::Batch => {
                 let finished = std::mem::take(&mut self.adding).index.finish();
                 self.finished.push(finished);
+                if let Some(ranged) = &self.ranged {
+                    ranged.end_scope();
+                }
             }
         }
         self.held
             .end_batch(lead, first_searched, first_id, searched);
         let Some(message) = message else {
-            return Ok(());
+            return self.ranged_batch();
         };
         // A refused batch none of whose records met the scope (`duplicate_id` also meets an id
         // twice in one record): each read as a new one.
@@ -3662,7 +3678,7 @@ impl QueryScopes {
                     })
                 }));
             }
-            return Ok(());
+            return self.ranged_batch();
         }
         let xml_takes = setup_failure.is_none()
             && self
@@ -3676,6 +3692,26 @@ impl QueryScopes {
             repeats,
         }
         .into())
+    }
+
+    /// What the refusal of the finds of a `-query_loc` search reads of the run's ids; `None` without
+    /// a range.
+    pub(crate) fn ranged(&self) -> Option<&crate::blastinput::ranged_finds::RangedFinds> {
+        self.ranged.as_ref()
+    }
+
+    /// LOSAT's refusal of the batch added last where it gives a run with a find an id that the
+    /// refusal of the finds of a `-query_loc` search names (`RangedFinds`).
+    fn ranged_batch(&self) -> anyhow::Result<()> {
+        match &self.ranged {
+            Some(ranged) if ranged.refuses_batch() => Err(anyhow::anyhow!(
+                "a query batch of a -query_loc search under -parse_deflines {}; this is not \
+                 supported by LOSAT's {}",
+                crate::blastinput::ranged_finds::REFUSED,
+                self.name
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// `with_whole_run` of the ids of the input records `records` (every query of the run), where
@@ -3715,6 +3751,7 @@ impl QueryScopes {
             from,
             met: Some(&self.apart_met),
             holders: Some(&self.holders),
+            ranged: self.ranged.as_ref(),
         };
         (self.first_end..end, repeats)
     }

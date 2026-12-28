@@ -1164,14 +1164,7 @@ impl ScopeIndex {
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
         };
-        let merged = match id {
-            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-                object_id_number(tag).is_some()
-            }
-            ParsedSeqId::Patent(_) => true,
-            _ => id.textseq().is_some_and(|text| text.accession.is_some()),
-        };
-        if !merged {
+        if !other_handles_share_key(id) {
             return Some(Finds::One(first));
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.
@@ -1253,10 +1246,23 @@ impl ScopeIndex {
     }
 }
 
+/// Whether the own key of `id` (`defline_set::scope_keys`) also holds the ids of other handles: a
+/// text id with an accession, a local or general tag of a number and a patent
+/// ([`ScopeIndex::finds_first_added_own`]).
+pub(crate) fn other_handles_share_key(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+            object_id_number(tag).is_some()
+        }
+        ParsedSeqId::Patent(_) => true,
+        _ => id.textseq().is_some_and(|text| text.accession.is_some()),
+    }
+}
+
 /// The key of the `CSeq_id_Handle` of `id` (`mask_handle_key`, `hash_handle_bytes`: the own
 /// hash of [`mapper_handle_hashes`]); `None` for an id without one (a text id with neither
 /// accession nor name, a `giim` id).
-fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
+pub(crate) fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
     with_handle_key(id, hash_handle_bytes)
 }
 

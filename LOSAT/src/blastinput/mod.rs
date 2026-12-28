@@ -38,6 +38,9 @@ pub mod protein_options_check;
 // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp: psiblast's PSSM in ASN.1 text (`-out_pssm`, `-in_pssm`).
 pub mod pssm_text;
 pub mod query_batch;
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1064-1185: the ids that NCBI's scope shows
+// another way than LOSAT in a `-query_loc` search (line RG-XT item qloc-ownid).
+pub(crate) mod ranged_finds;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2978: the hit list size and the numbers of descriptions
 // and alignments of a run.
 pub mod report_counts;

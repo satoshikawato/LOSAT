@@ -3227,6 +3227,13 @@ impl QueryScopes {
         self
     }
 
+    /// With `drops`: whether the run makes reports after NCBI drops their query from its scope
+    /// (`RangedFinds::with_dropped_queries`); after `with_query_range`.
+    pub(crate) fn with_dropped_queries(mut self, drops: bool) -> Self {
+        self.ranged = self.ranged.map(|ranged| ranged.with_dropped_queries(drops));
+        self
+    }
+
     /// With `strand` (`-strand` of a nucleotide query): on the minus strand NCBI's
     /// `CSeqMap_CI::x_Push` reads from the upper end of the interval first.
     pub(crate) fn with_strand(
@@ -3521,7 +3528,7 @@ impl QueryScopes {
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             if let (Some(ranged), Some(believed)) = (&self.ranged, believed) {
-                ranged.note_query(&believed.ids, is_searched);
+                ranged.note_query(believed, is_searched);
             }
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));

@@ -456,6 +456,16 @@ pub(crate) fn is_another_bioseq(query: QueryRecordRef<'_>, first: QueryRecordRef
     }
 }
 
+/// Whether one of the ids `ids` has the handle of `id`.
+fn has_handle_of(
+    ids: &[crate::seqid::model::ParsedSeqId],
+    id: &crate::seqid::model::ParsedSeqId,
+) -> bool {
+    crate::seqid::mask_handle::with_handle_key(id, |handle| {
+        (ids.iter()).any(|held| crate::seqid::relation::has_handle(held, handle))
+    }) == Some(true)
+}
+
 /// The query that a lookup of a `-subject` record's display id takes among the queries read by then
 /// ([`FoundShown::read_pick`]): whether it matches the id weakly alone, and its holder
 /// ([`SpanHolders`]), `Err` where LOSAT does not tell which of several queries NCBI takes.
@@ -1148,6 +1158,7 @@ impl FoundShown {
             protein,
             (OfSeveral::FirstAdded, NoteTo::Notes),
         )
+        .map(|_| ())
     }
 
     /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
@@ -1183,6 +1194,8 @@ impl FoundShown {
     /// ([`QueryRecordRef::is_apart`]) is not written, but where the id was bound to a query before:
     /// at the first lookup, in a batch before its own (outfmt 5), or by BLASTN's DUST. NCBI then
     /// finds that query by the later one's own id too, as LOSAT does.
+    ///
+    /// Gives the query noted, as [`Self::span_holder`] numbers it.
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
@@ -1204,7 +1217,7 @@ impl FoundShown {
         ),
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
-    ) -> Result<(), NotNoted> {
+    ) -> Result<usize, NotNoted> {
         use crate::seqid::relation::Found;
         let first = span.start;
         let held = (&record, skipped);
@@ -1237,11 +1250,8 @@ impl FoundShown {
         }
         let made = made?;
         // Bound to an earlier query, the id is that query's in the query's own Seq-loc too.
-        let binds_own = |own: &BelievedIds| {
-            crate::seqid::mask_handle::with_handle_key(reported, |handle| {
-                crate::seqid::relation::has_handle(&own.best, handle)
-            }) == Some(true)
-        };
+        let binds_own =
+            |own: &BelievedIds| has_handle_of(std::slice::from_ref(&own.best), reported);
         let own_by_repeat = match repeat {
             Some(_)
                 if apart
@@ -1262,7 +1272,7 @@ impl FoundShown {
                 notes.own_by_repeat.insert((query, ordinal));
             }
         });
-        Ok(())
+        Ok(holder)
     }
 
     /// The query, of those before `end`, to which BLASTN's DUST bound the reported id `id` at the
@@ -1423,28 +1433,38 @@ impl FoundShown {
         holders.taken(found, (record, skipped), several)
     }
 
-    /// Whether the query of `span` that holds the own key of the Seq-align id of `subject`, alone, is
-    /// the one that NCBI's scope takes by the handles of the ids ([`SpanHolders::first_added`]): not
-    /// `gb|X|NAME` for `gb|X|` beside a query `gb|X.1|`. `true` where the key finds no one query.
-    fn takes_own_handle<'r>(
+    /// Whether NCBI's scope surely takes the query `holder` of `span` ([`Self::note_found`]) for the
+    /// Seq-align id of `subject`, by more than the keys tell: BLASTN's DUST bound the id to no other,
+    /// and no other holds the id's own handle or a better weak one where `holder` has the id's key
+    /// alone (`gb|X|NAME` for `gb|X|`, beside a query `gb|X.1|`: [`SpanHolders::first_added`]);
+    /// with `exact`, `holder` has the id's own handle.
+    fn surely_takes<'r>(
         &mut self,
-        span: std::ops::Range<usize>,
-        known: std::ops::Range<usize>,
+        holder: usize,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
         held: (
             &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
             Option<SkippedOf<'_, 'r>>,
         ),
         subject: &ParsedSubject,
+        exact: bool,
     ) -> bool {
         use crate::seqid::relation::Found;
+        let id = subject.alignment_id();
+        let record = holder_record(holder, span.start, held.0, held.1);
+        if exact && !record.is_some_and(|record| has_handle_of(record.bioseq_ids(), id)) {
+            return false;
+        }
+        let dusted = self.dusted.as_deref_mut();
+        match dusted.map(|dusted| dusted.bound_to(id, span.end, held.0)) {
+            None | Some(Ok(None)) => {}
+            Some(bound) => return bound == Ok(Some(holder)),
+        }
         let Ok(holders) = self.span_holders(span, known, held) else {
             return false;
         };
         match holders.index.found(subject.reported_keys()) {
-            Some(Found::Query { item, weak: false }) => {
-                let holder = holders.holder(item);
-                holders.first_added(subject.alignment_id(), held) == Some(holder)
-            }
+            Some(Found::Query { weak: false, .. }) => holders.first_added(id, held) == Some(holder),
             _ => true,
         }
     }
@@ -4900,17 +4920,18 @@ pub(crate) fn check(
             (named.of_several(), to),
         )
     });
-    let noted = match (noted, ranged) {
-        (Some(Ok(())), Some((ranged, span))) => {
-            let held = (&record, run.skipped);
-            let shown = seen.takes_own_handle(span, run.known.clone(), held, subject);
-            Some(match shown && !ranged.refuses_find() {
-                true => Ok(()),
-                false => Err(NotNoted::NoHolder),
-            })
+    let noted = noted.map(|noted| {
+        let holder = noted?;
+        let Some((ranged, span)) = ranged else {
+            return Ok(());
+        };
+        let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
+        let exact = ranged.finds_own_handles_alone();
+        match seen.surely_takes(holder, span, held, subject, exact) && !ranged.refuses_find() {
+            true => Ok(()),
+            false => Err(NotNoted::NoHolder),
         }
-        (noted, _) => noted,
-    };
+    });
     if noted == Some(Ok(())) && !later_own_id {
         if !earlier_batch(
             named,

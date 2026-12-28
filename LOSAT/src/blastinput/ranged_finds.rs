@@ -3,20 +3,22 @@
 //! written only in a run whose ids LOSAT shows as NCBI does ([`RangedFinds`]). Every such find was
 //! refused before the item, so a run that this rule refuses is refused as before.
 
+use std::hash::BuildHasher;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
+use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::seqid::mask_handle::{packed_genbank_family, PackedGenbankFamily};
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{exact_handle_key, other_handles_share_key, OwnKeys};
+use crate::seqid::relation::{exact_handle_key, OwnKeys};
 
-/// What a run with a `-query_loc` range read of its ids, for the refusal of its finds. Two kinds of
-/// ids show another way in NCBI's reports than in LOSAT's, in any report of the run, with a find or
-/// without:
-/// - two queries of one scope with one accession and version (or number) in two handles
-///   (`gb|X.1|NAMEA` and `gb|X.1|`): NCBI's scope holds both, LOSAT reads the second as a repeat of
-///   the first (`query_batch::Meets::Repeat`) and searches and shows the first for it;
+/// What a run with a `-query_loc` range read of its ids, for the refusal of its finds. LOSAT's
+/// reports show these ids another way than NCBI's, whether the run has a find or not:
+/// - a query that LOSAT reads as a repeat of an earlier one of its scope by an id of one accession
+///   and version (or number) in another handle (`gb|X.1|` after `gb|X.1|NAMEA`), which NCBI's scope
+///   holds beside it, or that has another best id, which NCBI's messages show
+///   (`query_batch::Meets::Repeat`);
 /// - an id of a handle that NCBI read before in another spelling, which the handle gives back in
 ///   that one ([`handle_gives_back`]).
 ///
@@ -25,7 +27,12 @@ use crate::seqid::relation::{exact_handle_key, other_handles_share_key, OwnKeys}
 /// find or the id: at the find's check (`report::query_bioseq::check`), at a later batch's reading
 /// (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence.
 #[derive(Debug, Default)]
-pub(crate) struct RangedFinds(Mutex<Noted>);
+pub(crate) struct RangedFinds {
+    noted: Mutex<Noted>,
+    /// Whether NCBI makes reports of the run after it drops their query from its scope, which then
+    /// finds the query's id among the database's ([`Self::with_dropped_queries`]).
+    drops_queries: bool,
+}
 
 /// What the refusals of a run name ([`RangedFinds`]), after the batch or the sequence that brings
 /// the second of the two.
@@ -41,11 +48,19 @@ struct Noted {
     misread: bool,
     /// Whether the `-subject` records are noted.
     records: bool,
-    /// By the scope's key of an id that other handles share (`seqid::defline_set::scope_keys`),
-    /// the handle of the first query of the scope with it.
-    queries: FxHashMap<u64, Option<u64>>,
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the first query of the scope
+    /// with it.
+    queries: FxHashMap<u64, FirstQuery>,
     /// The first id read of each handle that does not give back what it is asked by.
     first: FxHashMap<Spelled, ParsedSeqId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FirstQuery {
+    /// The key of the id's handle.
+    handle: Option<u64>,
+    /// The key of the query's best id as it is written.
+    best: u64,
 }
 
 /// What NCBI's handles keep one spelling for.
@@ -92,25 +107,39 @@ impl Noted {
 }
 
 impl RangedFinds {
-    fn noted(&self) -> MutexGuard<'_, Noted> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    /// With `drops`: whether the run writes XML2 or JSON reports of queries that NCBI drops from
+    /// its scope before (`report::blast_xml2::queries_dropped`).
+    pub(crate) fn with_dropped_queries(self, drops: bool) -> Self {
+        Self {
+            drops_queries: drops,
+            ..self
+        }
     }
 
-    /// Notes the ids `ids` of a query record that NCBI's reader adds to its scope; `searched`:
-    /// whether the range leaves it a searched interval (a repeat that it skips is shown nowhere).
-    pub(crate) fn note_query(&self, ids: &[ParsedSeqId], searched: bool) {
+    /// Whether a find is written only of a query with the reported sequence's own handle, by which
+    /// NCBI's scope finds the sequence for a query that it dropped.
+    pub(crate) fn finds_own_handles_alone(&self) -> bool {
+        self.drops_queries
+    }
+
+    fn noted(&self) -> MutexGuard<'_, Noted> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes the ids of a query record that NCBI's reader adds to its scope; `searched`: whether
+    /// the range leaves it a searched interval (a repeat that it skips is shown nowhere).
+    pub(crate) fn note_query(&self, query: &BelievedIds, searched: bool) {
         let mut noted = self.noted();
-        for id in ids {
+        let best = FxBuildHasher.hash_one(&query.best);
+        for id in &query.ids {
             noted.note_spelling(id);
-            if !other_handles_share_key(id) {
-                continue;
-            }
             let Some(&key) = OwnKeys::of(id).keys().first() else {
                 continue;
             };
             let handle = exact_handle_key(id);
-            let first = *noted.queries.entry(key).or_insert(handle);
-            noted.misread |= searched && (handle.is_none() || first != handle);
+            let query = FirstQuery { handle, best };
+            let first = *noted.queries.entry(key).or_insert(query);
+            noted.misread |= searched && first != query;
         }
     }
 

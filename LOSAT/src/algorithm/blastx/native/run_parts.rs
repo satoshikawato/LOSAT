@@ -375,6 +375,43 @@ pub(super) struct ArchiveBatch<'a> {
 }
 
 impl ArchiveBatch<'_> {
+    /// Under `-query_loc`, checks the finds `finds` of the `-subject` records `found_subjects` in
+    /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
+    /// as TBLASTN's: the archive writes the finds that `SubjectRecords::resolve` decided, but a
+    /// run whose reports show an id another way than NCBI's is refused
+    /// (`blastinput::ranged_finds::RangedFinds`). The command line's one format fails the run
+    /// (`FormatRefusal::FailsCall`).
+    pub(super) fn check_ranged_finds(
+        &self,
+        finds: &crate::blastinput::query_batch::SubjectFinds,
+        found_subjects: (
+            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+            Option<&super::SubjectRecords<'_>>,
+        ),
+        results: &[BatchResults],
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
+        if self.options.query_range.is_none() {
+            return Ok(());
+        }
+        super::check_subject_finds(
+            finds,
+            found_subjects,
+            results,
+            queries,
+            self.query_scopes
+                .borrow()
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(queries_before)),
+            (
+                self.options,
+                &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+            ),
+        )
+        .map(|_| ())
+    }
+
     /// Write the BLAST archive of the query batch `queries` (after `queries_before` queries of the
     /// run) with its results `results` to `writer`: the hit lists sorted by e-value, with `-db`
     /// the titles of the reported sequences read first.

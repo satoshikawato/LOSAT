@@ -7826,6 +7826,17 @@ fn blastp_query_scopes(
         args.psi_search.is_some(),
         query_records,
     );
+    // Reports of queries that NCBI drops from its scope before.
+    let drops_queries = outputs.formats.iter().any(|format| {
+        format
+            .report_format()
+            .and_then(crate::report::blast_xml2::Xml2Kind::of)
+            .is_some()
+    }) && report_write::xml2_query_dropped(
+        args,
+        database.is_some(),
+        (args.psi_search.is_none(), true),
+    );
     crate::blastinput::query_batch::QueryScopes::of_search(
         believed_queries,
         database.is_none(),
@@ -7840,6 +7851,7 @@ fn blastp_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
+            .with_dropped_queries(drops_queries)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
@@ -7848,19 +7860,11 @@ fn blastp_query_scopes(
             // a database search (`common::database::DisplayIdScope`): the batches keep their keys
             // only in such calls.
             .with_batch_keys(
-                (outputs.formats.iter().any(|format| {
-                    format
-                        .report_format()
-                        .and_then(crate::report::blast_xml2::Xml2Kind::of)
-                        .is_some()
-                }) && report_write::xml2_query_dropped(
-                    args,
-                    database.is_some(),
-                    (args.psi_search.is_none(), true),
-                )) || (database.is_some()
-                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
-                        outputs.formats.iter().map(|format| format.outfmt),
-                    )),
+                drops_queries
+                    || (database.is_some()
+                        && crate::blastinput::query_batch::outfmts_describe_beside_xml(
+                            outputs.formats.iter().map(|format| format.outfmt),
+                        )),
             )
     })
 }

@@ -1983,11 +1983,12 @@ impl SubjectFound {
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
         // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
-        // X7-6c, lead decision 5), under `-query_loc` too (line RG-XT item qloc-ownid).
+        // X7-6c, lead decision 5), but under `-query_loc`, where a run whose reports show an id
+        // another way than NCBI's is refused (`blastinput::ranged_finds::RangedFinds`).
         let archive_alone = outputs.formats.iter().all(|format| {
             format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
         });
-        if archive_alone {
+        if archive_alone && scopes.ranged().is_none() {
             return Ok(());
         }
         // The batch's searched queries (`range`), the scope's span.

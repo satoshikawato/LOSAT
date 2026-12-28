@@ -1164,7 +1164,14 @@ impl ScopeIndex {
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
         };
-        if !other_handles_share_key(id) {
+        let merged = match id {
+            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+                object_id_number(tag).is_some()
+            }
+            ParsedSeqId::Patent(_) => true,
+            _ => id.textseq().is_some_and(|text| text.accession.is_some()),
+        };
+        if !merged {
             return Some(Finds::One(first));
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.
@@ -1243,19 +1250,6 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
-    }
-}
-
-/// Whether the own key of `id` (`defline_set::scope_keys`) also holds the ids of other handles: a
-/// text id with an accession, a local or general tag of a number and a patent
-/// ([`ScopeIndex::finds_first_added_own`]).
-pub(crate) fn other_handles_share_key(id: &ParsedSeqId) -> bool {
-    match id {
-        ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-            object_id_number(tag).is_some()
-        }
-        ParsedSeqId::Patent(_) => true,
-        _ => id.textseq().is_some_and(|text| text.accession.is_some()),
     }
 }
 

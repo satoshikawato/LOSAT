@@ -939,8 +939,13 @@ fn run_inner(
                 subjects: &subjects,
                 query_scopes: &query_scopes,
             };
-            // The archive writes the finds that `SubjectRecords::resolve` decided, under
-            // `-query_loc` too (line RG-XT item qloc-ownid).
+            batch.check_ranged_finds(
+                &subject_finds,
+                (&records_parsed.subjects, subject_records.as_ref()),
+                results,
+                queries,
+                queries_before,
+            )?;
             rps_posts.read.write(diagnostics, Some(handle))?;
             return batch.write(writer, diagnostics, queries, results, queries_before);
         }

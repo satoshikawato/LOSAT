@@ -2087,7 +2087,7 @@ fn pairwise_hits(
 /// gap character fills past its Bioseq's end (`AlnRows::fills`: residues of the map, where the
 /// subject row's masks go): `None` where that translation throws (a slice clipped at `found`'s
 /// end that is not whole codons), whose HSP outfmt 0 skips.
-fn found_query_rows(
+pub(super) fn found_query_rows(
     found: &crate::report::shown_bioseq::FoundBioseq,
     (query, query_offset): (&[u8], usize),
     (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
@@ -2161,12 +2161,12 @@ fn found_query_rows(
     );
     let mut buffers = MapBuffers::default();
     let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(anyhow::Error::msg)?;
-    // A protein's letters held from the record's position `offset` on.
-    fn held(letters: &[u8], offset: usize) -> Result<RowSequence<'_>> {
+    // A Bioseq's letters held from the record's position `offset` on.
+    fn held(letters: &[u8], offset: usize, protein: bool) -> Result<RowSequence<'_>> {
         Ok(RowSequence {
             letters: RowSource::Held(letters, u64::try_from(offset)?),
             size: u64::try_from(offset + letters.len())?,
-            protein: true,
+            protein,
             // A protein's letters can hold a stored `-` (`RowSequence::gap_letters`). No reader
             // here asks: the query's row is the search's, and the subject's is a translation
             // (width 3), whose `-` columns are the fills (`AlnRows::fills`).
@@ -2174,8 +2174,10 @@ fn found_query_rows(
         })
     }
     let letters = RowLetters {
-        query: held(query, query_offset)?,
-        subject: held(found.letters(), 0)?,
+        query: held(query, query_offset, true)?,
+        // A query found for the subject is a protein; a `-subject` record found in another's place
+        // is a nucleotide, whose minus strand is complemented.
+        subject: held(found.letters(), 0, found.protein())?,
         codes: [None, Some(display)],
     };
     Ok((read_aln_rows(&aln, &letters)?.ok(), frame, length))

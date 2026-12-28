@@ -2457,8 +2457,8 @@ fn posts_from_failed<T>(
 /// hits (`pairwise_reading` of the format), in the sorted order of each query's lists as the
 /// report reads them (`KappaResultHitList::put_in_report_order` of a copy, by the model of the
 /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'. The
-/// records that outfmt 0 to 4 show in the place of others by the titles of earlier batches are
-/// noted in `query_bioseqs` (`note_call_finds`).
+/// records that outfmt 0 to 5 and 13 to 16 show in the place of others by the titles of earlier
+/// batches are noted in `query_bioseqs` (`note_call_finds`).
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
@@ -2575,9 +2575,9 @@ fn refuse_parsed_records(
                 |query| read_order(query, reading.expect("a pairwise report has its reading")),
                 (true, "TBLASTN"),
             );
-            // The XML reports write no record found.
+            // The tables make no title and write no record found.
             let found = found.and_then(|call| match call.refusal {
-                Some(refusal) if !(0..=4).contains(&number) => Err(refusal),
+                Some(refusal) if !matches!(number, 0..=5 | 13..=16) => Err(refusal),
                 _ => Ok(call),
             });
             format.refusal.check(found.map(|call| own = call))?;

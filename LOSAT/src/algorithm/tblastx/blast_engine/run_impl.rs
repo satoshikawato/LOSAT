@@ -4573,7 +4573,6 @@ fn check_found_records(
             Some((hsp, named))
         })
     };
-    (reports.seen.borrow_mut()).note_queries(finds, &query_records[start..end]);
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`, line RG
     // item X7-2h): `outputs` fail the call or the format alone.
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -4620,7 +4619,7 @@ fn check_found_records(
                 program,
             )?;
         }
-        seen.refuse_other_handles(finds, writers, program)?;
+        seen.refuse_shown_otherwise(finds, scopes, writers, program)?;
         // The rows of these formats (`refuse_rows_past_found_query_len`).
         if !writers.writers.iter().any(report::translates_found_rows) {
             return Ok(());

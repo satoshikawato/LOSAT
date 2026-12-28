@@ -1255,7 +1255,7 @@ impl ScopeIndex {
 /// The key of the `CSeq_id_Handle` of `id` (`mask_handle_key`, `hash_handle_bytes`: the own
 /// hash of [`mapper_handle_hashes`]); `None` for an id without one (a text id with neither
 /// accession nor name, a `giim` id).
-fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
+pub(crate) fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
     with_handle_key(id, hash_handle_bytes)
 }
 
@@ -1553,21 +1553,33 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let mut handles = Self::default();
+        handles.extend(added, ids_of);
+        handles
+    }
+
+    /// Adds the handles of the ids `added` (as [`AddedHandles::new`] takes them), of Bioseqs after
+    /// those added before.
+    pub(crate) fn extend<'i, 'j, I>(
+        &mut self,
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        ids_of: impl Fn(usize) -> I,
+    ) where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
         for (item, id) in added {
             with_handle_key(id, |handle| {
-                handles.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
             });
             let Some(text) = id.textseq() else {
                 continue;
             };
             for key in class_keys(text) {
-                let items = handles.classes.entry(key).or_default();
+                let items = self.classes.entry(key).or_default();
                 if items.last() != Some(&item) {
                     items.push(item);
                 }
             }
         }
-        handles
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
@@ -1674,6 +1686,46 @@ impl AddedHandles {
             .collect();
         let sure = |at: usize| handles[at].sure;
         Some(weak_match_choice_of(&held, sure).map_or(Finds::Several, Finds::One))
+    }
+}
+
+/// The handles of the queries of a scope that reads on ([`AddedHandles`]), kept from lookup to lookup
+/// so that each query is read once: made by the first lookup whose keys find several queries, and
+/// added to by the next ones, each query after those read before.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptHandles {
+    handles: Option<AddedHandles>,
+    /// The number below which the queries' handles are held.
+    end: usize,
+}
+
+impl KeptHandles {
+    /// [`QueryFinds::first_added`] of the id `id` among the queries `queries`, numbered below `end`
+    /// in the order added; `ids_of` gives the ids of a query.
+    pub(crate) fn first_added<'i, I>(
+        &mut self,
+        queries: QueryFinds<'_>,
+        id: &ParsedSeqId,
+        end: usize,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
+        let ids_of = &ids_of;
+        let added = |items: std::ops::Range<usize>| {
+            items.flat_map(move |item| ids_of(item).into_iter().map(move |id| (item, id)))
+        };
+        let handles = OnceCell::new();
+        if let Some(mut held) = self.handles.take() {
+            held.extend(added(self.end..end), ids_of);
+            let _ = handles.set(held);
+        }
+        let sought = (&OwnKeys::of(id), id);
+        let found = queries.first_added(sought, &handles, || added(0..end), ids_of);
+        self.handles = handles.into_inner();
+        self.end = self.end.max(end);
+        found
     }
 }
 

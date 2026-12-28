@@ -7276,7 +7276,7 @@ fn resolve_subject_finds_with(
     SubjectFinds::resolve(
         &scope,
         crate::seqid::relation::QueryFinds::Index(&index),
-        first..queries.len(),
+        (first..queries.len(), &Default::default()),
         [(4, &reported)],
         &record,
         &writers,
@@ -7533,6 +7533,29 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             ("gb|KCW91004.1|", "gb|KCW91004.1| gb|kcw91004.1|"),
             (vec![0], OfSeveral::FirstAdded),
         ),
+        // Another accession of the record's prefix, number of digits and version has its type,
+        // whichever batch brings it (review RVR3H H2).
+        (
+            (
+                "gb|KCW91004.1|",
+                "gb|KCW91004.1| gb|KCW91004.1| emb|KCW91009.1|",
+            ),
+            (vec![], OfSeveral::Refused),
+        ),
+        (
+            (
+                "gb|KCW91004.1|",
+                "gb|KCW91004.1| gb|KCW91004.1| / emb|KCW91009.1|",
+            ),
+            (vec![], OfSeveral::Refused),
+        ),
+        (
+            (
+                "gb|KCW91004.1|",
+                "gb|KCW91004.1| gb|KCW91004.1| emb|KCW91009.2|",
+            ),
+            (vec![0], OfSeveral::FirstAdded),
+        ),
         // The letter case of an accession or a local id is each id's own; that of a name is the
         // record's.
         (
@@ -7629,7 +7652,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         let finds = SubjectFinds::resolve(
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
-            0..queries.len(),
+            (0..queries.len(), &Default::default()),
             [(4, &reported)],
             &record,
             &writers,

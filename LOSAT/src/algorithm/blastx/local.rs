@@ -1099,11 +1099,11 @@ fn write_run(
             .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
         let checks_finds = !archive_alone || query_range.is_some();
         let found = match shown {
-            ShownSubjects::Fasta { parsed, .. } if database.is_none() => {
+            ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(
                     &batch_finds,
                     (&parsed.subjects, subject_finds.map(|(_, records)| records)),
-                    if checks_finds { &results[..] } else { &[] },
+                    results,
                     queries,
                     query_scopes
                         .borrow()

@@ -1,0 +1,181 @@
+use super::*;
+
+const REFUSED: OfSeveral = OfSeveral::Refused;
+const FIRST: OfSeveral = OfSeveral::FirstAdded;
+
+fn ids(text: &str) -> BelievedIds {
+    let ids = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap();
+    BelievedIds::new(
+        ids.into_iter().flatten().collect(),
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    )
+}
+
+fn but(aligns: bool, sam: bool) -> OfSeveral {
+    OfSeveral::FirstAddedBut(ButIn { aligns, sam })
+}
+
+/// The record of a query of the ids `ids`.
+fn record(ids: &BelievedIds) -> QueryRecordRef<'_> {
+    QueryRecordRef {
+        believed: Some(ids),
+        local_id: "",
+        title: b"",
+        length: 3,
+        letters: b"MKV",
+        source: None,
+    }
+}
+
+/// The ids of each of `texts` (separated by a space).
+fn all(texts: &str) -> Vec<BelievedIds> {
+    texts.split_whitespace().map(ids).collect()
+}
+
+/// What the `-subject` records `records` and the queries `queries` tell of a find of several.
+fn told(records: &str, queries: &str) -> OfSeveral {
+    let (records, queries) = (all(records), all(queries));
+    ShownIds::default().read_to(
+        queries.len(),
+        records.iter().flat_map(|ids| &ids.ids),
+        &|item| Some(record(queries.get(item)?)),
+    )
+}
+
+// Line RG-XT item X7-2g-R3, review RVR3H H2 (NCBI BLAST+ 2.17.0, 2026-12-28: blastp, blastn and
+// tblastx): a packed GenBank, EMBL or DDBJ accession shows with the type first read of its prefix,
+// number of digits and version, whatever its number, the records' before the queries'; a name or a
+// patent with the letters first read of its handle.
+#[test]
+fn a_run_shows_an_id_as_its_handle_was_first_read() {
+    let own = "gb|KCW91004.1|";
+    for (records, queries, wanted) in [
+        (own, "gb|KCW91004.1| gb|KCW91004.1|", FIRST),
+        (
+            own,
+            "gb|KCW91004.1| gb|KCW91004.1| emb|KCW91009.1|",
+            REFUSED,
+        ),
+        (own, "gb|KCW91004.1| dbj|KCW91009.1|", REFUSED),
+        (own, "gb|KCW91004.1| gi|5|emb|KCW91009.1|", REFUSED),
+        ("emb|KCW91009.1| gb|KCW91004.1|", own, REFUSED),
+        ("lcl|a", "gb|KCW91004.1| emb|KCW91009.1|", REFUSED),
+        // Another prefix, number of digits or version, or a name: another type.
+        (own, "gb|KCW91004.1| emb|CAA00009.1|", FIRST),
+        (own, "gb|KCW91004.1| emb|KCW091009.1|", FIRST),
+        (own, "gb|KCW91004.1| emb|KCW91009.2|", FIRST),
+        (own, "gb|KCW91004.1| emb|KCW91009|", FIRST),
+        (own, "gb|KCW91004.1| emb|KCW91009.1|NAMEC", FIRST),
+        ("ref|NP_000001.1|", "sp|P12345| pir|AB1234|", FIRST),
+        // One handle, two spellings.
+        ("gb||namea", "gb||NAMEA", REFUSED),
+        ("pat|US|RE33188|1", "pat|us|RE33188|1", REFUSED),
+        ("lcl|abc gb|kcw91004.1|", "lcl|ABC gb|KCW91004.1|", FIRST),
+        // The queries of one key: a repeat of another handle, and of the first one's.
+        (own, "gb|KCW91004.1| gb|KCW91004.1|NAMEA", REFUSED),
+        (own, "gb|KCW91004.1| tpe|KCW91004.1|", REFUSED),
+        (own, "gb|KCW91004.1| emb|KCW91004.1|", but(true, false)),
+    ] {
+        assert_eq!(told(records, queries), wanted, "{records}; {queries}");
+    }
+    let long = |end| format!("gnl|DB|{}{end}", "a".repeat(63));
+    let (first, other) = (long("b"), long("B"));
+    assert_eq!(told(&first, &other), REFUSED);
+    assert_eq!(told("gnl|DB|ab", "gnl|db|AB"), FIRST);
+}
+
+// Review RVR3H H1 (NCBI BLAST+ 2.17.0, 2026-12-28, blastn -outfmt 17): SAM names a query that
+// repeats an earlier one by the accession of that one's Bioseq, or by its spelling of the id.
+#[test]
+fn sam_names_a_repeat_by_the_first_ones_bioseq() {
+    for (queries, wanted) in [
+        ("gi|5|gb|KCW91004.1| gi|5|", but(false, true)),
+        ("gi|5|gb|KCW91004.1| gi|5|gb|KCW91004.1|", FIRST),
+        ("gi|5|gb|KCW91004.1| gb|KCW91004.1|", FIRST),
+        ("gi|5|gb|kcw91004.1| gi|5|gb|KCW91004.1|", FIRST),
+        ("gb|KCW91004.1| gi|5|gb|KCW91004.1|", FIRST),
+        ("gi|5|gb|KCW91004.1|NAMEA gi|5|", but(false, true)),
+        ("gi|5| gi|5|", FIRST),
+        ("gi|5| gi|5|gb|KCW91004.1|", but(false, true)),
+        ("pat|US|RE33188|1 pat|US|RE33188|1", FIRST),
+        ("pat|US|RE33188|1 pat|us|RE33188|1", but(true, true)),
+        ("pir||NAM12 pir||nam12", but(true, true)),
+        ("pir|AB1234|NAM12 pir|AB1234|nam12", but(true, false)),
+        ("lcl|abc lcl|ABC", FIRST),
+        // A type shows in no SAM name.
+        ("gb|KCW91004.1| emb|KCW91004.1|", but(true, false)),
+    ] {
+        assert_eq!(told("lcl|z", queries), wanted, "{queries}");
+    }
+}
+
+// Review RVR3H H3: a run of many batches reads each query once, and an earlier batch asked again is
+// told what it was told before.
+#[test]
+fn each_query_is_read_once_whatever_the_batches() {
+    let queries = all(
+        "gb|KCW91004.1| lcl|a gi|5|gb|KCW91005.1| emb|KCW91004.1| gi|5| lcl|b emb|KCW91009.1| lcl|c",
+    );
+    let wanted = [
+        FIRST,
+        FIRST,
+        FIRST,
+        FIRST,
+        but(true, false),
+        but(true, true),
+        but(true, true),
+        REFUSED,
+        REFUSED,
+    ];
+    let shown = ShownIds::default();
+    let read = std::cell::RefCell::new(Vec::new());
+    let records = ids("gb|KCW91004.1|");
+    let given = std::cell::Cell::new(0);
+    for end in (0..=queries.len()).chain([4, 7]) {
+        let records = records.ids.iter().inspect(|_| given.set(given.get() + 1));
+        let told = shown.read_to(end, records, &|item| {
+            read.borrow_mut().push(item);
+            Some(record(&queries[item]))
+        });
+        assert_eq!(told, wanted[end], "{end}");
+    }
+    assert_eq!(*read.borrow(), (0..queries.len()).collect::<Vec<_>>());
+    assert_eq!(given.get(), 1);
+}
+
+// The first added of several queries is the same whether the handles are made at once or read on
+// batch by batch, each query's ids read for it once.
+#[test]
+fn the_first_added_of_several_is_found_batch_by_batch() {
+    let queries = all(
+        "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1|NAMEA lcl|A gb|KCW91004.2| gb|KCW91004.1|NAMEA lcl|c",
+    );
+    let shown = ShownIds::default();
+    let mut reads = Vec::new();
+    for end in 1..=queries.len() {
+        let index = crate::blastinput::query_batch::index_of_shown(
+            queries[..end].iter().map(|query| ("", Some(query))),
+        );
+        let finds = QueryFinds::Index(&index);
+        let read = std::cell::Cell::new(0);
+        let of_item = |item: usize| {
+            read.set(read.get() + 1);
+            Some(record(queries.get(item)?))
+        };
+        for id in [
+            "lcl|a",
+            "gb|KCW91004.1|",
+            "gb|KCW91004.1|NAMEA",
+            "gb|KCW91004|",
+        ] {
+            let id = &ids(id).best;
+            let made = ShownIds::default().first_added(finds, id, end, &of_item);
+            read.set(0);
+            assert_eq!(shown.first_added(finds, id, end, &of_item), made, "{end}");
+            reads.push(read.get());
+        }
+    }
+    // Read on: no lookup reads all the queries again.
+    let last = &reads[reads.len() - 4..];
+    assert!(last.iter().all(|&read| read < queries.len()), "{last:?}");
+}

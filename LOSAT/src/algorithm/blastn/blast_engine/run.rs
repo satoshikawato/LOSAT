@@ -10217,7 +10217,6 @@ fn check_batch_subject_finds(
         ranges: &Vec::new,
         minus: false,
     };
-    query_bioseqs.note_queries(finds, searched);
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -10243,7 +10242,8 @@ fn check_batch_subject_finds(
             (&batch_queries, &hsps, &run),
             query_bioseqs,
             program,
-        )
+        )?;
+        query_bioseqs.refuse_shown_otherwise(finds, scopes, writers, program)
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -10296,10 +10296,7 @@ fn check_subject_find_pairs(
             )?;
         }
     }
-    match run.writers {
-        Some(writers) => query_bioseqs.refuse_other_handles(finds, writers, program),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line

@@ -187,6 +187,14 @@ pub fn forced_accession<'a>(
     if is_acc_ver(alignment_id) {
         return alignment_id;
     }
+    text_accession(ids).unwrap_or(alignment_id)
+}
+
+/// The text Seq-id of the ids `ids` of a Bioseq that `forced_accession` takes for a Seq-align id
+/// that is no accession with a version: the first with both, else the last.
+pub(crate) fn text_accession<'a>(
+    ids: impl IntoIterator<Item = &'a ParsedSeqId>,
+) -> Option<&'a ParsedSeqId> {
     let mut found = None;
     for id in ids {
         if let Some(text) = id.textseq() {
@@ -196,7 +204,7 @@ pub fn forced_accession<'a>(
             }
         }
     }
-    found.unwrap_or(alignment_id)
+    found
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998

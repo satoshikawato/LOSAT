@@ -708,9 +708,12 @@ fn a_subject_record_of_queries_of_two_batches_is_refused_without_the_prefetch() 
 // one, so a run that has written a `-subject` record as the first of the two queries `several` that
 // find it learns only at a later batch that a query has the accession version of an earlier one and
 // another handle (`other`), which LOSAT shows by the earlier one's id. That batch is refused, after
-// NCBI's reports of the batches before it, wherever the two queries stand; the runs that LOSAT wrote
-// before the item, with one query that finds the record or without the other handle, stay written.
-// BLASTP reads its queries before the search and refuses the record at its first batch of two.
+// NCBI's reports of the batches before it, wherever the two queries stand. Without the other handle
+// the run is written as NCBI writes it. With one query that finds the record it stays as before the
+// item, exit status 0 and other rows than NCBI's: LOSAT searches the letters of `gb|AAQ00009.1|` for
+// `gb|AAQ00009.1|NAMEC`, whose rows are then missing (dev's too, line RG-XT item
+// query-repeat-other-handle). BLASTP reads its queries before the search and refuses the record at
+// its first batch of two.
 #[test]
 fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused() {
     let test = "a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused";
@@ -787,19 +790,116 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
                 assert_eq!(refusal.is_some(), *outfmt == "11", "{label}: {refusal:?}");
             }
         }
-        // SAM names a repeat of a GI alone by the best id of the first record.
-        if search.program == "blastn" {
-            let queries = ["gi|5|gb|AAQ00002.1|", "gi|5|"].map(|id| (id, drawn(query, 11)));
-            for (outfmt, refused) in [("17", true), ("6", false)] {
-                let refusal = run(&[&queries[0], &queries[1]], outfmt).0;
-                assert_eq!(refusal.is_some(), refused, "{outfmt}: {refusal:?}");
-            }
-        }
         // The batches before are written.
         if matches!(search.program, "blastn" | "tblastx") {
             let (_, written) = run(&[&hit, &hit, &none, &later], "6");
             assert_eq!(written, run(&[&hit, &hit, &none], "6").1);
         }
+    }
+}
+
+/// Searches `queries` against the `-subject` records `records` (ids, each with whether it has the
+/// letters that the first of the others has) in `program`, in each of `formats`; the refusals.
+fn refusals_of(
+    program: &DisplayIdSearch,
+    [records, queries]: [&[(&str, bool)]; 2],
+    formats: &[&str],
+) -> Vec<bool> {
+    let (query, subject) = program.nucleotide;
+    let file = |name, ids: &[(&str, bool)], nucleotide, other| {
+        let titled = |&(id, hits): &(&str, bool)| {
+            let letters = drawn(nucleotide, if hits { 11 } else { other });
+            (format!("{id} {name}"), letters)
+        };
+        let records: Vec<(String, Vec<u8>)> = ids.iter().map(titled).collect();
+        let records: Vec<(&str, &[u8])> = (records.iter())
+            .map(|(title, letters)| (title.as_str(), &letters[..]))
+            .collect();
+        TempFasta::new(&format!("shown_otherwise_{name}.fa"), &records)
+    };
+    let queries = file("query", queries, query, 41);
+    let records = file("subject", records, subject, 12);
+    let paths = [&queries, &records].map(|file| file.0.display().to_string());
+    let argv = [
+        "losat",
+        program.program,
+        "-query",
+        &paths[0],
+        "-subject",
+        &paths[1],
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    let refused = |outfmt: &&str| {
+        let refusal = search_refusing(&argv, &[(*outfmt, false)]).0.err()?;
+        let words = "a query and a subject record have the Seq-id";
+        assert!(refusal.contains(words), "{refusal}");
+        Some(refusal)
+    };
+    (formats.iter())
+        .map(|outfmt| refused(outfmt).is_some())
+        .collect()
+}
+
+/// A `-subject` record that several queries find beside an id that NCBI BLAST+ 2.17.0 shows
+/// otherwise than LOSAT (2026-12-28, review RVR3H H1 and H2), in the batches of this process:
+/// - another accession of a prefix, number of digits and version that NCBI first read with another
+///   type (`emb|Y.1|` shows as `gb|Y.1|`), a query's or a record's: refused in every format;
+/// - a repeat whose name in SAM is not that of the first query's Bioseq, or that spells it in other
+///   letters: refused in SAM alone, with the subject as the reference too.
+fn refuses_beside_ids_shown_otherwise() {
+    let own = ("gb|AAQ00002.1|", true);
+    let types: [(&[(&str, bool)], &[(&str, bool)], bool); 4] = [
+        (&[own], &[own, own, ("emb|AAQ00009.1|", false)], true),
+        (&[("emb|AAQ00009.1|", false), own], &[own, own], true),
+        (&[own], &[own, own, ("emb|AAQ00009.2|", false)], false),
+        (&[own], &[own, own, ("emb|CAA00009.1|", false)], false),
+    ];
+    for search in (DISPLAY_ID_SEARCHES.iter())
+        .filter(|search| matches!(search.program, "blastp" | "blastn" | "tblastx"))
+    {
+        for (records, queries, refused) in types {
+            let refusals = refusals_of(search, [records, queries], &["6", "11"]);
+            let label = search.program;
+            assert_eq!(refusals, [refused; 2], "{label} {records:?} {queries:?}");
+        }
+    }
+    let names: [(&str, &[&str], bool); 7] = [
+        ("gb|AAQ00002.1|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], true),
+        ("gi|5|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], true),
+        (
+            "pat|US|RE33188|1",
+            &["pat|US|RE33188|1", "pat|US|RE33188|1", "pat|us|RE33188|1"],
+            true,
+        ),
+        ("pir|AB1234|NAM12", &["pir||nam12", "pir||NAM12"], true),
+        (
+            "gb|AAQ00002.1|",
+            &["gb|AAQ00002.1|", "emb|AAQ00002.1|"],
+            false,
+        ),
+        ("gi|5|", &["gi|5|gb|AAQ00002.1|", "gb|AAQ00002.1|"], false),
+        ("lcl|abc", &["lcl|abc", "lcl|ABC"], false),
+    ];
+    let blastn = &DISPLAY_ID_SEARCHES[1];
+    for (record, queries, refused) in names {
+        let queries: Vec<(&str, bool)> = queries.iter().map(|&id| (id, true)).collect();
+        let refusals = refusals_of(blastn, [&[(record, true)], &queries], &["17", "17 SR", "6"]);
+        assert_eq!(refusals, [refused, refused, false], "{record} {queries:?}");
+    }
+}
+
+#[test]
+fn a_record_of_several_queries_is_refused_beside_an_id_that_ncbi_shows_otherwise() {
+    refuses_beside_ids_shown_otherwise();
+}
+
+#[test]
+fn a_record_of_several_queries_is_refused_at_a_later_batch_of_an_id_shown_otherwise() {
+    let test = "a_record_of_several_queries_is_refused_at_a_later_batch_of_an_id_shown_otherwise";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        refuses_beside_ids_shown_otherwise();
     }
 }
 

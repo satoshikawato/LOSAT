@@ -2386,43 +2386,6 @@ pub(super) fn prefetch_reported_subjects(
     })
 }
 
-/// The posts of the call's reads of its titles, by each batch's first query
-/// (`ReportedPrefetch::title_posts`), and the decodes of its rows' titles
-/// (`ReportedPrefetch::title_decodes`), of a database search, for `prefetch_reported_subjects`:
-/// `walk` is that of the call's first format, whose run the posts are, and `title_reads` what its
-/// formats' runs take of the titles (`call_title_reads`). Asked after the batches' prefetches
-/// (`ListedTitles::title_posts`).
-fn call_title_posts(
-    prep: &ReportPrep<'_, '_>,
-    walk: &crate::report::db_subject::HitLoads,
-    title_reads: crate::algorithm::common::database::TitleReads,
-) -> Result<(BatchPosts, crate::report::query_warnings::TitleDecodes)> {
-    let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) else {
-        return Ok(Default::default());
-    };
-    // Of the batches whose Seq-aligns the run makes (`HitLoads::reaches_batch`; a reached stop
-    // returned before): a later batch's posts, or LOSAT's refusal of them, are never reached (line
-    // RG-XT item X7-2h-U12, review RVU12A F1).
-    let reached = (prep.query_batches.iter())
-        .map(|batch| &batch.searched)
-        .filter(|span| walk.reaches_batch(span.start, None));
-    let base = prep.ranges.batch_base();
-    let posts = titles.title_posts(
-        database,
-        prep.hit_lists,
-        reached.map(|span| {
-            (
-                span,
-                prep.batch_prefetch.report_read(span.start, base).batch,
-            )
-        }),
-        title_reads == crate::algorithm::common::database::TitleReads::Prefetched,
-    )?;
-    // Made where the database has a title that posts (`shared::title_decodes`); each row asks
-    // whether its read posts (`TabularWriter::title_posts`).
-    Ok((posts, titles.title_decodes(database)))
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
 /// The end of a call's reports (`prefetch_reported_subjects`, of its `lists` final hit lists) where
 /// LOSAT refused a read of a later batch's titles, held (`ListedTitles::title_refusal`, the
@@ -2635,10 +2598,7 @@ fn call_title_posts(
     prep: &ReportPrep<'_, '_>,
     hit_loads: &crate::report::db_subject::HitLoads,
     title_reads: crate::algorithm::common::database::TitleReads,
-) -> Result<(
-    Vec<(usize, crate::report::diag_log::Posts)>,
-    crate::report::query_warnings::TitleDecodes,
-)> {
+) -> Result<(BatchPosts, crate::report::query_warnings::TitleDecodes)> {
     let ReportPrep {
         args,
         reports,

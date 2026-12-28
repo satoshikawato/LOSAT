@@ -9244,6 +9244,19 @@ struct AnswerRun {
     texts: crate::report::query_warnings::LoadTexts,
 }
 
+impl AnswerRun {
+    /// The run as it is now, with a ledger of its own ([`TaxdbRun::mark`]).
+    fn marked(&self) -> Self {
+        let texts = crate::report::query_warnings::LoadTexts::default();
+        texts.restore(self.texts.mark());
+        AnswerRun {
+            lookups: self.lookups.clone(),
+            texts,
+            ..*self
+        }
+    }
+}
+
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
 /// (`report::db_subject::FormatAnswers`, by answer: `FormatAnswers::FIRST`'s first), so that the
 /// walks of each answer read and note what that answer's run, NCBI's run of its formats alone,
@@ -9447,6 +9460,8 @@ pub(crate) struct TaxdbMark {
     /// A mark of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
     /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_block_loads`).
     loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
+    /// The runs of the other answers' formats (`TaxdbRun::as_answer_run`).
+    answer_runs: Vec<(usize, AnswerRun)>,
 }
 
 /// The volume lookups of a run ([`TaxdbRun`]), in the order in which LOSAT records them
@@ -10770,8 +10785,9 @@ impl TaxdbRun {
     // query block's batches before a failed one again (`blast_engine.rs` `search_after_formatter`).
     /// What the lookups of the run have done at a query block's start: the record of the
     /// volumes' lookups, the rows' texts, the loads' texts left out, whether the run's handle
-    /// handed over the texts of opening, and the run's records of loads (`loaded`, which the
-    /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK) ([`TaxdbMark`]).
+    /// handed over the texts of opening, the run's records of loads (`loaded`, which the
+    /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK), and the same of the runs of
+    /// the other answers' formats ([`TaxdbRun::as_answer_run`]) ([`TaxdbMark`]).
     /// [`TaxdbRun::restore`] goes back to it, as [`TaxdbRun::restart`] goes back to the run's
     /// start, for the search again of the block's batches before a failed one: their prefetch and
     /// reports write the texts of the lookups that the blocks before did not make, as the first
@@ -10790,6 +10806,9 @@ impl TaxdbRun {
                 .map(|rows| rows.lock().expect("the rows' texts").clone()),
             load_texts: self.load_texts.mark(),
             loaded: self.loaded.marks(),
+            answer_runs: (self.answer_runs.lock().expect("the answers' runs").iter())
+                .map(|(answer, run)| (*answer, run.marked()))
+                .collect(),
         }
     }
 
@@ -10805,6 +10824,7 @@ impl TaxdbRun {
         }
         self.load_texts.restore(mark.load_texts);
         self.loaded.restore(mark.loaded);
+        *self.answer_runs.lock().expect("the answers' runs") = mark.answer_runs;
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313

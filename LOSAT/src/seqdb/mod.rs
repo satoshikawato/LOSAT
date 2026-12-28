@@ -1994,6 +1994,7 @@ pub enum BlobHeld {
 #[derive(Debug)]
 pub struct ReadsMark {
     utf8_claimed: u8,
+    utf8_answers: Vec<usize>,
     scope_utf8_ended: bool,
     title_caches: Option<Box<TitleCaches>>,
 }
@@ -6113,7 +6114,8 @@ impl SeqDb {
     pub fn reads_mark(&self) -> ReadsMark {
         use std::sync::atomic::Ordering;
         ReadsMark {
-            utf8_claimed: self.utf8_claimed.load(Ordering::Relaxed),
+            utf8_claimed: self.utf8_post.claimed.load(Ordering::Relaxed),
+            utf8_answers: self.utf8_answers(),
             scope_utf8_ended: self.scope_utf8_ended.load(Ordering::Relaxed),
             title_caches: self
                 .title_caches
@@ -6126,8 +6128,8 @@ impl SeqDb {
     /// Back to the reads of `mark` ([`SeqDb::reads_mark`]).
     pub fn restore_reads(&self, mark: ReadsMark) {
         use std::sync::atomic::Ordering;
-        self.utf8_claimed
-            .store(mark.utf8_claimed, Ordering::Relaxed);
+        (self.utf8_post.claimed).store(mark.utf8_claimed, Ordering::Relaxed);
+        *(self.utf8_post.answers.lock()).expect("the answers that posted") = mark.utf8_answers;
         self.scope_utf8_ended
             .store(mark.scope_utf8_ended, Ordering::Relaxed);
         *self

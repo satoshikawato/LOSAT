@@ -32,7 +32,7 @@ use super::{
     ResolvedBlastpArgs, XBlockFailed, XBlockWriters, XFailedBlock,
 };
 use crate::api::local_blast::{FormatObserver, FormatOutput, FormatRefusal, HitsSink, HspIndex};
-use crate::api::local_blast::{OutputSink, ReportOutputs};
+use crate::api::local_blast::{LaterPosts, OutputSink, ReportOutputs};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range;
@@ -407,7 +407,7 @@ struct XStagedOutputs<'w> {
     outfmts: &'w [&'w [u8]],
     sinks: Vec<Vec<u8>>,
     diagnostics: Vec<u8>,
-    later_warnings: Option<Vec<Vec<u8>>>,
+    later_warnings: Option<Vec<LaterPosts>>,
     html_posts: Option<Vec<u8>>,
 }
 
@@ -422,7 +422,7 @@ impl<'w> XStagedOutputs<'w> {
             later_warnings: writers
                 .later_warnings
                 .as_ref()
-                .map(|warnings| vec![Vec::new(); warnings.len()]),
+                .map(|receivers| vec![LaterPosts::default(); receivers.len()]),
             html_posts: writers.html_posts.is_some().then(Vec::new),
         }
     }
@@ -456,7 +456,7 @@ impl<'w> XStagedOutputs<'w> {
     fn is_clean(&self) -> bool {
         self.sinks.iter().all(Vec::is_empty)
             && self.diagnostics.is_empty()
-            && self.later_warnings.iter().flatten().all(Vec::is_empty)
+            && (self.later_warnings.iter().flatten()).all(|posts| *posts == LaterPosts::default())
             && self.html_posts.as_ref().is_none_or(Vec::is_empty)
     }
 }

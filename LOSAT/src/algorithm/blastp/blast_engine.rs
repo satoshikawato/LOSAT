@@ -9363,7 +9363,7 @@ struct XBlockWriters<'w, 's> {
     outfmts: &'w [&'w [u8]],
     side_sinks: &'w [Option<crate::report::blast_xml2::SideFileSink>],
     diagnostics: &'w mut (dyn std::io::Write + Send),
-    later_warnings: Option<&'w mut [Vec<u8>]>,
+    later_warnings: Option<&'w mut [crate::api::local_blast::LaterPosts]>,
     html_posts: Option<&'w mut (dyn std::io::Write + Send)>,
 }
 

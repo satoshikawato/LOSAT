@@ -7591,6 +7591,12 @@ fn a_query_that_is_not_looked_up_by_a_reported_id_is_not_replaced() {
         (".1r | gr", "00"),
     ] {
         for held in [true, false] {
+            // NCBI writes the first batch's title in the later sections too, which a check that holds
+            // its own batch's records alone does not have.
+            let wanted = match (held, wanted) {
+                (false, "00") => "0!",
+                _ => wanted,
+            };
             let lookup = DisplayLookup::Lines;
             let shown = described_over_batches(batches, (false, held), lookup);
             assert_eq!(shown, wanted, "{batches} {held}");

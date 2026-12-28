@@ -481,27 +481,22 @@ fn with_dust<R>(
     inputs: Inputs<'_>,
     f: impl FnOnce(Option<&crate::blastinput::query_batch::DustAsks<'_>>) -> R,
 ) -> R {
-    use crate::blastinput::query_batch::{DustAsks, EarlierQuery};
+    use crate::blastinput::query_batch::{none_loaded, DustAsks, EarlierQuery};
     let Some(dust) = dust else {
         return f(None);
     };
     f(Some(&DustAsks {
-        masks: &|letters| dust.masks(letters),
+        masks: Some(&|letters| dust.masks(letters)),
         requested: false,
         archive: false,
         earlier: &|records, masked| {
-            let query = |&at: &usize| {
-                let record = inputs.query.get(at)?;
-                Some(EarlierQuery {
-                    ids: record.believed_shared()?,
-                    masked: masked(record.seq()),
-                })
-            };
+            let query = |&at: &usize| EarlierQuery::of(inputs.query.get(at)?, masked);
             records.iter().map(query).collect()
         },
         subjects: inputs.subject,
-        database: inputs.database,
-        subject_found: false,
+        id_scope: None,
+        orders: &[],
+        loaded: &none_loaded,
     }))
 }
 

@@ -2221,6 +2221,19 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         self.handles.as_ref().map(|held| held.borrow().now())
     }
 
+    /// The query location of a database whose Seq-id has the handle of the local id `id` in any
+    /// letter case: its lookup's answer is the handle's ([`first_local_lookups`]). `None` for a
+    /// request of query Bioseqs, by one test.
+    fn located_spelling(&self, id: &ParsedSeqId) -> Option<&QueryEntry<'r>> {
+        self.queries.first()?.location.as_ref()?;
+        let handle = local_handle(id)?;
+        let Some(Finds::One(at)) = self.row_ids.finds(id) else {
+            return None;
+        };
+        let location = self.queries[at].location.as_ref()?;
+        (local_handle(location)? == handle).then(|| &self.queries[at])
+    }
+
     /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
     /// (none for a query location that the database holds, which only the database's loader
     /// gives, or that no place holds), by the one rule of Bioseqs added one by one
@@ -5320,7 +5333,7 @@ impl<'db> Subjects<'db> {
         Some(self.keys[at].1)
     }
 
-    // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_tree.hpp:767-770
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767-770
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2195-2240
     /// The subject index of the local id `id`, which no equal id found before, where another
     /// spelling of its handle did (`handle`, [`local_handle`]: local ids that differ in letter
@@ -5874,6 +5887,22 @@ impl<'db> Subjects<'db> {
                 }
                 Some((name, db)) => {
                     let (lookup, headers, _) = self.readers(db)?;
+                    if let Some(query) = scope.located_spelling(id) {
+                        return match query.sequence {
+                            QuerySequence::Database(ordinal) => {
+                                let oid = (db.oid(ordinal).get(), true);
+                                database_sequence_of(
+                                    db,
+                                    headers,
+                                    id,
+                                    oid,
+                                    inputs.formats(),
+                                    Some(scope),
+                                )
+                            }
+                            _ => Ok((SubjectSource::no_bioseq(id).expect("a local id"), true)),
+                        };
+                    }
                     return database_sequence(
                         (name, db),
                         lookup,
@@ -8573,11 +8602,19 @@ fn located_in<'r>(
         .map_err(|error| database_error(error, PROGRAM))?;
     let headers = HeaderReader::new(db, false);
     let mut out = Vec::new();
+    let mut spellings = None;
     for id in ids() {
         let id = id?;
-        let Some(resolved) =
-            lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?.taken(format)?
-        else {
+        // The spelling whose answer the location's handle has (`first_local_lookups`).
+        let asked = local_handle(id).and_then(|handle| {
+            let spellings = spellings.get_or_insert_with(|| {
+                first_local_lookups(aligns.as_ref(), ids().map_while(Result::ok))
+            });
+            spellings.get(&handle)
+        });
+        let asked = asked.unwrap_or(id);
+        let found = lookup_database_oid((name, db), &lookup, asked, inputs.loaders, format)?;
+        let Some(resolved) = found.taken(format)? else {
             // As without a database: the scope asks the query data sources before a server. With
             // a database `query_bioseqs` holds no location's Bioseq, so its answer is theirs.
             let queries_answer = || {
@@ -8592,12 +8629,63 @@ fn located_in<'r>(
         };
         // No scope here yet: the handles are not known (`NameBlockers::Unknown`).
         let source = kept_or_refused(
-            database_sequence_of(db, &headers, id, resolved, format, None)?,
+            database_sequence_of(db, &headers, asked, resolved, format, None)?,
             format,
         )?;
         out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok((Located::Found(out), None))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767-770
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2195-2240
+/// The spelling that NCBI's scope looks up first of each local id's handle ([`local_handle`]) in
+/// an object of the query locations `locations` whose Seq-aligns are `aligns`: that of the
+/// prefetch's subject ids, then the locations'; without the prefetch, of each result set its
+/// location, then the ids that its rows look up. Its answer is the handle's, which a version 5
+/// database could give otherwise for another spelling ([`Subjects::found_spelling`]).
+fn first_local_lookups<'i>(
+    aligns: Option<&ReplayPlan<'_, '_>>,
+    locations: impl Iterator<Item = &'i ParsedSeqId>,
+) -> FxHashMap<ScopeHandle, ParsedSeqId> {
+    let mut firsts: FxHashMap<ScopeHandle, ParsedSeqId> = FxHashMap::default();
+    let mut note = |id: &ParsedSeqId| {
+        if let Some(handle) = local_handle(id) {
+            firsts.entry(handle).or_insert_with(|| id.clone());
+        }
+    };
+    let prefetch = aligns.and_then(|(_, read)| read.as_ref());
+    if let Some(Ok(Some(read))) = prefetch.map(|read| read.0.as_ref().map(Option::as_ref)) {
+        read.ids.iter().for_each(|id| note(id));
+    }
+    for (at, location) in locations.enumerate() {
+        note(location);
+        let Some((plan, None)) = aligns else {
+            continue;
+        };
+        let set = plan
+            .sets
+            .get(at)
+            .map_or(&[][..], |set| &plan.alignments[set.clone()]);
+        let Ok(kept) = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}) else {
+            continue;
+        };
+        for align in iter_set(&set[..kept], plan.rows.split()) {
+            let read = match plan.rows {
+                RowIds::QuerySubject | RowIds::RefTarget { .. } => {
+                    align.seq_id(1).map(&mut note).is_ok()
+                }
+                rows => rows.walk(&align, |_, id| {
+                    note(id);
+                    true
+                }),
+            };
+            if !read {
+                break;
+            }
+        }
+    }
+    firsts
 }
 
 /// What a lookup of [`SubjectScope`] gives: the `-subject` Bioseq or Bioseqs found, or its miss.

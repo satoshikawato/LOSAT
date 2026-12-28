@@ -2457,8 +2457,8 @@ fn posts_from_failed<T>(
 /// hits (`pairwise_reading` of the format), in the sorted order of each query's lists as the
 /// report reads them (`KappaResultHitList::put_in_report_order` of a copy, by the model of the
 /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'. The
-/// records that outfmt 0 to 5 and 13 to 16 show in the place of others by the titles of earlier batches are
-/// noted in `query_bioseqs` (`note_call_finds`).
+/// records that outfmt 0 to 5 and 13 to 16 show in the place of others by the titles of earlier
+/// batches are noted in `query_bioseqs` (`note_call_finds`).
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),

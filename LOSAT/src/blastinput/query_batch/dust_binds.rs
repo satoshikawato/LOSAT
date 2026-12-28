@@ -577,6 +577,11 @@ impl QueryScopes {
         (handles, ids)
     }
 
+    /// Whether DUST may have bound an id to a query (`dust_bound`).
+    pub(crate) fn dust_binds(&self) -> bool {
+        !self.dust_bound.is_empty() || !self.adding.masked_named.is_empty()
+    }
+
     /// The query that DUST bound the reported Seq-id `id` to in the scope of the searched query
     /// `query` before the report of the searched query `first`, the first to look `id` up
     /// (`report::query_bioseq::FirstReports`). `None` where DUST bound none.
@@ -585,7 +590,7 @@ impl QueryScopes {
         (query, first): (usize, usize),
         id: &crate::seqid::ParsedSeqId,
     ) -> Option<HolderRecord> {
-        if self.dust_bound.is_empty() && self.adding.masked_named.is_empty() {
+        if !self.dust_binds() {
             return None;
         }
         let mut handle = Vec::new();

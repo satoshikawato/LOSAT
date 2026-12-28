@@ -5258,7 +5258,14 @@ pub(crate) fn check(
             )
             .and_then(|own| seen.note_bound(pair, (holder, own), &held, run.protein, to));
         if noted.is_ok() {
-            refuse_display_bound_apart((subject, named), scopes, (query, holder), run, program)?;
+            refuse_display_bound_apart(
+                seen,
+                (subject, named),
+                (query, ordinal, holder),
+                scopes,
+                (run, to),
+                program,
+            )?;
             // The query that the report before took for a `-subject` record may be one like it.
             let own = seen.joined.own == Some(holder) && matches!(named, Named::Record(_));
             if own && scopes.record_shown_like(ordinal) {
@@ -5339,7 +5346,14 @@ pub(crate) fn check(
         })
     });
     if let Some(Ok(holder)) = noted {
-        refuse_display_bound_apart((subject, named), scopes, (query, holder), run, program)?;
+        refuse_display_bound_apart(
+            seen,
+            (subject, named),
+            (query, ordinal, holder),
+            scopes,
+            (run, to),
+            program,
+        )?;
     }
     let find = match noted {
         Some(Ok(holder)) if later_handle => {
@@ -5605,33 +5619,36 @@ fn check_display_find(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187
-/// LOSAT's refusal of the database sequence `subject` that the scope finds as the query `holder` by
-/// its Seq-align id, in the report of the searched query `query`, where BLASTN's DUST bound its
-/// other id to another query of the batch (`QueryScopes::dust_bound_in_batch`; `gb|X.1|KCNA`,
-/// masked, and `gi|5|gb|X.1|` for `gi|5|gb|X.1|`): the lookups of that id
-/// ([`FoundWriter::display_lookup`]) take that other, for the description line's title or SAM's
-/// length and letters, and LOSAT writes the found query's there.
+/// LOSAT's refusal of the database sequence `subject` that the scope finds as the query `holder`
+/// (noted, `seen`) by its Seq-align id, in the report of the searched query `query`, where a report
+/// looks that query's Bioseq up again by another id of it ([`FoundWriter::display_lookup`]: the
+/// description line by its display id, SAM by the id that names the sequence) which BLASTN's DUST
+/// bound to another query of the batch (`QueryScopes::dust_bound_in_batch`; `gb|X.1|KCNA`, masked,
+/// and `gi|5|gb|X.1|` for the sequence `gi|5|gb|X.1|`): NCBI writes that other's title, or its
+/// length and letters, and LOSAT the found query's.
 fn refuse_display_bound_apart(
+    seen: &FoundShown,
     (subject, named): (&ParsedSubject, Named<'_>),
+    (query, ordinal, holder): (usize, u32, usize),
     scopes: &crate::blastinput::query_batch::QueryScopes,
-    (query, holder): (usize, usize),
-    run: &SeenRun<'_, '_>,
+    (run, to): (&SeenRun<'_, '_>, NoteTo),
     program: &str,
 ) -> anyhow::Result<()> {
-    let (Named::Database(oid), Some(id)) = (named, subject.display_other_id()) else {
+    let (Named::Database(oid), true) = (named, scopes.dust_binds()) else {
         return Ok(());
     };
-    let bound = scopes
-        .dust_bound_in_batch(query, id)
-        .map(HolderRecord::number);
-    if bound.is_none_or(|bound| bound == holder) {
+    let (Some(writers), Some(found)) = (run.writers, seen.notes_at(to).of(query, ordinal)) else {
         return Ok(());
-    }
-    let looks_up = |lookup| match lookup {
-        DisplayLookup::Lines => true,
-        DisplayLookup::Rows => subject.sam_lookup() == SamLookup::Display,
     };
-    if !(run.writers).is_some_and(|writers| writers.display_lookups().any(looks_up)) {
+    let looked_up = |lookup| match lookup {
+        DisplayLookup::Lines => found.record.display_id(),
+        DisplayLookup::Rows => Some(subject.sam_id_found_as(&found.record)),
+    };
+    let apart = |id| {
+        let bound = scopes.dust_bound_in_batch(query, id);
+        bound.is_some_and(|bound| bound.number() != holder)
+    };
+    if !writers.display_lookups().filter_map(looked_up).any(apart) {
         return Ok(());
     }
     let found = crate::seqid::relation::Found::Query {

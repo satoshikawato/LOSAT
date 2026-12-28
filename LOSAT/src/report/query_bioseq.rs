@@ -1556,9 +1556,9 @@ impl FoundShown {
     }
 
     /// Whether one of the queries of `span` that the id `id` finds is a Bioseq apart from the first of
-    /// them without the mark of it ([`QueryRecordRef::is_apart`]): BLASTN and TBLASTX hold the queries of
-    /// earlier batches as they were read, so nothing tells whether that query's own report, written in
-    /// the letters of the query that it repeats, was NCBI's.
+    /// them without the mark of it ([`QueryRecordRef::is_apart`]): after the run's first batch BLASTN's
+    /// `-outfmt 5` holds the run's queries as they were read, so nothing tells whether that query's own
+    /// report, written in the letters of the query that it repeats, is NCBI's.
     fn holds_unmarked_repeat<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,

@@ -11632,8 +11632,9 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
     assert_eq!(xml(&format!("~*gb|KCW91010.1|NMX | {pair}")), ".0");
     assert_eq!(xml(&format!("~gb|KCW91010.1|NMX | {pair}")), ".!");
     assert_eq!(xml(&format!("lcl|r | *{pair}")), "=!");
-    // BLASTN's later batches do not know of an earlier one's query that it repeats another, whose
-    // report may show that other one's title and hits: refused, as before the item.
+    // BLASTN holds the queries as they were read there, not that one repeats another, whose title and
+    // hits its report may show: refused, as before the item (NCBI BLAST+ 2.17.0 beside n1.txt of
+    // h/lead152/QM2).
     for (kept, wanted) in [("", "..0"), ("-", "..!")] {
         let batches = format!("~*gb|KCW91010.1|KCNA | ~{kept}gb|KCW91010.1|KCNB | lcl|r");
         assert_eq!(xml(&batches), wanted, "{batches}");

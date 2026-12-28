@@ -2842,6 +2842,38 @@ fn write_tblastx_outputs(
                             }),
                         args.app().name(),
                     ))?;
+                // The records found in another's place by the titles of the earlier batches.
+                let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
+                if let (Some(by), Some(titles)) = (
+                    crate::report::made_titles::TitledBy::of(number),
+                    run.record_hits.borrow_mut().titles.format(index, || {
+                        crate::report::made_titles::MadeTitles::of_records(run.subjects)
+                    }),
+                ) {
+                    for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
+                        let loads = |batch| {
+                            super::super::database::subject_hsps(of_queries(batch))
+                                .map(|hsps| hsps[0].hit.s_idx as usize)
+                        };
+                        let titled = by.records(batch.clone(), loads(batch.clone()), |query| {
+                            Ok(super::super::database::pairwise_read_order(
+                                of_queries(query..query + 1),
+                                |subject| records_parsed.get(subject).and_then(Option::as_deref),
+                                reading.expect("a pairwise report has its reading"),
+                            ))
+                        });
+                        let queries = &run.queries[batch.clone()];
+                        format.refusal.check(titled.and_then(|titled| {
+                            titles.refuse_batch(
+                                queries.iter().map(crate::report::made_titles::ids_and_title),
+                                loads(batch),
+                                titled,
+                                true,
+                                args.app().name(),
+                            )
+                        }))?;
+                    }
+                }
             }
         }
         run.record_hits

@@ -491,7 +491,7 @@ impl RecordsParsed {
     /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
     pub(super) fn refuse_weak_records(
         &self,
-        subjects: &[FastaRecord],
+        (queries_read, subjects): (&[FastaRecord], &[FastaRecord]),
         options: &ResolvedOptions,
         batches: &[BatchResults],
         prefetch: &super::native::BatchPrefetch,
@@ -521,21 +521,22 @@ impl RecordsParsed {
             .iter()
             .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
             .collect();
+        let read_order = |at: usize, reading| {
+            let (batch, query): (&BatchResults, usize) = queries[at];
+            super::database::pairwise_read_order(
+                batch.shown_lists(query, options),
+                batch.prepared.original_lengths[query],
+                options.gapped,
+                |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
+                reading,
+            )
+        };
         let reads = crate::report::db_subject::SeqAlignReads::of_batch(
             options.pairwise_reading(),
             one_by_one,
             0..queries.len(),
             with_hits(),
-            |at, reading| {
-                let (batch, query) = queries[at];
-                super::database::pairwise_read_order(
-                    batch.shown_lists(query, options),
-                    batch.prepared.original_lengths[query],
-                    options.gapped,
-                    |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
-                    reading,
-                )
-            },
+            read_order,
         );
         let mut hits = self.hits.borrow_mut();
         let hits = hits.format(report);
@@ -547,6 +548,24 @@ impl RecordsParsed {
             [(one_by_one, reads)],
             options.app.name(),
         )?;
+        // The records found in another's place by the titles of the earlier batches.
+        if let (Some(by), Some(titles)) = (
+            crate::report::made_titles::TitledBy::of(i32::from(options.outfmt)),
+            hits.titles
+                .format(0, || crate::report::made_titles::MadeTitles::of_records(subjects)),
+        ) {
+            let titled = by.records(0..queries.len(), with_hits(), |at| {
+                let reading = options.pairwise_reading();
+                read_order(at, reading.expect("a pairwise report has its reading"))
+            })?;
+            titles.refuse_batch(
+                queries_read.iter().map(crate::report::made_titles::ids_and_title),
+                with_hits(),
+                titled,
+                true,
+                options.app.name(),
+            )?;
+        }
         hits.add(with_hits());
         Ok(())
     }
@@ -889,7 +908,7 @@ pub(super) fn render_queries_with(
     if let (ShownSubjects::Fasta { parsed, .. }, Some(prefetch)) = (shown, &prefetch) {
         if !parsed.subjects.is_empty()
             && !writes(parsed.refuse_weak_records(
-                subjects,
+                (queries, subjects),
                 options,
                 batches,
                 prefetch,

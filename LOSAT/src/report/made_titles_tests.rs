@@ -1,0 +1,150 @@
+//! The probes of NCBI BLAST+ 2.17.0 in `blastdb-ids-20261021/R/ad158/s7v/f15/b2/p/` (a.txt to d.txt),
+//! each named with its files.
+
+use super::*;
+use crate::report::archive::bioseq::SeqLocStrand;
+
+fn text(accession: Option<&str>, name: Option<&str>, version: Option<i32>) -> TextseqId {
+    TextseqId {
+        accession: accession.map(|text| text.as_bytes().to_vec()),
+        name: name.map(|text| text.as_bytes().to_vec()),
+        version,
+        ..TextseqId::default()
+    }
+}
+
+fn gb(accession: &str, version: Option<i32>) -> ParsedSeqId {
+    ParsedSeqId::Genbank(text(Some(accession), None, version))
+}
+
+fn ids(id: ParsedSeqId) -> BelievedIds {
+    BelievedIds::new(vec![id], SeqLocStrand::Unknown)
+}
+
+fn scope(records: &[(ParsedSeqId, bool)]) -> Option<MadeTitles> {
+    let records: Vec<_> = records
+        .iter()
+        .map(|(id, titled)| (ids(id.clone()), *titled))
+        .collect();
+    MadeTitles::of(records.iter().map(|(ids, titled)| (Some(ids), *titled)))
+}
+
+const X: &str = "AAA00001";
+use Holder::{Query, Subject};
+
+/// u_s1 with v_q2r, BATCH_SIZE=1: the title of `gb|X.1|` holds `gb|X|`, which batch 2 hits.
+#[test]
+fn a_made_title_holds_the_versionless_id() {
+    let mut scope = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
+    assert_eq!(scope.load(Subject(1)), Subject(1));
+    assert_eq!(scope.title(Subject(1)), []);
+    assert_eq!(scope.load(Subject(0)), Subject(1));
+    assert_eq!(scope.load(Subject(1)), Subject(1));
+}
+
+/// w_sh with q_3: an id looked up before stays, with one warning in the run.
+#[test]
+fn an_id_looked_up_before_is_warned_once() {
+    let mut scope = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
+    scope.load(Subject(0));
+    scope.load(Subject(1));
+    assert_eq!(scope.title(Subject(0)), []);
+    let warning = SynonymWarning {
+        titled: Subject(1),
+        id: gb(X, None),
+        holder: Subject(0),
+    };
+    assert_eq!(scope.title(Subject(1)), [warning]);
+    assert_eq!(scope.title(Subject(1)), []);
+    assert_eq!(scope.load(Subject(0)), Subject(0));
+}
+
+/// u_s1r (`gb|X|` untitled), titled records, s_nm (a name) and s_pdb: nothing is kept for the run.
+#[test]
+fn a_run_whose_titles_hold_no_other_id_keeps_nothing() {
+    assert!(scope(&[(gb(X, Some(1)), true), (gb(X, None), false)]).is_none());
+    assert!(scope(&[(gb(X, Some(1)), true), (gb(X, None), true)]).is_none());
+    assert!(scope(&[(gb(X, Some(1)), false), (gb("AAA0001", None), true)]).is_none());
+    let name = |accession, version| ParsedSeqId::Genbank(text(accession, Some("NAMEX"), version));
+    assert!(scope(&[(name(None, None), true), (name(Some("CCC00001"), None), false)]).is_none());
+    let pdb = |chain: Option<&str>| {
+        ParsedSeqId::Pdb(crate::seqid::model::PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: chain.map(|chain| chain.as_bytes().to_vec()),
+        })
+    };
+    assert!(scope(&[(pdb(None), true), (pdb(Some("A")), false)]).is_none());
+}
+
+/// s_v2 (an unrelated `gb|AAA00009|` makes `gb|X|` exist) and s_v2n (without it).
+#[test]
+fn an_accession_of_the_same_shape_makes_the_versionless_id() {
+    let versions = [(gb(X, Some(1)), false), (gb(X, Some(2)), false)];
+    assert!(scope(&versions).is_none());
+    let [one, two] = versions;
+    let mut scope = scope(&[(gb("AAA00009", None), true), one, two]).unwrap();
+    assert_eq!(scope.title(Subject(2)), []);
+    let warnings = scope.title(Subject(1));
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].id, gb(X, None));
+    assert_eq!(warnings[0].holder, Subject(2));
+}
+
+/// s_v2t: gb, emb and dbj share a tree; the warning writes `emb|X|`.
+#[test]
+fn genbank_and_embl_share_their_handles() {
+    let emb = ParsedSeqId::Embl(text(Some(X), None, None));
+    let mut scope = scope(&[(gb(X, Some(1)), false), (emb.clone(), true)]).unwrap();
+    scope.load(Subject(1));
+    assert_eq!(scope.title(Subject(0))[0].id, emb);
+}
+
+/// s_u with q_qv and s_nm with q_pair: the other Bioseq is a query, or both are.
+#[test]
+fn queries_are_in_the_scope() {
+    let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
+    let mut run = scope(&records).unwrap();
+    assert_eq!(run.add_query(&ids(gb(X, None)), true), Query(0));
+    assert_eq!(run.title(Subject(1))[0].holder, Query(0));
+    let mut run = scope(&records).unwrap();
+    run.add_query(&ids(gb(X, None)), true);
+    run.add_query(&ids(gb(X, Some(1))), false);
+    assert_eq!(run.title(Query(1))[0].holder, Query(0));
+}
+
+/// The refusal comes where a later batch looks the held id up, never in the batch of the title.
+#[test]
+fn only_a_later_batch_is_refused() {
+    let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
+    let mut run = scope(&records).unwrap();
+    run.refuse_batch([], [1, 0], [1, 0], true, "BLASTP").unwrap();
+    run.refuse_batch([], [0], [0], true, "BLASTP").unwrap();
+    let mut run = scope(&records).unwrap();
+    // deltablast: the batch's results, each a call, are looked up before the first title.
+    run.refuse_batch([], [1], [1], false, "DELTABLAST").unwrap();
+    run.refuse_batch([], [0], [0], true, "DELTABLAST").unwrap();
+    let mut run = scope(&records).unwrap();
+    run.refuse_batch([], [1], [1], true, "BLASTP").unwrap();
+    let error = run.refuse_batch([], [0], [0], true, "BLASTP").unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("the subject records gb|AAA00001| and gb|AAA00001.1| have Seq-ids"));
+}
+
+#[test]
+fn each_format_titles_its_records() {
+    let reads = |_| {
+        Ok(PairwiseReads {
+            hits: vec![vec![4], vec![5, 6], vec![7]],
+            described: vec![1],
+            aligned: 2,
+        })
+    };
+    let titled = |number| Some(TitledBy::of(number)?.records(0..1, [4, 5, 6, 7], reads).unwrap());
+    assert_eq!(titled(0), Some(vec![5, 4, 6]));
+    assert_eq!(titled(3), Some(vec![5]));
+    assert_eq!(titled(5), Some(vec![4, 5, 6, 7]));
+    assert_eq!((titled(6), titled(15), titled(18)), (None, None, None));
+}

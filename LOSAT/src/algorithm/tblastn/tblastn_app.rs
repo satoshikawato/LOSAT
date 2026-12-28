@@ -2460,6 +2460,7 @@ fn posts_from_failed<T>(
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
+    queries: &[FastaRecord],
     listing: &crate::report::db_subject::ArchiveListing,
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
@@ -2511,28 +2512,33 @@ fn refuse_parsed_records(
             // The subjects' lengths as the reports read them (`stage_e_report`; the records keep
             // no letters where they are packed, LOSAT_X_TBNSTORE).
             let length = |oid: usize| subject_letters.length(oid);
+            // The query's lists as its report reads them (the copy is made only where the batch
+            // reads one by one and the report sorts its hits, or a title maps an id).
+            let read_order = |query: usize, reading| {
+                let mut shown = results[query].clone();
+                shown.put_in_report_order(true, length);
+                super::database::pairwise_read_order(
+                    shown
+                        .lists()
+                        .iter()
+                        .filter(|list| super::database::reads_subject(list, SubjectFetch::Every)),
+                    |oid| Ok(length(oid)),
+                    |oid| records_parsed.get(oid).and_then(Option::as_deref),
+                    reading,
+                )
+            };
+            let loads = |batch: std::ops::Range<usize>| {
+                results[batch]
+                    .iter()
+                    .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects)
+            };
             let batch_reads = |batch: std::ops::Range<usize>, one_by_one: bool| {
                 crate::report::db_subject::SeqAlignReads::of_batch(
                     reading,
                     one_by_one,
                     batch.clone(),
-                    results[batch]
-                        .iter()
-                        .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects),
-                    |query, reading| {
-                        // The query's lists as its report reads them (the copy is made only
-                        // where the batch reads one by one and the report sorts its hits).
-                        let mut shown = results[query].clone();
-                        shown.put_in_report_order(true, length);
-                        super::database::pairwise_read_order(
-                            shown.lists().iter().filter(|list| {
-                                super::database::reads_subject(list, SubjectFetch::Every)
-                            }),
-                            |oid| Ok(length(oid)),
-                            |oid| records_parsed.get(oid).and_then(Option::as_deref),
-                            reading,
-                        )
-                    },
+                    loads(batch),
+                    read_order,
                 )
             };
             format
@@ -2548,6 +2554,27 @@ fn refuse_parsed_records(
                         .map(|(batch, one_by_one)| (one_by_one, batch_reads(batch, one_by_one))),
                     "TBLASTN",
                 ))?;
+            // The records found in another's place by the titles of the earlier batches.
+            if let (Some(by), Some(mut titles)) = (
+                crate::report::made_titles::TitledBy::of(number),
+                crate::report::made_titles::MadeTitles::of_records(subjects),
+            ) {
+                for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
+                    let titled = by.records(batch.clone(), loads(batch.clone()), |query| {
+                        read_order(query, reading.expect("a pairwise report has its reading"))
+                    });
+                    let queries = queries.get(batch.clone()).unwrap_or_default();
+                    format.refusal.check(titled.and_then(|titled| {
+                        titles.refuse_batch(
+                            queries.iter().map(crate::report::made_titles::ids_and_title),
+                            loads(batch),
+                            titled,
+                            true,
+                            "TBLASTN",
+                        )
+                    }))?;
+                }
+            }
         }
     }
     Ok(())
@@ -3991,6 +4018,7 @@ fn search(
             refuse_parsed_records(
                 &records_parsed,
                 (subjects, subject_letters),
+                input_records,
                 &listing,
                 &results,
                 &batch_spans,

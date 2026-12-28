@@ -554,6 +554,7 @@ impl RecordsParsed {
             hits.titles.format(0, || {
                 crate::report::made_titles::MadeTitles::of(
                     subjects.iter().map(FastaRecord::ids_and_title),
+                    true,
                 )
             }),
         ) {

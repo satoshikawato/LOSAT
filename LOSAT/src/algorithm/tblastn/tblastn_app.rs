@@ -2557,7 +2557,7 @@ fn refuse_parsed_records(
             // The records found in another's place by the titles of the earlier batches.
             if let (Some(by), Some(mut titles)) = (
                 crate::report::made_titles::TitledBy::of(number),
-                crate::report::made_titles::MadeTitles::of_records(subjects),
+                crate::report::made_titles::MadeTitles::of_records(subjects, false),
             ) {
                 for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
                     let titled = by.records(batch.clone(), &loads, |query| {

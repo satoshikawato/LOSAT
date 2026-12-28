@@ -223,14 +223,14 @@ impl FastaRecord {
         self.source.as_ref()?.believed.as_deref()
     }
 
-    /// The record's Seq-ids and whether it has a title (`report::made_titles::ids_and_title`).
+    /// The record's Seq-ids and its title (`report::made_titles::ids_and_title`).
     pub fn ids_and_title(
         &self,
     ) -> (
         Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-        bool,
+        &[u8],
     ) {
-        (self.believed(), !self.title.is_empty())
+        (self.believed(), &self.title)
     }
 
     /// The Seq-ids whose best is the id of the record's Seq-loc (`None`: its local id): `believed`,

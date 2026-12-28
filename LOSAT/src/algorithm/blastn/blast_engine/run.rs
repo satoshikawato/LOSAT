@@ -12618,6 +12618,7 @@ fn write_reports_untimed(
                     earlier.titles.format(index, || {
                         crate::report::made_titles::MadeTitles::of_records(
                             subject_letters.records(),
+                            false,
                         )
                     }),
                 ) {

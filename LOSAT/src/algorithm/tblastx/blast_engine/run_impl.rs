@@ -2847,7 +2847,7 @@ fn write_tblastx_outputs(
                 if let (Some(by), Some(titles)) = (
                     crate::report::made_titles::TitledBy::of(number),
                     run.record_hits.borrow_mut().titles.format(index, || {
-                        crate::report::made_titles::MadeTitles::of_records(run.subjects)
+                        crate::report::made_titles::MadeTitles::of_records(run.subjects, false)
                     }),
                 ) {
                     for (batch, _) in format_batches.format(index, &prefetch).report_batches() {

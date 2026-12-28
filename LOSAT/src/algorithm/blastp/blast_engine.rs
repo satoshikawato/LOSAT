@@ -11367,7 +11367,7 @@ impl RunRecords {
             outputs.writes_archive(),
             queries,
         );
-        let titles = crate::report::made_titles::MadeTitles::of_records(subjects);
+        let titles = crate::report::made_titles::MadeTitles::of_records(subjects, true);
         RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: titles.is_some()

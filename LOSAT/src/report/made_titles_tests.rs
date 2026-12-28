@@ -21,12 +21,24 @@ fn ids(id: ParsedSeqId) -> BelievedIds {
     BelievedIds::new(vec![id], SeqLocStrand::Unknown)
 }
 
+/// The title of a record that has one (`titled`) or none.
+fn title(titled: bool) -> &'static [u8] {
+    if titled {
+        b"part A"
+    } else {
+        b""
+    }
+}
+
 fn scope(records: &[(ParsedSeqId, bool)]) -> Option<MadeTitles> {
     let records: Vec<_> = records
         .iter()
         .map(|(id, titled)| (ids(id.clone()), *titled))
         .collect();
-    MadeTitles::of(records.iter().map(|(ids, titled)| (Some(ids), *titled)))
+    let titled = records
+        .iter()
+        .map(|(ids, titled)| (Some(ids), title(*titled)));
+    MadeTitles::of(titled, true)
 }
 
 const X: &str = "AAA00001";
@@ -110,11 +122,11 @@ fn genbank_and_embl_share_their_handles() {
 fn queries_are_in_the_scope() {
     let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
     let mut run = scope(&records).unwrap();
-    assert_eq!(run.add_query(&ids(gb(X, None)), true), Query(0));
+    assert_eq!(run.add_query(&ids(gb(X, None)), b"part A"), Query(0));
     assert_eq!(run.title(Subject(1))[0].holder, Query(0));
     let mut run = scope(&records).unwrap();
-    run.add_query(&ids(gb(X, None)), true);
-    run.add_query(&ids(gb(X, Some(1))), false);
+    run.add_query(&ids(gb(X, None)), b"part A");
+    run.add_query(&ids(gb(X, Some(1))), b"");
     assert_eq!(run.title(Query(1))[0].holder, Query(0));
 }
 
@@ -188,7 +200,7 @@ fn a_held_report_makes_its_titles_after_the_next_batch_is_looked_up() {
             let ids = ids(gb(query, None));
             let titled = hits(hit.as_slice());
             let by = TitledBy::HeldHits;
-            run.refuse_batch(by, [(Some(&ids), true)], hit, titled, true, "BLASTP")?;
+            run.refuse_batch(by, [(Some(&ids), title(true))], hit, titled, true, "BLASTP")?;
         }
         anyhow::Ok(())
     };
@@ -208,12 +220,41 @@ fn a_line_looks_its_title_up_by_the_id_it_shows() {
         ..ids(gb(X, None))
     };
     let untitled = ids(gb(X, Some(1)));
-    let records = [(Some(&with_gi), true), (Some(&untitled), false)];
-    let run = |by, first: Titled| {
-        let mut run = MadeTitles::of(records.into_iter()).unwrap();
+    let run = |by, first: Titled, first_title: &[u8]| {
+        let records = [
+            (Some(&with_gi), first_title),
+            (Some(&untitled), title(false)),
+        ];
+        let mut run = MadeTitles::of(records.into_iter(), true).unwrap();
         run.refuse_batch(by, [], [1], hits(&[1]), true, "BLASTP")?;
         run.refuse_batch(by, [], [0], vec![vec![first]], true, "BLASTP")
     };
-    run(TitledBy::Hits, Titled::Hit(0)).unwrap();
-    assert!(run(TitledBy::Lines, Titled::Line(0)).is_err());
+    run(TitledBy::Hits, Titled::Hit(0), b"t").unwrap();
+    assert!(run(TitledBy::Lines, Titled::Line(0), b"t").is_err());
+    // Two made titles are one text (`s51_53`: NCBI's line is LOSAT's).
+    run(TitledBy::Lines, Titled::Line(0), b"").unwrap();
+    // A title of the characters that NCBI trims is none.
+    run(TitledBy::Lines, Titled::Line(0), b".").unwrap();
+}
+
+/// A query found in the place of a subject with its id makes its title: the subject whose id it then
+/// holds is refused, never shown as itself.
+#[test]
+fn a_query_whose_made_title_holds_a_subject_id_is_refused() {
+    let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
+    let mut run = scope(&records).unwrap();
+    let query = ids(gb(X, Some(1)));
+    let queries = [(Some(&query), title(false))];
+    run.refuse_batch(
+        TitledBy::Lines,
+        queries,
+        [1],
+        vec![vec![Titled::Line(1)]],
+        true,
+        "BLASTP",
+    )
+    .unwrap();
+    let error = run.refuse_batch(TitledBy::Lines, [], [0], vec![vec![]], true, "BLASTP");
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("the query record gb|AAA00001.1| and the subject record gb|AAA00001|"));
 }

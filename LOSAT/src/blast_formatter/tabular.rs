@@ -90,8 +90,8 @@ use crate::seqid::mask_handle::{
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_handle_alone, found_by_name_alone, index_keys, loaded_find,
-    matching_ids, weak_keys, weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind,
-    NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
+    matching_ids, takes_outgrown_list, weak_keys, weak_match_choice_in, AddedHandles, HandleRanks,
+    LoadedFind, NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1557,9 +1557,14 @@ pub(super) fn scope_index(
 /// The ranks of the records of the handles that NCBI's process makes for a request of the query
 /// Bioseqs `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes
 /// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
-/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`). A query location's
-/// Seq-id makes no record there (`CBlastSearchQuery` keeps the location, [`request_bioseqs`]);
-/// its lookups make one later, which no Bioseq holds, unless a `-subject` Bioseq's add made it:
+/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); those that may lie in
+/// the memory of an outgrown list have none (`relation::takes_outgrown_list`: 8 bytes a query, 32
+/// a `-subject` Bioseq), nor have those of the 2nd `-subject` Bioseq after 2 queries and of the
+/// 1st after 3 where a query made the record of another `-subject` Seq-id: NCBI BLAST+ 2.17.0 put
+/// them before the queries' records in some malloc settings and after them in others. A query
+/// location's Seq-id makes no record there (`CBlastSearchQuery` keeps the location,
+/// [`request_bioseqs`]); its lookups make one later, which no Bioseq holds, unless a `-subject`
+/// Bioseq's add made it:
 /// so it ranks no handle that a lookup takes (line RG-F3 item WKF-L3, review 1 M1: cells
 /// `LxU_gp`, `LxU_pg`). The one producer of the ranks, of the run's first object's request alone:
 /// made by the first walk of that object that needs them (`ScopeBioseqs::handle_ranks`,
@@ -1569,9 +1574,19 @@ fn request_ranks<'q>(
     queries: impl IntoIterator<Item = Bioseq<'q>>,
     subjects: &[Bioseq<'q>],
 ) -> HandleRanks {
-    let queries = queries.into_iter().flat_map(Bioseq::ids);
-    let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());
-    HandleRanks::of(true, queries.chain(subjects))
+    let mut ranks = HandleRanks::default();
+    let mut asked = 0;
+    for query in queries {
+        asked += 1;
+        ranks.add_bioseq(query.ids(), !takes_outgrown_list(asked, 8));
+    }
+    let shared =
+        (subjects.iter().flat_map(|bioseq| bioseq.ids())).any(|id| ranks.rank(id).is_some());
+    for (nth, subject) in (1..).zip(subjects) {
+        let unsteady = shared && matches!((asked, nth), (2, 2) | (3, 1));
+        ranks.add_bioseq(subject.ids(), !(unsteady || takes_outgrown_list(nth, 32)));
+    }
+    ranks
 }
 
 /// The query Bioseqs of the queries `queries` whose ids [`request_ranks`] ranks: each query's

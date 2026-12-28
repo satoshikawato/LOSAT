@@ -2375,4 +2375,26 @@ fn handle_ranks_follow_the_first_seq_id_of_each_record() {
         handles.finds(&sought, blockers, &HandleRanks::default(), ids_of),
         Some(Finds::Several)
     );
+    // The 4th `-subject` Bioseq's first record may lie in freed memory: no rank, and the 5th's
+    // has the next one; a record made before keeps its rank.
+    let mut ranks = HandleRanks::default();
+    let made = [
+        "lcl|a",
+        "sp|P00001.1|",
+        "emb|P12345.1|",
+        "tpg|P12345.1|",
+        "prf||AB12",
+    ];
+    for (nth, text) in (1..).zip(made) {
+        let ids = [id(text), id("sp|P00001.1|")];
+        ranks.add_bioseq(&ids, !takes_outgrown_list(nth, 32));
+    }
+    let ranked = made.map(|text| ranks.rank(&id(text)));
+    assert_eq!(ranked, [None, Some(0), Some(1), None, Some(3)]);
+    let places = |entry| (1..5000).filter(move |nth| takes_outgrown_list(*nth, entry));
+    let of_subjects: Vec<usize> = places(32).take(6).collect();
+    assert_eq!(of_subjects, [4, 66, 130, 131, 258, 259]);
+    assert_eq!(places(32).last(), Some(2050 + 25));
+    let of_queries: Vec<usize> = places(8).take(4).collect();
+    assert_eq!(of_queries, [10, 258, 514, 515]);
 }

@@ -618,6 +618,8 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, prefetch)],
         false,
         |query| [0, 3][query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -686,6 +688,8 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         vec![(1, prefetch.clone())],
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -750,6 +754,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |query| reader[query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -776,6 +782,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -791,6 +799,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -805,6 +815,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -822,6 +834,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         true,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -839,6 +853,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
     );
@@ -854,6 +870,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -1039,6 +1057,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         title: b"q",
         letters: b"MKV",
         protein: true,
+        hist: false,
     }];
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),
@@ -1162,4 +1181,44 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     );
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
+}
+
+// NCBI BLAST+ 2.17.0 (probe A1.1 of line LIB-API's item query-messages, `-parse_deflines`, `>q1 a`
+// of 41 letters then `>q1 b` of 82): the second query's warning with the messages of its batch.
+// blastp and tblastn `-matrix IDENTITY`: a batch of valid queries, one with a query of X too, and
+// one of X only; an id list that empties the database adds its message last.
+#[test]
+fn a_read_past_the_earlier_record_is_placed_about_identitys_reset_as_ncbi_sorts_them() {
+    use crate::blastinput::query_batch::RepeatQuery;
+    let query = FastaRecord::new("q1", b"a", b"MKV");
+    let repeat = RepeatQuery {
+        past_end: Some(41),
+        first_input: 0,
+        first_length: 41,
+    };
+    let read = "CSeqVector_CI: cannot locate segment at 41";
+    let reset = IDENTITY_CBS_RESET_MESSAGE;
+    let empty = EMPTY_DATABASE_MESSAGE;
+    let of = |identity, empty_database| {
+        let messages = messages_of(
+            query.seq(),
+            QueryRead::Protein,
+            Some(repeat),
+            false,
+            identity,
+            empty_database,
+        );
+        sorted_query_messages(&messages)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    use IdentityReset::{Searched, SearchedWithInvalid, Skipped};
+    assert_eq!(of(Some(Searched), false), [read, reset, read]);
+    assert_eq!(of(Some(SearchedWithInvalid), false), [read, reset]);
+    assert_eq!(of(Some(Skipped), false), [reset, read]);
+    assert_eq!(of(None, false), [read]);
+    assert_eq!(of(Some(Searched), true), [read, reset, read, empty]);
+    assert_eq!(of(Some(SearchedWithInvalid), true), [read, reset, empty]);
+    assert_eq!(of(None, true), [read, empty]);
 }

@@ -27,9 +27,9 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, RowStop, StoppedSubject, SubjectCoverage,
-    TabularHsp, TabularKind, TabularNames, TabularNeeds, TabularQuery, TabularRows, TabularSpec,
-    TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, RowStop, StoppedSubject,
+    SubjectCoverage, TabularHsp, TabularKind, TabularNames, TabularNeeds, TabularQuery,
+    TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
 };
 use crate::utils::lower_bound::lower_bound_by;
 
@@ -222,12 +222,10 @@ pub(crate) fn query_coverage(
 ) -> QueryCoverage {
     debug_assert!(needs.joins_subjects());
     let lists = &hit_list.hsplist_array[..];
-    let parsed = tab.subjects.parsed();
     let groups = crate::report::tabular::subject_coverage(
         lists,
         |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-        |previous, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx),
-        |previous, s_idx| crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx),
+        tab.subjects.parsed(),
     );
     list_coverages(
         lists,
@@ -320,7 +318,7 @@ fn group_coverage(
                 query_ranges.push((from, to));
             }
         }
-        coverage.qcovs = coverage_percent(union_length(query_ranges), query_length);
+        coverage.qcovs = coverage_percent(subject_covered_length(query_ranges), query_length);
     }
     if needs.qcovus {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:646-657
@@ -778,8 +776,8 @@ impl<'t, 'a> TabularLines<'t, 'a> {
                     sink.lookups(names, spec, subject.taxonomy)?;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:877-1095
-                // After the subject block (when subject lookup fails, NCBI returns early at line
-                // 877), an HSP whose query row starts below 0 in record coordinates throws
+                // After the subject block (when subject lookup fails, NCBI returns early,
+                // :877), an HSP whose query row starts below 0 in record coordinates throws
                 // `eInvalidDenseg` whenever the field list inspects row 0 through `CAlnVec`.
                 if !self.table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped)
                 {

@@ -1860,10 +1860,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),
-                    |previous, oid| {
+                    |first, oid| {
                         crate::report::db_subject::rank_joins_in_hit(
                             shown.parsed_subjects(),
-                            previous,
+                            first,
                             oid,
                         )
                     },

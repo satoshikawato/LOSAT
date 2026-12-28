@@ -145,7 +145,7 @@ impl<'a> FailedValues<'a> {
     /// The failure of a `-subject` record or a database sequence with parsed Seq-ids whose
     /// `SetSubjectId` throws where `subject_id` (`ParsedSubject::tabular_ids` gave none) and whose
     /// `x_SetSubjectIds` throws where `all_ids` (`AllTabularIds::failed`), `None` where neither.
-    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::scope_finds_none`)
+    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::empty_handle`)
     /// fails on its empty handle instead (`FailedLookup::empty_handle`): `SetSubjectId` throws,
     /// and `GetBioseqLength` before `x_SetSubjectIds`.
     pub(crate) fn of_parsed(
@@ -153,7 +153,7 @@ impl<'a> FailedValues<'a> {
         subject_id: bool,
         all_ids: bool,
     ) -> Option<Self> {
-        let empty_handle = subject.scope_finds_none();
+        let empty_handle = subject.empty_handle();
         (subject_id || all_ids || empty_handle).then(|| {
             let [full, accession] = subject.alignment_tabular_ids();
             FailedValues {
@@ -304,6 +304,17 @@ impl<'a> SubjectValues<'a> {
     pub(crate) fn with_all_ids_of(mut self, other: SubjectValues<'a>) -> Self {
         self.all_ids = other.all_ids;
         self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,853-860
+    /// Gives these values of a request Bioseq that carries definition lines of its own (an
+    /// `ASN1_BlastDefLine` user object) the `sall` ids, titles and taxonomy of `other`, the
+    /// values of those lines as a database sequence's (`x_SetSubjectIds`, `stitle`, `x_SetTaxInfo`
+    /// read them there); the subject id, accession and length stay the Bioseq's own.
+    pub(crate) fn take_deflines_of(&mut self, other: SubjectValues<'a>) {
+        self.all_ids = other.all_ids;
+        self.titles = other.titles;
+        self.taxonomy = other.taxonomy;
     }
 
     /// The values of the database sequence `oid` without parsed Seq-ids (subject index `index`)
@@ -898,6 +909,7 @@ pub(crate) fn write_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     write_report(writer, warnings, queries, &report)?;
     Ok(())

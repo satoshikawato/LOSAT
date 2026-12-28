@@ -43,6 +43,7 @@ owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
+owner	FindsAtPrefetch	the queries of a scope of -parse_deflines ids at a batch's prefetch, which PrefetchQueries asks (seqid/relation.rs)	feature/dbid-pig-rps-range
 owner	QueryBioseqs	the found and shown queries (XT renames it FoundShown)	-
 owner	FoundShown	XT's name of QueryBioseqs	-
 owner	SeenFrom	the found queries of one report (XT renames it FoundFrom)	-
@@ -68,10 +69,15 @@ not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 40
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	PrefetchQueries::of_finds	a constructor: it builds an owner of the finds that its caller holds, it asks nothing (BatchPrefetch::prefetch_fails_in asks it)	feature/dbid-pig-rps-range
+not-a-site	PrefetchQueries::shown_by	a builder setting the scope that the run's scopes hold already (QueryScopes::at_prefetch, whose calls count); asks nothing	feature/dbid-pig-rps-range
+not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothing (its one caller is QueryScopes::at_prefetch)	feature/dbid-pig-rps-range
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
+not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
+not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
@@ -96,6 +102,7 @@ not-a-site	QueryIndex::finish	the end of a builder; a common name of other types
 not-a-site	HitLoads::merged	a builder of the call-wide view (ScopeLoads) of the walk's record; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
 not-a-site	HitLoads::in_report	a builder of the view (ScopeLoads) of one report's scope; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
 not-a-site	HitLoads::scope_reports	a getter: the range of the reports of one scope of the walk	feature/dbid-hlb
+not-a-site	HitLoads::holds_reports	a getter: whether the walk's call holds its reports (psiblast's and deltablast's XML2 and JSON documents); asks nothing of a sequence	#2167
 not-a-site	scope_loads.scope	a getter of a ScopeLoads (the scope index of the view), not the query batch's QueryScope getter of that name (blastp/blast_engine/database.rs ListedTitles::check_parsed_reports)	feature/dbid-hlb
 not-a-site	taxdb.found	the taxonomy database's own `found` (whether it holds a database)	-
 not-a-site	run.found	the taxonomy run's own `found` (whether it holds a database)	-
@@ -108,6 +115,7 @@ not-a-site	window.holds	seqdb's volume window's own `holds`	-
 not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-
 not-a-site	self.settle	a non-owner type's own `settle` (writedb's output)	-
 not-a-site	of_posts().with_later	the diagnostic posts' own `with_later`	-
+not-a-site	self.with_later	QueryWarnings' own `with_later` (`with_later_lines`: the queries' result warnings that a format writes to its standard error, line WQA's walk F2)	wqa/walk-fix-laterwarn
 not-a-site	self.thrown	a non-owner type's own `thrown` (report's output streams)	-
 not-a-site	sections.thrown	the report sections' own `thrown`	-
 not-a-site	of_formats().of_search	the output formats' own `of_search`	-

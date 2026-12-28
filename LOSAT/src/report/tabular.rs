@@ -1294,6 +1294,8 @@ const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised sta
 /// `row_stop_refusal`).
 const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
 
+const EMPTY_HANDLE_REFERENCE_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary";
+
 const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
 
 /// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
@@ -1338,6 +1340,9 @@ pub enum RowRefusal {
     /// The null pointer of `sallacc` at a definition line without a Seq-id
     /// (`LookupFailure::lineless`).
     LinelessAccession,
+    /// The null pointer of the `@SQ` line of a SAM reference (`SR`) whose Bioseq handle is
+    /// empty (`report::sam::EmptyHandle`).
+    EmptyHandleReference,
 }
 
 impl RowRefusal {
@@ -1348,6 +1353,7 @@ impl RowRefusal {
             Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
             Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
             Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
+            Self::EmptyHandleReference => EMPTY_HANDLE_REFERENCE_NULL_POINTER,
         }
     }
 }
@@ -1518,9 +1524,10 @@ pub fn failed_database_subject(
             },
             crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
-        (None, Some(subject)) if subject.scope_finds_none() => format!(
-            "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",
-            String::from_utf8_lossy(&subject.alignment_fasta())
+        (None, Some(subject)) if subject.empty_handle() => format!(
+            "database sequence {oid} has the Seq-align id {}, {}",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+            subject.empty_handle_cause()
         ),
         (None, _) if lineless => format!(
             "database sequence {oid} has a definition line without a Seq-id (a hand-edited database)"
@@ -1945,7 +1952,7 @@ pub struct FailedLookup<'a> {
     /// (tabular.cpp:546-556: each line's list is pushed as it is made).
     pub all_ids: Option<&'a [DeflineIds]>,
     /// Whether the scope's Bioseq handle of the subject is empty (a database sequence whose
-    /// Bioseq NCBI's scope does not get, `report::db_subject::ParsedSubject::scope_finds_none`):
+    /// Bioseq NCBI's scope does not get, `report::db_subject::ParsedSubject::empty_handle`):
     /// `SetSubjectId` throws (`subject_id`), and `GetBioseqLength` where no field of it is asked
     /// (`LookupFailure::length`).
     pub empty_handle: bool,
@@ -2311,7 +2318,12 @@ fn write_quoted(out: &mut Vec<u8>, text: &[u8]) {
     out.push(b'"');
 }
 
-const NA: &[u8] = b"N/A";
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:57
+/// What NCBI's tabular writes for a field without a value (`NA`); also the Query Cover of LOSAT
+/// Web's description table where the query has no letters (`pairwise::query_cover_text`; the
+/// tabular's own `qcovs` is that only without `-query_loc`).
+pub(crate) const NA_TEXT: &str = "N/A";
+const NA: &[u8] = NA_TEXT.as_bytes();
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:548
 /// The exception that ends a tabular report at its first row when the query's Bioseq has the
@@ -3444,13 +3456,12 @@ fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: A
     );
 }
 
-/// `seq_percent_coverage` of one subject (`qcovs`) from the query intervals of its HSPs
-/// (inclusive, 0-based, any order): the length of their union in percent of `query_length`,
-/// 0.5 added below 99, cut to an integer; -1 (`N/A`) when nothing is covered.
+/// `seq_percent_coverage` (`qcovs`) of one hit, a subject or the subjects that the report shows as
+/// one (`SubjectCoverage::Group`), whose HSPs cover `covered` query letters
+/// (`subject_covered_length`): those letters in percent of `query_length`, 0.5 added below 99,
+/// cut to an integer; -1 (`N/A`) when nothing is covered.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2985
-/// (`s_MergeRangeList`: sorted by start, a range that intersects the last is merged).
 pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
     if covered == 0 || query_length == 0 {
         return -1;
@@ -3462,26 +3473,20 @@ pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
     pct as i32
 }
 
-/// The length of the union of inclusive intervals (`GetMasterCoverage` after
-/// `s_MergeRangeList`).
-pub fn union_length(ranges: &mut [(u64, u64)]) -> usize {
-    ranges.sort_unstable();
-    let mut total = 0u64;
-    let mut current: Option<(u64, u64)> = None;
-    for &(from, to) in ranges.iter() {
-        match current {
-            Some((start, end)) if from <= end => current = Some((start, end.max(to))),
-            Some((start, end)) => {
-                total += end - start + 1;
-                current = Some((from, to));
-            }
-            None => current = Some((from, to)),
-        }
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+/// `GetMasterCoverage` (`qcovs`) of one hit of a search, a subject or the subjects that the report
+/// shows as one (`SubjectCoverage::Group`), whose HSPs' query rows run over the 0-based positions
+/// `ranges` (first and last, in the Seq-aligns' order): each row's
+/// `CRange<TSeqPos>` (`hit_sort::master_range`) merged as `blast_formatter`'s `qcovs` and the
+/// pairwise query cover merge them (`hit_sort::master_covered_length`, the one merge). `ranges`
+/// holds those ranges after.
+pub fn subject_covered_length(ranges: &mut [(u64, u64)]) -> usize {
+    use crate::report::hit_sort::{master_covered_length, master_range};
+    for range in ranges.iter_mut() {
+        *range = master_range(*range);
     }
-    if let Some((start, end)) = current {
-        total += end - start + 1;
-    }
-    total as usize
+    master_covered_length(ranges) as usize
 }
 
 /// What the rows of one hit list of a query's tabular report show for `qcovs` and `qcovus`
@@ -3500,18 +3505,32 @@ pub enum SubjectCoverage {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
 /// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
 /// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
-/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
-/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
-/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
-/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
-/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
-/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs) by its
+/// index in `parsed` (the subjects with parsed Seq-ids, as the writer reads them): the lists that
+/// follow each other and whose subjects the writer shows in one hit (`blast_xml::hit_ranges` with
+/// `db_subject::rank_joins_in_hit`: their Seq-align ids match) are one group, whose coverage, of
+/// the HSPs of all its lists, its first list's rows show; a later list's rows show that coverage
+/// where its subject's Seq-align id has the FASTA string of the one before it, which the rows
+/// compare (`ParsedSubject::alignment_fasta`: a holder's record in a subject's place keeps the
+/// subject's Seq-align id, `ParsedSubject::shown_by`), whatever their definition lines, else
+/// `N/A`, as do those of the group's lists after it (the rows forget the coverage). A list without
+/// HSPs is `Unset`. The one reading of both rules for every program.
 pub fn subject_coverage<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
-    joins: impl Fn(usize, usize) -> bool,
-    copies: impl Fn(usize, usize) -> bool,
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> Vec<SubjectCoverage> {
+    // The FASTA string of the Seq-align id of subject `index`; `None` for a subject without
+    // parsed Seq-ids, which joins no other subject (`rank_joins_in_hit`).
+    let fasta = |index: usize| {
+        parsed
+            .get(index)
+            .and_then(Option::as_deref)
+            .map(crate::report::db_subject::ParsedSubject::alignment_fasta)
+    };
+    let joins = |earlier: usize, later: usize| {
+        crate::report::db_subject::rank_joins_in_hit(parsed, earlier, later)
+    };
     let mut coverage = vec![SubjectCoverage::Unset; lists.len()];
     for range in super::blast_xml::hit_ranges(lists, &subject_of, joins) {
         let mut previous = subject_of(&lists[range.start]);
@@ -3525,7 +3544,10 @@ pub fn subject_coverage<T>(
             let Some(s_idx) = subject_of(list) else {
                 continue;
             };
-            kept &= previous.is_some_and(|previous| previous == s_idx || copies(previous, s_idx));
+            kept = kept
+                && previous.is_some_and(|previous| {
+                    previous == s_idx || fasta(previous).is_some_and(|id| fasta(s_idx) == Some(id))
+                });
             if kept {
                 coverage[index] = SubjectCoverage::Kept;
             }

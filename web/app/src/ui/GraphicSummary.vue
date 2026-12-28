@@ -17,8 +17,10 @@ import type { HspId, ResultsBrowser, ResultsState, SubjectEntry } from '../appli
 import { headingTitle } from '../domain/outfmt0';
 import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
-import { runInputRecords } from '../domain/run';
+import { querySpan } from '../domain/result-index';
+import { runInputRecord } from '../domain/run';
 import { formatCount } from './format';
+import { usePreferredPlace } from './keep-in-place';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
@@ -71,8 +73,9 @@ const popoverAt = ref({ left: 0, top: 0 });
 const loaded = computed(() => props.state.loaded);
 const subjects = computed(() => props.state.subjects);
 const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
-const record = computed(() => (loaded.value === undefined ? undefined : runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]));
-const queryLength = computed(() => Math.max(1, record.value?.length ?? query.value?.length ?? 1));
+const record = computed(() => (loaded.value === undefined ? undefined : runInputRecord(loaded.value.run, 'query', props.state.qIdx ?? -1)));
+/** The query positions of the bar: the query's length, or its HSPs' where it has no letters (`querySpan`). */
+const queryLength = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, record.value?.length ?? query.value?.length ?? 1));
 const drawnSubjects = computed(() => (showAll.value ? subjects.value : subjects.value.slice(0, FIRST_SUBJECTS)));
 
 /**
@@ -555,6 +558,9 @@ function placePopover(): void {
 
 // --- life cycle ----------------------------------------------------------------------------------
 
+// The canvas keeps its place while the reader is at the figure: the notice above it says how the making of the text of its
+// subjects ended in words of another length, and a click then chose another row than the one that the pointer rested on.
+usePreferredPlace({ region: () => figure.value, anchor: () => canvas.value });
 let observer: ResizeObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
 onMounted(() => {

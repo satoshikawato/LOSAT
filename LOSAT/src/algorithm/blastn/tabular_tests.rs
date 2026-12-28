@@ -373,7 +373,7 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
         hsplist_current: 0,
     };
     // The query's own coverages (one group per list), and lists 0 and 1 as one group whose
-    // second list keeps the first's coverages.
+    // second list keeps the first's coverages, or shows none (another sequence of the hit).
     let joined: QueryCoverage = list_coverages(
         &hit_list.hsplist_array,
         &[
@@ -386,8 +386,20 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
         tab.query_length(0),
         tab.ungapped,
     );
+    let unset: QueryCoverage = list_coverages(
+        &hit_list.hsplist_array,
+        &[
+            SubjectCoverage::Group(0..2),
+            SubjectCoverage::Unset,
+            SubjectCoverage::Group(2..3),
+        ],
+        spec.needs(),
+        tab.query_offset(0),
+        tab.query_length(0),
+        tab.ungapped,
+    );
     let d0 = title_posts("D0").1;
-    for coverage in [None, Some(&joined)] {
+    for coverage in [None, Some(&joined), Some(&unset)] {
         let whole = part_events(&tab, &hit_list, coverage, &[QueryPart::WHOLE]);
         let report: Vec<u8> = whole
             .iter()

@@ -13067,13 +13067,8 @@ fn made_title_finds(
     let mut finds = Vec::with_capacity(formats.len());
     for (index, (format, outfmt)) in formats.iter().zip(format_plans).enumerate() {
         let (batches, reads) = reads.format(index, batch_prefetch);
-        let rows = (index > 0).then(|| {
-            report_prep::format_report_rows(
-                *outfmt,
-                args.phi.is_some(),
-                args.archive_after_prefetch(),
-            )
-        });
+        let report_reading = (index > 0)
+            .then(|| report_prep::format_report_reading(outfmt.read_as(args.phi.is_some()), args));
         let reading = report_prep::pairwise_reading(args, *outfmt);
         finds.push(held.format(index).titles.call_finds(
             (0, format.outfmt),
@@ -13081,7 +13076,7 @@ fn made_title_finds(
             (batches.report_batches().map(|(batch, _)| batch), |at| {
                 crate::report::made_titles::ids_and_title(&query_records[at])
             }),
-            |queries| reads.format_loads(queries, rows),
+            |queries| reads.format_loads(queries, report_reading),
             |query| {
                 let mut order = report_prep::pairwise_read_order(
                     records_parsed,

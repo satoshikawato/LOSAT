@@ -962,7 +962,7 @@ fn pairwise_scores(
 /// `blastinput::report_counts::report_counts_from`): the one answer for a database's loads
 /// (`prefetch_reported_subjects`, the first pairwise format's) and the reads of the `-subject`
 /// records (`format_report_reading`, each format's). `None` for the other formats.
-fn pairwise_reading(
+pub(super) fn pairwise_reading(
     args: &ResolvedBlastpArgs,
     outfmt: BlastpReport,
 ) -> Option<crate::report::pairwise::PairwiseReading> {

@@ -198,8 +198,8 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         // A find by the query's Seq-align id, which NCBI's mapper takes for one sequence.
         ("db.x76.blastx.own_lcl.p1.f11.reject", &[]),
         ("db.x76.tblastn.own_lcl.p1.f11.reject", &[]),
-        // A find of the second batch, which LOSAT refuses in every format.
-        ("db.x76.tblastn.batch_later.f6.reject", &[]),
+        // A find of the second batch: TBLASTN's pairwise report alone refuses it, BLASTN every format.
+        ("db.x76.tblastn.batch_later.f0.reject", tables),
         ("db.x76.blastn.batch_later.f6.reject", &[]),
     ] {
         let search = row(name);

@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_batch_find_as_alone, assert_observer_ranges, assert_owned_formats_as_alone,
-    assert_refused_beside_outfmt_5, assert_tabular_ranges, field, fixture_letters, owned_refusing,
+    assert_later_batch_find_as_alone, assert_later_prefetch_leaves_found_queries_out,
+    assert_later_receivers_as_alone, assert_marked_receivers_as_alone, assert_observer_ranges,
+    assert_once_per_process_warning_as_alone, assert_owned_formats_as_alone,
+    assert_receivers_as_alone, assert_refusals_as_alone, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, db_search_volumes, field, fixture_letters, owned_refusing,
     owned_refusing_posts, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
     run_formats_with, search_called, search_owned, search_refusing, search_refusing_posts,
     temp_path, with_padded_first_record, Run, TempFasta,
@@ -1714,16 +1717,6 @@ fn multidb_volumes(names: &[&str]) -> String {
     db_search_volumes(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-/// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
-fn db_search_volumes(names: &[&str]) -> String {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
-    let volumes: Vec<String> = names
-        .iter()
-        .map(|name| directory.join(name).display().to_string())
-        .collect();
-    volumes.join(" ")
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
 // Each format of a library call loads its subjects as its own command line's batches do: outfmt 8
@@ -1924,17 +1917,11 @@ fn write_protein_database(path: &Path, mut fasta: &[u8]) {
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
-// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
-// that line ends and the formats of the other lines are written whole, the later queries too: the
-// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
-// in the call's first line before 8. The third database's one record, whose title is punctuation
-// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
-// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
-// line RG-XT X7-2h unit U1b).
-#[test]
-fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
-    let directory = temp_path("round_two_title");
+/// A directory of its own, `name`, with the database `z` of one record, whose title is punctuation
+/// only (LOSAT refuses it in outfmt 0), and the database list `xpP vpP z`: round 2 of the query of
+/// `pq_1.faa` finds the record, round 1 does not.
+fn round_two_title_database(name: &str) -> (PathBuf, String) {
+    let directory = temp_path(name);
     std::fs::create_dir_all(&directory).unwrap();
     let third = directory.join("z");
     write_protein_database(
@@ -1947,6 +1934,20 @@ fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
         multidb_volumes(&["xpP", "vpP"]),
         third.to_str().unwrap()
     );
+    (directory, database)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
+// that line ends and the formats of the other lines are written whole, the later queries too: the
+// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
+// in the call's first line before 8. The third database's one record, whose title is punctuation
+// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
+// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
+// line RG-XT X7-2h unit U1b).
+#[test]
+fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
+    let (directory, database) = round_two_title_database("round_two_title");
     // Two queries.
     let argv = [
         "losat",
@@ -1971,6 +1972,48 @@ fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
         for formats in [[(whole, false), ("0", true)], [("0", true), (whole, false)]] {
             assert_formats_as_alone(&argv, &formats);
             assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// The formats' receivers in such a call, whose first line goes on with a format that stands after
+// one of a line apart: outfmt 0 fails alone in round 2, outfmt 8 is searched apart from there, and
+// outfmt 6 or 7 writes the first line. Its warnings of round 2 go to the call's diagnostics, and its
+// receiver notes them as copies (`LaterPosts::copied`), so the lines of each format's run alone are
+// the diagnostics without the copies and the format's receiver, also those of outfmt 8, which the
+// call wrote whole before it (LOSAT Web's stream 3 holds each line as often as the format whose run
+// writes it most).
+#[test]
+fn the_first_lines_format_after_one_of_a_line_apart_has_its_lines_once() {
+    let (directory, database) = round_two_title_database("round_two_receivers");
+    for query in ["pq_1.faa", "pq_11.faa"] {
+        let query = format!("tests/db_search/multidb/{query}");
+        let mut argv = vec!["losat", "psiblast", "-query", &query, "-db", &database];
+        argv.extend(["-num_iterations", "2", "-evalue", "1e-30"]);
+        for formats in [
+            &["0", "8", "6"][..],
+            &["0", "8", "7"],
+            &["0", "9", "6", "7"],
+            &["0", "6", "8"],
+        ] {
+            let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+            let (refused, _) = assert_marked_receivers_as_alone(&argv, &marked);
+            let stops: Vec<bool> = refused.iter().map(Option::is_some).collect();
+            assert!(stops[0], "{formats:?}: outfmt 0 fails alone");
+            assert!(!stops[1..].contains(&true), "{formats:?}: {refused:?}");
+            let mut later = vec![Vec::new(); formats.len()];
+            let called = search_called(&argv, &marked, false, Some(&mut later), None);
+            let writer = formats
+                .iter()
+                .position(|outfmt| ["6", "7"].contains(outfmt));
+            let copies = called.received[writer.unwrap()].copies();
+            let copies = String::from_utf8(copies.collect::<Vec<_>>().concat()).unwrap();
+            assert!(
+                copies.contains("resetting to default value"),
+                "{query} {formats:?}: the diagnostics {:?} hold the copies {copies:?}",
+                String::from_utf8_lossy(&called.posts)
+            );
         }
     }
     std::fs::remove_dir_all(&directory).unwrap();
@@ -2294,6 +2337,712 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
             assert_owned_formats_as_alone(&argv, &[("8", false), (later, true)]);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// Each format's receiver holds what its command line's run alone writes beside the lines that the
+// run of every format writes, the texts of its reads of the subjects too: the diagnostics without
+// the first format's receiver, with a later format's receiver, are the lines of that format's run
+// alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
+// blastp, q0 (`t5/hd_q0.faa`) hits pds's `gb|DUP00001.1|`, whose lookup reads pdo_same's copy, of a
+// UTF8String title (the warning, at the batch's prefetch, which outfmt 6, 7, 0 and 5 make alike
+// and the archive does not; rows `db.t5d.blastp.dup.same.6`, `.0`, `.11` and `.15`, NCBI BLAST+
+// 2.17.0; tests/db_search/README.md, item T5d fixes 3 and 4).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// The same where the first format makes no prefetch and the later one does (outfmt 8 never
+// prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
+// prefetch of its own answer, the other answer of `s_PreFetchSeqs`, which the call models apart
+// from the first format's (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, open
+// point (ii), piece (d)).
+#[test]
+fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838
+// The same where no batch prefetches (`PRE_FETCH_SEQS_LIMIT=0`, `s_PreFetchSeqs`): the later
+// format's reports load the subjects one by one, and its load of pds's `gb|DUP00001.1|` posts the
+// warning at the row or the description line that reads it (rows `db.t5d.blastp.dup.same.pf0.6`
+// and `.0`, NCBI BLAST+ 2.17.0), which the run alone of the formats of the other answer of
+// `s_PreFetchSeqs` makes apart from the call's first format, which reads nothing of the subjects
+// (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, point 4 (a), 2026-12-26).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
+    let test = "a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one";
+    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "0")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"], ["8", "7"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// The order of a later format's lines where its reports load the subjects one by one beside a
+// first format that reads none: the query's result warning, which the report writes when it
+// starts, then the texts of its loads, as in its run alone (rows `db.tm.bp.off0.6` and
+// `db.tm.psi.off0.6`, NCBI BLAST+ 2.17.0; `Posts::reads_after_results`). The call's
+// diagnostics hold no line, so each receiver is the whole standard error of its run alone.
+#[test]
+fn a_later_formats_result_warnings_come_before_the_texts_of_its_reports_loads() {
+    let test = "a_later_formats_result_warnings_come_before_the_texts_of_its_reports_loads";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    let env = [("BLASTDB", taxdb.as_str()), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &env) {
+        return;
+    }
+    let (query, database) = ("tests/db_search/tm_psi_qw.faa", "tests/db_search/tm_psi");
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database];
+        for formats in [["8", "6"], ["12", "7"], ["8", "0"]] {
+            let later = assert_later_receivers_as_alone(&argv, &formats);
+            let (_, _, _, alone) = search_refusing_posts(&argv, &[(formats[1], false)]);
+            let own = String::from_utf8_lossy(&later[1]);
+            assert_eq!(
+                own,
+                String::from_utf8_lossy(&alone),
+                "{program} {formats:?}"
+            );
+            let place = |text: &str| own.find(text).expect(text);
+            assert!(
+                place("One or more O characters") < place("wrong magic number"),
+                "{program} {formats:?}: {own}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// The BLAST archive after a table that shows nothing of the subjects and prefetches them, at one
+// query a batch: the table's prefetch of q0's batch reads pdo_none's `gb|DUP00001.1|`, of a
+// UTF8String title, and posts the warning, which NCBI posts once per process; the archive's run
+// alone makes no prefetch and posts it at the search's read of that sequence for q1, so the
+// archive's receiver holds that line and no other (`Posts::archive_alone`, `Posts::write_own`;
+// rows `db.walkf2.blastp.none.q.b1.6e` and `.11`, NCBI BLAST+ 2.17.0: one (803.10) each; line
+// WQA's walk F2, probe3 A, 2026-12-26).
+#[test]
+fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
+    let test = "a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let query = "tests/db_search/t5/hd_q.faa";
+    let argv = [
+        "losat", "blastp", "-query", query, "-db", &database, "-evalue", "1e-5",
+    ];
+    let later = assert_later_receivers_as_alone(&argv, &["6 qseqid evalue bitscore", "11"]);
+    let archive = String::from_utf8_lossy(&later[1]);
+    assert!(
+        archive.lines().count() == 1 && archive.starts_with("Warning: (803.10) [blastp] "),
+        "the archive's receiver: {archive:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// psiblast's outfmt 8 after a table, two rounds a query: its run alone does not prefetch and posts
+// the warning at the load of q0's PSSM, so not again at the search's read of q1's hit, where a
+// run of the archive without rounds posts it (`Posts::archive_alone`'s `posted_by`; NCBI BLAST+
+// 2.17.0, two runs: one (803.10) with outfmt 6, 6 of these fields, 8 and 11; review R-2426b, L2,
+// 2026-12-27). A caller's receivers may be fewer than its formats (L6).
+#[test]
+fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
+    let test = "a_later_format_holds_the_utf8_warning_of_its_pssms_load_once";
+    if !in_taxdb_child(test, "good") {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let query = "tests/db_search/t5/hd_q.faa";
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-db", &database];
+    argv.extend(["-evalue", "1e-5", "-num_iterations", "2"]);
+    let formats = ["6 qseqid evalue bitscore", "8"];
+    let (refused, later) = assert_receivers_as_alone(&argv, &formats);
+    assert_eq!(refused, [None, None]);
+    for own in &later {
+        let own = String::from_utf8_lossy(own);
+        assert_eq!(own.matches("(803.10)").count(), 1, "{own:?}");
+    }
+    let mut first = vec![Vec::new()];
+    let marked = [(formats[0], false), (formats[1], true)];
+    let called = search_called(&argv, &marked, false, Some(&mut first), None);
+    assert_eq!(called.result, Ok(()));
+    assert_eq!(first[0], later[0], "the one receiver given");
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// The same where the search's own read of a later batch posts the warning too: NCBI posts it once
+// per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
+// prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`
+// with a UTF8String title, the same member), outfmt 8's at that read (NCBI BLAST+ 2.17.0, list
+// "pdo_same pds pdo_none", BATCH_SIZE=1, -evalue 1e-5 -max_target_seqs 1: q0 then q1 one (803.10)
+// in outfmt 6, 8, 0 and 11 each, both orders; q0 alone one in outfmt 6 and 0, none in 8 and 11;
+// line WQA's walk F2, probe3, 2026-12-25). Those loads write a record of another database
+// sequence (the holder of `gb|DUP00001.1|`, OID 0) whose header or the hit's holds a UTF8String,
+// which LOSAT refuses (`ShownHolders::shown`) where the two records differ, as here: the call
+// refuses each format as its run alone does (run8 of 2026-12-25). Where they hold the same line,
+// both formats are written: `a_later_format_holds_a_once_per_process_warning_once`.
+#[test]
+fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone() {
+    let test =
+        "a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds", "t5/pdo_none"]);
+    let (q0, q1) = (
+        fixture_letters("tests/db_search/t5/hd_q0.faa"),
+        fixture_letters("tests/db_search/t5/hd_q1.faa"),
+    );
+    for (name, records) in [
+        ("blastp_later_utf8_q01.faa", [("q0", &q0), ("q1", &q1)]),
+        ("blastp_later_utf8_q10.faa", [("q1", &q1), ("q0", &q0)]),
+    ] {
+        let records = records.map(|(id, letters)| (id, letters.as_slice()));
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        let refused = assert_refusals_as_alone(&argv, &["8", "6"]);
+        assert!(
+            refused[0].is_none()
+                && (refused[1].as_deref())
+                    .is_some_and(|why| why.contains("where a header holds a UTF8String")),
+            "{name}: {refused:?}"
+        );
+        assert_refusals_as_alone(&argv, &["8", "0"]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// The found query in BLASTP's prefetch of a later format's own answer (`other_call_reads`; rows
+// `db.thr.blastp.py.f0`, `.f1` and, for the batch after, `db.thr.blastp.pyr.b1.f0` and `.b1.f1`,
+// NCBI BLAST+ 2.17.0).
+#[test]
+fn a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query() {
+    let test = "a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/ppig1"]);
+    assert_later_prefetch_leaves_found_queries_out(
+        "blastp",
+        &database,
+        "tests/db_search/t5/thr_qx.faa",
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// The same where the two records hold the same line (pds5's `gb|DUP00005.1|` and pdo5_same's, of
+// a UTF8String title), so that every format is written: NCBI posts the warning once per process,
+// outfmt 6 and 0 at their prefetch of q0's batch, outfmt 8 and 11 at the search's read of
+// pdo_none's for q1; with q1 first, every format at that read (rows `db.walkf2.blastp.once.q.b1.8`,
+// `.6` and `.0`, NCBI BLAST+ 2.17.0: one (803.10) each; line WQA's walk F2, review of PR #2426, M1,
+// 2026-12-26).
+#[test]
+fn a_later_format_holds_a_once_per_process_warning_once() {
+    let test = "a_later_format_holds_a_once_per_process_warning_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo5_same", "t5/pds5", "t5/pdo_none"]);
+    for (query, later_batch) in [("hd_q.faa", true), ("hd_q10.faa", false)] {
+        let query = format!("tests/db_search/t5/{query}");
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        assert_once_per_process_warning_as_alone(&argv, later_batch);
+    }
+}
+
+// The same in batches parted by their size alone, as LOSAT Web's: a query of 10,500 letters
+// between q0 and q1 fills blastp's batch of 10,000 letters.
+#[test]
+fn a_later_format_holds_a_once_per_process_warning_once_in_batches_by_size() {
+    let database = db_search_volumes(&["t5/pdo5_same", "t5/pds5", "t5/pdo_none"]);
+    let q0 = fixture_letters("tests/db_search/t5/hd_q0.faa");
+    let q1 = fixture_letters("tests/db_search/t5/hd_q1.faa");
+    let long = b"GA".repeat(5250);
+    for (name, first, last, later_batch) in [
+        ("blastp_once_q01.faa", &q0, &q1, true),
+        ("blastp_once_q10.faa", &q1, &q0, false),
+    ] {
+        let records = [("first", first), ("long", &long), ("last", last)];
+        let records = records.map(|(id, letters)| (id, letters.as_slice()));
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        assert_once_per_process_warning_as_alone(&argv, later_batch);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The run alone of the formats of the other answer of `s_PreFetchSeqs` resets its scope after each
+// batch as its own formatter does (never in outfmt 5), whatever the call's first format does: at
+// one query a batch, with an offset past the end of `taxdb.btd`, the later format's receiver holds
+// the offset errors of its run alone (NCBI BLAST+ 2.17.0, one run per format: tm_gi21, outfmt 8
+// none, 5 eleven, row `db.tm.bp.gi21.q2b1.5`; pslotscope_t5, outfmt 8 none, 0 two with the
+// warning of its failed prefetch, row `db.o4b2_10.bp.pslotscope.b1.0`), and where LOSAT refuses
+// the later format alone (rows `db.tm.bp.gi21.q2b1.6.reject`, `db.o4b2_10.bp.pslotscope.b1.5.reject`)
+// the call refuses that format and writes outfmt 8 (line WQA's walk F2, 2026-12-26).
+#[test]
+fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
+    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = taxdb.join("tests/seqdb/taxdb/offset_last_past_end");
+    let taxdb = taxdb.display().to_string();
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    for (name, query, evalue, (written, offsets), refused) in [
+        ("tm_gi21", "tm_hd_q2.faa", "10", ("5", 11), "6"),
+        (
+            "ids/pslotscope_t5",
+            "ids/pordslotscope_q.faa",
+            "1e-10",
+            ("0", 2),
+            "5",
+        ),
+    ] {
+        let database = db_search_volumes(&[name]);
+        let query = format!("tests/db_search/{query}");
+        let argv = [
+            "losat", "blastp", "-query", &query, "-db", &database, "-evalue", evalue,
+        ];
+        let later = assert_later_receivers_as_alone(&argv, &["8", written]);
+        let own = String::from_utf8_lossy(&later[1]);
+        assert_eq!(
+            own.matches("Offset error at end of taxdb file").count(),
+            offsets,
+            "{name}: outfmt {written}'s receiver: {own:?}"
+        );
+        let refusals = assert_refusals_as_alone(&argv, &["8", refused]);
+        assert!(
+            refusals[0].is_none() && refusals[1].is_some(),
+            "{name}: {refusals:?}"
+        );
+    }
+}
+
+/// Runs the test `test` in a child process with the damaged taxonomy database `taxdb` (under
+/// `tests/seqdb/taxdb`) as `BLASTDB`; whether this is that child (`lib_child_support::in_child`).
+fn in_taxdb_child(test: &str, taxdb: &str) -> bool {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb");
+    let taxdb = directory.join(taxdb).display().to_string();
+    lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())])
+}
+
+/// psiblast of `tm_psi_q1.faa` on tm_psi with one and with two rounds, with and without the PSSM
+/// file of `-out_pssm`, and with `-save_pssm_after_last_round`: each format's receiver holds the
+/// taxonomy text `text` as often as its run alone writes it, and the lines beside the receivers are
+/// every format's. NCBI BLAST+ 2.17.0 writes it once in each run of outfmt 6 and 0, at round 1's
+/// prefetch, and of outfmt 8 and 9 at the loads of round 1's PSSM: never where one round makes
+/// none, without `-save_pssm_after_last_round` (`psiblast_app.cpp:304`), whatever `-out_pssm` says.
+fn assert_pssm_texts_as_alone(text: &str) {
+    let file = TempFasta(temp_path("pssm_texts.pssm"));
+    let path = file.0.display().to_string();
+    let saved: &[&str] = &["-out_pssm", &path];
+    let saved_last: &[&str] = &["-out_pssm", &path, "-save_pssm_after_last_round"];
+    for (rounds, saves, makes_pssm) in [
+        ("1", &[][..], false),
+        ("2", &[], true),
+        ("1", saved, false),
+        ("2", saved, true),
+        ("1", saved_last, true),
+        ("2", saved_last, true),
+    ] {
+        let mut argv = vec![
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/tm_psi_q1.faa",
+            "-db",
+            "tests/db_search/tm_psi",
+            "-num_iterations",
+            rounds,
+        ];
+        argv.extend_from_slice(saves);
+        for formats in [["8", "6"], ["8", "0"], ["6", "8"], ["6", "0"], ["8", "9"]] {
+            let (refused, later) = assert_receivers_as_alone(&argv, &formats);
+            let what = format!("{rounds} rounds, {saves:?}, outfmt {formats:?}");
+            assert_eq!(refused, [None, None], "{what}");
+            for (outfmt, receiver) in formats.iter().zip(&later) {
+                // Outfmt 8 and 9 read the subjects for a PSSM only.
+                let reads = !matches!(*outfmt, "8" | "9") || makes_pssm;
+                assert_eq!(
+                    String::from_utf8_lossy(receiver).matches(text).count(),
+                    usize::from(reads),
+                    "{what}: outfmt {outfmt}'s receiver"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// The loads of the database sequences for psiblast's next PSSM post the text of a damaged
+// taxonomy database where the format's reports loaded none before: that is a line of the runs of
+// the formats of that throw answer, not of every format's (`ReportedPrefetch::add_pssm_messages`).
+// `taxdb.bti` with a wrong magic number, whose text comes once per process.
+#[test]
+fn a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads() {
+    let test = "a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads";
+    if in_taxdb_child(test, "bad_magic") {
+        assert_pssm_texts_as_alone("Tax database file has wrong magic number.");
+    }
+}
+
+// The same with an offset past the end of `taxdb.btd`, whose text comes at each load of the
+// sequence of that taxid that the scope does not hold.
+#[test]
+fn a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads() {
+    let test = "a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads";
+    if in_taxdb_child(test, "offset_last_past_end") {
+        assert_pssm_texts_as_alone("Offset error at end of taxdb file");
+    }
+}
+
+// Three rows of NCBI BLAST+ 2.17.0 with two rounds, after outfmt 8: outfmt 6's receiver with the
+// lines of every format's run holds the text as often as the row's standard error:
+// `db.x7.ps.w.ngb.lo.it2.f6` and `db.ldo.ps.q1late.it2.6` once (the second row's run stops at the
+// second query's prefetch, and the call refuses outfmt 6 with that run's error), and
+// `db.tm.psi.cachegi.it2.6` six times.
+#[test]
+fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
+    let test = "outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let text = "Tax database file has wrong magic number.";
+    let database = db_search_volumes(&["x7w/r4ngb_lo_t"]);
+    let later = assert_later_receivers_as_alone(
+        &[
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/x7w/q_r4ngb.fa",
+            "-db",
+            &database,
+            "-parse_deflines",
+            "-max_target_seqs",
+            "1",
+            "-num_iterations",
+            "2",
+        ],
+        &["8", "6"],
+    );
+    assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
+    let database = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let (refused, later) = assert_receivers_as_alone(
+        &[
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/multidb/mix2_q.faa",
+            "-db",
+            &database,
+            "-evalue",
+            "1e-10",
+            "-num_iterations",
+            "2",
+        ],
+        &["8", "6"],
+    );
+    assert!(refused[0].is_none() && refused[1].is_some(), "{refused:?}");
+    assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+// `Failed to retrieve sequence` of a next PSSM's read is a line of the runs that make that PSSM:
+// on `db.ldo.ps.q1late.it2` NCBI BLAST+ 2.17.0 writes it once with outfmt 8, 9 and 5, whose runs
+// reach the second query's PSSM, and not with outfmt 6 and 0 or 13 to 16, whose runs stop at that
+// query's prefetch (exit status 2). Each format's receiver holds its own, whichever format is the
+// call's first. Outfmt 5 is beside 15 and 16 only: psiblast cuts the hit lists of the others at
+// another place, so a call of both is refused (`BlastpApp::search_cuts`). No call begins with a
+// format that stops: the stop of the first format's own prefetch ends the call, also where that
+// format may fail alone (`report_prep`'s `prefetch_stop`).
+#[test]
+fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
+    let test = "a_formats_receiver_holds_the_read_warnings_of_its_own_pssm";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let database = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/mix2_q.faa",
+        "-db",
+        &database,
+        "-evalue",
+        "1e-10",
+        "-num_iterations",
+        "2",
+    ];
+    let warning = "Failed to retrieve sequence lcl|Query_1";
+    for formats in [
+        &["8", "6"][..],
+        &["8", "6", "9"],
+        &["9", "0", "6"],
+        &["9", "0", "8"],
+        &["5"],
+        &["5", "15"],
+        &["5", "16", "15"],
+    ] {
+        let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+        let (refused, later) = assert_marked_receivers_as_alone(&argv, &marked);
+        for ((outfmt, refused), receiver) in formats.iter().zip(&refused).zip(&later) {
+            let reads = matches!(*outfmt, "8" | "9" | "5");
+            assert_eq!(refused.is_none(), reads, "{formats:?}: outfmt {outfmt}");
+            assert_eq!(
+                String::from_utf8_lossy(receiver).matches(warning).count(),
+                usize::from(reads),
+                "outfmt {formats:?}: outfmt {outfmt}'s receiver"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
+// The PSSM of the last round that psiblast saves: the lines of its reads are each format's own too.
+// (deltablast's run has one format and no receiver: `api::Program::parse` does not admit it.)
+// `lcl|Query_1` is in lda and ldq: after outfmt 8's and 9's reports, whose batch does not
+// prefetch, each round's PSSM reads the shorter of the two and warns, after outfmt 6's not (NCBI
+// BLAST+ 2.17.0, two runs: 1, 1 and 0 lines after one round, 2, 2 and 0 after two).
+#[test]
+fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
+    let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";
+    if !in_taxdb_child(test, "offset_last_past_end") {
+        return;
+    }
+    let file = TempFasta(temp_path("last_pssm.pssm"));
+    let path = file.0.display().to_string();
+    let multi = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let mut written = 0;
+    for (query, database, unread) in [
+        ("tests/db_search/multidb/mix2_q.faa", multi.as_str(), 1),
+        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi", 0),
+    ] {
+        for (rounds, made) in [("1", 1), ("2", 2)] {
+            let mut argv = vec!["losat", "psiblast", "-query", query, "-db", database];
+            argv.extend_from_slice(&["-evalue", "1e-10", "-num_iterations", rounds]);
+            argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
+            for formats in [
+                &[("8", false), ("6", true)][..],
+                &[("8", false), ("9", true)],
+                &[("8", false), ("6", true), ("9", true)],
+            ] {
+                eprintln!("{database} {rounds} {formats:?}");
+                let (_, later) = assert_marked_receivers_as_alone(&argv, formats);
+                written += usize::from(!later[1].is_empty());
+                for (&(outfmt, _), receiver) in formats.iter().zip(&later) {
+                    let warned = String::from_utf8_lossy(receiver)
+                        .matches("Failed to retrieve sequence lcl|Query_1\n")
+                        .count();
+                    let expected = if outfmt == "6" { 0 } else { unread * made };
+                    assert_eq!(warned, expected, "{argv:?}, {formats:?}: outfmt {outfmt}");
+                }
+                // The call's diagnostics hold those of the first format.
+                let mut receivers = vec![Vec::new(); formats.len()];
+                let posts = search_called(&argv, formats, false, Some(&mut receivers), None).posts;
+                let posted = String::from_utf8_lossy(&posts)
+                    .matches("Failed to retrieve sequence lcl|Query_1\n")
+                    .count();
+                assert_eq!(
+                    posted,
+                    unread * made,
+                    "{argv:?}, {formats:?}: the diagnostics"
+                );
+            }
+        }
+    }
+    assert!(written > 0, "a receiver holds a line");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// A first format that fails alone after the PSSMs are made (outfmt 2, whose section of the first
+// query NCBI BLAST+ aborts on): the call's diagnostics hold the messages of the PSSMs' reads in
+// the run of the first format that stays, as its receiver does. The subjects of `nz_psi` that the
+// later queries hit have taxids that the damaged `taxdb.bti` is asked for: at the prefetch of
+// outfmt 2 and 6, but at the loads of outfmt 8's PSSMs (NCBI BLAST+ 2.17.0, two runs: one line
+// with outfmt 8 and with 6, exit status 134 with outfmt 2).
+#[test]
+fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
+    let test = "the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let queries = TempFasta(temp_path("stays_q.faa"));
+    let refused_query = std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa");
+    let hitting = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
+    let second = (1..hitting.len())
+        .find(|&at| hitting[at] == b'>')
+        .expect("a second query");
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let file = TempFasta(temp_path("stays.pssm"));
+    let pssm = file.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-parse_deflines",
+        "-seg",
+        "yes",
+        "-evalue",
+        "1e-3",
+        "-out_pssm",
+        &pssm,
+        "-save_pssm_after_last_round",
+    ];
+    let count = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let formats = [("2", true), ("8", false)];
+    // The query whose PSSM posts the text is an earlier one, then the last: its text and the save
+    // of its file come where outfmt 8 ends, which writes no epilog (review R-2426b, L5).
+    for hitting in [&hitting[..], &hitting[..second]] {
+        std::fs::write(&queries.0, [&refused_query, hitting].concat()).expect("the queries");
+        let (refused, later) = assert_marked_receivers_as_alone(&argv, &formats);
+        assert!(
+            refused[0].is_some() && refused[1].is_none(),
+            "{refused:?}: outfmt 2 alone fails"
+        );
+        assert_eq!(count(&later[1]), 1, "outfmt 8's receiver");
+        let _ = std::fs::remove_file(&file.0);
+        let mut receivers = vec![Vec::new(); formats.len()];
+        let posts = search_called(&argv, &formats, false, Some(&mut receivers), None).posts;
+        assert_eq!(
+            count(&posts),
+            count(&receivers[0]) + count(&receivers[1]),
+            "the diagnostics hold what the receivers copy"
+        );
+        let saved = std::fs::read(&file.0).expect("the last query's PSSM file");
+        assert!(!saved.is_empty(), "the last query's PSSM");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+// A first format that fails alone, for which the batch's prefetch, which asks the damaged
+// `taxdb.bti`, was made: each format's receiver holds what its own run posts, also where the first
+// one that stays does not prefetch (outfmt 8). The first is outfmt 2 of a query that NCBI BLAST+
+// aborts on after the text of its prefetch (exit status 134); LOSAT refuses it before it writes
+// anything, so its run alone posts nothing.
+#[test]
+fn a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch() {
+    let test = "a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let queries = TempFasta(temp_path("refused_q.faa"));
+    let mut records = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
+    records.extend(std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa"));
+    std::fs::write(&queries.0, records).expect("the queries");
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let mut failures = Vec::new();
+    for program in ["blastp", "psiblast"] {
+        let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
+        argv.extend(["-parse_deflines", "-seg", "yes", "-evalue", "1e-3"]);
+        for formats in [
+            &[("2", true), ("8", false)][..],
+            &[("2", true), ("6", false)],
+            &[("2", true), ("8", true), ("6", true)],
+            &[("2", true), ("6", true), ("8", true)],
+        ] {
+            let checked = std::panic::catch_unwind(|| {
+                let (refused, _) = assert_marked_receivers_as_alone(&argv, formats);
+                assert!(refused[0].is_some(), "outfmt 2 alone fails");
+            });
+            if checked.is_err() {
+                failures.push(format!("{program} {formats:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// The third row of `outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once`'s comment.
+#[test]
+fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
+    let test = "outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts";
+    if !in_taxdb_child(test, "offset_last_past_end") {
+        return;
+    }
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/tm_cache_q.faa",
+        "-db",
+        "tests/db_search/tm_cache_gi",
+        "-num_iterations",
+        "2",
+    ];
+    let later = assert_later_receivers_as_alone(&argv, &["8", "6"]);
+    let own = String::from_utf8_lossy(&later[1]);
+    assert_eq!(own.matches("Offset error at end of taxdb file").count(), 6);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
+// `db.walkf2.blastp.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
+#[test]
+fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
+    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
+    let taxdb = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/seqdb/taxdb/offset_last_past_end"
+    );
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    super::support::assert_loads_of_batches_before("blastp", "pv7", "faa");
+}
+
+/// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
+/// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
+fn later_reads_argv(database: &str) -> [&str; 10] {
+    [
+        "losat",
+        "blastp",
+        "-query",
+        "tests/db_search/t5/hd_q0.faa",
+        "-db",
+        database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753

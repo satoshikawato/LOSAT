@@ -11050,10 +11050,6 @@ fn run_in_pool(
             reading_ended,
         )
     } {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
-        // `CFastaReader` writes its messages about a batch's queries (their lines and
-        // titles) when it reads them, after the report of the batch before: before the
-        // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
         let dust = dust_reading.map(|_| crate::blastinput::query_batch::DustAsks {
             masks: &masks,
             requested: args.strategy.is_some(),
@@ -11066,6 +11062,10 @@ fn run_in_pool(
             database: matches!(source, SubjectSource::Database(_)),
             subject_found: (args.id_scope.as_deref()).is_some_and(|scope| scope.differs()),
         });
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
+        // `CFastaReader` writes its messages about a batch's queries (their lines and
+        // titles) when it reads them, after the report of the batch before: before the
+        // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
         // EXPERIMENT (LOSAT_X_QSTREAM): the batch's records, read now from the query file when
         // the switch acts (`Mode::Live` in one pass, or `Mode::Parts` from the first reading's
         // parts).

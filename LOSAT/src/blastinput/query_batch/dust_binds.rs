@@ -424,11 +424,12 @@ impl QueryScopes {
         })
     }
 
-    /// Reads the queries of the batch `records` (`skipped` as `add_counted_batch`'s) that DUST binds to another query of their scope as repeats of that
-    /// one, in what the batch's count read of them (`counted`), before the scopes take it. The
-    /// warnings that NCBI's scope writes while DUST asks for its queries' synonyms: after the
-    /// batch's request, before its search. No letter is read in a batch whose records share no
-    /// accession under two handles, but of the queries that have a `-subject` record's.
+    /// Reads the queries of the batch `records` (`skipped` as `add_counted_batch`'s) that DUST
+    /// binds to another query of their scope as repeats of that one, in what the batch's count read
+    /// of them (`counted`), before the scopes take it. The warnings that NCBI's scope writes while
+    /// DUST asks for its queries' synonyms: after the batch's request, before its search. No letter
+    /// is read in a batch whose records share no accession under two handles, but of the queries
+    /// that have a `-subject` record's.
     pub(crate) fn bind_dusted(
         &mut self,
         counted: &mut CountedBatch,
@@ -466,15 +467,11 @@ impl QueryScopes {
         };
         let peers = self.follow_batch(counted, (records, before), asks);
         if of_run {
+            let log = self.adding.log.as_deref_mut();
+            let mut numbers = log.map_or_else(Vec::new, ScopeLog::take_told_queries);
             let firsts = (peers.iter()).filter_map(|peer| counted.first_of_repeat(peer.place));
-            let told = self.kept_finds().map(|(_, query)| query);
-            self.bring(
-                firsts
-                    .chain(told)
-                    .filter(|&number| number < before)
-                    .collect(),
-                asks,
-            );
+            numbers.extend(firsts.filter(|&number| number < before));
+            self.bring(numbers, asks);
         }
         let mut log = (self.adding.log.take()).expect("the batch's records are followed");
         log.begin_batch(batch);

@@ -139,6 +139,8 @@ pub(crate) struct ScopeLog {
     loads: bool,
     /// Whether synonyms were asked of a record.
     binds: bool,
+    /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
+    told_queries: Vec<usize>,
     /// The queries whose synonyms are asked after the batch ([`Self::defer`]).
     deferred: Vec<Taken>,
     /// What the synonyms asked since [`Self::take_asked`] did.
@@ -409,6 +411,9 @@ impl ScopeLog {
     /// handle that something resolved keeps its first.
     pub(crate) fn tell(&mut self, form: Vec<u8>, query: usize) {
         self.exists(&form);
+        if !self.holds(Taken::Query(query)) {
+            self.told_queries.push(query);
+        }
         let told = Resolved {
             answer: Answer::Of(Taken::Query(query)),
             by: By::Report,
@@ -422,6 +427,12 @@ impl ScopeLog {
         } else if held.answer == told.answer {
             held.told = true;
         }
+    }
+
+    /// The queries of the finds told since the last call that the log did not hold: their ids are
+    /// those of a record of its accessions.
+    pub(crate) fn take_told_queries(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.told_queries)
     }
 
     /// Asks the scope for the synonyms of the record `of`, once a record: each that nothing

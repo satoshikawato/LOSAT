@@ -82,7 +82,7 @@
 # batch-driver's were reviewed 2026-12-01 (#1829): every other loop under a `batches` name
 # iterates a query batch, its range or its results and stays counted until its program is on
 # the driver.
-#exempt	batch-driver	LOSAT/src/algorithm/blastp/x_seed_fused.rs	&mut batches	4	`hits.chunks_exact(X_DIAG_LANES)`: register-wide chunks of one query's seed hits in the SIMD kernels, not query batches
+#exempt	batch-driver	LOSAT/src/algorithm/blastp/x_seed_fused.rs	&mut batches	2	`hits.chunks_exact(X_DIAG_LANES)`: register-wide chunks of one query's seed hits in the SIMD kernels, not query batches
 #exempt	batch-driver	LOSAT/src/report/archive/mod.rs	&search.before_batches	1	the archive's parameters set before the first batch (`Vec<options::Param>`), not batches
 #exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.list.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
 #exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.taxid2offsets.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches

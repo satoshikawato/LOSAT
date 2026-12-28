@@ -7,5 +7,6 @@
   sequence list never reaches no longer stops the search. Second, an old-style index
   (`-index_name`) of fewer sequences than the database, searched in more than one query batch or
   query chunk, a chunk of `N` alone (a gap of a long query) counted as NCBI counts it:
-  `LOSAT engine error: Attempt to access NULL pointer.` This is NCBI's result at one
-  thread, given at any `-num_threads`. The output before the error is NCBI's (the opening lines of `-outfmt 0`, the reports of earlier batches, the error archive of `-outfmt 11`).
+  `LOSAT engine error: Attempt to access NULL pointer.` This is NCBI's result at one thread, given at
+  any `-num_threads`. The output before the error is NCBI's (the opening lines of `-outfmt 0`, the
+  reports of earlier batches, the error archive of `-outfmt 11`).

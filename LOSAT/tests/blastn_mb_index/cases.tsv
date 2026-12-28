@@ -210,6 +210,7 @@ m_part_c2000_n	makembindex -input mv -nmer 8 ; rm mv.02.shd	CHUNK_SIZE=2000 -que
 # 01 of mv and mp: sbj2 and sbj3); a volume that no searched sequence is in is not read. Frozen from the 1-thread probe on ws
 # (NCBI BLAST+ 2.17.0 official). A fourth field "threads NAME": row NAME at another -num_threads, compared with row NAME's files
 # (LOSAT's output at any thread count is NCBI's at one thread; NCBI's own threads crash or print a part here).
+# Rows ..._noseq3 (2026-12-29): volume 02's .nsq is missing too, whose sequence comes after volume 01's: NCBI asks the index first.
 new_v2_version	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
 new_v2_version_t2	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 2 -outfmt 6	threads new_v2_version
 new_v1_version	makembindex -input mv -nmer 8 ; put mv.00.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
@@ -225,6 +226,8 @@ new_v2_version_xml	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q
 new_v2_version_out	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 0 -out o.txt
 new_v2_version_c1200	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	CHUNK_SIZE=1200 -query q.fa -use_index true -db mv -num_threads 1 -outfmt 0
 new_v2_version_b1	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	BATCH_SIZE=1 -query q.fa -use_index true -db mv -num_threads 1 -outfmt 0
+new_v2_version_noseq3	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7 ; rm mv.02.nsq	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_version_noseq3_c1200	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7 ; rm mv.02.nsq	CHUNK_SIZE=1200 -query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
 new_v2_version_list_first	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj2.txt
 new_v2_version_list_last	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt
 new_v2_version_list_other	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj4.txt

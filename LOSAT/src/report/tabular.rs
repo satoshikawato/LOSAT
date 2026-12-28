@@ -303,7 +303,7 @@ pub struct TabularSpec {
     pub fields: Vec<TabularField>,
     /// The field delimiter of the rows (and of outfmt 20's header line).
     pub delimiter: Vec<u8>,
-    /// The scores that NCBI computes for the field list's text.
+    /// The scores that NCBI computes for the field list's text; blastn's writer reads them.
     pub scores: InsertedScores,
 }
 
@@ -477,9 +477,9 @@ impl TabularSpec {
     /// of `app`'s application writes it, or `None` for a format that is not tabular and for the
     /// default outfmt 6 and 7 (the `std` fields and a tab), which BLASTX writes with `std`'s spec
     /// and the other programs with their own writers. For blastn a text that names a score
-    /// (`std -qcovs`, `InsertedScores`) is not the default: the score can throw there
-    /// (`Dense-seg` rows alone, so in no other program). The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
-    /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
+    /// (`std -qcovs`, `InsertedScores`) is not the default: the score can throw there, for an HSP
+    /// that starts left of its record (`left_of_query.rs`), which the other programs never report.
+    /// The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
     /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
     /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
     /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a

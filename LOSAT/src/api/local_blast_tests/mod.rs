@@ -15,6 +15,7 @@ mod later_warnings;
 mod outfmt13_14;
 mod phi;
 mod scope_spans;
+mod several_formats;
 mod support;
 mod tblastn;
 mod tblastx;

@@ -5149,9 +5149,11 @@ impl<'db> Subjects<'db> {
     /// scope keeps the sequence that an earlier lookup of that id found (a Seq-align's of this or
     /// an earlier line, or an earlier line's display id). `ScopeWalk` answers it, over the lookups
     /// `reads` in the report's order (`None` where that is not known). They are asked only where
-    /// two sequences of the object hold one display id ([`Self::shares_display_id`]); else this
-    /// costs one look-up of each subject's display id. Line RG-F3, review 18 H-3 (cells `r18_dm_p`,
-    /// `r18_db1_82`, NCBI BLAST+ 2.17.0 rc 0).
+    /// two sequences of the object hold one display id ([`Self::shares_display_id`]) or, without a
+    /// prefetch, one Seq-align id finds either (`ScopeWalk::loads_own`): the report, a sorted one
+    /// above all, looks them up in another order than the plan read them; else this costs one
+    /// look-up of each subject's ids. Line RG-F3, review 18 H-3 (cells `r18_dm_p`, `r18_db1_82`,
+    /// NCBI BLAST+ 2.17.0 rc 0).
     pub(super) fn titles_of_others<'p>(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -5161,8 +5163,12 @@ impl<'db> Subjects<'db> {
         fn parsed(source: &SubjectSource) -> Option<&ParsedSubject> {
             database_load(source).and_then(|(_, subject)| subject)
         }
+        let loads_other = |subject: &ParsedSubject| {
+            self.walked == Walked::ByReads
+                && (self.db_readers.as_ref()).is_some_and(|(_, _, walk)| !walk.loads_own(subject))
+        };
         let mut subjects = self.sources.iter().filter_map(parsed);
-        if !subjects.any(|subject| self.shares_display_id(subject)) {
+        if !subjects.any(|subject| self.shares_display_id(subject) || loads_other(subject)) {
             return Ok(Vec::new());
         }
         let refuse = || refused_in(inputs.formats(), LINE_FINDS_UNKNOWN);

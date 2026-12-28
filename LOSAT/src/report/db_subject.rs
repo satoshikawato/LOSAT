@@ -1843,6 +1843,15 @@ impl ScopePlaces {
         })
     }
 
+    /// Whether every load whose line holds or matches the id of `keys` is of the Bioseq of
+    /// `subject`.
+    fn matched_only_by(&self, keys: &IdKeys, subject: &ParsedSubject) -> bool {
+        [true, false].iter().all(|&exact| {
+            (self.holders(keys, exact).iter())
+                .all(|&(at, _)| subject.is_bioseq(self.loads[at as usize], self.line(at)))
+        })
+    }
+
     /// Whether the load `at` comes from a failed prefetch (`maybe`) and may not have happened.
     fn is_maybe(&self, at: u32) -> bool {
         self.maybe.iter().any(|range| range.contains(&at))
@@ -4114,6 +4123,18 @@ impl ScopeWalk {
             Some(_) => false,
         };
         own_cached && self.scope.only_of(handle, subject)
+    }
+
+    /// Whether the Seq-align id of `subject` finds its own Bioseq whatever the order of the loads
+    /// that the walk made: no other Bioseq holds or matches that id.
+    pub(crate) fn loads_own(&self, subject: &ParsedSubject) -> bool {
+        let registered = subject.id_handle().and_then(|id| self.registered_place(id));
+        let own_registered = match registered {
+            None => true,
+            Some(Resolved::Blob(sequence, _, line)) => subject.is_bioseq(sequence, line),
+            Some(_) => false,
+        };
+        own_registered && self.scope.matched_only_by(&subject.id_keys(), subject)
     }
 
     /// [`ScopeWalk::display`] of this walk alone.

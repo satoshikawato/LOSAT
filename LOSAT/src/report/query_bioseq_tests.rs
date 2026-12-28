@@ -11200,7 +11200,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 /// What BLASTN's check gives for the database sequence `sequence`, which the first query of each
 /// batch of `batches` reports (separated by `|` between spaces, the ids of its queries by spaces;
 /// after a `*` where DUST masks the query, after a `^` of the title of the query before, after a `%` of
-/// letters that no other has; a batch after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
+/// letters that no other has, after a `-` of which the later batches hold the record as it was read,
+/// without what it repeats; a batch after a `~` reports nothing, `.`), in the scope of the run (`xml`) or of one batch, for a table: by
 /// batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!` LOSAT's refusal,
 /// which ends the run. `ranged`: under a `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
 /// (BLASTN's set-up reads a repeat within the earlier record), or with `alike` as every other. After
@@ -11229,11 +11230,13 @@ fn found_by_reporter(
             let unit = if id.contains('%') { "TGCA" } else { "ACGT" };
             let letters = unit.repeat(if alike { 1 } else { 9 - n });
             let title = n - usize::from(id.contains('^'));
-            let id = id.trim_start_matches(['~', '*', '^', '%']);
+            let id = id.trim_start_matches(['~', '*', '^', '%', '-']);
             format!(">{id} q{title}\n{letters}\n")
         })
         .collect();
-    let mut read = parsed_queries(fasta.as_bytes());
+    let as_read = parsed_queries(fasta.as_bytes());
+    let mut read = as_read.clone();
+    let ids: Vec<&str> = batches.iter().flatten().copied().collect();
     let is_record = sequence.starts_with('=');
     let sequence = sequence.trim_start_matches('=');
     let span = if xml || is_record {
@@ -11267,7 +11270,13 @@ fn found_by_reporter(
             (shown, start) = (shown + ".", end);
             continue;
         }
-        let record = |h: usize| read.get(h).filter(|_| h < end).map(QueryRecordRef::of);
+        let record = |h: usize| {
+            let held = match h < start && ids[h].contains('-') {
+                true => &as_read,
+                false => &read,
+            };
+            held.get(h).filter(|_| h < end).map(QueryRecordRef::of)
+        };
         let run = one_batch_run(&record, &writers);
         let reporter = if last { end - 1 } else { start };
         let checked = check(
@@ -11623,6 +11632,15 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
     assert_eq!(xml(&format!("~*gb|KCW91010.1|NMX | {pair}")), ".0");
     assert_eq!(xml(&format!("~gb|KCW91010.1|NMX | {pair}")), ".!");
     assert_eq!(xml(&format!("lcl|r | *{pair}")), "=!");
+    // BLASTN's later batches do not know of an earlier one's query that it repeats another, whose
+    // report may show that other one's title and hits: refused, as before the item.
+    for (kept, wanted) in [("", "..0"), ("-", "..!")] {
+        let batches = format!("~*gb|KCW91010.1|KCNA | ~{kept}gb|KCW91010.1|KCNB | lcl|r");
+        assert_eq!(xml(&batches), wanted, "{batches}");
+        let alike = format!("~gb|KCW91010.1|KCNA | ~{kept}^gb|KCW91010.1|KCNB | lcl|r");
+        let found = found_by_batch((own, &alike), FoundWriter::Xml, (false, true, true));
+        assert_eq!(found, wanted, "{alike}");
+    }
     // Without a range such a run is written as before.
     let run = ("lcl|r", "lcl|r gb|KCW91010.1| gb|KCW91010.1|KCNA");
     let shown = found_by_batch(run, FoundWriter::Table(None), (false, false, false));

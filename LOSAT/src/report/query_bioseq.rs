@@ -1413,6 +1413,12 @@ impl FoundShown {
             found => holders.taken((found, reported), held, several),
         };
         let first_added = several == OfSeveral::FirstAdded;
+        if taken.is_err()
+            && matches!(found, Some(Found::Several { .. }))
+            && self.holds_unmarked_repeat(reported, (span.clone(), known.clone()), held)
+        {
+            return Err(NotNoted::NoHolder);
+        }
         let alike = match (found, taken) {
             (Some(Found::Several { weak }), Err(_)) if first_added => self
                 .alike_holder(reported, (span.clone(), known.clone()), held)
@@ -1547,6 +1553,35 @@ impl FoundShown {
             }
         }
         first.map(|(holder, _)| holder)
+    }
+
+    /// Whether one of the queries of `span` that the id `id` finds is a Bioseq apart from the first of
+    /// them without the mark of it ([`QueryRecordRef::is_apart`]): BLASTN and TBLASTX hold the queries of
+    /// earlier batches as they were read, so nothing tells whether that query's own report, written in
+    /// the letters of the query that it repeats, was NCBI's.
+    fn holds_unmarked_repeat<'r>(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> bool {
+        let start = span.start;
+        let Ok(holders) = self.span_holders(span, known, held) else {
+            return false;
+        };
+        let records = holders.holders.iter();
+        let records = records.filter_map(|&holder| holder_record(holder, start, held.0, held.1));
+        let found = |query: &QueryRecordRef<'_>| {
+            let mut ids = query.bioseq_ids().iter();
+            ids.any(|held| crate::seqid::relation::scope_finds(held, id))
+        };
+        let mut finds = records.filter(found);
+        finds.next().is_some_and(|first| {
+            finds.any(|query| !query.is_apart() && is_another_bioseq(query, first))
+        })
     }
 
     /// Whether the reports show the query `query` of `span` with other letters, or another name, than

@@ -2722,6 +2722,39 @@ fn needs_is_the_groups_of_the_fields() {
     );
 }
 
+// NCBI computes `qcovs` for every program and `qcovus` for BLASTN alone (blast_format.cpp:812-824):
+// the other programs' tables show `N/A` for `qcovus` and join no following subjects for it.
+#[test]
+fn qcovus_joins_following_subjects_for_blastn_alone() {
+    use crate::blastinput::app::Program;
+    let joins = |fields: &str, program| {
+        TabularSpec {
+            kind: TabularKind::Tabular,
+            fields: parse_fields(fields),
+            scores: InsertedScores::of_text(fields.as_bytes()),
+            delimiter: "\t".into(),
+        }
+        .needs()
+        .joins_subjects(program)
+    };
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        assert!(joins("sseqid qcovs", program), "{program:?}");
+        assert!(joins("sseqid qcovs qcovus", program), "{program:?}");
+        assert!(!joins("sseqid qcovhsp", program), "{program:?}");
+        assert_eq!(
+            joins("sseqid qcovus", program),
+            program == Program::Blastn,
+            "{program:?}"
+        );
+    }
+}
+
 // Line PAUD SIS-2: the count of the rows without end gaps is a function of its own; it equals the
 // loop it replaced (a straight copy here), with and without a matrix, for equal and unequal letters
 // and rows of unequal length (the zip stops at the shorter).
@@ -2812,7 +2845,12 @@ fn the_inserted_scores_follow_the_text_of_the_field_list() {
     ] {
         let spec = of(text).expect("a spec of its own");
         assert_eq!(spec.scores, InsertedScores { qcovs, qcovus }, "{text}");
-        assert_eq!(spec.needs().joins_subjects(), joins, "{text}");
+        assert_eq!(
+            spec.needs()
+                .joins_subjects(crate::blastinput::app::Program::Blastn),
+            joins,
+            "{text}"
+        );
     }
     assert_eq!(of("std"), None);
     assert_eq!(of(""), None);

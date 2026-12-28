@@ -53,6 +53,8 @@ describe('waitingFor', () => {
   it('is undefined while nothing has the engine', () => {
     expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }], [{ runId: 'r1', runNumber: 1 }])).toBeUndefined();
     expect(waitingFor([], [], [])).toBeUndefined();
+    // A reading that waits for the engine does not have it.
+    expect(waitingFor([run(1, 'completed'), run(2, 'running')], undefined, [{ runId: 'r1', runNumber: 1 }])).toBe('Waiting for run 2');
   });
 });
 

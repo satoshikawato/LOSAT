@@ -420,7 +420,8 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     // `-subject_loc` from the third letter: the Seq-align's range in the found query's Bioseq
     // starts there (review RVR3FY Y2), but for a pair that the remap keeps at the interval's
     // coordinates; nothing is left to read of a query that ends before.
-    let from = |offset| seq_range::Placements(vec![RecordPlacement { offset, length: 9 }]);
+    let from =
+        |offset| seq_range::Placements(vec![seq_range::RecordPlacement { offset, length: 9 }]);
     let (third, past) = (from(2), from(8));
     let kept = seq_range::KeptSearched::of(vec![(0, 0)]);
     let moved = seq_range::KeptSearched::none();

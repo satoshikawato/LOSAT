@@ -9861,6 +9861,26 @@ fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_t
     }
 }
 
+// Review RVPPOR F2: a hit that psiblast's `-max_target_seqs` leaves out of the report: the scope
+// keeps the find of its lookup for the later queries, and no Seq-id of it is written, whose type
+// would refuse the run where the report holds the hit.
+#[test]
+fn a_hit_that_the_report_cuts_tells_its_find_whatever_types_an_info_has() {
+    let queries = b">gi|5|gb|KCW99999.1|KCNA a\nACGT\n>gi|5|emb|KCW99999.1| a\nACGT\n";
+    let queries = blastn_records(queries);
+    let subjects = blastn_records(b">gb|KCW99999.1| s\nACGTT\n");
+    let mut scopes = blastn_subject_scopes(&subjects);
+    scopes.add_batch(&queries, &[false; 2], 0).unwrap();
+    for (unreported, refuses) in [(false, true), (true, false)] {
+        let mut seen = FoundShown::default();
+        seen.set_unreported(unreported);
+        let report = (&subjects[0], &queries[..], 0);
+        let checked = check_of_report(&mut seen, &scopes, report, vec![FoundWriter::Pairwise]);
+        assert_eq!(checked.is_err(), refuses, "{checked:?}");
+        assert_eq!(seen.take_finds_kept().is_empty(), refuses);
+    }
+}
+
 // Reviews RVPPON M1 and M2: a record of a query that a later one repeats, by the own keys alone or
 // whole: the run is refused where an info has two types, though the second one comes with a batch
 // after both the repeat and the report that shows the record. Without DUST, a named Seq-id is of no

@@ -418,6 +418,8 @@ pub struct FoundShown {
     /// Whether the caller collects the hit records, which have a found query's length whatever the
     /// reports show ([`FoundShown::of_run`]).
     hit_records: bool,
+    /// Whether no report holds the pair that [`check`] is asked of ([`FoundShown::set_unreported`]).
+    unreported: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -1056,6 +1058,13 @@ impl FoundShown {
     /// Whether the caller collects the hit records (`with_hit_records`).
     pub(crate) fn collects_hit_records(&self) -> bool {
         self.hit_records
+    }
+
+    /// With `unreported`, the pairs that [`check`] is asked of from here on are hits on `-subject`
+    /// records that a report's cut leaves out (psiblast's `-max_target_seqs`): NCBI's prefetch looked
+    /// each up by its Seq-align id, but no report looks its display id up or writes a Seq-id of it.
+    pub(crate) fn set_unreported(&mut self, unreported: bool) {
+        self.unreported = unreported;
     }
 
     /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
@@ -4283,7 +4292,7 @@ pub(crate) fn check(
         // batch of the find as that refusal asks it (`QueryScopes::batch_of_display_find`).
         let display = finds
             .display_found(keys)
-            .filter(|_| run.writers.is_some_and(FoundWriters::describes_found))
+            .filter(|_| run.writers.is_some_and(FoundWriters::describes_found) && !seen.unreported)
             .map(|found| scopes.batch_of_display_find(query, keys, found))
             // A walk of each format as its command line alone: its scope of one batch does not
             // hold an earlier batch's query.
@@ -4350,7 +4359,7 @@ pub(crate) fn check(
             place,
             span: span.clone(),
         });
-    if matches!(named, Named::Record(_)) {
+    if matches!(named, Named::Record(_)) && !seen.unreported {
         scopes.refuse_unfollowed_record(found)?;
     }
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report

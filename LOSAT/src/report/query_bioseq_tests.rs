@@ -7640,7 +7640,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
             (0..queries.len(), &Default::default()),
-            [(4, &reported)],
+            [(4, &reported)].into_iter(),
             &record,
             &writers,
             "BLASTP",

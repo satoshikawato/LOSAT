@@ -676,7 +676,9 @@ pub(crate) fn accession_key(id: &ParsedSeqId) -> Option<HandleKey> {
     )
 }
 
-/// The [`HandleKey`] of the bytes `key` of a handle's key.
+/// The [`HandleKey`] of the bytes `key` of a handle's key (built into its callers: every report
+/// makes the keys of its subjects' Seq-ids).
+#[inline(always)]
 fn handle_hash(key: &[u8]) -> HandleKey {
     use std::hash::{Hash, Hasher};
     let mut low = std::hash::DefaultHasher::new();

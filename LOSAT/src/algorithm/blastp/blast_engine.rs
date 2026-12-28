@@ -13920,7 +13920,7 @@ fn search_call<'a>(
         rps_moved_lengths,
         rps_multi_volume,
         rps_unlisted,
-    } = match db_masking.as_ref() {
+    } = (match db_masking.as_ref() {
         None => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -13936,7 +13936,7 @@ fn search_call<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
+        ),
         Some(masking) => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -13952,8 +13952,10 @@ fn search_call<'a>(
             &mut x_compact_hit_lists,
             &mut prelim_filter,
             outputs,
-        )?,
-    };
+        ),
+    })
+    // A stopped or failed scan leaves its arrays of initial hits in the process's pool.
+    .inspect_err(|_| x_ih_pool::release())?;
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }

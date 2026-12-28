@@ -88,10 +88,7 @@ use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
-use super::{
-    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, XWaitingBytes, XWorker,
-    BLOCK_BYTES,
-};
+use super::{search_block, BlastnDatabase, BlastnSubjectRef, XWaitingBytes, XWorker, BLOCK_BYTES};
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
 /// on unless it is `0`).
@@ -255,32 +252,25 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
-    let (db, program) = (&database.db, database.program);
     let stop = AtomicBool::new(false);
     let waiting_bytes = AtomicUsize::new(0);
-    let search_block = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, bool)> {
+    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, bool)> {
         if stop.load(Ordering::Relaxed) {
             return Ok((Vec::new(), false));
         }
         let range = blocks[i];
-        let block = super::x_read_block(db, range, &mut worker.bytes)
-            .map_err(|error| search_read_error(error, program))?;
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
+        let XWorker { scratch, bytes } = worker;
         let mut kept = Vec::new();
-        for j in 0..block.len() {
-            let ordinal = range.first_ordinal + j as u32;
-            let subject = block_subject(&block, &range, j)
-                .map_err(|error| search_read_error(error, program))?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-            if subject.length == 0 {
-                continue;
-            }
-            if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
+        let stopped = search_block(
+            database,
+            range,
+            bytes,
+            scratch,
+            search,
+            |ordinal, result| {
                 kept.push((ordinal, result));
-            }
-        }
-        super::x_done_kept_block(block, &mut worker.bytes);
+            },
+        )?;
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
         Ok((kept, stopped))
     };
@@ -339,7 +329,7 @@ where
             // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry, attached to its pool
             pool.x_ext::<super::super::x_bnunits::XUnits>(),
             &|| XWorker::new(new_scratch()),
-            &search_block,
+            &search_claimed,
             &mut hand_over,
         )
     });

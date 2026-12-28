@@ -311,28 +311,36 @@ fn a_line_looks_its_title_up_by_the_id_it_shows() {
     assert_eq!(finds, [find(None), find(Some(0))]);
     // Two made titles are one text (`s51_53`: NCBI's line is LOSAT's).
     run(TitledBy::Lines, Titled::Line(0), b"").unwrap();
-    // A title of the characters that NCBI trims is none.
-    run(TitledBy::Lines, Titled::Line(0), b".").unwrap();
+    // NCBI trims no title of `.,;~ ` alone (create_defline.cpp:3049-3055): it is a title.
+    assert!(run(TitledBy::Lines, Titled::Line(0), b".").is_err());
 }
 
-/// A query found in the place of a subject with its id makes its title: the subject whose id it then
-/// holds is refused, never shown as itself.
+/// The scope looks a subject's id up among the queries first (`b2/q/a.txt` 1, 2 and 7): the query
+/// `gb|X.1|` is what `gb|X|` finds, by the Seq-align id and by a description line's, whatever its
+/// title and beside a subject that is its copy; the reports write it themselves.
 #[test]
-fn a_query_whose_made_title_holds_a_subject_id_is_refused() {
+fn a_subject_id_finds_a_query_before_the_subject() {
     let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
-    let mut run = scope(&records).unwrap();
     let query = ids(gb(X, Some(1)));
-    let queries = [(Some(&query), title(false))];
-    run.refuse_batch(
-        TitledBy::Lines,
-        queries,
-        [1],
-        vec![vec![Titled::Line(1)]],
-        true,
-        "BLASTP",
-    )
-    .unwrap();
-    let error = run.refuse_batch(TitledBy::Lines, [], [0], vec![vec![]], true, "BLASTP");
-    let error = error.unwrap_err().to_string();
-    assert!(error.contains("the query record gb|AAA00001.1| and the subject record gb|AAA00001|"));
+    for titled in [true, false] {
+        let mut run = scope(&records).unwrap();
+        let queries = [(Some(&query), title(titled))];
+        for (queries, subject) in [(&queries[..], 1), (&[], 0)] {
+            let lines = vec![vec![Titled::Line(subject)]];
+            let queries = queries.iter().copied();
+            run.refuse_batch(TitledBy::Lines, queries, [subject], lines, true, "BLASTP")
+                .unwrap();
+        }
+        assert_eq!(run.load(Subject(0)), Query(0));
+        assert_eq!(run.load(Subject(1)), Query(0));
+    }
+}
+
+/// An id looked up before the query joined the scope stays its first find's.
+#[test]
+fn a_later_query_does_not_take_a_subject_id_looked_up_before() {
+    let mut run = scope(&[(gb(X, None), true), (gb(X, Some(1)), false)]).unwrap();
+    assert_eq!(run.load(Subject(0)), Subject(0));
+    assert_eq!(run.add_query(&ids(gb(X, Some(1))), b"t"), Query(0));
+    assert_eq!(run.load(Subject(0)), Subject(0));
 }

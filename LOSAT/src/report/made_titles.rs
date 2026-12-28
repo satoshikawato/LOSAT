@@ -12,11 +12,13 @@
 use super::db_subject::PairwiseReads;
 use super::defline::{bioseq_facts, bioseq_title_from_source, generate_bioseq_defline};
 use crate::blastinput::fasta_reader::{believed::BelievedIds, FastaRecord};
+use crate::seqid::defline_set::scope_keys;
 use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
 };
 use crate::seqid::model::{ParsedSeqId, TextseqId};
 use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::relation::{kind_keys, weak_keys};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Bioseq of the run's scope: a `-subject` record or a query, each by its index in the run.
@@ -73,9 +75,9 @@ struct Bioseq {
     best: ParsedSeqId,
     /// The handle of its Seq-align id (`None`: a handle that no other id shares).
     alignment: Option<Vec<u8>>,
-    /// The handle of the id that a description line shows (`FindBestChoice` by `WorstRank`: an
-    /// accession before a gi), by which the line looks its title up.
-    line: Option<Vec<u8>>,
+    /// The id that a description line shows (`FindBestChoice` by `WorstRank`: an accession before
+    /// a gi), by which the line looks its title up, and its handle.
+    line: Option<(Vec<u8>, ParsedSeqId)>,
     /// Its title in the FASTA file.
     title: Vec<u8>,
     makes_title: bool,
@@ -88,7 +90,8 @@ impl Bioseq {
     fn of(ids: &BelievedIds, title: &[u8]) -> Self {
         Bioseq {
             alignment: mask_handle_key(&ids.best).ok().flatten(),
-            line: find_best(&ids.ids, text_score).and_then(|id| mask_handle_key(id).ok().flatten()),
+            line: find_best(&ids.ids, text_score)
+                .and_then(|id| Some((mask_handle_key(id).ok().flatten()?, id.clone()))),
             title: title.to_vec(),
             makes_title: bioseq_title_from_source(title, || bioseq_facts(&ids.ids)),
             ids: ids.ids.clone(),
@@ -103,10 +106,11 @@ impl Bioseq {
         defline.ok().map(|defline| defline.text)
     }
 
-    /// Whether `key` is the handle of one of its ids.
-    fn has(&self, key: &[u8]) -> bool {
-        let mut keys = self.ids.iter().map(mask_handle_key);
-        keys.any(|held| matches!(held, Ok(Some(held)) if held == key))
+    /// Whether the scope finds this query by `id` (`QueryIds::find` of it alone).
+    fn found_by(&self, id: &ParsedSeqId) -> bool {
+        let mut ids = QueryIds::default();
+        ids.add(&self.ids, 0);
+        ids.find(id).is_some()
     }
 }
 
@@ -202,6 +206,45 @@ impl Handles {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `seqid::id_scope::IdScope::add_record`: a subject's id is looked up among the queries first)
+/// The ids of the run's queries, by which a lookup finds one before any subject record: the query
+/// with the id itself, else one that the id matches weakly (an accession without a version finds
+/// its versions), the first read of several.
+#[derive(Clone, Debug, Default)]
+struct QueryIds {
+    /// By `scope_keys`.
+    own: FxHashMap<u64, usize>,
+    /// By `kind_keys`.
+    weak: FxHashMap<u64, usize>,
+}
+
+impl QueryIds {
+    fn add(&mut self, ids: &[ParsedSeqId], query: usize) {
+        let (mut own, mut weak) = (Vec::new(), Vec::new());
+        for id in ids {
+            scope_keys(id, &mut own);
+            kind_keys(id, &mut weak);
+        }
+        for (held, keys) in [(&mut self.own, own), (&mut self.weak, weak)] {
+            for key in keys {
+                held.entry(key).or_insert(query);
+            }
+        }
+    }
+
+    fn find(&self, id: &ParsedSeqId) -> Option<usize> {
+        let (mut own, mut weak) = (Vec::new(), Vec::new());
+        scope_keys(id, &mut own);
+        let found = own.iter().find_map(|key| self.own.get(key));
+        let found = found.or_else(|| {
+            weak_keys(id, &mut weak);
+            weak.iter().find_map(|key| self.weak.get(key))
+        });
+        found.copied()
+    }
+}
+
 /// The scope of one run and one format, as far as made titles change what a later lookup finds.
 #[derive(Clone, Debug)]
 pub struct MadeTitles {
@@ -209,6 +252,7 @@ pub struct MadeTitles {
     protein: bool,
     subjects: Vec<Option<Bioseq>>,
     queries: Vec<Bioseq>,
+    query_ids: QueryIds,
     handles: Handles,
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1768-1801
     /// `m_Seq_idMap`: a handle keeps the first Bioseq found for it.
@@ -401,6 +445,7 @@ impl MadeTitles {
                 protein,
                 subjects,
                 queries: Vec::new(),
+                query_ids: QueryIds::default(),
                 pending: Vec::new(),
                 handles,
                 found: FxHashMap::default(),
@@ -416,6 +461,7 @@ impl MadeTitles {
     /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
     pub fn add_query(&mut self, ids: &BelievedIds, title: &[u8]) -> Holder {
         ids.ids.iter().for_each(|id| self.handles.add(id));
+        self.query_ids.add(&ids.ids, self.queries.len());
         let query = Holder::Query(self.queries.len());
         self.queries.push(Bioseq::of(ids, title));
         self.load(query)
@@ -480,10 +526,10 @@ impl MadeTitles {
         for subject in loads {
             let subject = Holder::Subject(subject);
             let found = self.load(subject);
-            let key = self
+            let reported = self
                 .bioseq(subject)
-                .and_then(|record| record.alignment.as_deref());
-            if found != subject && !self.is_query_of(found, key) {
+                .is_some_and(|record| self.query_found(found, &record.best));
+            if found != subject && !reported {
                 note(subject, found);
             }
         }
@@ -537,13 +583,11 @@ impl MadeTitles {
                     let subject = Holder::Subject(subject);
                     let shown = self.load(subject);
                     let line = self.bioseq(shown).and_then(|bioseq| bioseq.line.clone());
-                    let found = line
-                        .as_ref()
-                        .map_or(shown, |key| *self.found.entry(key.clone()).or_insert(shown));
-                    if found != shown
-                        && !self.is_query_of(found, line.as_deref())
-                        && !self.same_line(shown, found)
-                    {
+                    let (found, reported) = line.map_or((shown, false), |(key, id)| {
+                        let found = self.look_up(key, &id, shown);
+                        (found, self.query_found(found, &id))
+                    });
+                    if found != shown && !reported && !self.same_line(shown, found) {
                         let find = RecordFind {
                             looked_up: subject,
                             found,
@@ -568,14 +612,11 @@ impl MadeTitles {
         best(query).is_some_and(|query| best(held) == Some(query))
     }
 
-    /// Whether `found` is a query with the id of the handle `key` itself, which the reports find on
-    /// their own (`report::query_bioseq`), not one whose made title holds the id.
-    fn is_query_of(&self, found: Holder, key: Option<&[u8]>) -> bool {
-        let query = match found {
-            Holder::Query(_) => self.bioseq(found),
-            Holder::Subject(_) => None,
-        };
-        query.zip(key).is_some_and(|(query, key)| query.has(key))
+    /// Whether `found` is a query that the lookup of `id` finds by the query's ids, without a made
+    /// title: the reports find it on their own (`query_batch::SubjectFinds`, `report::query_bioseq`).
+    fn query_found(&self, found: Holder, id: &ParsedSeqId) -> bool {
+        matches!(found, Holder::Query(_))
+            && self.bioseq(found).is_some_and(|query| query.found_by(id))
     }
 
     /// Whether a description line of `shown` with the title of `found` is NCBI's line of `shown`
@@ -631,16 +672,20 @@ impl MadeTitles {
         }
     }
 
-    /// Looks `holder` up by its Seq-align id: the Bioseq that the scope gives for it, itself where
-    /// nothing was found for the id before.
+    /// Looks `holder` up by its Seq-align id (`look_up`).
     pub fn load(&mut self, holder: Holder) -> Holder {
-        let Some(key) = self
+        let id = self
             .bioseq(holder)
-            .and_then(|bioseq| bioseq.alignment.clone())
-        else {
-            return holder;
-        };
-        *self.found.entry(key).or_insert(holder)
+            .and_then(|bioseq| Some((bioseq.alignment.clone()?, bioseq.best.clone())));
+        id.map_or(holder, |(key, id)| self.look_up(key, &id, holder))
+    }
+
+    /// The Bioseq that the scope gives for `id`, whose handle is `key`: the one found for it
+    /// before, else the query that it finds (`QueryIds::find`), else `holder`, which has it.
+    fn look_up(&mut self, key: Vec<u8>, id: &ParsedSeqId, holder: Holder) -> Holder {
+        let query_ids = &self.query_ids;
+        let find = || query_ids.find(id).map_or(holder, Holder::Query);
+        *self.found.entry(key).or_insert_with(find)
     }
 
     /// A report writes the title of `holder`: where it makes it, the ids found for this Bioseq from

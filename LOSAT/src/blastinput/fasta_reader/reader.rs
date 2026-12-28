@@ -1077,7 +1077,7 @@ impl<R: Read> FastaReader<R> {
     #[cold]
     #[inline(never)]
     fn add_record_to_id_scope(&mut self) {
-        use crate::seqid::id_scope::{Collision, RecordMark};
+        use crate::seqid::id_scope::RecordMark;
         let (Some((scope, piece)), Some(believed)) = (&mut self.id_scope, &mut self.believed)
         else {
             return;
@@ -1092,10 +1092,7 @@ impl<R: Read> FastaReader<R> {
             )
         });
         let collision = scope.add_record(&believed.ids, mark, self.config.role);
-        let shared = match collision {
-            Collision::Shared(shared) => Some(shared),
-            Collision::None | Collision::Differs { .. } => None,
-        };
+        let shared = collision.shared();
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;

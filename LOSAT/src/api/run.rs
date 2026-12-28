@@ -1246,7 +1246,7 @@ struct CallReading {
 #[cold]
 #[inline(never)]
 fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
-    use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
     let scope = IdScope::new();
     let mut shared = Vec::new();
     for (role, records, name) in [
@@ -1273,10 +1273,7 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
                 )
             });
             let collision = scope.add_record(&believed.ids, mark, name);
-            if role == Role::Query
-                && matches!(collision, Collision::Shared(_))
-                && believed.shared.is_none()
-            {
+            if role == Role::Query && collision.shared().is_some() && believed.shared.is_none() {
                 shared.push(index);
             }
         }

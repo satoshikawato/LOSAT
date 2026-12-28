@@ -163,12 +163,10 @@ const MAX_LUT: usize = 11;
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBCSR, in the strict set: on unless it is `0`) megablast's
 /// tables of 4^12 cells are laid out as CSR too, with a packed head, when the search scans at least
 /// `X_MB12_LETTERS_PER_POSITION` subject letters per position of the word loop and one per cell. It
-/// chooses between two LOSAT layouts of the same chains and changes no value NCBI computes. Not on
-/// wasm32: `prefetch` does nothing there, and the untouched pages of the table's offsets are still
-/// linear memory.
+/// chooses between two LOSAT layouts of the same chains and changes no value NCBI computes.
 pub(super) fn x_mb12_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !cfg!(target_arch = "wasm32") && crate::utils::xswitch::on("LOSAT_X_MBCSR"))
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBCSR"))
 }
 
 /// No NCBI counterpart: LOSAT_X_MBCSR's size rule. At one thread on the workstation the CSR's build

@@ -34,6 +34,23 @@ pub struct SynonymWarning {
     pub holder: Holder,
 }
 
+/// A `-subject` record looked up by a batch's report and the one that the scope finds for its id,
+/// by the title of `found` made in an earlier batch ([`MadeTitles::batch_finds`]); both by their
+/// indices in the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordFind {
+    pub subject: usize,
+    pub found: usize,
+}
+
+/// The finds of one format of a call, each with the queries (the call's numbers) of the batch that
+/// reads them, and the refusal of the first, for a call that cannot show them.
+#[derive(Debug, Default)]
+pub(crate) struct FormatFinds {
+    pub finds: Vec<(std::ops::Range<usize>, RecordFind)>,
+    pub refusal: Option<anyhow::Error>,
+}
+
 /// The ids of a Bioseq of the scope, and whether a report makes its title.
 #[derive(Clone, Debug)]
 struct Bioseq {
@@ -305,11 +322,8 @@ impl MadeTitles {
         query
     }
 
-    /// One query batch of the run's report, or one of the calls that write it (`last`: its last):
-    /// its queries `queries` (ids and whether each has a title), then the lookups of the records
-    /// `loads` of its Seq-aligns, all before the batch's first title, then the titles of the records
-    /// `titled` in the report's order. LOSAT's refusal of a record looked up where the title of
-    /// another one, made in an earlier batch, holds its id: NCBI's report shows that one.
+    /// [`MadeTitles::batch_finds`] of a program whose reports do not show the record found: LOSAT's
+    /// refusal of the first record that another one is found for.
     pub fn refuse_batch<'r>(
         &mut self,
         queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
@@ -318,31 +332,61 @@ impl MadeTitles {
         last: bool,
         program: &str,
     ) -> anyhow::Result<()> {
+        match self.batch_finds(queries, loads, titled, last).first() {
+            Some(&find) => Err(self.refusal(find, program)),
+            None => Ok(()),
+        }
+    }
+
+    /// One query batch of the run's report, or one of the calls that write it (`last`: its last):
+    /// its queries `queries` (ids and whether each has a title), then the lookups of the records
+    /// `loads` of its Seq-aligns, all before the batch's first title, then the titles of the records
+    /// `titled` in the report's order. The records looked up where the title of another one, made
+    /// in an earlier batch, holds their id, each once with that record: the batch's report shows
+    /// it in their place, and titles it.
+    pub fn batch_finds<'r>(
+        &mut self,
+        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
+        loads: impl IntoIterator<Item = usize>,
+        titled: impl IntoIterator<Item = usize>,
+        last: bool,
+    ) -> Vec<RecordFind> {
         for (ids, titled) in queries {
             if let Some(ids) = ids {
                 self.add_query(ids, titled);
             }
         }
+        let mut finds: Vec<RecordFind> = Vec::new();
         for subject in loads {
             match self.load(Holder::Subject(subject)) {
                 Holder::Subject(found) if found != subject => {
-                    return Err(self.refusal(subject, found, program));
+                    let find = RecordFind { subject, found };
+                    if !finds.contains(&find) {
+                        finds.push(find);
+                    }
                 }
                 _ => {}
             }
         }
-        self.pending.extend(titled);
+        self.pending.extend(titled.into_iter().map(|subject| {
+            let find = finds.iter().find(|find| find.subject == subject);
+            find.map_or(subject, |find| find.found)
+        }));
         if last {
             for subject in std::mem::take(&mut self.pending) {
                 self.title(Holder::Subject(subject));
             }
         }
-        Ok(())
+        finds
     }
 
     /// The refusal of the record `subject`, in whose place NCBI's report shows `found`
     /// (`db_subject::weak_refusal`'s words).
-    fn refusal(&self, subject: usize, found: usize, program: &str) -> anyhow::Error {
+    pub(crate) fn refusal(
+        &self,
+        RecordFind { subject, found }: RecordFind,
+        program: &str,
+    ) -> anyhow::Error {
         let name = |subject: usize| {
             let bioseq = self.subjects[subject].as_ref();
             let mut fasta = Vec::new();

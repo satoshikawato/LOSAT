@@ -11142,6 +11142,10 @@ struct DeltaResult<'a> {
     /// (`BlastpReports::record_hits`), made once for the batch's calls; empty for a database and
     /// for a run whose reads cannot be refused (`RunRecords::refusable`), whose calls read none.
     run_believed: &'a [Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>],
+    /// The run's `-subject` records, by the same indices (none for a database), one of which a
+    /// report shows in another's place where an earlier batch made its title
+    /// (`made_title_finds`).
+    run_records: &'a [FastaRecord],
     /// The run's index of the call's subject 0: the subject of a later result's call, whose
     /// subject set is that one record (`psi_round::subject_results`); 0 for the first.
     first_subject: usize,
@@ -12993,6 +12997,115 @@ fn check_subject_finds(
     Ok(Some((seen, scopes.first())))
 }
 
+/// The finds `seen` of the call (`check_subject_finds`) with the `-subject` records in whose place
+/// NCBI's scope gives the record whose title an earlier batch's report made
+/// (`made_titles::MadeTitles`, `FoundShown::note_made_titles`), in a run with such titles
+/// (`RunRecords::titles`): of each format's batches, by the loads and the titles of its reports.
+#[cold]
+#[inline(never)]
+fn made_title_finds(
+    seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
+    (reads, batch_prefetch): (&report_prep::FormatReads, &database::BatchPrefetch),
+    (records_parsed, hit_lists, engine_counts): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[Option<BlastpHitList>],
+        &EngineCounts,
+    ),
+    (query_records, subject_records): (&[FastaRecord], &[FastaRecord]),
+    args: &ResolvedBlastpArgs,
+    (format_plans, formats, reports): (
+        &[BlastpReport],
+        &mut [crate::api::local_blast::FormatOutput<'_>],
+        &BlastpReports<'_>,
+    ),
+) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
+    use crate::report::made_titles::{ids_and_title, FormatFinds, TitledBy};
+    let Some(run) = reports.record_hits else {
+        return Ok(seen);
+    };
+    let (mut seen, first) = seen.unwrap_or_else(|| {
+        let first = reports.query_scopes.map_or(0, |scopes| scopes.first());
+        (Default::default(), first)
+    });
+    let (first_subject, run_records, last) = match reports.delta_result {
+        Some(result) => (result.first_subject, result.run_records, result.last),
+        None => (0, subject_records, true),
+    };
+    let mut held = run
+        .hits
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut finds = Vec::with_capacity(formats.len());
+    for (index, (format, outfmt)) in formats.iter().zip(format_plans).enumerate() {
+        let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
+        let mut own = FormatFinds::default();
+        if let (Some(by), Some(titles)) = (
+            TitledBy::of(number),
+            held.format(index).titles.format(0, || run.titles.clone()),
+        ) {
+            let (batches, reads) = reads.format(index, batch_prefetch);
+            let rows = (index > 0).then(|| {
+                report_prep::format_report_rows(
+                    *outfmt,
+                    args.phi.is_some(),
+                    args.archive_after_prefetch(),
+                )
+            });
+            let reading = report_prep::pairwise_reading(args, *outfmt);
+            for (batch, _) in batches.report_batches() {
+                let loads = || reads.format_loads(batch.clone(), rows);
+                let titled = by.records(batch.clone(), loads(), |query| {
+                    let mut order = report_prep::pairwise_read_order(
+                        records_parsed,
+                        std::slice::from_ref(&hit_lists[query]),
+                        query,
+                        engine_counts,
+                        reading.expect("a pairwise report has its reading"),
+                        None,
+                    );
+                    for hit in &mut order.hits {
+                        for subject in hit {
+                            *subject += first_subject;
+                        }
+                    }
+                    Ok(order)
+                })?;
+                let queries = query_records[batch.clone()].iter().map(ids_and_title);
+                // deltablast's prefetch loads the records of all of its batch's results, each a
+                // call, before the first one's report.
+                for find in titles.batch_finds(queries, loads(), titled, last) {
+                    own.refusal
+                        .get_or_insert_with(|| titles.refusal(find, args.app.name()));
+                    own.finds.push((batch.clone(), find));
+                }
+            }
+        }
+        finds.push(own);
+    }
+    drop(held);
+    if finds.iter().all(|format| format.finds.is_empty()) {
+        return Ok(Some((seen, first)));
+    }
+    let reported = |queries: std::ops::Range<usize>, subject: usize| {
+        let ordinal = subject.checked_sub(first_subject).map(|at| at as u32);
+        let reports = |query: &usize| {
+            hit_lists[*query].as_ref().is_some_and(|hit_list| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                let mut lists = hit_list.hsplist_array[..count].iter();
+                lists.any(|hsp_list| Some(hsp_list.oid) == ordinal)
+            })
+        };
+        let pair = |query: usize| Some((first + query, ordinal?));
+        queries.filter(reports).filter_map(pair).collect()
+    };
+    let record = |subject: usize| {
+        let record = run_records.get(subject)?;
+        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+    };
+    seen.note_made_titles(finds, formats, reported, record, true)?;
+    Ok(Some((seen, first)))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The records that the pairwise reports write for the `-subject` records (`records_parsed`, by
 /// subject index) of the final hit lists `hit_lists` whose description line writes the title of
@@ -14802,6 +14915,19 @@ fn prefetch_call<'a>(
         )?,
         None => None,
     };
+    let subject_seen = match record_reads.as_deref() {
+        Some(reads) if reports.record_hits.is_some_and(|run| run.titles.is_some()) => {
+            made_title_finds(
+                subject_seen,
+                (reads, &batch_prefetch),
+                (&records_parsed, &hit_lists, &engine_counts),
+                (query_records, subject_records),
+                &args,
+                (format_plans, &mut outputs.formats[..], reports),
+            )?
+        }
+        _ => subject_seen,
+    };
     let subject_found = subject_seen
         .as_ref()
         .map_or_else(Default::default, |(seen, first)| seen.numbered_from(*first));
@@ -15287,51 +15413,6 @@ fn prefetch_call<'a>(
                         }),
                         args.app.name(),
                     ))?;
-            }
-            // The records found in another's place by the titles of the earlier batches.
-            // deltablast's prefetch loads the records of all of its batch's results, each a call,
-            // before the first one's report.
-            let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
-            if let (Some(by), Some(titles)) = (
-                crate::report::made_titles::TitledBy::of(number),
-                held.format(index)
-                    .titles
-                    .format(0, || reports.record_hits.and_then(|run| run.titles.clone())),
-            ) {
-                for (batch, _) in batches.report_batches() {
-                    let titled = by.records(
-                        batch.clone(),
-                        reads.format_loads(batch.clone(), rows),
-                        |query| {
-                            let mut order = report_prep::pairwise_read_order(
-                                &records_parsed,
-                                std::slice::from_ref(&hit_lists[query]),
-                                query,
-                                &engine_counts,
-                                reading.expect("a pairwise report has its reading"),
-                                None,
-                            );
-                            for hit in &mut order.hits {
-                                for subject in hit {
-                                    *subject += first_subject;
-                                }
-                            }
-                            Ok(order)
-                        },
-                    );
-                    let queries = &query_records[batch.clone()];
-                    format.refusal.check(titled.and_then(|titled| {
-                        titles.refuse_batch(
-                            queries
-                                .iter()
-                                .map(crate::report::made_titles::ids_and_title),
-                            reads.format_loads(batch, rows),
-                            titled,
-                            reports.delta_result.is_none_or(|result| result.last),
-                            args.app.name(),
-                        )
-                    }))?;
-                }
             }
             // The format's run holds what its batches read (`db_subject::FormatRecordHits`): the
             // archive's, the loads before the run's first archive, which its later reads follow

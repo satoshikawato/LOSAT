@@ -621,6 +621,54 @@ impl FoundShown {
         self.notes.add_pair(query, ordinal, found);
     }
 
+    /// Notes the `-subject` records of a call in whose place NCBI's scope gives another record by a
+    /// title that an earlier batch made (`made_titles::MadeTitles`): `formats` by the call's
+    /// formats; `reported` gives the searched queries (the run's numbers) that report the record of
+    /// an index of the run within a format's batch, each with the record's ordinal in the call;
+    /// `record` the run's record of an index (a protein where `protein`). Every report of the call
+    /// reads these notes: where its formats find different records (a table makes no title), or
+    /// LOSAT does not make the record found, each format with a find is refused.
+    #[cold]
+    pub(crate) fn note_made_titles<'r>(
+        &mut self,
+        formats: Vec<super::made_titles::FormatFinds>,
+        refusals: &mut (impl FormatRefusals + ?Sized),
+        reported: impl Fn(std::ops::Range<usize>, usize) -> Vec<(usize, u32)>,
+        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> anyhow::Result<()> {
+        let live = |format: &usize| !refusals.refused(*format);
+        let mut read = (0..formats.len()).filter(live).map(|at| &formats[at].finds);
+        let one = read
+            .next()
+            .is_some_and(|first| read.all(|finds| finds == first));
+        let mut made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>> = Default::default();
+        for (_, find) in formats.iter().flat_map(|format| &format.finds) {
+            made.entry(find.found).or_insert_with(|| {
+                FoundBioseq::of_query(record(find.found)?, protein).map(Arc::new)
+            });
+        }
+        let shown = one && made.values().all(Option::is_some);
+        for (at, format) in formats.into_iter().enumerate() {
+            if refusals.refused(at) {
+                continue;
+            }
+            if let (false, Some(refusal)) = (shown, format.refusal) {
+                refusals.check(at, Err(refusal))?;
+                continue;
+            }
+            for (queries, find) in format.finds {
+                let Some(Some(found)) = made.get(&find.found) else {
+                    continue;
+                };
+                for (query, ordinal) in reported(queries, find.subject) {
+                    self.add_pair(query, ordinal, Arc::clone(found));
+                }
+            }
+        }
+        refusals.end_if_all_failed()
+    }
+
     /// [`FoundFrom::scope_finds`] of the call's notes, by the run's searched queries `queries`
     /// (the tests' view).
     #[cfg(test)]

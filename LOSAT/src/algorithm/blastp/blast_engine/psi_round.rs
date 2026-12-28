@@ -2344,6 +2344,7 @@ fn search_delta_batch(
             reports.delta_result = Some(super::DeltaResult {
                 batch_seq_aligns,
                 run_believed: &run_believed,
+                run_records: subject_source.fasta_records(),
                 // `held` holds each query's `results` results in order (the first, then its later
                 // subjects'), so the result's index among its query's results is the run's index
                 // of its call's subject 0.

@@ -16,7 +16,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{
-    exact_handle_key, kind_keys, weak_keys, KeptHandles, OwnKeys, QueryFinds,
+    exact_handle_key, key_holds_other_handles, kind_keys, weak_keys, KeptHandles, OwnKeys,
+    QueryFinds,
 };
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
@@ -72,10 +73,12 @@ struct Noted {
     found: FxHashMap<usize, Box<[ParsedSeqId]>>,
 }
 
-/// The first query with an id, as a later one that repeats it is compared with it.
+/// The first query with an id, as a later one that repeats it is compared with it: by 64-bit hashes,
+/// as the run does not keep the ids of every query.
 #[derive(Clone, Copy, Debug)]
 struct FirstQuery {
-    /// The id's handle (`exact_handle_key`); 0 for an id without one.
+    /// The id's handle: its scope key where that holds no other handle's ids
+    /// (`key_holds_other_handles`), else `exact_handle_key`; 0 for an id without one.
     handle: u64,
     /// The name of the query's text Seq-id in SAM ([`text_name`]).
     text: u64,
@@ -100,8 +103,9 @@ impl Noted {
         }
     }
 
-    /// Notes the ids `query` of the query read last, its own.
-    fn note_query(&mut self, query: &BelievedIds) {
+    /// Notes the ids `query` of the query read last, its own; whether an id of a record finds it.
+    fn note_query(&mut self, query: &BelievedIds) -> bool {
+        let mut sought = false;
         let text = text_name(query);
         let (mut repeated, mut best_otherwise) = (None, false);
         for id in &query.ids {
@@ -109,7 +113,13 @@ impl Noted {
             best_otherwise |= otherwise && *id == query.best;
             // An id has one key at most.
             let key = OwnKeys::of(id).keys().first().copied();
-            let handle = exact_handle_key(id).unwrap_or(0);
+            let handle = match key {
+                Some(key) if !key_holds_other_handles(id) => key,
+                _ => exact_handle_key(id).unwrap_or(0),
+            };
+            sought = sought
+                || key.is_some_and(|key| self.sought.contains(&key))
+                || holds_kind_key(id, &self.sought);
             let Some(first) = key.and_then(|key| self.queries.get(&key).copied()) else {
                 since(&mut self.misread, self.read, otherwise);
                 if let Some(key) = key {
@@ -131,6 +141,7 @@ impl Noted {
             !is_acc_ver(&query.best) && (first != text || (text == 0 && best_otherwise))
         });
         since(&mut self.sam, self.read, otherwise);
+        sought
     }
 
     /// What the records and the first `end` queries tell of a find of several queries.
@@ -153,6 +164,13 @@ fn since(from: &mut Option<usize>, read: usize, holds: bool) {
     if holds {
         from.get_or_insert(read);
     }
+}
+
+/// Whether one of `sought` is a key by which an id that `id` does not equal finds it weakly.
+fn holds_kind_key(id: &ParsedSeqId, sought: &FxHashSet<u64>) -> bool {
+    let mut keys = Vec::new();
+    kind_keys(id, &mut keys);
+    keys.iter().any(|key| sought.contains(key))
 }
 
 /// The name in SAM (`report::seqid::SeqId::sam_name`) of the text Seq-id that names a query of the ids
@@ -185,26 +203,20 @@ impl ShownIds {
     ) -> OfSeveral {
         let mut noted = self.noted();
         let noted = &mut *noted;
-        let mut keys = Vec::new();
         if !std::mem::replace(&mut noted.records, true) {
+            let mut keys = Vec::new();
             for id in records {
                 let otherwise = noted.shows_otherwise(id);
                 since(&mut noted.misread, 0, otherwise);
                 weak_keys(id, &mut keys);
                 noted.sought.extend(OwnKeys::of(id).keys());
             }
-            noted.sought.extend(keys.drain(..));
+            noted.sought.extend(keys);
         }
         for item in noted.read..end {
             noted.read = item + 1;
             if let Some(query) = record(item).and_then(|record| record.believed) {
-                noted.note_query(query);
-                keys.clear();
-                for id in &query.ids {
-                    keys.extend(OwnKeys::of(id).keys());
-                    kind_keys(id, &mut keys);
-                }
-                if keys.iter().any(|key| noted.sought.contains(key)) {
+                if noted.note_query(query) {
                     noted.found.insert(item, query.ids.to_vec().into());
                 }
             }

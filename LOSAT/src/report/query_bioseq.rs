@@ -3818,7 +3818,7 @@ pub(crate) struct ButIn {
     pub(crate) aligns: bool,
     /// SAM, where the query's name by its own ids is not that by the first one's (`gi|5|` after
     /// `gi|5|gb|X.1|`, or a name or patent in other letters): the rows name the Bioseq that the
-    /// scope finds (`shown_ids::Noted::sam_names_otherwise`).
+    /// scope finds (`shown_ids::Noted::note_query`).
     pub(crate) sam: bool,
 }
 

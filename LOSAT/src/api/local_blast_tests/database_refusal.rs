@@ -834,8 +834,14 @@ fn refusals_of(
     ];
     let refused = |outfmt: &&str| {
         let refusal = search_refusing(&argv, &[(*outfmt, false)]).0.err()?;
-        let words = "a query and a subject record have the Seq-id";
-        assert!(refusal.contains(words), "{refusal}");
+        // BLASTN's read refuses two versions of an accession first, as a pair of queries.
+        let words = ["a query and a subject record", "two query records"];
+        assert!(
+            words
+                .iter()
+                .any(|words| refusal.contains(&format!("{words} have the Seq-id"))),
+            "{refusal}"
+        );
         Some(refusal)
     };
     (formats.iter())

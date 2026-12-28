@@ -861,6 +861,18 @@ impl OwnKeys {
     }
 }
 
+/// Whether the own key of `id` ([`OwnKeys`]) also holds the ids of other handles than its own
+/// ([`ScopeIndex::finds_first_added_own`]).
+pub(crate) fn key_holds_other_handles(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+            object_id_number(tag).is_some()
+        }
+        ParsedSeqId::Patent(_) => true,
+        _ => id.textseq().is_some_and(|text| text.accession.is_some()),
+    }
+}
+
 /// What a [`ScopeIndex`] holds of the own keys of an id ([`OwnKeys`]), in the keys' order
 /// ([`ScopeIndex::own_held`]): read by `first_holding`, `finds` and `finds_first_added` without a
 /// key made or looked up twice.
@@ -1163,14 +1175,7 @@ impl ScopeIndex {
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
         };
-        let merged = match id {
-            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-                object_id_number(tag).is_some()
-            }
-            ParsedSeqId::Patent(_) => true,
-            _ => id.textseq().is_some_and(|text| text.accession.is_some()),
-        };
-        if !merged {
+        if !key_holds_other_handles(id) {
             return Some(Finds::One(first));
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.

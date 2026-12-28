@@ -6621,10 +6621,10 @@ impl ListedTitles<'_> {
     /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
     /// with the records returned (`check_joined_hits`). `finds_before`: whether the call is one of
     /// the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those of the
-    /// blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that read a
-    /// subject's Bioseq write of it, and `joins` whether one joins following hits, so that a
-    /// subject that every report's scope finds as a query takes the record it is joined by
-    /// (`joined_as`; `report::db_subject::BioseqReads`: its taxids or their
+    /// blocks before (`BlastpDatabase::finds_after_calls`). `joins`: whether a format joins following
+    /// hits; a subject that the scope of every report finds as a query then takes the record that it
+    /// is joined by (`joined_as`). `reads`: what the formats that read a
+    /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
     /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
     /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
     /// that throws, a subject that no report loads, one for which NCBI's places give another

@@ -1608,6 +1608,32 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
+/// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
+/// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without
+/// one has none.
+#[test]
+fn a_version_5_string_index_alone_is_an_index_of_seqids() {
+    let dir = temp_dir("pos");
+    let name = dir.join("psort_h2").to_str().unwrap().to_string();
+    let ids = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let index = || {
+        let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+        db.has_seqid_index()
+    };
+    for ext in ["pin", "psq", "phr", "pdb", "pot", "ptf", "pto"] {
+        let file = format!("psort_h2.{ext}");
+        std::fs::copy(ids.join(&file), dir.join(&file)).unwrap();
+    }
+    assert!(!index());
+    for ext in ["pos", "pog"] {
+        let file = dir.join(format!("psort_h2.{ext}"));
+        std::fs::copy(ids.join(format!("psort_h2.{ext}")), &file).unwrap();
+        assert!(index(), "{ext}");
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
 #[test]
 fn column_files_and_missing_files() {
     let dir = temp_dir("files");

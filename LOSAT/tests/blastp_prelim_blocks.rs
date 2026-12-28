@@ -759,6 +759,74 @@ fn hard_mask_rows_of_several_batches_have_ncbis_bytes_with_and_without_blocks() 
     assert_eq!((rows, block_runs), (15, 2 * (11 + 4)));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+// NCBI joins following hits by their Seq-align ids alone, so whether a report's hits are joined
+// does not depend on the queries beside it: with -parse_deflines the query gb|JHT00001.3| finds the
+// subject gb|JHT00001| of `psort_h2` as itself, next to gb|JHT00001.1|, after the query that loads
+// both (`psort_qf.faa`), before it (`psort_ql.faa`) and alone (`psort_qo.faa`). A block per query
+// batch, one search of all queries and the default write NCBI's frozen bytes (#2201, L1). A block
+// per batch is planned for the rows of two queries alone.
+#[test]
+fn hits_joined_with_a_subject_found_as_the_query_need_no_other_batch() {
+    for (file, expected) in [
+        ("blastp.sortjoin.tsv", (5, 2 * 3)),
+        ("psiblast.tsv", (3, 2 * 2)),
+    ] {
+        let (rows, block_runs) = frozen_rows_with_blocks(
+            file,
+            |row| {
+                [
+                    "db.sortjoin.blastp.found.",
+                    "db.sortjoin.psiblast.found.",
+                    "db.sortjoin.psiblast.pf1.found.",
+                ]
+                .iter()
+                .any(|family| row.starts_with(family))
+            },
+            &[None, Some("0"), Some("1")],
+        );
+        assert_eq!((rows, block_runs), expected, "{file}");
+    }
+}
+
+// Two sequences that are no copies of one record follow each other in the hits of the second query
+// alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
+// query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,
+// L2).
+#[test]
+fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
+    let ids = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let query = TempFile::new("losat-bpprelim-number", "two.faa");
+    let second = std::fs::read_to_string(ids.join("psort_q.faa")).unwrap();
+    std::fs::write(&query, format!(">none\n{}\n{second}", "GSTNQ".repeat(12))).unwrap();
+    let subject = [
+        OsStr::new("-db"),
+        OsStr::new("tests/db_search/ids/psort_hs"),
+    ];
+    let rounds: &[&str] = &["-outfmt", "5", "-num_iterations", "2"];
+    let cut: &[&str] = &["-outfmt", "6", "-max_target_seqs", "1"];
+    for (program, extra) in [
+        ("blastp", &["-outfmt", "5"][..]),
+        ("blastp", &["-outfmt", "0", "-sorthsps", "2"][..]),
+        ("psiblast", &["-outfmt", "5"][..]),
+        ("psiblast", rounds),
+        ("psiblast", cut),
+    ] {
+        for block in ["0", "1"] {
+            let vars = [("BATCH_SIZE", "1"), ("LOSAT_X_BPQBLOCK", block)];
+            let mut args = vec!["-evalue", "1e-10"];
+            args.extend(extra);
+            let run = program_args(program, &query, &subject, 1, &vars, &args);
+            let what = format!(
+                "{program} {extra:?} LOSAT_X_BPQBLOCK={block}: {}",
+                run.stderr
+            );
+            assert_eq!(run.code, Some(1), "{what}");
+            assert!(run.stderr.contains("the hits of query 2 "), "{what}");
+        }
+    }
+}
+
 /// The letters of each of NCBI's query batches of the FASTA file `query` (relative to `LOSAT/`)
 /// at `batch_size`: a batch takes queries while it holds fewer letters, and the query that brings
 /// it to `batch_size` or more is its last (`db_search_fixtures.py` `query_batches`).
@@ -823,8 +891,9 @@ fn frozen_rows_with_blocks(
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
-    let (id, db, query, extra, format, rc) = (
+    let (id, program, db, query, extra, format, rc) = (
         column("row_id"),
+        column("program"),
         column("db"),
         column("query"),
         column("extra_args"),
@@ -857,6 +926,12 @@ fn frozen_rows_with_blocks(
             .iter()
             .find(|(name, _)| *name == "BATCH_SIZE")
             .map_or(10_000, |(_, value)| value.parse().unwrap());
+        // psiblast searches its queries one by one.
+        let batch_size = if cells[program] == "psiblast" {
+            1
+        } else {
+            batch_size
+        };
         let batches = batch_letters(Path::new(cells[query]), batch_size);
         let mut args = arguments.clone();
         args.extend(["-outfmt", cells[format]]);
@@ -870,7 +945,14 @@ fn frozen_rows_with_blocks(
                 }
                 vars.push(reach.var());
                 let what = format!("{row} threads {threads} LOSAT_X_BPQBLOCK {block:?}");
-                let run = blastp_args(Path::new(cells[query]), &subject, threads, &vars, &args);
+                let run = program_args(
+                    cells[program],
+                    Path::new(cells[query]),
+                    &subject,
+                    threads,
+                    &vars,
+                    &args,
+                );
                 assert_eq!(
                     run.code.map(|code| code.to_string()).as_deref(),
                     Some(cells[rc]),
@@ -896,8 +978,10 @@ fn frozen_rows_with_blocks(
     (rows, block_runs)
 }
 
-/// `blastp` without the `-evalue 0.001` it adds (a frozen row's arguments are its own).
-fn blastp_args(
+/// `losat <program>` as `blastp` runs it, without the `-evalue 0.001` that `blastp` adds (a frozen
+/// row's arguments are its own).
+fn program_args(
+    program: &str,
     query: &Path,
     subject: &[&OsStr],
     threads: u32,
@@ -924,7 +1008,7 @@ fn blastp_args(
     command.current_dir(env!("CARGO_MANIFEST_DIR"));
     empty_home(&mut command, &*home);
     let output = command
-        .arg("blastp")
+        .arg(program)
         .arg("-query")
         .arg(query)
         .args(subject)

@@ -123,6 +123,9 @@ pub struct ParsedSubject {
     /// of one Bioseq, as the hit's index plus 1: `None` elsewhere. A `NonZeroU32` so that the
     /// field fits the struct's padding (the size of a subject without it).
     hit: Option<std::num::NonZeroU32>,
+    /// Whether the scope of every query that reports this database sequence finds a query for its
+    /// Seq-align id ([`ParsedSubject::found_as_query`]).
+    found_as_query: bool,
 }
 
 // The size of a subject on 64-bit targets and on 32-bit ones (the Web build), so that a field added
@@ -5290,6 +5293,7 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
+            found_as_query: false,
         })
     }
 
@@ -5338,6 +5342,7 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
+            found_as_query: false,
         })
     }
 
@@ -5485,6 +5490,7 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
+            found_as_query: false,
         }
     }
 
@@ -5497,6 +5503,18 @@ impl ParsedSubject {
     pub fn in_hit(&self, hit: u32) -> Self {
         Self {
             hit: Some(std::num::NonZeroU32::MIN.saturating_add(hit)),
+            ..self.clone()
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
+    /// This database sequence where the scope of every query that reports it finds a query for its
+    /// Seq-align id (`query_bioseq::ScopeFinds::every`): the reports write that query in its
+    /// place, so it is a Bioseq of its own beside a sequence whose id matches, and is shown in one
+    /// hit with it as NCBI joins them, by the ids alone ([`joins_as_copy`]).
+    pub fn found_as_query(&self) -> Self {
+        Self {
+            found_as_query: true,
             ..self.clone()
         }
     }
@@ -5539,6 +5557,7 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
+            found_as_query: false,
         }
     }
 
@@ -8193,19 +8212,25 @@ pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
 /// copy its scope holds for the Seq-align id; the reports that read the Bioseq refuse either
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
+/// Where either is found as a query ([`ParsedSubject::found_as_query`]) the two are no copies: each
+/// alignment shows its own Bioseq, the query's or the sequence's, as the writers read them
+/// (`pairwise::section_hsps`), so the ids alone decide.
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
+    let one_record = || {
+        earlier.set.deflines.len() == later.set.deflines.len()
+            && earlier
+                .set
+                .deflines
+                .iter()
+                .zip(&later.set.deflines)
+                .all(|(a, b)| without_taxid(a) == without_taxid(b))
+    };
     joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && earlier.set.deflines.len() == later.set.deflines.len()
-        && earlier
-            .set
-            .deflines
-            .iter()
-            .zip(&later.set.deflines)
-            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+        && (earlier.found_as_query || later.found_as_query || one_record())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at

@@ -716,3 +716,63 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
     );
     std::fs::remove_dir_all(&cwd).unwrap();
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
+// Two sequences whose Seq-align ids match and that are no copies of one record are refused as one
+// hit, but not where the scope finds a query for one of them: the reports write that query in its
+// place, joined by the ids alone (rows `db.sortjoin.blastx.found.sp2.0` and `.pf1.found.1`:
+// `psort_h2` holds `gb|JHT00001.1|` and `gb|JHT00001|`, the query is `gb|JHT00001.3|`).
+#[test]
+fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
+    let database = open("../../db_search/ids/psort_h2");
+    let longest = database.x_check_stores().unwrap();
+    let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
+    let scope = crate::seqid::relation::QueryIndex::default;
+    let joined = |finds: &BatchFinds| {
+        let mut batches = one_query(&[(1, 90), (0, 80)]);
+        let titles = ReportedSubjects::read_titles(
+            &database,
+            &batches,
+            true,
+            (false, Default::default()),
+            Default::default(),
+        )
+        .unwrap();
+        ReportedSubjects::for_batch(
+            &database,
+            Subjects::Stream(super::super::x_db_stream::XStream {
+                db: &stream,
+                block: None,
+            }),
+            &mut batches,
+            titles,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            shared::JoinedHits {
+                by_previous: true,
+                by_first: true,
+            },
+            false,
+            crate::report::tabular::PrintedIds::default(),
+            false,
+            crate::report::db_subject::ReportRead {
+                one_by_one: true,
+                batch: Some(0),
+                prefetch_fails: false,
+            },
+            ReportCut::uncut(),
+            (crate::report::db_subject::FormatThrow::Unread, None),
+            shared::HolderTables::default(),
+            (shared::PrefetchQueries::new(0, Some(0), &scope), finds),
+        )
+        .map(|reported| crate::report::db_subject::rank_joins_in_hit(reported.parsed(), 0, 1))
+        .map_err(|error| format!("{error:#}"))
+    };
+    let mut finds = BatchFinds::of_batch(0, 1);
+    finds.seen.note_generated((0, 1), None, false);
+    assert_eq!(joined(&finds), Ok(true));
+}

@@ -870,7 +870,7 @@ pub(super) fn render_queries_with(
             batches,
             options.gapped,
             tabular,
-            options.app.name(),
+            options.program().refusal,
         ))? {
             return Ok(());
         }
@@ -1325,7 +1325,7 @@ fn write_pairwise(
                 Some(reported.loads()),
             ),
             |q_idx| queries[q_idx].seq_loc_believed(),
-            options.app.name(),
+            options.program().refusal,
         )?;
     }
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
@@ -1388,7 +1388,7 @@ fn write_pairwise(
             ShownSubjects::Database { reported, .. } => reported.loads(),
         },
     )
-    .map_err(|error| crate::report::pairwise::empty_rows_stop(error, options.app.name()))?;
+    .map_err(|error| crate::report::pairwise::empty_rows_stop(error, options.program().refusal))?;
     Ok(())
 }
 

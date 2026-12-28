@@ -921,6 +921,20 @@ fn shown_records(
     Ok(records)
 }
 
+/// Tells the sequences of `parsed` (by ordinal id) that the scope of every query that reports them
+/// finds as a query (`finds`) that they are ([`ParsedSubject::found_as_query`]), for the check of
+/// the hits that the reports join and for the writer, which join by one record.
+fn mark_found(
+    parsed: &mut BTreeMap<usize, Arc<ParsedSubject>>,
+    finds: &BTreeMap<u32, crate::report::query_bioseq::ScopeFinds>,
+) {
+    for (&ordinal, _) in finds.iter().filter(|(_, finds)| finds.every) {
+        if let Some(subject) = parsed.get_mut(&(ordinal as usize)) {
+            *subject = Arc::new(subject.found_as_query());
+        }
+    }
+}
+
 /// What one query's pairwise report (outfmt 0 to 4) of the hit lists `lists` reads, by the key
 /// that `lists` names the subjects by, an ordinal id or a rank (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs that the reports show in the
@@ -1175,7 +1189,7 @@ impl ReportedSubjects {
         let prefetch_queries = finds.left_out_of(prefetch_queries);
         let BatchTitles {
             listed,
-            parsed,
+            mut parsed,
             mut sources,
             utf8: _,
         } = titles;
@@ -1339,6 +1353,8 @@ impl ReportedSubjects {
         } else {
             BTreeMap::new()
         };
+        // After the loads, whose model reads each sequence by its own id (`pairwise_read_order`).
+        mark_found(&mut parsed, &scope_finds);
         // Each subject with the record that the writer joins by (`QuerySections::joins` of
         // `reported.parsed`): its holder's where the reports write one (`shown_records`,
         // `Written::of`), so that two sequences whose holder is one record (NCBI's lookup of the

@@ -22,6 +22,8 @@ pub struct QueryWarnings<'a> {
     before: &'a [Posts],
     /// The BLAST archive's handle, which saves each whole post as one message (`Posts::write`).
     archive: Option<&'a ArchiveHandle>,
+    /// With `archive`, the first query whose posts `before` are not all written (`hold_unreached`).
+    unreached: usize,
     /// Standard error (the CLI) or the caller's diagnostics.
     pub sink: &'a mut dyn Write,
     /// The texts of the subjects that the reports read one by one (`with_subject_reads`), and
@@ -464,6 +466,7 @@ impl LoadTexts {
                 before,
                 &mut report,
                 &mut sink,
+                None,
             )
             .expect("a model writes to no stream");
             if cut(before) {
@@ -765,11 +768,27 @@ impl<'a> ReadCursor<'a> {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
+        self.before_query_unsaved(query, report, sink, None)
+    }
+
+    /// `before_query` of a call whose BLAST archive (`archive`) saves none of the texts
+    /// (`ArchiveHandle::unsaved`): they are the first format's own, as a run of the archive alone
+    /// reads no subject one by one.
+    fn before_query_unsaved(
+        &mut self,
+        query: usize,
+        report: &mut dyn Write,
+        sink: &mut dyn Write,
+        archive: Option<&ArchiveHandle>,
+    ) -> io::Result<()> {
         if self.ended {
             return Ok(());
         }
         let text = self.unwritten_before(query);
-        write_after(report, sink, &text)
+        if text.is_empty() {
+            return Ok(());
+        }
+        unsaved(archive, || write_after(report, sink, &text))
     }
 
     /// The texts not written yet of every query (a report that ends without placing them).
@@ -1406,6 +1425,14 @@ impl Write for PostsAfterReport<'_> {
     }
 }
 
+/// `ArchiveHandle::unsaved` of a call that may have no archive.
+fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
+    match archive {
+        Some(archive) => archive.unsaved(write),
+        None => write(),
+    }
+}
+
 impl Drop for QueryWarnings<'_> {
     /// The texts of the reads that the report did not place (a writer that stopped early, or a
     /// read no writer marks) are written when the warnings end, so that standard error keeps
@@ -1414,8 +1441,9 @@ impl Drop for QueryWarnings<'_> {
         if let Some(cursor) = self.reads.as_mut() {
             let text = cursor.unwritten();
             if !text.is_empty() {
-                let _ = self.sink.write_all(&text);
-                let _ = self.sink.flush();
+                let sink = &mut *self.sink;
+                let _ = unsaved(self.archive, || sink.write_all(&text));
+                let _ = sink.flush();
             }
         }
     }
@@ -1537,6 +1565,7 @@ impl<'a> QueryWarnings<'a> {
         Self {
             before,
             archive,
+            unreached: 0,
             sink,
             reads: None,
             held: &[],
@@ -1784,19 +1813,38 @@ impl<'a> QueryWarnings<'a> {
         result
     }
 
+    // No NCBI counterpart: NCBI's command line writes one format.
+    /// The report of this format ended before the last query, and the call's other formats go on
+    /// (`FormatRefusal::refused`): the posts of the queries that it did not reach, which no format
+    /// after it writes, are held for the BLAST archive as those of the queries before
+    /// (`ArchiveHandle::hold`), whose own run reaches them (review r1 of PR #2458, F1). They show
+    /// nothing on the diagnostics, where this format's own run ended too. A format that is not the
+    /// call's first has no such posts.
+    #[cold]
+    pub fn hold_unreached(&mut self) -> io::Result<()> {
+        let Some(archive) = self.archive else {
+            return Ok(());
+        };
+        for (query, posts) in self.before.iter().enumerate().skip(self.unreached) {
+            archive.hold(query, || posts.save_unwritten(&mut *self.sink, archive))?;
+        }
+        self.unreached = self.before.len();
+        Ok(())
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
-        // The texts of the reads that the reports before did not place are the first format's
-        // own (a run of the archive alone reads no subject one by one): written before the hold
+        // The texts of the reads that the reports before did not place are written before the hold
         // of the query's posts (`ArchiveHandle::at_query`).
+        let archive = self.archive;
         let placed = before_report(
             self.reads.as_mut(),
             self.before.get(index),
             index,
             report,
             &mut *self.sink,
+            archive,
         )?;
-        let archive = self.archive;
         let shared_posts = self.shared_posts;
         let sink = &mut *self.sink;
         // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
@@ -1809,6 +1857,7 @@ impl<'a> QueryWarnings<'a> {
         match (archive, placed) {
             (Some(archive), placed) => {
                 archive.at_query(index, || placed.map_or(Ok(()), write))?;
+                self.unreached = index + 1;
             }
             (None, Some(posts)) if !posts.is_empty() => write(posts)?,
             (None, _) => {}
@@ -1944,10 +1993,11 @@ fn before_report(
     query: usize,
     report: &mut dyn Write,
     sink: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
 ) -> io::Result<Option<Posts>> {
     let ledger = match cursor {
         Some(cursor) => {
-            cursor.before_query(query, report, sink)?;
+            cursor.before_query_unsaved(query, report, sink, archive)?;
             cursor.ledger.as_ref()
         }
         None => None,

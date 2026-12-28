@@ -59,8 +59,7 @@ enum Post {
     /// archive's format does not write, and the texts of the first format's reads of the
     /// subjects (its fetches one by one, and its batch prefetch where the archive alone does not
     /// prefetch: `query_warnings::query_posts`), which the archive alone does not make. They show
-    /// on the diagnostics as any post; the archive's handle does not hold them for an archive
-    /// written after the first format (`ArchiveHandle::unheld`).
+    /// on the diagnostics as any post; no archive saves them (`ArchiveHandle::unsaved`).
     FirstFormat(Posts),
     /// The query's result warnings among the first format's own posts (`Posts::result_lines`):
     /// lines, each a warning, as `Lines`. A later format's own lines (`Posts::write_own`) leave
@@ -648,6 +647,51 @@ impl Posts {
         Ok(())
     }
 
+    // No NCBI counterpart: NCBI's command line writes one format.
+    /// The posts of a query that the call's first format did not reach, for the BLAST archive
+    /// alone (`QueryWarnings::hold_unreached`): `archive` saves those that `write` saves, and
+    /// nothing shows on the diagnostics. The first format's own (`first_format`) are not made. A
+    /// request mark releases its requests, whose place in the strategy file is here
+    /// (`StrategyExport::release_unshown`, which needs `diagnostics` for the posts held before
+    /// them); a file that NCBI saves (`save`) is the first format's, whose run ended.
+    pub(crate) fn save_unwritten(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: &crate::report::archive::ArchiveHandle,
+    ) -> std::io::Result<()> {
+        let mut unshown = std::io::sink();
+        for post in &self.0 {
+            match post {
+                Post::Lines(lines)
+                | Post::Once { lines, .. }
+                | Post::ArchiveAlone { lines, .. }
+                | Post::Result(lines) => archive.feed(lines),
+                Post::Whole { severity, text } => {
+                    archive.write_post(&mut unshown, *severity, text)?;
+                }
+                Post::Replaced(posts) => {
+                    for text in posts.texts() {
+                        archive.write_post(&mut unshown, ERROR, &text)?;
+                    }
+                }
+                Post::Loads(reads) => {
+                    for read in reads {
+                        archive.feed(&read.placed());
+                    }
+                }
+                Post::Request(mark) => {
+                    (mark.export).release_unshown(mark.first, diagnostics, archive)?;
+                }
+                Post::FirstFormat(_)
+                | Post::Later(_)
+                | Post::OtherAnswer(..)
+                | Post::Cerr(_)
+                | Post::Save(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Whether there is no post (and no request mark, `request`).
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -717,8 +761,8 @@ impl Posts {
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
     /// is written; the archive alone's (`archive_alone`) only its handle saves. The lines of
-    /// `cerr` are written with the archive's handle muted; the first
-    /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
+    /// `cerr` and the first format's own posts (`first_format`) are written with the archive's
+    /// handle muted (`ArchiveHandle::unsaved`).
     /// No post writes nothing (`write_posts` is not entered).
     #[inline(always)]
     pub fn write(
@@ -812,7 +856,7 @@ impl Posts {
                 }
                 (Post::FirstFormat(posts), Some(handle)) => {
                     shared(false);
-                    let written = handle.unheld(|| posts.write(&mut *diagnostics, archive));
+                    let written = handle.unsaved(|| posts.write(&mut *diagnostics, archive));
                     shared(true);
                     written?
                 }

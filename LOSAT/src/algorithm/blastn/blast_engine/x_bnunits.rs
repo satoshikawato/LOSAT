@@ -1391,8 +1391,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 /// list the merge waits for (`XChunkClaims::store`). Before a claim a thread joins the subject's
 /// oldest chunk whose scan can still take one (`XChunkClaims::next_claim`), so the lists alive at
 /// once stay few; while the pass has a subject to claim it claims at once instead
-/// (`XChunkClaims::choose`), and the lists alive at once are at most one more than the claimants
-/// that hold one until the merge reaches them.
+/// (`XChunkClaims::choose`), and the lists that wait for an earlier chunk's have no bound but the
+/// subject's chunks.
 /// A thread with no job left leaves, this one once every list is merged; the
 /// scope's end waits for the claimants, running pending jobs of the pool meanwhile, never a
 /// pass's loop (those started before any item, `x_bnstream`). A panic in a chunk stops the

@@ -893,7 +893,11 @@ impl XIdle {
 
     /// The tests' count without `claimable`: the pool's threads less those counted and the tokens
     /// out.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(crate) fn uncounted(&self) -> usize {
         self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
     }

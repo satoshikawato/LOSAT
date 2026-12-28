@@ -231,7 +231,9 @@ impl<'a, R> Window<'a, R> {
             match self.next.0.compare_exchange_weak(
                 next,
                 next + 1,
-                Ordering::Relaxed,
+                // Before the read of the source below (`nothing_to_claim`), in one order with the
+                // reads of `next` in `note_source`: a source left on after the last claim is seen.
+                Ordering::SeqCst,
                 Ordering::Relaxed,
             ) {
                 // The source goes off before the search of the last item: its chunks may take the

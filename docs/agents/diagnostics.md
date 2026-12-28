@@ -2081,7 +2081,8 @@ Rebuilding less:
   (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
   While the pass over the subjects has one to claim (`XUnits::pass_source`, `XIdle::claimable`), no thread counts as
   idle and no claimant offers itself: a chunk in strips takes about 1.5 times the reference scan's CPU, so a chunk is
-  shared only when no whole subject is left (the claim of the last subject ends this, before its search). Before that
+  shared only while no subject can be claimed: none is left (the claim of the last one ends this, before its search), or
+  the window of results is full or holds more waiting bytes than its bound. Before that
   rule a megablast search of a database of 5 to 10 Mb genomes at 16 threads was 3 to 4 % slower than without the switch.
   The traceback pass over a subject set visits only the subjects with a kept HSP (`prelim_hits_by_subject`), as the
   database path does.

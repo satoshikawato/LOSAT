@@ -14,9 +14,11 @@
 //! largest count. With `LOSAT_X_STATS` the `[X_STATS] BNUNITS` line shows that the new path ran:
 //! it counts every chunk in the stages' scope once, whatever its stage (`chunks=`, the same on
 //! every run), and where the thread count is more than the threads that the search's subjects and
-//! chunk tasks can hold at once, a long chunk of the last subject finds an idle thread and no token
-//! out (no thread counts as idle while a subject is left to claim, and the claim of the last one
-//! ends that before its search), so `at_start + splits` is more than zero on every run (elsewhere a stage at the start or a split
+//! chunk tasks can hold at once, a long chunk of the last subject finds an idle thread (no thread
+//! counts as idle while a subject is left to claim, and the claim of the last one ends that before
+//! its search), so `at_start + splits` is more than zero, but on a full machine another subject's
+//! look-ahead can hold every free thread for the whole of that chunk: the search is then repeated,
+//! and one of `STAGE_TRIES` runs has to show a stage (elsewhere a stage at the start or a split
 //! depends on the timing and is not checked; the bytes are). The search with `=0` has no idle
 //! count and prints no such line. That those bytes equal NCBI's is the business of the fixtures
 //! (`tests/blastn_regression_fixtures.py`): this file has no frozen NCBI bytes.
@@ -333,6 +335,10 @@ fn check_unclaimed(
     check_claims(search, threads, chunks, busy, false)
 }
 
+/// The runs in which a stage has to show where the thread count leaves a thread free (the module
+/// text): on a full machine another subject's look-ahead can hold those threads in one of them.
+const STAGE_TRIES: usize = 3;
+
 /// `check`, with an ordered claim on every run at two threads or more (`claimed`) or with none.
 fn check_claims(
     search: &Search<'_>,
@@ -380,9 +386,16 @@ fn check_claims(
             );
         }
         if count > busy {
+            let staged = at_start + splits > 0
+                || (1..STAGE_TRIES).any(|_| {
+                    let (report, stderr) = search.run(count, &[STATS]);
+                    assert_same(&report, &expected, &format!("{what} at {count} threads"));
+                    let [_, at_start, splits, ..] = bnunits(&stderr);
+                    at_start + splits > 0
+                });
             assert!(
-                at_start + splits > 0,
-                "{what} at {count} threads: no stage ran: {stderr}"
+                staged,
+                "{what} at {count} threads: no stage ran in {STAGE_TRIES} runs: {stderr}"
             );
         }
     }

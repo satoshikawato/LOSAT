@@ -17,7 +17,8 @@ Blast4-archive ::= {
               repr raw,
               mol aa,
               length 105,
-              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQD
+NLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
             }
           }
         }
@@ -26,7 +27,8 @@ Blast4-archive ::= {
         {
           id {
             genbank {
-              name "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+              name "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
+NNNNNNNNNNNN"
             }
           },
           descr {
@@ -36,7 +38,8 @@ Blast4-archive ::= {
             repr raw,
             mol aa,
             length 105,
-            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
           }
         }
       },
@@ -129,7 +132,8 @@ Blast4-archive ::= {
           ids {
             local str "q1",
             genbank {
-              name "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+              name "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
+NNNNNNNNNNNN"
             }
           },
           starts {

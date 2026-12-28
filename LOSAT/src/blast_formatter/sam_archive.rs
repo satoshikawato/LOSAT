@@ -566,8 +566,8 @@ impl<'a> Slots<'a> {
     /// Makes the slot of the Seq-align subject id `id` of the subject `source`, which no Seq-align
     /// before had. NCBI's formatter puts the name of the id's Bioseq (`forced_accession`) in the
     /// id's place and looks that name up for the length and the letters: of the request's Bioseqs
-    /// another one can hold it (cell `ms1_1_wkfl3_c2_n` of line RG-F3, NCBI BLAST+ 2.17.0 rc 0:
-    /// `lcl|A` of a -subject Bioseq that is also `gb||LOCN`, the query's own id). Without the
+    /// another one can hold it (row `wkfl3_Vc_17`, NCBI BLAST+ 2.17.0 rc 0:
+    /// `lcl|A` of a -subject Bioseq that is also `gb|ABCDE1.1|`, the query's own id). Without the
     /// prefetch (`reads`) the name is the data source's (`ScopeBioseqs::data_source_name`).
     ///
     /// With `SR` (the subjects are the references), a subject named by a second id is refused: NCBI
@@ -601,13 +601,8 @@ impl<'a> Slots<'a> {
         };
         if BioseqKey::of_subject(&subjects.sources[source]).is_some() {
             if let Some(named) = reads.named.filter(|&named| named != Some(&name)) {
-                // The handles that an earlier object's records resolved are not followed here.
                 match named {
-                    Some(other)
-                        if inputs.loaders.first_object() && (reads.once || is_acc_ver(other)) =>
-                    {
-                        name = other.clone();
-                    }
+                    Some(other) if reads.once || is_acc_ver(other) => name = other.clone(),
                     _ => return Err(refused(NAMED_OTHERWISE)),
                 }
             }

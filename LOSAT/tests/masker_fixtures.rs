@@ -1749,6 +1749,31 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "whose title LOSAT's makeblastdb does not make either",
     },
+    // Review 16 of the same item.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Vu_18",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Vds_5",
+        kind: "UnreadArchive",
+        ncbi_status: 255,
+        ncbi_err: "duplicate Bioseq id gb|AB000001.1|",
+        losat_err: "two Seq-ids that NCBI BLAST+ takes as one",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Vf_5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with the type of an earlier Bioseq's accession",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "e6_bx_0",
@@ -2276,14 +2301,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "kb12id_n_s1_18",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "Seq-aligns of one subject under ids that do not match",
     },
     // NCBI's own archive of `blastp -db ../db_search/kb12ic/al3 -outfmt 11` whose hits pir|AB12|
     // and lcl|AB12 name one database sequence (aAh's, which holds both ids): NCBI writes each
@@ -4136,6 +4153,10 @@ impl RefusedRow {
             "Undecided" => (
                 "a BLAST archive on which NCBI BLAST+ has no defined result (",
                 ") is not supported by LOSAT's ",
+            ),
+            "UnreadArchive" => (
+                "a BLAST archive in a form that LOSAT does not read",
+                " is not supported by LOSAT's ",
             ),
             "Unwritable" => ("output format ", " of a BLAST archive with "),
             kind => panic!("{} {}: no words of the kind {kind}", self.program, self.name),

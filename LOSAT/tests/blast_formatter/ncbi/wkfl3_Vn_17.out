@@ -1,0 +1,7 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:300
+@SQ	SN:Query_2	LN:240
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter -archive in/wkfl3_Vn.asn -outfmt 17 	PN:blastn
+AB000001.1	0	Query_1	1	255	228M	*	0	0	*	*	AS:i:97	EV:f:1.17181e-51	NM:i:0	PI:f:49.56	BS:f:187.188
+AB000001	0	Query_1	1	255	20H303M	*	0	0	*	*	AS:i:152	EV:f:1.72022e-83	NM:i:0	PI:f:50.17	BS:f:292.936
+AB000001.1	0	Query_2	1	255	30H239M21H	*	0	0	*	*	AS:i:224	EV:f:2.89913e-125	NM:i:0	PI:f:97.91	BS:f:431.369

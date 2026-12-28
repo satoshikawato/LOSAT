@@ -840,7 +840,11 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
     use super::super::hit_sort::{HspScores, ReportSort};
     use crate::report::db_subject::{PairwiseReads, ReadJoin, Shown};
     // The reads of the HSPs `values` (subject, bit score, query start, query end) in that order.
-    let reads = |values: &[(u32, f64, usize, usize)], hits, hsps, (descriptions, alignments)| {
+    let reads_of = |values: &[(u32, f64, usize, usize)],
+                    hits,
+                    hsps,
+                    (descriptions, alignments),
+                    matching: ReadJoin| {
         let rows: Vec<PairwiseHit> = values
             .iter()
             .map(|&(s_idx, bits, from, to)| {
@@ -854,7 +858,7 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
             |previous, s_idx| match (previous, s_idx) {
-                (0, 1 | 2) | (1 | 2, 0) => ReadJoin::Matching,
+                (0, 1 | 2) | (1 | 2, 0) => matching,
                 _ => ReadJoin::Apart,
             },
             crate::report::pairwise::PairwiseReading {
@@ -868,6 +872,9 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
             false,
             None,
         )
+    };
+    let reads = |values: &[(u32, f64, usize, usize)], hits, hsps, shown| {
+        reads_of(values, hits, hsps, shown, ReadJoin::Matching)
     };
     let of = |hits: &[usize], described: &[usize], aligned| PairwiseReads {
         hits: hits.iter().map(|&s_idx| vec![s_idx]).collect(),
@@ -898,6 +905,19 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         reads(&by_total, None, None, (500, 0)),
         of(&[0, 1], &[0, 1], 0)
     );
+    // Joined by the ids alone, whatever it is: it is not read, as in NCBI's run.
+    for (alignments, aligned) in [(0, 0), (250, 2)] {
+        assert_eq!(
+            reads_of(
+                &by_total,
+                None,
+                None,
+                (500, alignments),
+                ReadJoin::ByIdAlone
+            ),
+            of(&[0, 1], &[0], aligned)
+        );
+    }
     assert_eq!(reads(&by_total, None, None, (0, 250)), of(&[0, 1], &[], 2));
     // The sort can part a hit of three: `.1` and `.2` follow each other and do not match.
     let three = [(1, 90.0, 1, 40), (0, 80.0, 90, 120), (2, 70.0, 50, 80)];

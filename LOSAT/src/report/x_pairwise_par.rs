@@ -523,7 +523,8 @@ impl<'h> QueryGroup<'h> {
     /// subjects in the order of their first HSPs, but for those that are read with the one before
     /// them (`ReadJoin::Shared`), and a line reads the entry of its first HSP. Where no alignment
     /// reads the other entries of a hit with a line (`-num_alignments`), NCBI does not load them:
-    /// they are read after the lines, so that LOSAT knows whether they are the line's sequence.
+    /// they are read after the lines, so that LOSAT knows whether they are the line's sequence, but
+    /// for those that the reports join with the hit whatever they are (`ReadJoin::ByIdAlone`).
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
@@ -560,9 +561,10 @@ impl<'h> QueryGroup<'h> {
                 }
             }
         }
-        // Each entry's subjects and its hit, and the entry of each subject (its first).
+        // Each entry's subjects, its hit and how it joins the entry before it, and the entry of
+        // each subject (its first).
         let mut entries: Vec<Vec<usize>> = Vec::new();
-        let mut entry_hits: Vec<usize> = Vec::new();
+        let mut entry_hits: Vec<(usize, ReadJoin)> = Vec::new();
         let mut entry_of: FxHashMap<u32, usize> = FxHashMap::default();
         // The subject of each hit's first HSP, and the hit of each HSP.
         let mut heads: Vec<u32> = Vec::new();
@@ -587,14 +589,14 @@ impl<'h> QueryGroup<'h> {
                 Some(before) if join == ReadJoin::Shared => entry_of[&before],
                 _ => {
                     entries.push(Vec::new());
-                    entry_hits.push(hit);
+                    entry_hits.push((hit, join));
                     entries.len() - 1
                 }
             };
             entries[entry].push(own as usize);
             entry_of.insert(own, entry);
         }
-        let aligned = entry_hits.partition_point(|&hit| hit < reading.shown.alignments);
+        let aligned = entry_hits.partition_point(|&(hit, _)| hit < reading.shown.alignments);
         // The description lines: the hit of each and the subject of its first HSP. A line of the
         // two-part table can show several hits, which have it too (`has_line`).
         let mut has_line = vec![false; heads.len()];
@@ -628,9 +630,10 @@ impl<'h> QueryGroup<'h> {
                 described.push(entry);
             }
         }
-        described.extend(
-            (aligned..entries.len()).filter(|&entry| has_line[entry_hits[entry]] && !read[entry]),
-        );
+        described.extend((aligned..entries.len()).filter(|&entry| {
+            let (hit, join) = entry_hits[entry];
+            has_line[hit] && join != ReadJoin::ByIdAlone && !read[entry]
+        }));
         super::db_subject::PairwiseReads {
             hits: entries,
             described,

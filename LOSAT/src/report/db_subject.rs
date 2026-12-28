@@ -8450,6 +8450,10 @@ pub enum ReadJoin {
     /// One hit of NCBI's, since the ids match, of sequences that are not known to be one: each is
     /// looked up by its own Seq-align id.
     Matching,
+    /// As `Matching`, of two sequences that the reports join by the ids alone
+    /// ([`joined_by_id_alone`]): LOSAT need not know whether they are one, so a sequence that no
+    /// line and no alignment reads is not looked up, as in NCBI's run.
+    ByIdAlone,
     /// One hit, read with the subject before it (`reads_in_hit`).
     Shared,
 }
@@ -8462,6 +8466,8 @@ pub enum ReadJoin {
 pub fn read_join(earlier: &ParsedSubject, later: &ParsedSubject) -> ReadJoin {
     if reads_in_hit(earlier, later) {
         ReadJoin::Shared
+    } else if joined_by_id_alone(earlier, later) {
+        ReadJoin::ByIdAlone
     } else if !(earlier.hit.is_some() && later.hit.is_some())
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id)
     {
@@ -10018,7 +10024,8 @@ pub struct Shown {
 /// hit of NCBI's that shows sequences whose ids match but that are no copies is one of `hits` for
 /// each of them, in the order of its Seq-aligns, [`ReadJoin::Matching`]), the hits whose
 /// description lines it shows (indices of `hits`, in the order of the lines, then those of a hit
-/// with a line that neither the line nor an alignment reads), and the number of its first hits
+/// with a line that neither the line nor an alignment reads, but for one joined by the ids alone,
+/// [`ReadJoin::ByIdAlone`]), and the number of its first hits
 /// whose alignments it shows. Where its lines or alignments end the run is the run's answer
 /// ([`AfterThrow::description_end`] with `-html`, [`AfterThrow::alignment_end`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

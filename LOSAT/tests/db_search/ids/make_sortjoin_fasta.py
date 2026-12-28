@@ -57,6 +57,14 @@ Queries of the line WPUB S49, for these databases:
   nsort_qf.fna                N1 as gb|JHT00001.3|
   psort_ql.faa, psort_qo.faa  the records of psort_qf.faa in the other order, and its second alone (line RG-X, #2201)
   psort_qn.faa                gb|JHT00001.3| as in psort_qf.faa, then psort_qs.faa's residues 1-105 of Q1 (line RG-X, #2201)
+Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
+  psort_sp.faa  gb|JHT00001.1| (residues 61-150 of Q1), gb|JHT00001| (1-60), gb|JHT00001.2| (151-190): the ids of the
+                first and the third match the second's, not each other's, and `-sorthsps 2` puts those two next to
+                each other
+  psort_2p.faa  gb|JHT00001.2| (residues 21-28 of Q1, a hit above psiblast's inclusion threshold), gb|JHT00001|
+                (61-150): one hit in both parts of the table of psiblast's second round
+  psort_tx.faa  the records of psort_h2.faa, built with taxid 9606
+  psort_qw.faa, psort_q1.faa  Q1 as gb|JHT00001.3| and as gb|JHT00001.1|
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -195,6 +203,15 @@ def main() -> int:
         (out / f"{kind}_pdb3.{extension}").write_text("".join(
             f">{title} subject\n{wrap(''.join(pair[column] for pair in records[name]))}"
             for title, (_, name) in zip(("pdb|1ABC|A", "gb|JHT00002.1|", "pdb|1ABC|"), MATCHING["m1"])))
+    three = [("gb|JHT00001.1| record one", held(20, 60, 150)), ("gb|JHT00001| record one again", held(20, 0, 60)),
+             ("gb|JHT00001.2| record one, new", held(20, 150, 190))]
+    parts = [("gb|JHT00001.2| record one, new", held(60, 20, 28)),
+             ("gb|JHT00001| record one again", held(35, 60, 150))]
+    for name, records_of in (("psort_sp.faa", three), ("psort_2p.faa", parts), ("psort_tx.faa", pieces[:2])):
+        (out / name).write_text("".join(
+            f">{title}\n{wrap(''.join(pair[0] for pair in record))}" for title, record in records_of))
+    (out / "psort_qw.faa").write_text(f">gb|JHT00001.3| whole query\n{wrap(q1)}")
+    (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0
 
 

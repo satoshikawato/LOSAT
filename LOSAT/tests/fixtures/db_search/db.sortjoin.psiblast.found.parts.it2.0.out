@@ -1,0 +1,148 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: psort_2p
+           2 sequences; 320 total letters
+
+Results from round 1
+
+
+Query= JHT00001.3 another query
+
+Length=159
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.3 another query                                              198     1e-70
+
+
+>JHT00001.3 another query
+Length=159
+
+ Score = 198 bits (503),  Expect = 1e-70, Method: Compositional matrix adjust.
+ Identities = 4/95 (4%), Positives = 16/95 (17%), Gaps = 0/95 (0%)
+
+Query  57   ACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQ  116
+                  T + +  +    +              +          P D  +  + +     
+Sbjct  32   DAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHA  91
+
+Query  117  RMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFK  151
+              +                  +       N++   
+Sbjct  92   MFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDM  126
+
+
+ Score = 21.2 bits (43),  Expect = 0.009, Method: Compositional matrix adjust.
+ Identities = 8/9 (89%), Positives = 9/9 (100%), Gaps = 0/9 (0%)
+
+Query  21  QEIYGEGSM  29
+           QEIYGEGS+
+Sbjct  61  QEIYGEGSV  69
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.136    0.484    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 37812
+Results from round 2
+
+
+Query= JHT00001.3 another query
+
+Length=159
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+JHT00001.3 another query                                              136     2e-46
+
+Sequences not found previously or not previously below threshold:
+
+JHT00001.2 record one, new                                            20.8    0.013
+
+
+>JHT00001.3 another query
+Length=159
+
+ Score = 136 bits (343),  Expect = 2e-46, Method: Composition-based stats.
+ Identities = 4/94 (4%), Positives = 16/94 (17%), Gaps = 0/94 (0%)
+
+Query  57   ACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQ  116
+                  T + +  +    +              +          P D  +  + +     
+Sbjct  32   DAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHA  91
+
+Query  117  RMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  150
+              +                  +       N++  
+Sbjct  92   MFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDD  125
+
+
+ Score = 96.3 bits (238),  Expect = 2e-30, Method: Composition-based stats.
+ Identities = 1/70 (1%), Positives = 7/70 (10%), Gaps = 0/70 (0%)
+
+Query  82   PDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTH  141
+               A                +    +        +                         
+Sbjct  32   DAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHA  91
+
+Query  142  VWFWNWRVFK  151
+            ++     +  
+Sbjct  92   MFKHTGFIHP  101
+
+
+ Score = 20.8 bits (42),  Expect = 0.013, Method: Composition-based stats.
+ Identities = 8/9 (89%), Positives = 9/9 (100%), Gaps = 0/9 (0%)
+
+Query  21  QEIYGEGSM  29
+           QEIYGEGS+
+Sbjct  61  QEIYGEGSV  69
+
+
+
+Lambda      K        H        a         alpha
+   0.316    0.129    0.395    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0395    0.140     1.90     42.6     43.6 
+
+Effective search space used: 37812
+
+Search has CONVERGED!
+
+
+  Database: psort_2p
+    Posted date:  Dec 28, 2026  10:37 PM
+  Number of letters in database: 320
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

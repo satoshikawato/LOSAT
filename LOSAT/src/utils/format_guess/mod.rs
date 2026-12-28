@@ -25,6 +25,7 @@ use std::ops::Range;
 
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::{is_space, truncate_spaces, truncate_spaces_begin};
+use crate::utils::byte_search::count_where;
 
 mod line_formats;
 
@@ -343,16 +344,24 @@ pub(crate) struct Stats {
 }
 
 /// The non-empty runs of `data` between the bytes for which `ends` holds (`NStr::Split` with `fSplit_Tokenize`, the
-/// lines of `NcbiGetline`): the bytes that are no line end and follow one or the start.
+/// lines of `NcbiGetline`): the bytes that are no line end and follow one or the start. Counted as
+/// `byte_search::count_where` counts, over each byte and the one before it.
 fn count_runs(data: &[u8], ends: impl Fn(u8) -> bool + Copy) -> usize {
-    let mut runs = 0;
-    let mut after_end = true;
-    for &c in data {
-        let end = ends(c);
-        runs += usize::from(after_end & !end);
-        after_end = end;
-    }
-    runs
+    let Some(&first) = data.first() else {
+        return 0;
+    };
+    let after = data[..data.len() - 1]
+        .chunks(usize::from(u8::MAX))
+        .zip(data[1..].chunks(usize::from(u8::MAX)))
+        .map(|(before, block)| {
+            let count = before
+                .iter()
+                .zip(block)
+                .fold(0u8, |n, (&b, &c)| n + u8::from(ends(b) & !ends(c)));
+            usize::from(count)
+        })
+        .sum::<usize>();
+    usize::from(!ends(first)) + after
 }
 
 // NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:687-749
@@ -367,13 +376,8 @@ fn stats_of(data: &[u8]) -> Stats {
     // Every byte counted by value, then those of the lines that start with `>` (found from their `>`) moved to
     // their own counts; the line ends themselves are no line's bytes, and each line counts a `\n` (a space).
     let mut all = [0u32; 256];
-    let mut lines = 0;
-    let mut after_end = true;
     for &c in data {
         all[usize::from(c)] += 1;
-        let end = line_end(c);
-        lines += usize::from(after_end & !end);
-        after_end = end;
     }
     let mut header = [0u32; 256];
     let mut from = 0;
@@ -395,7 +399,7 @@ fn stats_of(data: &[u8]) -> Stats {
         }
     }
     let mut stats = Stats {
-        al_num_chars: lines,
+        al_num_chars: count_runs(data, line_end),
         ..Stats::default()
     };
     for (c, &type_) in SYMBOL_TYPE_TABLE.iter().enumerate() {
@@ -850,7 +854,7 @@ impl<S: Source> FormatGuess<S> {
         const REQUIRED_ASCII_RATIO: f64 = 0.9;
         let data = self.data();
         let count = data.len();
-        let count_print = data.iter().filter(|&&c| c_isprint(c)).count();
+        let count_print = count_where(data, c_isprint);
         (count_print as f64) >= (count as f64) * REQUIRED_ASCII_RATIO
     }
 
@@ -883,7 +887,7 @@ impl<S: Source> FormatGuess<S> {
         };
         let base = range.start;
         let data = &self.stream.source.bytes()[range];
-        let high_count = data.iter().filter(|&&c| 0x80 & c != 0).count();
+        let high_count = count_where(data, |c| 0x80 & c != 0);
         if 0 < high_count && data.len() / high_count < MIN_HIGH_RATIO {
             return false;
         }

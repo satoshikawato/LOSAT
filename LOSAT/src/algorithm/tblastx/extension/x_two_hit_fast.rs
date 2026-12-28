@@ -27,6 +27,8 @@
 //! right walk's loop keeps its 22 instructions a step, while an inlined left walk lost more cycles
 //! than the call cost. The statements of the walks are the same on every target.
 //!
+//! # Safety
+//!
 //! Why the result is the same.
 //! * Bounds. The reference reads `q_seq[q_r - 1 - i]` for `i < min(q_r, s_r)` on the left and
 //!   `q_seq[q_r + j]` while both `q_r + j < q_seq.len()` and `s_r + j < s_seq.len()` on the right

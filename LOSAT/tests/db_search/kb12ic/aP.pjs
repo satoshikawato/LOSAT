@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aP",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aP.faa",
+  "number-of-letters": 19,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T13:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 374,
+  "bytes-to-cache": 101,
+  "files": [
+    "aP.phr",
+    "aP.pin",
+    "aP.pog",
+    "aP.psd",
+    "aP.psi",
+    "aP.psq"
+  ]
+}

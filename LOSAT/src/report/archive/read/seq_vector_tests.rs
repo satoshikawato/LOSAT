@@ -213,6 +213,34 @@ fn a_length_of_k_invalid_seq_pos_throws_where_the_read_resolves_it() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// The protein letters of a Bioseq of the molecule `other` (psiblast's PSSM query, rows
+/// `psother_*`) are read in IUPACna, which no protein coding converts to; nucleotide letters under
+/// that molecule read.
+#[test]
+fn a_bioseq_of_the_molecule_other_is_read_as_nucleotides() {
+    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 10)] {
+        assert_eq!(
+            outcome(
+                &format!("repr raw, mol other, length 4, seq-data {data}"),
+                true,
+                0,
+                3
+            ),
+            format!("Incompatible sequence codings: {coding} -> 1")
+        );
+    }
+    assert_eq!(
+        outcome(
+            "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
+            true,
+            0,
+            3
+        ),
+        "ok"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
 /// Every read of a letter throws (`SeqMap::reads_no_letter`) where each segment with letters is
 /// a Seq-data that the vector does not convert to its coding: the protein letters of a Bioseq of
 /// the molecule `other` (psiblast's PSSM query, rows `psother_*`), read in IUPACna (`Incompatible

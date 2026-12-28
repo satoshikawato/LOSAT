@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_row",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_row",
+  "number-of-letters": 54,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T05:08:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49618,
+  "bytes-to-cache": 161,
+  "files": [
+    "pig_row.pdb",
+    "pig_row.phr",
+    "pig_row.pin",
+    "pig_row.pog",
+    "pig_row.pos",
+    "pig_row.pot",
+    "pig_row.psq",
+    "pig_row.ptf",
+    "pig_row.pto"
+  ]
+}

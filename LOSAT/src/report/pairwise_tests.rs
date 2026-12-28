@@ -2535,6 +2535,105 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
     assert_eq!(db_str.matches("<hsp>").count(), 2);
 }
 
+/// The heading of a Bioseq `lcl|Subject_1`, shown by its title, under the list of its hit
+/// (`ParsedSubject::under_hit_lists`): its line where the list keeps it, else `Length=` alone, also
+/// where an HSP before it is skipped, and with `-html`, which then makes no link.
+#[test]
+fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::html_ids::HtmlReport;
+    use crate::report::x_pairwise_par::HeadingStarts;
+    use crate::seqid::{model::ObjectId, ParsedSeqId};
+    let id = ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()));
+    let record = ParsedSubject::of_record(
+        &BelievedIds::new(
+            vec![id],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        ),
+        b"s1 subject one",
+    );
+    assert!(record.shown_as_record());
+    let links = Arc::new(html_links_with(None));
+    let report = HtmlReport::new(&links, []);
+    let make = |edge| {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.subject_length = Some(59);
+        hit.edge = edge;
+        hit
+    };
+    let (skipped, shown) = (
+        make(PairwiseEdge::NullbSkipTranslate),
+        make(PairwiseEdge::Normal),
+    );
+    let written = |list: &[&[u8]], hits: &[&PairwiseHit], html: bool| {
+        let parsed = [Some(Arc::new(record.under_hit_lists(list, &[])))];
+        let starts = |throws| {
+            SubjectHeading::Record(RecordTitle::of(b"s1 subject one", &parsed, 0))
+                .starts(false, throws)
+        };
+        let subject = parsed[0].as_ref().unwrap();
+        let headed = subject.heading_shown(true);
+        assert!(matches!(starts(false), HeadingStarts::Once));
+        assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
+        // The heading of a subject with other ids counts by the same rule.
+        for every_line in [false, true] {
+            let starts = |throws| {
+                SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line))
+                    .starts(false, throws)
+            };
+            assert!(matches!(starts(false), HeadingStarts::Once));
+            assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
+        }
+        let posts = std::cell::RefCell::new(Vec::new());
+        let html = html.then_some(HtmlHeading {
+            report: &report,
+            s_idx: 0,
+            rank: 1,
+            posts: &posts,
+        });
+        let mut out = Vec::new();
+        write_subject_alignments_part(
+            &mut out,
+            None,
+            (0, AlignIds::NONE),
+            &parsed,
+            b"s1 subject one",
+            false,
+            hits,
+            &[0, 1][..hits.len()],
+            0..hits.len(),
+            html,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            |writer, _, _| writer.write_all(b"<hsp>\n"),
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let named: [&[u8]; 1] = [b"seqid:Subject_1"];
+    let unnamed: [&[u8]; 1] = [b"seqid:XP_000999.1"];
+    for html in [false, true] {
+        let line = if html {
+            "><a name=Subject_1></a> s1 subject one\n"
+        } else {
+            "> s1 subject one\n"
+        };
+        for hits in [vec![&shown], vec![&skipped, &shown]] {
+            let without = "Length=59\n\n<hsp>\n";
+            let with = format!("{line}{without}");
+            assert!(written(&[], &hits, html).ends_with(&with));
+            assert!(written(&named, &hits, html).ends_with(&with));
+            let dropped = written(&unnamed, &hits, html);
+            assert!(dropped.ends_with(without), "{dropped}");
+            assert!(!dropped.contains("subject one"), "{dropped}");
+            assert!(!dropped.contains("<a "), "{dropped}");
+        }
+    }
+}
+
 #[test]
 fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
@@ -2593,6 +2692,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             query_validity: &[true],
             query_batch_skipped: &[false],
             parsed_subjects: &[],
+            found: FoundRecords::default(),
             subject_sources: &[],
             report: &report,
             database: None,
@@ -2784,6 +2884,7 @@ fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids(
             queries: &[],
             report: &tblastx_report,
             database: Some(database),
+            found: FoundRecords::default(),
             anchored: None,
             row_masks: HtmlRowMasks::new(None, 0),
             loads,
@@ -2810,6 +2911,7 @@ fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids(
             database: Some((database, &titles, parsed, &[], Some(oids))),
             records_parsed: &[],
             record_titles: &[],
+            found: FoundRecords::default(),
             anchored: None,
             row_masks: HtmlRowMasks::new(None, 0),
             loads,
@@ -2845,15 +2947,189 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)));
-    assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
+    let rows = HitRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&loads, 0)),
+        found: &|_| false,
+    };
+    let row = |s_idx| rows.row(rows.bioseq(s_idx, s_idx));
+    assert_eq!((row(6), row(3), row(4)), (6, 6, 4));
+    // A copy shown in another copy's hit: the hit's Bioseq.
+    assert_eq!(rows.bioseq(6, 5), rows.bioseq(6, 6));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
+    let rows = HitRows { aligned, ..rows };
     assert_eq!(
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)))),
-        [Some(0), Some(0), None]
+        [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx))),
+        [0, 0, 0]
     );
-    assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+    let rows = HitRows {
+        loads: None,
+        ..rows
+    };
+    assert_eq!((rows.bioseq(6, 6), rows.bioseq(6, 5)), (6, 6));
+}
+
+// Line WPUB SORT15 (rows `db.sortjoin.<program>.so.1`, `.m1.sh2.1`): two records of one hit whose
+// Seq-align ids NCBI's lookup takes for one sequence (gb|JHT00001.1| and gb|JHT00001|) are two
+// Bioseqs where the prefetch loads each id's handle as a blob of its own (`HitLoads::note_rows`
+// notes the second's row as its own): NCBI's `CAlnMix` shows the first's rows, then the
+// second's. Before the fix every HSP of the hit was in the first's row (the rows of both
+// interleaved). Copies of one record (one handle) keep one row, and without loads a hit is one.
+#[test]
+fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
+    let hits: Vec<PairwiseHit> = [0, 0, 1, 1, 2]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            (before, s_idx) == (0, 1)
+        })
+        .unwrap();
+    let aligned = group.aligned(5);
+    assert_eq!(aligned, [0, 2]);
+    let held = crate::report::db_subject::HitLoads::with_held_rows(&[(1, 1)]);
+    let rows = HitRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&held, 0)),
+        found: &|_| false,
+    };
+    assert_eq!(rows.bioseq(0, 0), 0);
+    assert_eq!(rows.bioseq(0, 1), 1);
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
+    // Copies of one record: the hit's row.
+    let copies = crate::report::db_subject::HitLoads::with_joined_copies(&[(1, 0)]);
+    let rows = HitRows {
+        loads: Some((&copies, 0)),
+        ..rows
+    };
+    assert_eq!(rows.bioseq(0, 1), 0);
+    let rows = HitRows {
+        loads: None,
+        ..rows
+    };
+    assert_eq!(rows.bioseq(0, 1), 0);
+}
+
+// Review REV-SORT1 of line WPUB SORT, B1 (rows `db.sortjoin.<program>.pf1.*`): read one by one
+// (PRE_FETCH_SEQS_LIMIT=1, or a batch whose prefetch fails), a hit's load is that of its first
+// subject alone (`HitLoads::note_rows`), so the loads give the other subjects shown in the hit
+// (copies of one record in three databases, or two that `-sorthits` puts next to each other) no
+// row: NCBI's `CAlnMix` takes their HSPs for the hit's Bioseq. Before the fix each was a Bioseq
+// of its own, its rows apart from the hit's. A row that the loads note (the prefetch's blob of
+// a Seq-align id's own handle) still moves it.
+#[test]
+fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
+    use crate::report::db_subject::HitLoads;
+    let hits: Vec<PairwiseHit> = [0, 0, 1, 1, 2]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            (before, s_idx) == (0, 1)
+        })
+        .unwrap();
+    let aligned = group.aligned(5);
+    assert_eq!(aligned, [0, 2]);
+    let none = HitLoads::with_held_rows(&[]);
+    let rows = HitRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&none, 0)),
+        found: &|_| false,
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 0));
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 0);
+    // The hit's own subject in another subject's row: the other subjects of its hit with it.
+    let head = HitLoads::with_held_rows(&[(0, 2)]);
+    let rows = HitRows {
+        loads: Some((&head, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (2, 2));
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 2);
+    // A row noted for it: that row.
+    let own = HitLoads::with_held_rows(&[(1, 1)]);
+    let rows = HitRows {
+        loads: Some((&own, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 1));
+}
+
+// Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3` of BLASTP, BLASTX, TBLASTN and
+// TBLASTX: a held sequence and the subject whose hit `-sorthits` shows it in, the prefetch on):
+// where the batch's prefetch loaded the subjects, each Seq-align id handle loads a blob of its
+// own, so a subject shown in another subject's hit whose loads note no row (an own load of a
+// handle of its own, `HitLoads::note_rows`) is a Bioseq of its own, and NCBI writes its HSPs in
+// a row of their own after the hit's. Under the rule of the subjects read one by one (the test
+// above) they were in the hit's row. A row that the loads note still moves it.
+#[test]
+fn a_subject_shown_in_a_hit_whose_prefetched_loads_give_it_no_row_has_its_own_row() {
+    use crate::report::db_subject::HitLoads;
+    let hits: Vec<PairwiseHit> = [0, 0, 1, 1, 2]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            (before, s_idx) == (0, 1)
+        })
+        .unwrap();
+    let aligned = group.aligned(5);
+    assert_eq!(aligned, [0, 2]);
+    let none = HitLoads::with_prefetched_rows(&[]);
+    let rows = HitRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&none, 0)),
+        found: &|_| false,
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 1));
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
+    // The hit's own subject in another subject's row: the other subject keeps its own.
+    let head = HitLoads::with_prefetched_rows(&[(0, 2)]);
+    let rows = HitRows {
+        loads: Some((&head, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (2, 1));
+    // A row noted for it (a copy of the hit's record, one handle): that row.
+    let joined = HitLoads::with_prefetched_rows(&[(1, 0)]);
+    let rows = HitRows {
+        loads: Some((&joined, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 0));
 }
 
 // Line DBID hlb 2b, review rv1 N4: the copies that the loads of a batch after the first join (a
@@ -2884,10 +3160,17 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
     );
     let aligned = group.aligned(5);
     let rows = |report| {
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, report))))
+        let rows = HitRows {
+            group: &group,
+            aligned,
+            parsed: &[],
+            loads: Some((&loads, report)),
+            found: &|_| false,
+        };
+        [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx)))
     };
-    assert_eq!(rows(1), [Some(0), Some(0), None]);
-    assert_eq!(rows(0), [None, None, None]);
+    assert_eq!(rows(1), [0, 0, 0]);
+    assert_eq!(rows(0), [6, 3, 0]);
 }
 
 // Line DBID hlb 2b, review rv1 S2 (N4): the query-anchored sections of a query whose batch's
@@ -3039,7 +3322,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(parsed),
         )
@@ -3056,7 +3339,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -3096,7 +3379,11 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hsps: None,
     };
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: seq,
+            row_ranges: &[],
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -3104,6 +3391,54 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
     assert_eq!(order(&[]), [0, 1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// Item bf-nobioseq-shape F1: the sorts read the rows' ranges that an archive's Seq-align stores
+// where its Dense-seg does not cover them (`PairwiseConfig::row_ranges`), as NCBI's `GetSeqRange`:
+// under `-sorthits 4` the subject whose query row is stored as 1-60 covers more of the query than
+// its row's ends 1-30 say, and comes first.
+#[test]
+fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
+    let hit = |s_idx: u32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score: 100.0,
+            e_value: 0.01,
+            query_length: 100,
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0), hit(1), hit(2)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(4),
+        hsps: None,
+    };
+    let order = |ranges: &[(u32, crate::report::hit_sort::GivenRowRanges)]| {
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: &[],
+            row_ranges: ranges,
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
+            .expect("hits")
+            .aligned(3)
+            .to_vec()
+    };
+    let own = order(&[]);
+    assert_ne!(own[0], 1);
+    let stored = order(&[(1, [Some((1, 60)), None])]);
+    assert_eq!(stored[0], 1);
+    assert_eq!(
+        stored[1..],
+        own.iter().copied().filter(|&s| s != 1).collect::<Vec<_>>()[..]
+    );
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
@@ -3171,8 +3506,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            &titles,
+            (&parsed, found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -3254,7 +3597,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
         let group = blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(&parsed),
         )
@@ -3269,7 +3612,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             &parsed,
             is_query,
@@ -3289,6 +3632,296 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
     // Another query's found record leaves query 0's section as its own records give it.
     let other = [((1, 0), Arc::clone(&found[0].1))];
     assert!(section(FoundRecords::new(&other)).is_empty());
+}
+
+// Line RG-KB item X7-3 PR-D (the promise of PR #1992 to line DBID-HLB): the translated sections
+// (`blastx_section_hsps`, `tblastn_section_hsps`, `tblastx_section_hsps`), which their writers
+// (`BlastxSections`, `TblastnSections` and `TblastxSections::alignments`) and the search's check
+// before the reports (`AnchoredFinds::refuse_aborts`, `anchored_section_stop`) make, read the
+// records that the query's report writes in its subjects' places (`FoundRecords`), as BLASTP's and
+// BLASTN's. A subject whose own record NCBI's scope finds no Bioseq for (a PDB chain that the
+// handle changes), but whose Seq-align id the query's scope finds as a query (the found query's
+// record in its place), is in the section, as NCBI's scope gets that query's Bioseq handle for it
+// (showalign.cpp's `GetBioseqHandle` of the subject's Seq-id). With the subject's own record (no
+// found records, as the translated sections read before) the section leaves it out
+// (`finds_no_bioseq`).
+#[test]
+fn translated_sections_read_the_found_record_in_a_subjects_place() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.scope_finds_none());
+    let query = record(ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000002".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    }));
+    assert!(!query.scope_finds_none());
+    let parsed = [Some(unserved)];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..])];
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    // One HSP of subject 0 of 10 residues, in frame +1 of each translated row (30 nucleotides).
+    let hit = |(q_end, s_end): (usize, usize)| {
+        PairwiseHit::from(Hit {
+            q_start: 1,
+            q_end,
+            s_start: 1,
+            s_end,
+            length: 10,
+            raw_score: 50,
+            bit_score: 50.0,
+            e_value: 0.02,
+            ..make_hit()
+        })
+    };
+    let found = [((0, 0), query)];
+    // Another query's found record leaves query 0's section as its own records give it.
+    let other = [((1, 0), Arc::clone(&found[0].1))];
+    for program in ["blastx", "tblastn", "tblastx"] {
+        let rows = [match program {
+            "blastx" => hit((30, 10)),
+            "tblastn" => hit((10, 30)),
+            _ => hit((30, 30)),
+        }];
+        let section = |records: FoundRecords<'_>| {
+            let group = blastp_report_group(
+                view.report_sort(sort),
+                0,
+                (&rows, crate::report::hit_sort::GivenScores::NONE),
+                &titles,
+                section_joins(&parsed),
+            )
+            .expect("hits");
+            let records = (&parsed[..], records, None);
+            match program {
+                "blastx" => blastx_section_hsps(1, &group, records, |_| false, &[]),
+                "tblastn" => tblastn_section_hsps(1, &group, records, |_| false),
+                _ => tblastx_section_hsps(1, &group, records, |_| false, 30, &[]),
+            }
+        };
+        assert!(!section(FoundRecords::new(&found)).is_empty(), "{program}");
+        assert!(section(FoundRecords::default()).is_empty(), "{program}");
+        assert!(section(FoundRecords::new(&other)).is_empty(), "{program}");
+    }
+}
+
+// Line RG-KB item X7-3 PR-D review D6b MEDIUM-1: two database subjects that NCBI's scope finds as
+// one query Bioseq (by two of its Seq-ids, as `gi|123` and `ref|NP_000001.1|` of the query
+// `>gi|123|ref|NP_000001.1|`) are one `CAlnMixSeq` (alnseq.cpp:226-258, keyed by the Bioseq
+// handle): the records written in their places are copies of that query's record, one with the
+// other subject's skipped id (`found_record`), and every section's HSPs of both get the first's
+// row, also around a subject found as another query and where the found query is the section's own
+// (`Hsps::set_query_bioseq` of that row). With a row per subject (before) the keys were
+// `[0, 1, 2]` and the own Bioseq the last subject's.
+#[test]
+fn subjects_found_as_one_query_share_its_row() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let parsed: Vec<_> = [&b"AB000001"[..], b"AB000002", b"AB000003"]
+        .into_iter()
+        .map(|accession| {
+            let id = ParsedSeqId::Genbank(TextseqId {
+                accession: Some(accession.to_vec()),
+                version: Some(1),
+                ..TextseqId::default()
+            });
+            let set = DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            };
+            Some(Arc::new(ParsedSubject::new(set).unwrap()))
+        })
+        .collect();
+    let query_record = |id: &str| {
+        let ids = BelievedIds::new(generated_ids(id), SeqLocStrand::Unknown);
+        Arc::new(ParsedSubject::of_record(&ids, b"q"))
+    };
+    let (q2, q3) = (query_record("Query_2"), query_record("Query_3"));
+    assert!(
+        q2.record_bioseq_ids().is_some()
+            && parsed[0].as_ref().unwrap().record_bioseq_ids().is_none()
+    );
+    let copy = Arc::new(ParsedSubject::clone(&q2).with_skipped_id(b"NP_000001.1".to_vec()));
+    let found = [((0, 0), Arc::clone(&q2)), ((0, 1), q3), ((0, 2), copy)];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    for program in ["blastx", "tblastn", "tblastx", "blastp"] {
+        // One HSP of 10 residues per subject, the better first (in frame +1 of a translated row).
+        let (q_end, s_end) = match program {
+            "blastx" => (30, 10),
+            "tblastn" => (10, 30),
+            "tblastx" => (30, 30),
+            _ => (10, 10),
+        };
+        let rows: Vec<PairwiseHit> = (0..3u32)
+            .map(|s_idx| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    q_start: 1,
+                    q_end,
+                    s_start: 1,
+                    s_end,
+                    length: 10,
+                    raw_score: 60 - 5 * s_idx as i32,
+                    bit_score: 60.0 - 5.0 * f64::from(s_idx),
+                    e_value: 1e-10 * 10f64.powi(s_idx as i32),
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let group = blastp_report_group(
+            view.report_sort(sort),
+            0,
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            &titles,
+            section_joins(&parsed),
+        )
+        .expect("hits");
+        assert_eq!(group.aligned(3), [0, 1, 2], "{program}");
+        for own in [false, true] {
+            let is_query = |s_idx: u32| own && s_idx != 1;
+            let records = (&parsed[..], FoundRecords::new(&found), None);
+            let hsps = match program {
+                "blastx" => blastx_section_hsps(3, &group, records, is_query, &[]),
+                "tblastn" => tblastn_section_hsps(3, &group, records, is_query),
+                "tblastx" => tblastx_section_hsps(3, &group, records, is_query, 30, &[]),
+                _ => blastp_section_hsps(
+                    3,
+                    &group,
+                    records,
+                    is_query,
+                    |_| crate::report::query_anchored::SeqKey::Query,
+                    false,
+                ),
+            };
+            assert_eq!(
+                hsps.subject_keys(),
+                (vec![0, 1, 0], own.then_some(0)),
+                "{program} own {own}"
+            );
+        }
+    }
+}
+
+// Line RG-KB item X7-3 PR-D review D7 LOW-A: the search's check before the report's first byte
+// (`AnchoredFinds::refuse_aborts`, which asks a query with `has_other_molecule_find`, and
+// `anchored_section_stop`, whose `merged` names a subject found of the other molecule) merges a
+// BLASTX section without the query's own Bioseq whose subject NCBI's scope finds as a nucleotide
+// query, and gives the writer's refusal where NCBI crashes. The HSPs are those of NCBI BLAST+
+// 2.17.0's probe (remaining-gaps-20261112/K/kb/ix73/reviewD7/p5, row bx_i1_61_1: exit 139 after
+// the version line): the query q1 (360 nucleotides, frame +1) against s1 `gi|123` (121
+// residues, BTOP `61-W59`), which the scope finds as the nucleotide query
+// `gi|123|ref|NM_000001.1|`, and against s3 (120 residues). With a find of the program's
+// molecule, or none, nothing is merged.
+#[test]
+fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::common::GapEditOp::{Del, Sub};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let hit = |s_idx: u32, s_end: usize, raw_score: i32, e_value: f64, ops: Vec<_>| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 360,
+            s_start: 1,
+            s_end,
+            length: s_end,
+            raw_score,
+            bit_score: f64::from(raw_score) / 2.0,
+            e_value,
+            query_frame: 1,
+            query_length: 360,
+            gap_info: Some(ops),
+            ..make_hit()
+        })
+    };
+    let rows = [
+        hit(0, 121, 640, 1.42e-92, vec![Sub(61), Del(1), Sub(59)]),
+        hit(1, 120, 530, 1.8e-75, vec![Sub(120)]),
+    ];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 2];
+    let parsed: [Option<Arc<ParsedSubject>>; 2] = [None, None];
+    let ids = BelievedIds::new(generated_ids("Query_2"), SeqLocStrand::Unknown);
+    let records = [((0, 0), Arc::new(ParsedSubject::of_record(&ids, b"q2")))];
+    let record = QueryRecordRef {
+        believed: None,
+        local_id: "Query_2",
+        title: b"q2",
+        length: 360,
+        letters: &[],
+        source: None,
+    };
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    let refuse = |seen: &FoundShown, records: &[FoundRecord]| {
+        AnchoredFinds::new(
+            1,
+            FoundRecords::new(records),
+            ReportedFinds::new(seen.numbered_from(0), None, &[]),
+            true,
+        )
+        .refuse_aborts(
+            view,
+            sort,
+            2,
+            |_| SectionRows::Blastx,
+            (&rows, &titles, &parsed, None),
+            |_| None,
+            "blastx",
+        )
+    };
+    let mut nucleotide = FoundShown::default();
+    nucleotide.note_generated((0, 0), Some(record), false);
+    let error = refuse(&nucleotide, &records).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "-outfmt 1 to 4 with a subject whose Seq-id names a nucleotide query or database \
+         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
+         alignments (it reads that subject's rows as nucleotide rows there, and crashes)"
+    );
+    let mut protein = FoundShown::default();
+    protein.note_generated((0, 0), Some(record), true);
+    assert!(refuse(&protein, &records).is_ok());
+    assert!(refuse(&FoundShown::default(), &[]).is_ok());
 }
 
 #[test]
@@ -3510,4 +4143,61 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         " ".repeat(25),
     );
     assert_eq!(String::from_utf8(output).unwrap(), expected);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+// Line WPUB, review 11 B2 and S1 (rows `db.sortjoin.blastx.pf1.found.1`, `...tblastn.found.b1.1`):
+// a hit of two subjects of which the scope finds one as a query, read one by one. The other one's
+// HSPs are a row of their own, not the found query's, whichever subject the hit is; and the
+// query's own Bioseq is known where only the subject shown in the hit is found as it.
+#[test]
+fn a_hit_of_a_found_and_an_unfound_subject_has_two_rows() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    let ids = BelievedIds::new(generated_ids("Query_1"), SeqLocStrand::Unknown);
+    let query = Arc::new(ParsedSubject::of_record(&ids, b"q"));
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
+    let one_by_one = HitLoads::default();
+    let keys = |found: u32, subjects: &[u32], loads: Option<&HitLoads>| {
+        let hits: Vec<PairwiseHit> = (subjects.iter())
+            .map(|&s_idx| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let query_hits: Vec<_> = hits.iter().enumerate().collect();
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |_, _| true)
+                .unwrap();
+        let records = [((0, found), Arc::clone(&query))];
+        blastp_section_hsps(
+            1,
+            &group,
+            (&[None, None, None], FoundRecords::new(&records), loads),
+            |s_idx| s_idx == found,
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .subject_keys()
+    };
+    for loads in [None, Some(&one_by_one)] {
+        assert_eq!(keys(0, &[0, 1], loads), (vec![0, 1], Some(0)));
+        assert_eq!(keys(1, &[0, 1], loads), (vec![0, 1], Some(1)));
+        // Two that the scope does not find: the one it loads first gives both.
+        assert_eq!(keys(0, &[0, 1, 2], loads), (vec![0, 1, 1], Some(0)));
+        assert_eq!(keys(2, &[0, 1, 2], loads), (vec![0, 0, 2], Some(2)));
+    }
+    // Review 12 B1 (`PRE_FETCH_SEQS_LIMIT=1 blastx -db h1.pd -outfmt 1`): BLASTX's walk does not
+    // leave the found subjects out, so its loads note a row for one, that of the other subject.
+    // The scope loads nothing for it: neither the other one's HSPs nor a third's are in its row.
+    let noted = HitLoads::with_held_rows(&[(0, 1)]);
+    assert_eq!(keys(0, &[0, 1], Some(&noted)), (vec![0, 1], Some(0)));
+    assert_eq!(keys(1, &[0, 1], Some(&noted)), (vec![0, 1], Some(1)));
+    assert_eq!(keys(0, &[0, 1, 2], Some(&noted)), (vec![0, 1, 1], Some(0)));
+    // The other way round: a row noted for the other subject that is the found one's.
+    let noted = HitLoads::with_held_rows(&[(1, 0)]);
+    assert_eq!(keys(0, &[0, 1], Some(&noted)), (vec![0, 1], Some(0)));
 }

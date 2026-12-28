@@ -2745,6 +2745,10 @@ fn units_equal_the_masked_reference(
     let mut knobs = Rng(seeds.1);
     let mut combos = [[0usize; 2]; 4];
     let mut settings = std::collections::BTreeSet::new();
+    // One worker's taker over the subjects of every case (batches of other groups, frames and
+    // forms), and how often its lists were filled after a subject that left them there.
+    let mut kept = XTaker::default();
+    let (mut lists_left, mut refilled) = (false, 0usize);
     for case_no in 0..cases {
         let matrix_no = knobs.below(tables.len() as u64) as usize;
         let alphabet_no = knobs.below(alphabets.len() as u64) as usize;
@@ -3048,6 +3052,46 @@ fn units_equal_the_masked_reference(
                 "case {case_no}: merged hit {k} (1 thread)"
             );
         }
+        // The same subject between two that save no init HSP (their frames hold a letter of no
+        // word of the queries, one is shorter than a word), all on `kept` by the statements of the
+        // subject loop (`blast_engine/subject_prep.rs`): lists that an earlier subject left,
+        // longer or shorter than the next one's, change nothing.
+        let none = |lens: &[usize]| -> Vec<QueryFrame> {
+            let frames = FRAMES.iter().zip(lens);
+            frames
+                .map(|(&f, &len)| frame(f, &vec![aa("*")[0]; len]))
+                .collect()
+        };
+        let (before, after) = (none(&[70, 1, 40, 90]), none(&[50]));
+        for s_frames in [&before, &s_frames, &after] {
+            let inp = XSubject {
+                s_frames_preliminary: s_frames,
+                s_frames,
+                ..inp
+            };
+            let fresh = pp.run_subject_units(&inp, &serial, &mut XTaker::default());
+            let got = pp.run_subject_units(&inp, &serial, &mut kept);
+            refilled += usize::from(lists_left);
+            assert_eq!(got.frame_chunks, fresh.frame_chunks, "case {case_no}");
+            assert_eq!(got.units.len(), fresh.units.len(), "case {case_no}");
+            assert_eq!(got.records(), fresh.records(), "case {case_no}");
+            lists_left = got.records() == 0 && kept.scratch.is_some();
+            if got.records() == 0 {
+                got.keep_lists(&mut kept);
+                continue;
+            }
+            // The subject loop drops the scratch here; every other case keeps it, so that the
+            // next subject also meets a used table without lists.
+            if case_no % 2 == 0 {
+                kept.scratch = None;
+            }
+            let got = XPairPar::<MatrixScore>::merge_subject(got, &inp);
+            let want = XPairPar::<MatrixScore>::merge_subject(fresh, &inp);
+            assert_eq!(got.len(), want.len(), "case {case_no}: a kept taker");
+            for (k, (a, b)) in got.iter().zip(&want).enumerate() {
+                assert!(x_same_hit(a, b), "case {case_no}: hit {k} of a kept taker");
+            }
+        }
         for threads in [4usize, 8] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
                 let got = XPairPar::<MatrixScore>::merge_subject(
@@ -3064,6 +3108,8 @@ fn units_equal_the_masked_reference(
         }
     }
     assert_eq!(sent_units, if sent_expected { units } else { 0 });
+    // The case's own subject comes after `before`, and the next case's `before` after `after`.
+    assert!(refilled > cases, "refilled {refilled}");
     XMaskedSeen {
         units,
         masked_units,

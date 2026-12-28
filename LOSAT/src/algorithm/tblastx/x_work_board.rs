@@ -248,7 +248,7 @@ impl<'a> XHeldSeat<'a> {
 
     /// Takes the units off the seat and returns when every unit a helper took has run: whether one
     /// of them panicked. The seat has no units after it, so a second call waits for nothing.
-    fn settle(&mut self) -> bool {
+    fn finish_units(&mut self) -> bool {
         let (n, next) = XSeat::split(self.seat.units.swap(0, Ordering::AcqRel));
         let wanted = next.min(n) - std::mem::take(&mut self.own);
         let mut panicked = false;
@@ -270,7 +270,7 @@ impl<'a> XHeldSeat<'a> {
 
 impl Drop for XHeldSeat<'_> {
     fn drop(&mut self) {
-        self.settle();
+        self.finish_units();
         self.seat.held.store(false, Ordering::Release);
     }
 }
@@ -517,7 +517,7 @@ impl XBoard {
             taker.scratch = None;
         }
         // Waits for the units that others took.
-        let panicked = held.settle();
+        let panicked = held.finish_units();
         drop(held);
         assert!(
             !panicked,

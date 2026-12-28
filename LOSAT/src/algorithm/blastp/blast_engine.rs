@@ -16195,17 +16195,11 @@ fn report_call(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
-            // A later format's writer that writes its own reads' texts reads the subjects one by
-            // one too (`QueryWarnings::writes_own_reads`). The first format's reads one by one are
-            // not those of a format whose batches prefetch by the other answer, also where that
-            // is the first written one (`lead_posts`).
-            match (first_lines, warnings.writes_own_reads()) {
-                _ if by_other.is_some() => warnings,
-                (Some(_), _) => warnings
-                    .with_subject_reads(prefetched.subject_reads.queries())
-                    .with_held_arrivals(&prefetched.held_arrivals),
-                (None, true) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
-                (None, false) => warnings,
+            let of = (first_lines.is_some(), by_other);
+            let warnings = warnings.with_reads_of_first(prefetched.subject_reads.queries(), of);
+            match of {
+                (true, None) => warnings.with_held_arrivals(&prefetched.held_arrivals),
+                _ => warnings,
             }
         });
         let format_result = write_format_report(

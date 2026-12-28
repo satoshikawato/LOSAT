@@ -971,8 +971,10 @@ pub(super) fn render(
     // format's standard error (the diagnostics, or a later format's receiver where the caller
     // gives one) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
-    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts, also
-    // as the first written format, where those before it failed alone.
+    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // neither the prefetch's (`lead_posts`) nor those of the reads one by one
+    // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
+    // it failed alone.
     let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
         (outputs.formats.iter()).map(super::database::format_prefetch),
     );
@@ -1091,13 +1093,8 @@ pub(super) fn render(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&tabular.title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`query_reads`), and so does a later format's that writes its own
-            // reads' texts (`QueryWarnings::writes_own_reads`).
-            match first.is_some() || warnings.writes_own_reads() {
-                true => warnings.with_subject_reads(query_reads),
-                false => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();

@@ -1024,7 +1024,12 @@ fn write_run(
                 results,
                 search_options.gapped,
                 asks,
-                (&mut *diagnostics, archive),
+                (&mut *diagnostics, archive, &mut |read, diagnostics| {
+                    let refused = refusals.iter().map(|refusal| refusal.refused());
+                    let formats = written_formats(resolved, refused);
+                    let later = (&mut *later, later_search);
+                    write_read_post(read, &formats, later, (diagnostics, archive))
+                }),
             )?,
             // `-subject`: the remap of the batch's Seq-aligns may stop the run here
             // (`native::subject_remap_stop`).
@@ -1072,10 +1077,10 @@ fn write_run(
             if let Some(handle) = archive {
                 handle.set_muted(true);
             }
+            let refused = refusals.iter().map(|refusal| refusal.refused());
             write_prefetch_posts(
                 &prefetch_posts,
-                resolved,
-                refusals.iter().map(|refusal| refusal.refused()),
+                &written_formats(resolved, refused),
                 (&mut *later, later_search),
                 &mut *diagnostics,
             )?;
@@ -1501,28 +1506,77 @@ fn write_run(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// Writes `posts`, the texts of a batch's prefetch (`native::reported_batch`, which prefetches for
-/// the call's first format), to the standard error of each format whose run alone makes that
-/// prefetch (`run_part_stderr`): not a format refused before (`refused`, by format), nor one whose
-/// batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
-/// (`FormatBatches::answers_by_other`: the BLAST archive after outfmt 6), also where that is the
-/// first written one. The rule of the other programs' posts (`diag_log::Posts::write_own`,
-/// `led_by`), whose reports write them; BLASTX's prefetch comes before its batch's reports.
-fn write_prefetch_posts(
-    posts: &[u8],
+/// The formats of the call that a batch still writes (not `refused`), each by its index with its
+/// throw answer where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the
+/// call's first format's (`FormatBatches::answers_by_other`: the BLAST archive after outfmt 6).
+fn written_formats(
     resolved: &[super::args::ResolvedOptions],
     refused: impl Iterator<Item = bool>,
+) -> Vec<(usize, Option<usize>)> {
+    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
+        resolved.iter().map(|options| options.prefetch_format()),
+    );
+    let formats = by_other.into_iter().enumerate().zip(refused);
+    formats
+        .filter_map(|(format, refused)| (!refused).then_some(format))
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+/// Writes `post`, NCBI's warning of the call's first read of a UTF8String header
+/// (`native::batch_titles`), of a batch that writes `formats` ([`written_formats`]). Where a load
+/// of the first format's posted it before (`Posts::archive_alone`), it is a line of the formats of
+/// the other answer, whose runs alone make this read and not that load: of the first written
+/// format's as the other programs' (`Posts::led_by`), of a later one's receiver
+/// (`Posts::write_own`), which are given it before their own batch's prefetch texts
+/// ([`write_prefetch_posts`]) as theirs.
+fn write_read_post(
+    post: &crate::report::diag_log::Posts,
+    formats: &[(usize, Option<usize>)],
+    (later, later_search): (
+        &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
+        bool,
+    ),
+    (diagnostics, archive): (
+        &mut dyn Write,
+        Option<&crate::report::archive::ArchiveHandle>,
+    ),
+) -> io::Result<()> {
+    if post.has_text() {
+        return post.write(diagnostics, archive);
+    }
+    for (place, &(index, by_other)) in formats.iter().enumerate() {
+        let of = (&mut *later, index, later_search);
+        let mut quiet = io::sink();
+        let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics, &mut quiet);
+        match (place, by_other) {
+            (0, Some(_)) => post.led_by(by_other, false).write(&mut stderr, archive)?,
+            (0, None) => post.write(&mut stderr, archive)?,
+            (_, Some(_)) => post.write_own(None, false, by_other, &mut stderr)?,
+            (_, None) => {}
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// Writes `posts`, the texts of a batch's prefetch (`native::reported_batch`, which prefetches for
+/// the call's first format), to the standard error of each of the formats that the batch still
+/// writes, `formats` ([`written_formats`]), whose run alone makes that prefetch
+/// (`run_part_stderr`): none whose batches prefetch by the other answer, also where that is the
+/// first written one. The rule of the other programs' posts (`diag_log::Posts::write_own`,
+/// `led_by`), whose reports write them; BLASTX's prefetch comes before its batch's reports, and
+/// the read that those formats make instead before it ([`write_read_post`]).
+fn write_prefetch_posts(
+    posts: &[u8],
+    formats: &[(usize, Option<usize>)],
     (later, later_search): (
         &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
         bool,
     ),
     diagnostics: &mut dyn Write,
 ) -> io::Result<()> {
-    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
-        resolved.iter().map(|options| options.prefetch_format()),
-    );
-    let written = (refused.zip(by_other).enumerate()).filter(|(_, (refused, _))| !refused);
-    for (place, (index, (_, by_other))) in written.enumerate() {
+    for (place, &(index, by_other)) in formats.iter().enumerate() {
         if by_other.is_none() {
             let of = (&mut *later, index, later_search);
             run_part_stderr(of, place == 0, &mut *diagnostics, &mut io::sink()).write_all(posts)?;

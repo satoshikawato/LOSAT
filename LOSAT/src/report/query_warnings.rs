@@ -1421,11 +1421,21 @@ impl<'a> QueryWarnings<'a> {
         self
     }
 
-    /// Whether this format writes the texts of its own reads of the subjects
-    /// (`with_own_lines`): its writer takes the reads one by one (`with_subject_reads`) as the
-    /// first format's does.
-    pub(crate) fn writes_own_reads(&self) -> bool {
-        self.own_reads.is_some()
+    /// [`QueryWarnings::with_subject_reads`] of `reads`, those that the call's first format makes
+    /// one by one, where the format's own run makes them too: the call's first written format
+    /// (`first`) and a later one that writes its own reads' texts (`with_own_lines`), but none
+    /// whose batches prefetch by the other answer than the first format's (`by_other`: its throw
+    /// answer, `FormatBatches::answers_by_other`), whose reads are not the first's
+    /// (`Posts::other_answer`).
+    pub(crate) fn with_reads_of_first(
+        self,
+        reads: &'a [QueryReads],
+        (first, by_other): (bool, Option<usize>),
+    ) -> Self {
+        match by_other.is_none() && (first || self.own_reads.is_some()) {
+            true => self.with_subject_reads(reads),
+            false => self,
+        }
     }
 
     /// These warnings with the model's texts of the loads of the held database reports' `Hit`s

@@ -1434,3 +1434,115 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
         "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 tests/db_search/t5/npig1",
     );
 }
+
+/// The databases of the tests below, whose titles hold a UTF8String: the later batch's reported
+/// sequence is one of the first's, which only a prefetch or a report's own read loads there.
+const DUP5: [(&str, &str, &str); 3] = [
+    (
+        "blastx",
+        "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/pdo_none",
+        "tests/db_search/t5/hd_q.fna",
+    ),
+    (
+        "tblastn",
+        "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 tests/db_search/t5/ndo_none",
+        "tests/db_search/t5/hd_q.faa",
+    ),
+    (
+        "tblastx",
+        "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 tests/db_search/t5/ndo_none",
+        "tests/db_search/t5/hd_q.fna",
+    ),
+];
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+/// NCBI's warning (803.10), which comes once per process, in the text of a Seq-align format or the
+/// archive (outfmt 8, 11) after a format that prefetches or reads its subjects one by one, whose
+/// run posts it at such a load in the first batch: the run alone of outfmt 8 and 11 posts it at
+/// the read of the second batch's titles (`Posts::archive_alone`), once in each, as in NCBI BLAST+
+/// 2.17.0 (findings M1 and L1 of round 6 of PR #2426's review: BLASTX lost it there, and TBLASTN
+/// and TBLASTX wrote it twice without a prefetch).
+fn assert_title_warning_once_beside_other_answer() {
+    for (program, db, query) in DUP5 {
+        let mut argv = vec!["losat", program, "-db", db, "-query", query];
+        argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
+        let outfmts = ["0", "5", "6", "7", "8", "11"];
+        for (outfmt, (_, posts)) in outfmts.iter().zip(alone(&argv, &outfmts)) {
+            let warnings = String::from_utf8_lossy(&posts).matches("(803.10)").count();
+            assert_eq!(warnings, 1, "{program}: outfmt {outfmt} alone");
+        }
+        for formats in [
+            &["6", "8"][..],
+            &["6", "11"],
+            &["6", "7", "11"],
+            &["0", "8"],
+            &["5", "8"],
+        ] {
+            for web in [true, false] {
+                ended_alone(&argv, formats, web);
+            }
+        }
+    }
+}
+
+/// [`assert_title_warning_once_beside_other_answer`] where outfmt 0, 5, 6 and 7 prefetch.
+#[test]
+fn a_seq_align_format_has_its_own_title_warning_after_a_prefetch() {
+    let test = "a_seq_align_format_has_its_own_title_warning_after_a_prefetch";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_title_warning_once_beside_other_answer();
+    }
+}
+
+/// [`assert_title_warning_once_beside_other_answer`] where they read their subjects one by one.
+#[test]
+fn a_seq_align_format_has_its_own_title_warning_after_reads_one_by_one() {
+    let test = "a_seq_align_format_has_its_own_title_warning_after_reads_one_by_one";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_title_warning_once_beside_other_answer();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The texts of the reads that outfmt 6 and 5 make one by one (without a prefetch) are none of
+/// outfmt 8's, whose run reads no subject: the taxonomy database's message, as in NCBI BLAST+
+/// 2.17.0 (finding L1 (b) of round 6 of PR #2426's review).
+#[test]
+fn a_seq_align_format_has_no_text_of_another_format_s_reads_one_by_one() {
+    let test = "a_seq_align_format_has_no_text_of_another_format_s_reads_one_by_one";
+    let vars = [
+        ("BATCH_SIZE", "1"),
+        ("PRE_FETCH_SEQS_LIMIT", "0"),
+        ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let db = "tests/db_search/multidb/na tests/db_search/multidb/nut";
+    let programs = [
+        ("tblastn", "tests/db_search/multidb/mix2_qt.faa"),
+        ("tblastx", "tests/db_search/multidb/mix2_q.fna"),
+    ];
+    for (program, query) in programs {
+        let mut argv = vec!["losat", program, "-db", db, "-query", query];
+        argv.extend(["-evalue", "1e-10"]);
+        if program == "tblastx" {
+            argv.extend(["-max_hsps", "1"]);
+        }
+        let outfmts = ["6", "8"];
+        for (outfmt, (_, posts)) in outfmts.iter().zip(alone(&argv, &outfmts)) {
+            let message = "Tax database file has wrong magic number.";
+            assert_eq!(
+                String::from_utf8_lossy(&posts).contains(message),
+                *outfmt == "6",
+                "{program}: outfmt {outfmt} alone"
+            );
+        }
+        for formats in [["6", "8"], ["5", "8"]] {
+            for web in [true, false] {
+                ended_alone(&argv, &formats, web);
+            }
+        }
+    }
+}

@@ -6164,15 +6164,8 @@ fn post_process_hits_and_write(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`BlastnReportInputs::query_reads`), and so does a later format's
-            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`), unless its
-            // batches prefetch by the other answer (`other_answer`), which are not the first's.
-            let as_first = first.is_some() || warnings.writes_own_reads();
-            match by_other[format_index].is_none() && as_first {
-                true => warnings.with_subject_reads(report.query_reads),
-                false => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(report.query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();

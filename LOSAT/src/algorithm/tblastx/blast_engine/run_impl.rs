@@ -3088,8 +3088,10 @@ fn write_tblastx_outputs(
     // standard error (the diagnostics, or a later format's receiver where the caller gives one)
     // at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
-    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts, also
-    // as the first written format, where those before it failed alone.
+    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // neither the prefetch's (`lead_posts`) nor those of the reads one by one
+    // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
+    // it failed alone.
     let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
         (output_formats.iter()).map(|format| format.prefetch_format()),
     );
@@ -3193,13 +3195,8 @@ fn write_tblastx_outputs(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(run.title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`TblastxReportRun::query_reads`), and so does a later format's
-            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`).
-            match first.is_some() || warnings.writes_own_reads() {
-                true => warnings.with_subject_reads(run.query_reads),
-                false => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(run.query_reads, of)
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.

@@ -971,7 +971,7 @@ fn run_inner(
                 results,
                 options.gapped,
                 asks,
-                (&mut posts, None),
+                (&mut posts, None, &mut |read, posts| read.write(posts, None)),
             )
             .inspect_err(drop_held)?,
             None => None,
@@ -1366,6 +1366,13 @@ fn reported_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// How a run writes the post of [`batch_titles`]' first read of a UTF8String header to its
+/// diagnostics: with the archive's handle, which alone saves a post for the BLAST archive alone
+/// (`Posts::archive_alone`), and in a call of several formats to those whose run alone posts it
+/// (`local::write_read_post`).
+pub(super) type WriteRead<'a> =
+    &'a mut dyn FnMut(&crate::report::diag_log::Posts, &mut dyn Write) -> io::Result<()>;
+
 /// The titles of the reported sequences of the query batch `results` of a `-db` search
 /// (`ReportedSubjects::read_titles`, for the reports that `asks` names), read where
 /// NCBI's traceback makes the batch's Seq-aligns, before the batch's prefetch, after the hit lists
@@ -1374,8 +1381,8 @@ fn reported_error(error: anyhow::Error) -> anyhow::Error {
 /// read (the batch's search failed with that error).
 /// NCBI's warning of its first read of a UTF8String header (`BatchTitles::utf8`, or that of the
 /// failed read) is written to `diagnostics` there: after the batch's reader messages and request
-/// posts, before its prefetch; then NCBI's posts of the titles that the batch's Seq-aligns read,
-/// with those of the loads of a prefetch whose reads LOSAT writes
+/// posts, before its prefetch (by `write_read`); then NCBI's posts of the titles that the batch's
+/// Seq-aligns read, with those of the loads of a prefetch whose reads LOSAT writes
 /// (`common::database::batch_title_posts`, `TitleReads::Prefetched`; or those before a failed
 /// read, `ErrorAfterBatchReports::title_posts`), each one message of the run's BLAST archive
 /// (`archive`, `diag_log::Posts::write`).
@@ -1385,9 +1392,10 @@ pub(super) fn batch_titles(
     results: &mut [BatchResults],
     gapped: bool,
     asks: ReportedAsks,
-    (diagnostics, archive): (
+    (diagnostics, archive, write_read): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
+        WriteRead<'_>,
     ),
 ) -> Result<Option<super::database::BatchTitles>> {
     use super::x_timing::Run as XRun;
@@ -1417,10 +1425,8 @@ pub(super) fn batch_titles(
         &database.db,
         database.post_prefix().as_deref(),
     );
-    // With the archive's handle: a post for the BLAST archive alone only it saves
-    // (`Posts::archive_alone`).
     if let Some(posts) = &utf8 {
-        posts.write(diagnostics, archive)?;
+        write_read(posts, &mut *diagnostics)?;
     }
     // Whether the batch posted it on the diagnostics (not for the archive alone).
     let utf8_posted = utf8

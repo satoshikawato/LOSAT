@@ -3441,13 +3441,21 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
+        // Where only a later format of the call prefetches (outfmt 6 after outfmt 8), such a batch
+        // stops that format's run alone, not the first's: the call's one search ends there.
+        let later_prefetch = prefetch.later();
+        let stop_asked = if first_prefetches {
+            Some(prefetch)
+        } else {
+            later_prefetch
+        };
+        let mut prefetch_stop = if let (Some(database), Some(asked)) = (database, stop_asked) {
             super::database::prefetch_stop(
                 &database.db,
                 &titles,
                 &results,
                 &spans,
-                (prefetch, resolved.gapped, pssm.is_some()),
+                (asked, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -3458,6 +3466,11 @@ fn search(
         } else {
             None
         };
+        if let (Some((_, subjects)), Some(database), Some(_)) =
+            (&prefetch_stop, database, later_prefetch)
+        {
+            return Err(database.later_stop_refusal(subjects));
+        }
         if let Some((span, _)) = &prefetch_stop {
             failed = Some((
                 span.clone(),

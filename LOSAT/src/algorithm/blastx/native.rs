@@ -2035,7 +2035,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let loads_prefetch = prefetch.in_format(loads_format.prefetch, results, options.gapped);
     // Outfmt 5 beside formats of a batch's scope: their own walk, but in a call of one batch,
     // whose two scopes are one.
-    let batch_scope = asks
+    let scope_apart = asks
         .batch_scope
         .filter(|_| queries_before > 0 || run_queries != Some(queries.len()));
     let prefetch_queries = &crate::algorithm::common::database::PrefetchQueries::new(
@@ -2067,7 +2067,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             asks.throw,
             // The pairwise report reads the subjects that it shows as its writer reads them.
             asks.pairwise,
-            batch_scope.map(|(throw, _)| throw),
+            scope_apart.map(|(throw, _)| throw),
         ),
         asks.holder_tables,
         prefetch_queries,
@@ -2288,7 +2288,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     // before its hits, which loads nothing; `XmlCuts`, review 6 of line DBID loadord, H2); with
     // those of the formats of a batch's scope beside outfmt 5, whose reports no stream cuts.
     let loads = loads_prefetch.loads(loads_format.rows);
-    let batch_loads = batch_scope.map(|(_, format)| {
+    let batch_loads = scope_apart.map(|(_, format)| {
         let prefetch = loads_prefetch.in_format(format.prefetch, results, options.gapped);
         prefetch.loads(format.rows)
     });

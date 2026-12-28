@@ -5193,6 +5193,9 @@ fn run_batch_loop(
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+    // A later format of the call that prefetches where the first does not (outfmt 6 after 8).
+    let later_prefetch = super::super::database::loads_format(&outputs.formats)
+        .later_than(prefetch_format, prefetch_limit);
     // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
     let title_prefetch =
         super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
@@ -5757,7 +5760,20 @@ fn run_batch_loop(
                     }
                 }};
             }
-            if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
+            let goes_on = !run_loads.ended();
+            if let Some(later) = later_prefetch.filter(|_| goes_on) {
+                let scope = || batch_scope(input_start..input_end);
+                let seen = reports.seen.borrow();
+                super::super::database::refuse_later_stop(
+                    database,
+                    (later, prefetch_limit),
+                    ordered,
+                    &reports.titles.borrow(),
+                    &PrefetchQueries::new(start, None, &scope)
+                        .finding(seen.numbered_from(0), start..end),
+                )?;
+            }
+            if prefetches && goes_on && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {
                     // The batch's Seq-aligns (`database::seq_aligns_of`).
                     let seq_aligns = super::super::database::seq_aligns_of(ordered);

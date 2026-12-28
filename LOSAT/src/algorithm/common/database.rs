@@ -3486,6 +3486,14 @@ impl PrefetchFormat {
     pub(crate) fn batches_as(self, other: PrefetchFormat, limit: Option<i32>) -> bool {
         self.reads_at(limit) == other.reads_at(limit)
     }
+
+    /// This format, the one of a call's walk of the loads ([`FormatBatches::loads_index`]), where
+    /// it prefetches at the limit `limit` and the call's first format `first` does not: a batch
+    /// whose prefetch stops ends its run where the first format's goes on
+    /// ([`later_stop_refusal`]).
+    pub(crate) fn later_than(self, first: PrefetchFormat, limit: Option<i32>) -> Option<Self> {
+        (self.reads_at(limit) && !first.reads_at(limit)).then_some(self)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at
@@ -6037,7 +6045,7 @@ pub(crate) fn refuse_scopes_apart<'p>(
         &crate::report::db_subject::HitLoads,
         &crate::report::db_subject::HitLoads,
     ),
-    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+    parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
     program: &str,
 ) -> Result<()> {
     for (query, ordinal) in reported {
@@ -13967,6 +13975,27 @@ pub(crate) fn batch_stops<'s>(
     }
     let (map, reached) = prefetched_subjects(db, subjects, queries);
     stops_before_failure(db, &reached, map)
+}
+
+/// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of a batch of
+/// the subjects `subjects` ([`batch_stops`]; ordinal id and definition lines, `oid` names one),
+/// where the call's first format prefetches nothing and goes on (outfmt 6 after outfmt 8): it ends
+/// the call's shared search before the batch is reported, after which the library gives each
+/// format its run alone, with its own error or its reports (`ReportOutputs::search_formats_alone`).
+pub(crate) fn later_stop_refusal<'s>(
+    subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
+    oid: impl Fn(u32) -> crate::seqdb::Oid,
+    program: &str,
+) -> anyhow::Error {
+    let (ordinal, words) = subjects
+        .into_iter()
+        .find_map(|(ordinal, parsed)| Some((ordinal, parsed?.prefetch_stop_words()?)))
+        .unwrap_or_default();
+    parsed_refusal(
+        oid(ordinal),
+        &format!("{words}, in a call whose first format reads no subject before its report"),
+        program,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396 (cited

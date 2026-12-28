@@ -806,6 +806,29 @@ pub(crate) fn batch_prefetch(
     )
 }
 
+/// LOSAT's refusal of the query batch whose reported hits are `ordered` where the prefetch of a
+/// later format of the call, `format` (`shared::PrefetchFormat::later_than`), at the run's
+/// `PRE_FETCH_SEQS_LIMIT` `limit`, stops that format's run alone (`shared::batch_stops`), not the
+/// first format's (`shared::later_stop_refusal`).
+pub(crate) fn refuse_later_stop(
+    database: &TblastxDatabase,
+    (format, limit): (shared::PrefetchFormat, Option<i32>),
+    ordered: &[TblastxHsp],
+    titles: &DatabaseTitles,
+    queries: &shared::PrefetchQueries<'_>,
+) -> Result<()> {
+    if !format.runs_at(limit, seq_aligns_of(ordered))
+        || !shared::batch_stops(&database.db, prefetch_subjects(ordered, titles), queries)
+    {
+        return Ok(());
+    }
+    Err(shared::later_stop_refusal(
+        prefetch_subjects(ordered, titles).map(|subject| (subject.ordinal, subject.parsed)),
+        |ordinal| database.db.oid(ordinal),
+        database.program,
+    ))
+}
+
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
 /// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
 /// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's, `limit`: the

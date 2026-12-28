@@ -1136,7 +1136,7 @@ impl ReportedSubjects {
             let reported = report_lists.iter().enumerate().flat_map(|(report, lists)| {
                 (lists.iter())
                     .filter(|list| super::report::reported(list, gapped))
-                    .map(move |list| (report, list.oid as u32))
+                    .filter_map(move |list| Some((report, u32::try_from(list.oid).ok()?)))
             });
             shared::refuse_scopes_apart(
                 &database.db,

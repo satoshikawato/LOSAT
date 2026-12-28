@@ -482,6 +482,20 @@ impl TblastnDatabase {
         )
     }
 
+    /// LOSAT's refusal of the call where the prefetch of a batch whose reported subjects are
+    /// `subjects` (`prefetch_stop`) stops a later format's run alone (`RunPrefetch::later`), not
+    /// the first's (`shared::later_stop_refusal`).
+    pub(super) fn later_stop_refusal(
+        &self,
+        subjects: &[(u32, Option<Arc<ParsedSubject>>)],
+    ) -> anyhow::Error {
+        shared::later_stop_refusal(
+            (subjects.iter()).map(|(ordinal, parsed)| (*ordinal, parsed.as_deref())),
+            |ordinal| self.db.oid(ordinal),
+            PROGRAM,
+        )
+    }
+
     /// The stop of the prefetch of the batch of `queries` whose reported
     /// subjects are `subjects` (`prefetch_stop`): NCBI's error (a `ErrorAfterBatchReports`), or
     /// LOSAT's refusal (`shared::batch_prefetch`, after the batches before, `before`: the run's
@@ -1364,7 +1378,8 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 /// (`ParsedSubject::prefetch_stops`), with the subjects that batch reports (ordinal id, and the
 /// definition lines of one with parsed Seq-ids, `titles`): NCBI's prefetch stops the run there
 /// (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`, of the sequences of
-/// `db`), before that batch's reports. The caller asks it where the first format prefetches.
+/// `db`), before that batch's reports. The caller asks it where the first format prefetches, or
+/// where only a later one does (`RunPrefetch::later`).
 pub(super) fn prefetch_stop(
     db: &SeqDb,
     titles: &DatabaseTitles,
@@ -1830,6 +1845,13 @@ impl RunPrefetch {
     /// (`shared::prefetches_subjects_at`).
     pub(super) fn prefetches_subjects(self) -> bool {
         shared::prefetches_subjects_at(Some(self.format), self.limit)
+    }
+
+    /// The prefetch of the walk's format as that format's run alone makes it, where the first
+    /// format of the call does not prefetch (`shared::PrefetchFormat::later_than`).
+    pub(super) fn later(self) -> Option<Self> {
+        let format = self.loads.later_than(self.format, self.limit)?;
+        Some(Self { format, ..self })
     }
 
     /// Whether the prefetch of a batch of `seq_aligns` Seq-aligns is off at the run's limit
@@ -2677,7 +2699,7 @@ fn report_loads(
             let reported = hitlists.iter().enumerate().flat_map(|(query, hitlist)| {
                 (hitlist.lists().iter())
                     .filter(|list| !list.hsps.hsps.is_empty())
-                    .map(move |list| (query, list.oid as u32))
+                    .filter_map(move |list| Some((query, u32::try_from(list.oid).ok()?)))
             });
             shared::refuse_scopes_apart(
                 &database.db,

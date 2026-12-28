@@ -1809,6 +1809,15 @@ impl<'a> ReportOutputs<'a> {
         self.formats.iter().any(FormatOutput::is_archive)
     }
 
+    /// Whether an error of a report of the BLAST XML family ends this run. In a call's shared search
+    /// (`FormatRefusal::Diverges`) it ends the format, and the search goes on for the others.
+    pub(crate) fn ends_at_xml_failure(&self) -> bool {
+        self.formats.iter().any(|format| {
+            format.refusal.fails_call()
+                && crate::report::blast_xml::matrix::is_structured_xml(format.outfmt)
+        })
+    }
+
     /// `FormatsAllFailed` where every format of the outputs has failed alone
     /// (`FormatRefusal::end_if_all_failed`), else `Ok`: called by each program after a report of
     /// its formats and before what follows it, so a call whose formats all failed alone ends

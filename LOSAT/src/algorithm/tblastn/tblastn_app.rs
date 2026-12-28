@@ -4202,7 +4202,8 @@ fn failed_batch_end(
 /// (`QueryScopes::xml_failing_query` of the batches' scopes). The strategy's file holds the
 /// requests up to that batch's, whatever the number of batches after it (probe 7 of RG-F1, probe
 /// K4f of line RG). A held report that fails at the run's end, or a run that stops before, writes
-/// every request it makes.
+/// every request it makes, as a run that goes on for its other formats
+/// (`ReportOutputs::ends_at_xml_failure`).
 fn end_requests_at_xml_failure(
     outputs: &ReportOutputs<'_>,
     args: &TblastnArgs,
@@ -4210,7 +4211,8 @@ fn end_requests_at_xml_failure(
     database: Option<&TblastnDatabase>,
     batches: &QueryBatches,
 ) {
-    let Some(strategy) = args.strategy.as_ref() else {
+    let strategy = args.strategy.as_ref();
+    let Some(strategy) = strategy.filter(|_| outputs.ends_at_xml_failure()) else {
         return;
     };
     let failure = super::stage_e_report::xml_matrix_failure(

@@ -842,7 +842,8 @@ impl ArchiveHandle {
 
     /// Runs `write`, whose saved posts are held under `query` for the archives that reach it, as
     /// `at_query` holds those of a muted format, whether the format written now is an archive or
-    /// not, in place of what is held of the query (a write that failed in its middle).
+    /// not, in place of what is held of the query (a write that failed in its middle; the posts of
+    /// a search strategy request that such a write took are not made again).
     pub(crate) fn hold<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
         let saving = self.with_state(|state| {
             state.held.retain(|&(held, _)| held != query);

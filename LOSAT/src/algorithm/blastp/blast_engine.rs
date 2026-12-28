@@ -8511,7 +8511,8 @@ fn search_after_formatter(
     // search strategy's file then holds the requests up to that
     // batch's (probe 7 of RG-F1, probe K4f of line RG), whichever call writes them. A held report
     // that fails at the run's end, or a run that stops before, writes every request it makes.
-    if let Some(strategy) = args.strategy.as_ref() {
+    let strategy = args.strategy.as_ref();
+    if let Some(strategy) = strategy.filter(|_| outputs.ends_at_xml_failure()) {
         if let Some(end) = blastp_xml_matrix_failure(&args, outputs, database.is_some())
             .and_then(|failure| batches.xml_matrix_request_end(failure))
         {

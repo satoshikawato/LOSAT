@@ -5,8 +5,8 @@
 //! The database list (`tests/db_search/t5`, `make_t5.py --dup-only`) holds `gb|DUP00001.1|` twice,
 //! at OID 0 with a UTF8String title: the reads of the pairwise report, or its prefetch, post NCBI's
 //! once-per-run warning of that title (803.10) at the first query, where the archive's own run posts
-//! it at the second (`tests/archive_utf8_post.rs`). LOSAT refuses the pairwise report and outfmt 18
-//! on that list, and blastp outfmt 5, 6 and 7 too. The archive that comes next writes the posts that the refused format left
+//! it at the second (`tests/archive_utf8_post.rs`). LOSAT refuses outfmt 0, 5, 6, 7 and 18 on that
+//! list. The archive that comes next writes the posts that the refused format left
 //! (`diag_log::Posts::first_format`) to the call's diagnostics and saves none of them. The queries
 //! of `WARNED` add a warning of the reader and a query without statistics, whose result warnings
 //! no archive holds; psiblast's search ends there, with the error archive of outfmt 11 alone.
@@ -135,7 +135,12 @@ fn an_archive_after_a_refused_format_that_reads_one_by_one_saves_none_of_its_pos
 /// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws, and the archive
 /// goes on: it has the reader's warning of the last query, whose record holds a character that the
 /// reader skips, and NCBI's posts of the bytes of its title that the stream of the batch's search
-/// strategy request replaces, as outfmt 11 alone. Every program; also a second archive.
+/// strategy request replaces, as outfmt 11 alone. Every program; also a second archive. The query
+/// between them (11,000 residues) fills a batch of blastp, psiblast, blastx and tblastx, so that
+/// the last query is in a later batch than the first also without a variable, as in LOSAT Web. And
+/// a protein program's outfmt 5 that stops for a matrix name that NCBI's XML does not know
+/// (`ReportOutputs::ends_at_xml_failure`): the archive before or after it has all of that, and the
+/// strategy file every request where the archive is the first format.
 fn assert_archives_have_every_query() {
     let read = |path: &str| {
         let text = std::fs::read(path).expect("a fixture");
@@ -150,7 +155,24 @@ fn assert_archives_have_every_query() {
         letters.insert(60, b'1');
         letters
     };
+    // A linear congruential generator's letters.
+    let filler = |letters: &[u8], count: usize| {
+        let mut state = 1u32;
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            letters[(state >> 16) as usize % letters.len()]
+        })
+        .take(count)
+        .collect::<Vec<u8>>()
+    };
     let file = super::support::temp_path("archive_unreached.asn");
+    let warned = |argv: &[&str], text: &[u8]| {
+        let archive = search_called_to(argv, &[("11", false)], false, None, None, false);
+        assert_eq!(archive.result, Ok(()), "{}", argv[1]);
+        let mut windows = archive.sinks[0].windows(text.len());
+        assert!(windows.any(|window| window == text), "{}", argv[1]);
+        archive.sinks[0].len()
+    };
     let mut unlike = Vec::new();
     for (program, kind, letters) in [
         ("blastp", 'p', "faa"),
@@ -162,9 +184,17 @@ fn assert_archives_have_every_query() {
     ] {
         let [q0, q1] =
             ["hd_q0", "hd_q1"].map(|name| read(&format!("tests/db_search/t5/{name}.{letters}")));
+        let fill = match letters {
+            "faa" => filler(b"ARNDCQEGHILKMFPSTWYV", 11_000),
+            _ => filler(b"ACGT", 33_000),
+        };
         let query = TempFasta::new(
             "archive_unreached.fa",
-            &[("stop", &q1), ("digit \u{e9}", &digit_in(q0))],
+            &[
+                ("stop", &q1),
+                ("fill", &fill),
+                ("digit \u{e9}", &digit_in(q0)),
+            ],
         );
         let list = format!("tests/db_search/t5/{kind}pig1 tests/db_search/t5/{kind}ds");
         let mut argv = vec![
@@ -182,20 +212,35 @@ fn assert_archives_have_every_query() {
         }
         let table = search_called_to(&argv, &[("6", false)], false, None, None, false);
         assert!(table.result.is_err(), "{program}: outfmt 6 alone writes");
-        let archive = search_called_to(&argv, &[("11", false)], false, None, None, false);
-        assert_eq!(archive.result, Ok(()), "{program}");
-        let warning = b"Ignoring invalid residues";
-        assert!(archive.sinks[0]
-            .windows(warning.len())
-            .any(|text| text == warning));
+        let length = warned(&argv, b"Ignoring invalid residues");
         let lists: [&[&str]; 3] = [&["6", "11"], &["6", "7", "11"], &["6", "11", "11"]];
         unlike.extend(calls_unlike_alone(&argv, &lists));
         argv.extend([
             "-export_search_strategy",
             file.to_str().expect("a UTF-8 path"),
         ]);
+        // The request's posts of the title's byte outside ASCII.
+        assert!(warned(&argv, b"(803.7)") > length, "{program}");
+        let mut requested = calls_unlike_alone(&argv, &lists);
+        if program != "blastn" {
+            // Known to the search, not to NCBI's XML, which reads the name as typed.
+            argv.extend(["-matrix", "blosum62"]);
+            warned(&argv, b"(803.7)");
+            let alone = std::fs::read(&file).expect("the strategy file");
+            let xml = search_called_to(&argv, &[("5", false)], false, None, None, false);
+            assert!(xml.result.is_err(), "{program}: outfmt 5 alone writes");
+            requested.extend(calls_unlike_alone(&argv, &[&["5", "11"], &["11", "5"]]));
+            let formats = [("11", false), ("5", true)];
+            assert_eq!(
+                search_owned(&argv, &formats, false, None, None).result,
+                Ok(())
+            );
+            if std::fs::read(&file).expect("the strategy file") != alone {
+                requested.push(format!("{program}: the strategy file of {formats:?}"));
+            }
+        }
         unlike.extend(
-            calls_unlike_alone(&argv, &lists)
+            requested
                 .into_iter()
                 .map(|line| format!("-export_search_strategy: {line}")),
         );

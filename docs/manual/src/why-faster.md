@@ -2,6 +2,10 @@
 
 LOSAT runs the same algorithm as NCBI BLAST+ and makes the same decisions, so it writes the same alignments. It usually finishes sooner and uses less memory, because it changes how the computer carries out the steps, not what the algorithm decides. The searches where it is not ahead are [listed below](#where-losat-is-not-ahead).
 
+<img src="images/why-summary.svg" alt="Six steps of a search, BLAST+ on the left and LOSAT on the right: work on one thread or in a few large parts, against many small parts; lookup tables in every thread, against one set for all threads; database pages that add up in memory, against blocks that are replaced; one word hit or word at a time, against 8 hits or 16 words; one matrix cell at a time, against 16 or 32; alignments compared with nearly all the others, against only those that can matter. Both end in the same alignments. Median of 126 searches at 16 threads: LOSAT is 3.1× as fast, with 66% of BLAST+'s private memory and 22% of its peak memory" width="100%">
+
+**Six differences, roughly in the order of a search.** Each row describes the searches named in it, with BLAST+ in its default thread mode and LOSAT on a processor with AVX2. In other searches the difference may be small or absent, so the gain depends on the search. The second and third row save mainly memory, the others mainly time. Peak memory also counts database files that the system keeps in memory and can drop when memory gets tight. The small pictures are sketches, not measurements. The alignments are the same, apart from the cases listed in [Differences from NCBI BLAST+](differences.md).
+
 | Cause | Matters most in | Example |
 | --- | --- | --- |
 | [Wide gapped alignment](#gapped-alignment-many-cells-per-instruction) | `blastn`, `blastp` | This step in `blastn` (development build): BLAST+ about 650, LOSAT about 79 billion cycles |

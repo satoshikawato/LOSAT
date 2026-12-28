@@ -1,1 +1,1 @@
-- Manual: [Why LOSAT is faster and uses less memory](docs/manual/src/why-faster.md) has a figure for each of its eight main causes, with BLAST+ and LOSAT side by side.
+- Manual: [Why LOSAT is faster and uses less memory](docs/manual/src/why-faster.md) has figures with BLAST+ and LOSAT side by side: one at the top that sums up the page, and at least one for each cause.

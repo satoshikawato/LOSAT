@@ -192,7 +192,7 @@ jobs:
             echo "::warning::$TARGET: no list of the kept corpora; this search starts from the seeds and keeps no corpus"
             keep=false
           elif [ -z "$run" ]; then
-            echo "$TARGET: no earlier run has a corpus (a new target, or older than 30 days): from the seeds"
+            echo "$TARGET: no earlier run on $BRANCH has a corpus (a new branch or target, or older than 30 days): from the seeds"
           elif retry fetch "$run"; then
             echo "$TARGET: the corpus of run $run"
           else

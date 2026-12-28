@@ -53,7 +53,9 @@ gh run download <run> -p 'findings-*' -D findings    # findings/findings-<target
 `oom-...` is an oversized allocation, `timeout-...` a hang; `slow-unit-...` is no finding. The job's log has
 the panic or the sanitizer's report, and names the commit. The run keeps the inputs that add coverage, at
 most 256 MiB for a target, and the findings for the next one (artifact `corpus-<target>`, 30 days): a target
-stays red, and its search does not go on, until its finding is fixed. An artifact, not the Actions cache:
+with a kept finding stays red, and its search does not go on, until that is fixed. A job that was cancelled,
+ran out of time or could not read the old corpus keeps nothing: its finding is only in `findings-...`.
+An artifact, not the Actions cache:
 the workflow says why. To go on from that corpus here, unpack `corpus.tar.gz` into `corpus/<target>`.
 
 ## A finding

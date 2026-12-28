@@ -78,7 +78,7 @@ fn first_difference(written: &[u8], alone: &[u8]) -> String {
 /// The calls of [`assert_owned_as_alone`] in the forms `forms` (`true`: LOSAT Web's, `false`: the
 /// library's): what each call does unlike each format's command line alone, one line each (empty
 /// where every call is alike), so that a test of several calls names every one that fails.
-fn owned_unlike_alone(argv: &[&str], outfmts: &[&str], forms: &[bool]) -> Vec<String> {
+pub(super) fn owned_unlike_alone(argv: &[&str], outfmts: &[&str], forms: &[bool]) -> Vec<String> {
     let alone = alone(argv, outfmts);
     let mut unlike = Vec::new();
     for &web in forms {

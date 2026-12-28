@@ -154,4 +154,5 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-28 (fuzz case dust1 223), for the sequence of `kb12e/dust_gbgi`: `dustline` (`qn_dustline.fna`)
   `gb|AB123456.1|NMX`, its bases 181-380 and thirty `AT`, and `gb|AB123456.1|`, its bases 421-620; `dustline.skip`
   (`qn_dustline_skip.fna`) `gb|AB123456.1|`, 10 bases, which `-query_loc 15-500` skips, the first of `dustline`, and
-  `lcl|rep`, the sequence's bases 481-660.
+  `lcl|rep`, the sequence's bases 481-660. `dustlinegi` (`qn_dustlinegi.fna`) `dustline` with `gi|1234|` before the
+  second Seq-id.

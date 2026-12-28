@@ -6,7 +6,7 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::{is_acc_ver, text_accession};
@@ -15,7 +15,9 @@ use crate::seqid::mask_handle::{
     general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{exact_handle_key, KeptHandles, OwnKeys, QueryFinds};
+use crate::seqid::relation::{
+    exact_handle_key, kind_keys, weak_keys, KeptHandles, OwnKeys, QueryFinds,
+};
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
 /// its ids: the records' first, as NCBI's readers do, then the queries', each once and in the order
@@ -63,6 +65,11 @@ struct Noted {
     sam: Option<usize>,
     /// The queries' handles, for the find of several ([`ShownIds::first_added`]).
     handles: KeptHandles,
+    /// The keys by which the scope finds a query for an id of a `-subject` record, and by their
+    /// numbers the ids of the queries with one of them, which a later batch asks where the caller no
+    /// longer holds the query (BLASTX's).
+    sought: FxHashSet<u64>,
+    found: FxHashMap<usize, Box<[ParsedSeqId]>>,
 }
 
 /// The first query with an id, as a later one that repeats it is compared with it.
@@ -178,16 +185,28 @@ impl ShownIds {
     ) -> OfSeveral {
         let mut noted = self.noted();
         let noted = &mut *noted;
+        let mut keys = Vec::new();
         if !std::mem::replace(&mut noted.records, true) {
             for id in records {
                 let otherwise = noted.shows_otherwise(id);
                 since(&mut noted.misread, 0, otherwise);
+                weak_keys(id, &mut keys);
+                noted.sought.extend(OwnKeys::of(id).keys());
             }
+            noted.sought.extend(keys.drain(..));
         }
         for item in noted.read..end {
             noted.read = item + 1;
             if let Some(query) = record(item).and_then(|record| record.believed) {
                 noted.note_query(query);
+                keys.clear();
+                for id in &query.ids {
+                    keys.extend(OwnKeys::of(id).keys());
+                    kind_keys(id, &mut keys);
+                }
+                if keys.iter().any(|key| noted.sought.contains(key)) {
+                    noted.found.insert(item, query.ids.to_vec().into());
+                }
             }
         }
         noted.several(end)
@@ -203,11 +222,15 @@ impl ShownIds {
         end: usize,
         record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Option<usize> {
+        let mut noted = self.noted();
+        let Noted { handles, found, .. } = &mut *noted;
         let ids_of = |item: usize| {
-            (record(item).and_then(|found| found.believed).into_iter())
-                .flat_map(|believed| &believed.ids)
+            let kept = found.get(&item).map(|ids| &ids[..]);
+            kept.or_else(|| Some(&record(item)?.believed?.ids[..]))
+                .into_iter()
+                .flatten()
         };
-        (self.noted().handles).first_added(queries, id, end, ids_of)
+        handles.first_added(queries, id, end, ids_of)
     }
 }
 

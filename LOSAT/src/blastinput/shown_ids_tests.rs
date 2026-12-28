@@ -191,6 +191,31 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
             reads.push(read.get());
         }
     }
+    // A query that a record's id finds is kept for the batches after, whose caller does not hold it.
+    let shown = ShownIds::default();
+    let records = all("gb|KCW91004| lcl|c");
+    let index = |end| {
+        let shown = queries[..end].iter().map(|query| ("", Some(query)));
+        crate::blastinput::query_batch::index_of_shown(shown)
+    };
+    for batch in [0..2, 2..4, 4..8] {
+        let of_batch = |item: usize| {
+            let held = batch.contains(&item).then(|| &queries[item])?;
+            Some(record(held))
+        };
+        let ids = records.iter().flat_map(|ids| &ids.ids);
+        shown.read_to(batch.end, ids, &of_batch);
+        let index = index(batch.end);
+        let id = &records[0].best;
+        let taken = shown.first_added(QueryFinds::Index(&index), id, batch.end, &of_batch);
+        let all = |item: usize| Some(record(&queries[item]));
+        let wanted =
+            ShownIds::default().first_added(QueryFinds::Index(&index), id, batch.end, &all);
+        assert!(wanted.is_some() || batch.start > 0);
+        assert_eq!(taken, wanted, "{batch:?}");
+    }
+    let kept: Vec<usize> = shown.noted().found.keys().copied().collect();
+    assert!(kept.contains(&1) && !kept.contains(&0), "{kept:?}");
     // Read on: no lookup reads all the queries again.
     let last = &reads[reads.len() - 4..];
     assert!(last.iter().all(|&read| read < queries.len()), "{last:?}");

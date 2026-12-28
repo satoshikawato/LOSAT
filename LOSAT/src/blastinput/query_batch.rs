@@ -1442,28 +1442,33 @@ impl SubjectFinds {
             };
             shown.first_added(queries, id, read.end, record)
         };
-        let found = |subject: &'s crate::report::db_subject::ParsedSubject| {
-            let keys = subject.reported_keys();
-            (keys, queries.record_found(keys))
-        };
-        let finds = || {
-            (subjects.clone().into_iter())
-                .filter_map(|(_, subject)| Some((subject, found(subject).1?)))
-        };
+        // The records found, and in a call after the run's first those that no query of the call finds.
+        let judged: Vec<_> = (subjects.into_iter())
+            .filter_map(|(index, subject)| {
+                let keys = subject.reported_keys();
+                let found = queries.record_found(keys);
+                (found.is_some() || read.start == 0).then_some((index, subject, keys, found))
+            })
+            .collect();
         // Whether LOSAT shows a find as NCBI does. One query found by the accession and version that it
         // shares with the record is not the one that NCBI's scope takes where the record's id matches
         // another better (`gb|X.1|` beside `gb|X|` for `emb|X|NAMEA`; on dev too, line RG-XT item
         // subj-weak-better-version). Where several queries of a later batch find a record that an
         // earlier batch looked up, NCBI shows the record itself for those queries (on dev too, item
         // later-batch-repeat-finds-record).
-        let told_find = |(subject, find): (_, RecordFound)| match find.found {
-            Found::Query { item, .. } => taken(subject, find.own) == Some(item),
-            Found::Several { .. } => taken(subject, find.own).is_some_and(|item| item < read.start),
-            _ => true,
-        };
+        let several = |find: &RecordFound| matches!(find.found, Found::Several { .. });
         if resolved.several != OfSeveral::Refused
-            && finds().any(|(_, find)| matches!(find.found, Found::Several { .. }))
-            && !finds().all(told_find)
+            && (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several))
+            && !(judged.iter()).all(|&(_, subject, _, found)| match found {
+                Some(find) => match find.found {
+                    Found::Query { item, .. } => taken(subject, find.own) == Some(item),
+                    Found::Several { .. } => {
+                        taken(subject, find.own).is_some_and(|item| item < read.start)
+                    }
+                    _ => true,
+                },
+                None => true,
+            })
         {
             resolved.several = OfSeveral::Refused;
         }
@@ -1484,13 +1489,9 @@ impl SubjectFinds {
                     crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
                 })
         };
-        for (index, subject) in subjects {
+        for (index, subject, keys, found) in judged {
             // `None`: no query of the call finds the record (`unseen`).
-            let (keys, found) = found(subject);
             let unseen = found.is_none();
-            if unseen && read.start > 0 {
-                continue;
-            }
             let ids = subject.bioseq_ids();
             let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
                 continue;

@@ -722,14 +722,10 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
     }
     for search in (DISPLAY_ID_SEARCHES.iter()).filter(|search| search.program != "tblastn") {
         let (query, subject) = search.nucleotide;
-        // BLASTX writes such a find where its reports read no alignment (NCBI throws there), of a
-        // pair whose ids the remap's mapper does not take for one sequence.
+        // BLASTX's archive (its tables read the queries of the batch alone, and refuse the record
+        // where a batch before holds the first query).
         let (several, record, formats): (_, _, &[&str]) = match search.program {
-            "blastx" => (
-                "sp|P12345.1|",
-                "sp|P12345|",
-                &["11", "8", "6 qseqid sseqid evalue"],
-            ),
+            "blastx" => ("sp|P12345.1|", "sp|P12345|", &["11"]),
             _ => ("gb|AAQ00002.1|", "gb|AAQ00002.1|", &["6", "5", "11"]),
         };
         let records = [
@@ -796,11 +792,9 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
             }
         }
         // The batches before are written.
-        if search.program != "blastp" {
-            let outfmt = "6 qseqid sseqid evalue";
-            let (_, written) = run(&[&hit, &hit, &none, &later], outfmt);
-            assert!(!written.is_empty());
-            assert_eq!(written, run(&[&hit, &hit, &none], outfmt).1);
+        if matches!(search.program, "blastn" | "tblastx") {
+            let (_, written) = run(&[&hit, &hit, &none, &later], "6");
+            assert_eq!(written, run(&[&hit, &hit, &none], "6").1);
         }
     }
 }
@@ -884,23 +878,6 @@ fn refuses_beside_ids_shown_otherwise() {
             assert_eq!(refusals, [refused; 2], "{label} {records:?} {queries:?}");
         }
     }
-    // BLASTX's formats that read no alignment (review RVR3I I2).
-    let (own, record) = (("sp|P12345.1|", true), ("sp|P12345|", true));
-    let [other, embl] = ["gb|AAQ00009.1|", "emb|AAQ00009.1|"].map(|id| (id, false));
-    let records = [("gb|AAQ00002.1|", false), record];
-    for (records, queries, refused) in [
-        (&records[..], &[own, own, embl][..], [true; 3]),
-        (&records[..], &[own, own, other][..], [false; 3]),
-        (
-            &[record][..],
-            &[own, own, other, embl][..],
-            [false, true, true],
-        ),
-    ] {
-        let formats = ["6 qseqid sseqid evalue", "8", "11"];
-        let refusals = refusals_of(&DISPLAY_ID_SEARCHES[2], [records, queries], &formats);
-        assert_eq!(refusals, refused, "blastx {records:?} {queries:?}");
-    }
     // (One query that finds the record, and `gi|5|` after it: LOSAT's library writes the find as dev
     // does, line RG-XT item sam-repeat-best-id.)
     let names: [(&str, &[&str], bool); 7] = [
@@ -932,9 +909,32 @@ fn refuses_beside_ids_shown_otherwise() {
     }
 }
 
+/// The same in BLASTX's formats that read no alignment (NCBI throws at the alignment of such a find,
+/// where the remap's mapper takes the two ids for one sequence; review RVR3I I2), of queries
+/// whose first two are in one batch.
+fn refuses_beside_ids_shown_otherwise_in_blastx() {
+    let (own, record) = (("sp|P12345.1|", true), ("sp|P12345|", true));
+    let [other, embl] = ["gb|AAQ00009.1|", "emb|AAQ00009.1|"].map(|id| (id, false));
+    let records = [("gb|AAQ00002.1|", false), record];
+    for (records, queries, refused) in [
+        (&records[..], &[own, own, embl][..], [true; 3]),
+        (&records[..], &[own, own, other][..], [false; 3]),
+        (
+            &[record][..],
+            &[own, own, other, embl][..],
+            [false, true, true],
+        ),
+    ] {
+        let formats = ["6 qseqid sseqid evalue", "8", "11"];
+        let refusals = refusals_of(&DISPLAY_ID_SEARCHES[2], [records, queries], &formats);
+        assert_eq!(refusals, refused, "blastx {records:?} {queries:?}");
+    }
+}
+
 #[test]
 fn a_record_of_several_queries_is_refused_beside_an_id_that_ncbi_shows_otherwise() {
     refuses_beside_ids_shown_otherwise();
+    refuses_beside_ids_shown_otherwise_in_blastx();
     // Another record found as the query that NCBI's scope takes.
     let own = ("gb|AAQ00002.1|", true);
     let records = [own, ("emb|AAQ00009|NAMEA", false)];
@@ -962,6 +962,7 @@ fn a_record_of_several_queries_is_refused_beside_one_that_a_later_batch_finds() 
             assert_eq!(refusals, [refused; 2], "{} {records:?}", search.program);
         }
     }
+    refuses_beside_ids_shown_otherwise_in_blastx();
 }
 
 #[test]

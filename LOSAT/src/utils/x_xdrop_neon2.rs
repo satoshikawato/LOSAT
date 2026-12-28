@@ -41,6 +41,8 @@
 //!    and lowers `first`, `b_size`, `len2` and the buffers' write ends by
 //!    the same amount; the best cell and the traceback rows add `x_sh` back, so they keep absolute
 //!    columns, and the result is the same as with rows that hold every column.
+//! 6. Row end: E right of the last survivor is cleared after the row; the AVX2 file's 16-bit lanes
+//!    and its `EM` instances store it as 0 in the block instead.
 //!
 //! Index bytes of 32 and up (the fence sentinel, letters the kernel declines, columns past the
 //! band) give 0 through `tbl`; they reach only lanes the kernels mask or do not read, as in the

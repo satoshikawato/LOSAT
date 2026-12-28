@@ -887,8 +887,8 @@ Same values, faster computation:
   traceback calls whose scores fit 8 bits (blastn; protein traceback with an unscaled matrix, for
   example `-comp_based_stats 0`). The 16-bit kernel (`align16`) has the same row end since 2026-12-29,
   without a switch: on the wide bands of a scaled matrix (the traceback of the composition-based redo)
-  it measures the same (x0.98-1.01), on bands of one block per row (blastn with a gap extension cost of
-  9 or more) x0.90-0.93 per call.
+  it measures the same (x0.98-1.01); on bands of one block per row (for example `blastn -task blastn
+  -gapopen 10 -gapextend 10`) x0.90-0.93 (a laptop, made-up problems, wall time per call).
   The rows of the vector kernels (`XdropScratch`: H and E on 16- and 8-bit lanes and the column letters `sb`; the
   traceback rows stay a `Vec`) start on 64-byte boundaries (`Rows` in `utils/xdrop_simd.rs`, no switch: placement
   only, the same values and lengths; perf/dc-fold-lean). The 256-bit kernels store 32 bytes at `PAD + first` plus

@@ -45,19 +45,20 @@
 //!   cell count, the best cell or the traceback rows the walk (`finish`) reads.
 //! - Row end (the 16-bit lanes always; the 8-bit lanes in the `EM` instances of `align8`,
 //!   `LOSAT_X_DPEMASK`, on by default): each block stores the E of a dropped cell as 0 (minus
-//!   infinity) instead of `max(H - gap_open_extend, E - gap_extend)`, and the row no longer clears E
-//!   right of its last survivor (it also keeps the high-water mark `dirty` / `dirty8` as a max, the
-//!   same value). A dropped cell has `H < thr` and `E <= H`, so the E it passes down is below the threshold in both
-//!   forms. What differs downstream is gap states below the threshold, and the gap-extension
-//!   script bits that only such gap states decide; the walk reads such a bit only where it enters
-//!   a cell through a gap whose state is at least the threshold, so no surviving cell's score,
-//!   drop decision or script bit the walk reads changes (the argument above). Every lane right of
-//!   the last survivor was dropped in the row that last wrote it (a lane the next row reads but
-//!   this row did not write lies right of the band of the row after the one that wrote it), so it
-//!   holds 0 without the clearing. Without the clearing the next row's E loads no longer overlap
-//!   a store whose address the end of the row decides, which made them wait until that store was
-//!   written (line R, R1). On the 16-bit lanes that store ran once or more per row at a place and
-//!   for a count the row's data decide, which showed on narrow bands (one block per row).
+//!   infinity) instead of `max(H - gap_open_extend, E - gap_extend)`, and the row no longer
+//!   clears E right of its last survivor (it also keeps the high-water mark `dirty` / `dirty8`
+//!   as a max, the same value). A dropped cell has `H < thr` and `E <= H`, so the E it passes
+//!   down is below the threshold in both forms. What differs downstream is gap states below the
+//!   threshold, and the gap-extension script bits that only such gap states decide; the walk
+//!   reads such a bit only where it enters a cell through a gap whose state is at least the
+//!   threshold, so no surviving cell's score, drop decision or script bit the walk reads
+//!   changes (the argument above). Every lane right of the last survivor was dropped in the row
+//!   that last wrote it (a lane the next row reads but this row did not write lies right of the
+//!   band of the row after the one that wrote it), so it holds 0 without the clearing. Without
+//!   the clearing the next row's E loads no longer overlap a store whose address the end of the
+//!   row decides, which made them wait until that store was written (line R, R1). On the 16-bit
+//!   lanes that store ran on nearly every row, at a place and for a count the row's data
+//!   decide, which showed on narrow bands (one block per row).
 //! - Edge of the matrix on the 8-bit lanes (`LOSAT_X_DPEDGE`, the `LM` instances of `align8`; on
 //!   by default): the lanes at and past `limit` (the end of `B`, or the fence) are masked to 0 in
 //!   the one block that crosses `limit` only; the other blocks of the row skip the mask, which was

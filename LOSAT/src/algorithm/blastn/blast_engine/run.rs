@@ -10319,7 +10319,8 @@ fn check_batch_subject_finds(
             crate::report::query_bioseq::check_replaced_queries(
                 query_bioseqs,
                 finds.records(parsed),
-                (scopes, start, &has_rows),
+                (scopes, start),
+                (&has_rows, None),
                 &run,
                 program,
             )?;

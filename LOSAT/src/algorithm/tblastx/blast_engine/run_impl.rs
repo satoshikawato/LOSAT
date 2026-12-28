@@ -4621,7 +4621,8 @@ fn check_found_records(
         crate::report::query_bioseq::check_replaced_queries(
             &seen,
             finds.records(parsed),
-            (scopes, start, &has_rows),
+            (scopes, start),
+            (&has_rows, None),
             &run,
             program,
         )?;

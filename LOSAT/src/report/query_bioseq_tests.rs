@@ -7432,8 +7432,9 @@ fn described_over_batches(
             }
             let records = [(name, &sequence)];
             let has_rows = |query: usize| input[searched_at[query]].1 == 'r';
-            let start = (&scopes, searched.start, &has_rows as &dyn Fn(usize) -> bool);
-            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err() {
+            let start = (&scopes, searched.start);
+            let rows = (&has_rows as &dyn Fn(usize) -> bool, None);
+            if check_replaced_queries(&seen, records, start, rows, &run, "BLASTP").is_err() {
                 return shown + "!";
             }
         }

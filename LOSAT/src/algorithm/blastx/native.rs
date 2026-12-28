@@ -1545,10 +1545,28 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
+        let has_rows = |query: usize| {
+            results.iter().any(|batch| {
+                let lists = (query.checked_sub(first + batch.query_ordinal))
+                    .and_then(|query| batch.queries.get(query));
+                lists.is_some_and(|lists| {
+                    lists
+                        .iter()
+                        .any(|list| super::report::reported(list, options.gapped))
+                })
+            })
+        };
+        let has_letters = |query: usize| {
+            let query = query.checked_sub(first).and_then(|at| queries.get(at));
+            query.is_some_and(|query| {
+                (query.sequence.iter()).any(|letter| b"ACGTacgt".contains(letter))
+            })
+        };
         crate::report::query_bioseq::check_replaced_queries(
             &seen,
             finds.records(parsed),
-            (scopes.run(), first, &|_| true),
+            (scopes.run(), first),
+            (&has_rows, Some(&has_letters)),
             &run,
             options.program().refusal,
         )?;

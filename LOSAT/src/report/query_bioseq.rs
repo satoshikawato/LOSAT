@@ -1786,9 +1786,15 @@ impl FoundShown {
     ) -> Result<(), NotNoted> {
         use crate::seqid::relation::Found;
         // A title found among several of the queries that the caller holds, which LOSAT refused
-        // before in every run, also where no line writes it (`-num_descriptions 0`).
-        let several =
-            !twin && lookup == DisplayLookup::Lines && matches!(found, Found::Several { .. });
+        // before in every run, also where no line writes it (`-num_descriptions 0`), or beside a
+        // query of the id itself, in another batch.
+        let several = |found: Option<Found>| matches!(found, Some(Found::Several { .. }));
+        let several = !twin
+            && lookup == DisplayLookup::Lines
+            && (several(Some(found))
+                || !found.weak()
+                    && !keys.display_weak.is_empty()
+                    && several(scopes.of_query(query).display_found_weakly(keys)));
         if several && scopes.refuses_shown_find() {
             let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
             let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
@@ -3168,6 +3174,18 @@ impl FoundWriters<'_> {
             }
             FoundWriter::Sam { target_letters, .. } => target_letters,
             FoundWriter::TaxReport | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
+        })
+    }
+
+    /// Whether every writer in `self` is a table known to write nothing of a query without rows
+    /// (outfmt 6, 10 and 20; not the comment lines of outfmt 7).
+    fn shows_rows_alone(&self) -> bool {
+        use crate::report::tabular::TabularKind;
+        self.writers.iter().all(|writer| {
+            let FoundWriter::Table(Some(spec)) = writer else {
+                return false;
+            };
+            !matches!(spec.kind, TabularKind::Commented | TabularKind::TaxReport)
         })
     }
 
@@ -5659,6 +5677,35 @@ fn is_looked_up_from(
         })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
+/// Whether no searched query from `start` on that NCBI looks up by the Seq-align id of one of the
+/// protein records `records` of a BLASTX run has rows (`has_rows`), and the batch holds another query
+/// with letters (`has_letters`). NCBI cannot read the record's letters as the query's (`Incompatible sequence
+/// codings: 8 -> 4`), so such a query has no hits, and a batch of them alone fails the run (NCBI
+/// BLAST+ 2.17.0, probe `bxl.py` of h/lead150/QLX).
+#[cold]
+fn unread_in_place(
+    start: usize,
+    records: &[(Named<'_>, &ParsedSubject)],
+    run: &SeenRun<'_, '_>,
+    (has_rows, has_letters): (&dyn Fn(usize) -> bool, &dyn Fn(usize) -> bool),
+) -> bool {
+    let mut another = false;
+    let batch = start.max(run.known.start)..run.known.end;
+    for (query, record) in batch.map_while(|query| Some((query, (run.record)(query)?))) {
+        let own = record.believed.map(|own| std::slice::from_ref(&own.best));
+        let in_place = |(_, subject): &(Named<'_>, &ParsedSubject)| {
+            own.is_some_and(|own| has_handle_of(own, subject.alignment_id()))
+        };
+        if !records.iter().any(in_place) {
+            another |= has_letters(query);
+        } else if has_rows(query) {
+            return false;
+        }
+    }
+    another
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
 /// LOSAT's refusal of a batch (from the run's searched query `start`) that holds a query whose id
 /// a report of a batch before looked up for one of the found `-subject` records `records`
@@ -5670,18 +5717,17 @@ fn is_looked_up_from(
 /// Bioseq for the run, sets the later query up with its letters and shows it as that query. Not
 /// where the lookup took the record and the query repeats it ([`Named::Twin`]), nor by the display
 /// id for a description line where that repeat alone holds it ([`repeats_alone`]): SAM looks the
-/// repeat itself up by that id for the length and the letters of its own record. `has_rows`: whether
-/// a query of the batch has rows in the reports ([`is_looked_up_from`]). In a
+/// repeat itself up by that id for the length and the letters of its own record. Nor in BLASTX's
+/// tables where the later query has no rows ([`unread_in_place`]). `has_rows`: whether
+/// a query of the batch has rows in the reports ([`is_looked_up_from`]); `other_molecule`: in BLASTX,
+/// whose records are not of the queries' molecule, whether a query has letters of a base. In a
 /// program that reads its queries batch by batch; one that reads them before its search refuses
 /// the record at that first report ([`check`]).
 pub(crate) fn check_replaced_queries<'s>(
     seen: &FoundShown,
     records: impl IntoIterator<Item = (Named<'s>, &'s ParsedSubject)>,
-    (scopes, start, has_rows): (
-        &crate::blastinput::query_batch::QueryScopes,
-        usize,
-        &dyn Fn(usize) -> bool,
-    ),
+    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
+    (has_rows, other_molecule): (&dyn Fn(usize) -> bool, Option<&dyn Fn(usize) -> bool>),
     run: &SeenRun<'_, '_>,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -5693,6 +5739,10 @@ pub(crate) fn check_replaced_queries<'s>(
         return Ok(());
     }
     let looks_own_up = (writers.writers.iter()).any(FoundWriter::looks_seq_align_id_up);
+    let records: Vec<_> = records.into_iter().collect();
+    let unread = other_molecule.is_some_and(|has_letters| {
+        writers.shows_rows_alone() && unread_in_place(start, &records, run, (has_rows, has_letters))
+    });
     for (named, subject) in records {
         let keys = subject.reported_keys();
         let reports = &seen.first_reports;
@@ -5718,7 +5768,7 @@ pub(crate) fn check_replaced_queries<'s>(
                     DisplayLookup::Rows => matches!(subject.sam_lookup(), SamLookup::Display),
                 }
         };
-        if looks_own_up && own()
+        if looks_own_up && !unread && own()
             || writers.display_lookups().any(display)
                 && (twin || scopes.of_query(start).found(keys).is_none())
         {

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -1028,6 +1029,13 @@ class AggregateTests(unittest.TestCase):
 
 
 # A module with an imported shared memory and one memory.fill (WebAssembly Core binary format).
+def load_artifact_builder():
+    spec = importlib.util.spec_from_file_location("build_wasi_artifacts", REPO_ROOT / "LOSAT/tests/build_wasi_artifacts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _section(section_id: int, payload: bytes) -> bytes:
     return bytes([section_id, len(payload)]) + payload
 
@@ -1123,11 +1131,7 @@ class ThreadedGuardTests(unittest.TestCase):
         self.assertNotIn("shared_memory_guard", binary)
 
     def test_artifact_build_guards_threaded_modules_and_copies_serial_ones(self) -> None:
-        build_spec = importlib.util.spec_from_file_location(
-            "build_wasi_artifacts", REPO_ROOT / "LOSAT/tests/build_wasi_artifacts.py"
-        )
-        build = importlib.util.module_from_spec(build_spec)
-        build_spec.loader.exec_module(build)
+        build = load_artifact_builder()
         for kind in ("threaded-command", "threaded-reactor"):
             written = self.root / f"{kind}.wasm"
             record = build.write_artifact("node", kind, self.raw, written)
@@ -1143,6 +1147,37 @@ class ThreadedGuardTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             build.write_artifact("node", "threaded-command", empty, unwritten)
         self.assertFalse(unwritten.exists())
+
+    def test_artifact_builds_name_their_target_and_only_reactors_link_the_reactor_start(self) -> None:
+        build = load_artifact_builder()
+        for kind, (triple, options, _) in build.SPECS.items():
+            argv = build.cargo_argv(kind, Path("/target"), Path("/sysroot"))
+            build_argv = ["--release", "--locked", "--target", triple, *options, "--target-dir", "/target"]
+            if kind.endswith("-command"):
+                self.assertEqual(argv, ["cargo", "build", *build_argv])
+                self.assertEqual(options[:2], ["--bin", "losat"])
+            else:
+                crt = f"/sysroot/lib/rustlib/{triple}/lib/self-contained/crt1-reactor.o"
+                self.assertEqual(argv, ["cargo", "rustc", *build_argv, "--", "-C", f"link-arg={crt}", "-C", "link-arg=--entry=_initialize"])
+                self.assertEqual(options[:3], ["--lib", "--crate-type", "rlib,cdylib"])
+        # The library itself is an rlib alone: a cdylib there would cost every native build.
+        manifest = tomllib.loads((REPO_ROOT / "LOSAT/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["lib"]["crate-type"], ["rlib"])
+
+    def test_artifact_builds_select_kinds_and_refuse_files_of_the_others(self) -> None:
+        build = load_artifact_builder()
+        threaded = ["threaded-command", "threaded-reactor"]
+        self.assertEqual(build.selected_kinds(None, False), threaded)
+        self.assertEqual(build.selected_kinds(None, True), list(build.SPECS))
+        self.assertEqual(build.selected_kinds(["serial-reactor"], False), ["serial-reactor"])
+        self.assertEqual(build.selected_kinds(threaded[::-1], False), threaded)
+        out = self.root / "modules"
+        out.mkdir()
+        for name in ("losat-serial-reactor.wasm", "run_losat_wasi.js"):
+            (out / name).write_bytes(b"")
+        self.assertEqual(build.stale_outputs(out, ["serial-reactor"]), [])
+        self.assertEqual(build.stale_outputs(out, threaded), ["losat-serial-reactor.wasm", "run_losat_wasi.js"])
+        self.assertEqual(build.stale_outputs(out, list(build.SPECS)), [])
 
 
 class WorkflowTests(unittest.TestCase):

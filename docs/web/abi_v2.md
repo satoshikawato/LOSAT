@@ -43,7 +43,8 @@ this, and `web/adapter/tools/build_reactors.py` builds both artifacts and record
 identity. The reactor start-up (`crt1-reactor.o` of the Rust toolchain, `--entry=_initialize`)
 comes from `build_reactors.py`, which passes both as link arguments of the adapter's cdylib
 (`cargo rustc ... -- -C link-arg=...`). A plain `cargo build` of the adapter makes a module without
-`_initialize`, which no host of this repository accepts.
+`_initialize`, which `LOSAT/tests/wasi_artifact.js` (so `build_reactors.py` and the threaded Node host)
+and the npm package's export check refuse.
 
 The reactors' bytes depend on where they are built. `LOSAT` is a path dependency
 outside the adapter's workspace, so rustc gets its sources by absolute path, and every

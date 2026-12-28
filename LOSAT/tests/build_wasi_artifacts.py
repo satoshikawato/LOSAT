@@ -14,8 +14,8 @@ CRATE = ROOT / "LOSAT"
 SPECS = {
     "serial-command": ("wasm32-wasip1", ["--bin", "losat", "--no-default-features", "--features", "no-web-abi-v1"], ["no-web-abi-v1"]),
     "threaded-command": ("wasm32-wasip1-threads", ["--bin", "losat", "--features", "wasm-threads,no-web-abi-v1"], ["parallel", "wasm-threads", "no-web-abi-v1"]),
-    "threaded-reactor": ("wasm32-wasip1-threads", ["--lib", "--crate-type", "cdylib", "--features", "wasm-threads"], ["parallel", "wasm-threads"]),
-    "serial-reactor": ("wasm32-wasip1", ["--lib", "--crate-type", "cdylib", "--no-default-features"], []),
+    "threaded-reactor": ("wasm32-wasip1-threads", ["--lib", "--crate-type", "rlib,cdylib", "--features", "wasm-threads"], ["parallel", "wasm-threads"]),
+    "serial-reactor": ("wasm32-wasip1", ["--lib", "--crate-type", "rlib,cdylib", "--no-default-features"], []),
 }
 
 
@@ -33,13 +33,27 @@ def reactor_crt(sysroot, triple):
 # the entry also prevents LLD from wrapping each API/thread export with process
 # constructors/destructors. This is Rust's runtime startup, never an NCBI runtime or build dependency.
 # The library crate is an rlib (LOSAT/Cargo.toml): `cargo rustc` alone makes it a cdylib, and gives
-# these arguments to that link and to no dependency.
+# these arguments to that link and to no dependency. The rlib stays among the crate types: for a
+# cdylib alone Cargo turns on the profile's LTO, which would generate the reactors' code anew.
 def cargo_argv(kind, target_dir, sysroot):
     triple, options, _ = SPECS[kind]
     reactor = kind.endswith("-reactor")
     argv = ["cargo", "rustc" if reactor else "build", "--release", "--locked", "--target", triple, *options,
             "--target-dir", str(target_dir)]
     return argv + (["--", "-C", f"link-arg={reactor_crt(sysroot, triple)}", "-C", "link-arg=--entry=_initialize"] if reactor else [])
+
+
+def selected_kinds(only, include_serial):
+    """The kinds to build, in the order of SPECS: those of `--kind`, else the threaded ones, with the serial ones if asked."""
+    return [kind for kind in SPECS if (kind in only if only else include_serial or kind.startswith("threaded-"))]
+
+
+def stale_outputs(out, kinds):
+    """The files in `out` that belong to a kind that is not built, by name."""
+    names = [name for kind in SPECS if kind not in kinds for name in (f"losat-{kind}.wasm", f"losat-{kind}.json", f"{kind}.build.log")]
+    if not any(kind.startswith("serial-") for kind in kinds):
+        names.append("run_losat_wasi.js")
+    return [name for name in names if (out / name).exists()]
 
 
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
@@ -75,22 +89,22 @@ def main():
     parser.add_argument("--reverse-order", action="store_true")
     # NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1296
     # Serial artifacts are an explicit compatibility build, not the default.
-    parser.add_argument("--include-serial", action="store_true",
-                        help="also build serial command/reactor compatibility artifacts")
-    parser.add_argument("--kind", action="append", choices=list(SPECS),
-                        help="build only this artifact (repeat for more), for example serial-reactor")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--include-serial", action="store_true",
+                           help="also build serial command/reactor compatibility artifacts")
+    selection.add_argument("--kind", action="append", choices=list(SPECS),
+                           help="build only this artifact (repeat for more), for example serial-reactor")
     args = parser.parse_args()
-    kinds = [kind for kind in SPECS if (kind in args.kind if args.kind else args.include_serial or kind.startswith("threaded-"))]
+    kinds = selected_kinds(args.kind, args.include_serial)
     serial = any(kind.startswith("serial-") for kind in kinds)
     out, target = args.output_dir.resolve(), args.target_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     # NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
-    # Do not silently mix old compatibility outputs into a threaded bundle.
-    if not serial and any((out / name).exists() for name in
-                                      ["losat-serial-command.wasm", "losat-serial-reactor.wasm",
-                                       "losat-serial-command.json", "losat-serial-reactor.json",
-                                       "serial-command.build.log", "serial-reactor.build.log", "run_losat_wasi.js"]):
-        parser.error("output directory contains serial artifacts; use a fresh directory or --include-serial")
+    # Do not silently mix outputs of an older build into the bundle that artifacts.json lists.
+    stale = stale_outputs(out, kinds)
+    if stale:
+        parser.error(f"output directory contains files that this build does not write ({', '.join(stale)}); use a fresh "
+                     "directory, or build their kinds too (--include-serial, or --kind once for each)")
     config = tomllib.loads((CRATE / ".cargo/config.toml").read_text())
     rust = subprocess.check_output(["rustc", "-vV"], cwd=CRATE, text=True)
     sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], cwd=CRATE, text=True).strip())

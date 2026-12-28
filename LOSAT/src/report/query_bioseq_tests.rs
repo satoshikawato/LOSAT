@@ -7607,7 +7607,7 @@ fn a_later_query_that_blastx_cannot_read_as_the_record_is_written_without_rows()
         );
         let writers = FoundWriters {
             program: crate::blastinput::app::Program::Blastx,
-            ..blastn_writers(FoundWriter::Table(spec.as_ref()))
+            ..blastn_writers(FoundWriter::Table(Some(Box::leak(Box::new(spec.unwrap())))))
         };
         let record = |h: usize| read.get(h).map(QueryRecordRef::of);
         let run = SeenRun {

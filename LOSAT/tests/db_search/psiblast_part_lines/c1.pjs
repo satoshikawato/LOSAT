@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "c1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "c1",
+  "number-of-letters": 240,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-28T16:18:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49748,
+  "bytes-to-cache": 339,
+  "files": [
+    "c1.pdb",
+    "c1.phr",
+    "c1.pin",
+    "c1.pog",
+    "c1.pos",
+    "c1.pot",
+    "c1.psq",
+    "c1.ptf",
+    "c1.pto"
+  ]
+}

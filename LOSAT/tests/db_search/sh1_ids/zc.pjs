@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "zc",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "zc",
+  "number-of-letters": 300,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-28T21:55:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49906,
+  "bytes-to-cache": 408,
+  "files": [
+    "zc.pdb",
+    "zc.phr",
+    "zc.pin",
+    "zc.pog",
+    "zc.pos",
+    "zc.pot",
+    "zc.psq",
+    "zc.ptf",
+    "zc.pto"
+  ]
+}

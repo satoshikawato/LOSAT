@@ -1,0 +1,210 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: r
+           6 sequences; 1,500 total letters
+
+
+
+<b>Query=</b> AAA00001 badÅtitle
+
+Length=110
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=prottop&blast_rank=1&RID=" >AAA00001.1 </a>rec0                                                       <a href=#AAA00001.1>231</a>     2e-82
+fill0 filler0                                                         <a href=#fill0>213</a>     2e-75
+<a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001?report=genbank&log$=prottop&blast_rank=3&RID=" >AAA00001 </a>Unknown                                                      201     1e-70
+fill1 filler1                                                         <a href=#fill1>171</a>     7e-59
+<a title="Show report for AAA00001.2" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.2?report=genbank&log$=prottop&blast_rank=5&RID=" >AAA00001.2 </a>rec2                                                       <a href=#AAA00001.2>152</a>     2e-51
+fill2 filler2                                                         <a href=#fill2>144</a>     2e-48
+
+
+><a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >AAA00001.1</a><a name=AAA00001.1></a> rec0
+Length=250
+
+ Score = 231 bits (588),  Expect = 2e-82, Method: Compositional matrix adjust.
+ Identities = 110/110 (100%), Positives = 110/110 (100%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH
+Sbjct  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+
+
+ Score = 223 bits (568),  Expect = 2e-79, Method: Compositional matrix adjust.
+ Identities = 107/110 (97%), Positives = 107/110 (97%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVRR WHGT YGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP
+Sbjct  141  RVRREWHGTLYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  200
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            ELPDAAHHCSPPQDWHKMDLMAQEFIEACRS VHRTHFQPEPQHAKWLAH
+Sbjct  201  ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSVVHRTHFQPEPQHAKWLAH  250
+
+
+>fill0<a name=fill0></a> filler0
+Length=250
+
+ Score = 213 bits (542),  Expect = 2e-75, Method: Compositional matrix adjust.
+ Identities = 103/110 (94%), Positives = 104/110 (95%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVRRTWHG S GERLFDVCYPRYGYATDCCHIYARMRWHTILSA RKQVDK+ITLADWEP
+Sbjct  1    RVRRTWHGDSVGERLFDVCYPRYGYATDCCHIYARMRWHTILSACRKQVDKVITLADWEP  60
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            ELPDA HH S PQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH
+Sbjct  61   ELPDAKHHHSLPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+
+
+ Score = 207 bits (527),  Expect = 3e-73, Method: Compositional matrix adjust.
+ Identities = 101/110 (92%), Positives = 102/110 (93%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVRR WHGTSYGERLF VCYPRYGYATDC HIYAR RWHTILSADRKQVDKMITLADWEP
+Sbjct  141  RVRRHWHGTSYGERLFVVCYPRYGYATDCEHIYARCRWHTILSADRKQVDKMITLADWEP  200
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            ELPDAAH CSPPQ WHKMDLMAQEFI ACRSGV RTHFQPEPQ+AKWLAH
+Sbjct  201  ELPDAAHMCSPPQKWHKMDLMAQEFIYACRSGVKRTHFQPEPQYAKWLAH  250
+
+
+Sequence with id AAA00001 no longer exists in database...alignment skipped
+Sequence with id AAA00001 no longer exists in database...alignment skipped
+>fill1<a name=fill1></a> filler1
+Length=250
+
+ Score = 171 bits (433),  Expect = 7e-59, Method: Compositional matrix adjust.
+ Identities = 87/110 (79%), Positives = 88/110 (80%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            R  RTW GTSY ERLF V  PRYGYA  CCHIYARM WHTIL ADRKQV KMI L    P
+Sbjct  141  RPMRTWVGTSYHERLFAVDSPRYGYAFWCCHIYARMAWHTILVADRKQVPKMIQLPPTIP  200
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            EL DA HHCSPPQDWHKMDLMAQE+IEACRS VHRTH QPEPQHAKWL H
+Sbjct  201  ELFDANHHCSPPQDWHKMDLMAQEYIEACRSEVHRTHIQPEPQHAKWLQH  250
+
+
+ Score = 163 bits (413),  Expect = 7e-56, Method: Compositional matrix adjust.
+ Identities = 85/109 (78%), Positives = 85/109 (78%), Gaps = 0/109 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVRRT HG SYGE LFDVCYPRY YAT  C IYAR RWHTI  ADRKQVDKM T ADW P
+Sbjct  1    RVRRTIHGPSYGEILFDVCYPRYTYATGFCKIYARWRWHTIRVADRKQVDKMDTPADWRP  60
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLA  109
+            ELP AAHH SPPQD  KMDLMA E   A  SGVHR HFQPEPQHAKWLA
+Sbjct  61   ELPAAAHHPSPPQDHEKMDLMAFEGPRAIESGVHRHHFQPEPQHAKWLA  109
+
+
+><a title="Show report for AAA00001.2" href="https://www.ncbi.nlm.nih.gov/protein/AAA00001.2?report=genbank&log$=protalign&blast_rank=6&RID=0" >AAA00001.2</a><a name=AAA00001.2></a> rec2
+Length=250
+
+ Score = 152 bits (383),  Expect = 2e-51, Method: Compositional matrix adjust.
+ Identities = 78/108 (72%), Positives = 82/108 (76%), Gaps = 0/108 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RVR+TWHG S GE+L DVCYPRYG A  CCHI ARMRWHT L A+ KQVDKMIT  D E 
+Sbjct  141  RVRQTWHGYSRGEQLPDVCYPRYGEARICCHIPARMRWHTPLPANVKQVDKMITSPDKEA  200
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWL  108
+            ELPDA H+ SP QDWH M   A EFIEACRSGVHRTH QP PQ A WL
+Sbjct  201  ELPDAEHNISPMQDWHTMYCTALEFIEACRSGVHRTHLQPAPQLAHWL  248
+
+
+ Score = 127 bits (319),  Expect = 1e-41, Method: Compositional matrix adjust.
+ Identities = 69/109 (63%), Positives = 73/109 (67%), Gaps = 0/109 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            R  RTWHG SYGE LFD C  R   ATDC H Y  +RW TILS DR   D +I + D EP
+Sbjct  1    RFVRTWHGRSYGEALFDSCCNRVICATDCQHRYLHIRWTTILSIDRTCWDWLIGVFDREP  60
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLA  109
+              PDAAHHCSPPQ   K+  M QEFI ACRSGV RTHF   PQHAKWLA
+Sbjct  61   SDPDAAHHCSPPQGQRKIVWMHQEFIFACRSGVERTHFFQMPQHAKWLA  109
+
+
+>fill2<a name=fill2></a> filler2
+Length=250
+
+ Score = 144 bits (364),  Expect = 2e-48, Method: Compositional matrix adjust.
+ Identities = 73/103 (71%), Positives = 80/103 (78%), Gaps = 0/103 (0%)
+
+Query  8    GTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAH  67
+            GTSYGER+ D C PRY   T CC+ YARMR HTI S+DR +V KM+TLADWEP   DAAH
+Sbjct  8    GTSYGERVADDCPPRYKCNTGCCNHYARMRRHTIFSSDRHKVAKMVTLADWEPNAHDAAH  67
+
+Query  68   HCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+            +CS  QDWHKMDLMA+EF EA RSG HR HFQPEPQH K LAH
+Sbjct  68   YCSQVQDWHKMDLMAREFYEAKRSGKHRHHFQPEPQHPKGLAH  110
+
+
+ Score = 123 bits (309),  Expect = 3e-40, Method: Compositional matrix adjust.
+ Identities = 67/110 (61%), Positives = 73/110 (66%), Gaps = 0/110 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+            RV+RTWHG S GE LFD  YP YGYA DCCHI   +  H I  AD+KQVD MI LADWEP
+Sbjct  141  RVKRTWHGESNGEMLFDDLYPWYGYAGDCCHIAWPIHKHAIDMADQKQVDVMIHLADWEP  200
+
+Query  61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+             LPDAA HC+  QDWHKMD MA   I+A + G H TH    PQ AK   H
+Sbjct  201  ALPDAATHCNTIQDWHKMDSMAYWMIKARKMGHHFTHENQPPQVAKGWMH  250
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.136    0.495    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 107406
+
+
+  Database: r
+    Posted date:  Dec 28, 2026  12:55 AM
+  Number of letters in database: 1,500
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

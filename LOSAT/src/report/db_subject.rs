@@ -8485,7 +8485,8 @@ pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// The joins (before a sort, and in the reread after it) of the models of what a pairwise report
 /// reads (each program's `pairwise_read_order`, for the loads of a database's subjects and the
 /// reads of the `-subject` records, `SeqAlignReads::of_batch` and BLASTP's
-/// `report_prep::RecordReads::add_report_reads`), of the keys whose subjects with
+/// `report_prep::RecordReads::add_report_reads`) and of the description table's values
+/// (`report::subject_scores`, which read no record of the subjects), of the keys whose subjects with
 /// parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): both NCBI's, by the
 /// Seq-align ids alone (`rejoins_in_hit`). The writer joins two database sequences before the sort
 /// only where they are copies of one record (`rank_search_joins`); a model that parted others

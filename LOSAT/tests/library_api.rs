@@ -1991,6 +1991,61 @@ fn run_batches_later_batch_finds_child() {
     }
 }
 
+/// The variable that runs [`run_batches_of_two_types_child`] in its child process.
+const TWO_TYPES_CHILD: &str = "LOSAT_TEST_TWO_TYPES_CHILD";
+
+/// Line RG-XT item qloc-ownid (`blastinput::shown_ids::ShownIds`): under `-query_loc`, a sequence
+/// found as a query is written unless another id of the run shows another way in NCBI's reports: a
+/// second type of the accession, which NCBI's one process then writes in the type that it read
+/// first. The calls of `run_batches` share the run's ids, so the query batch with the second type is
+/// refused after the find of the call before it, as on the command line.
+#[test]
+fn run_batches_share_the_ids_of_the_run() {
+    run_in_child(
+        "run_batches_of_two_types_child",
+        &[("BATCH_SIZE", "1"), (TWO_TYPES_CHILD, "1")],
+    );
+}
+
+/// The run of the test above in its child process; without [`TWO_TYPES_CHILD`] it does nothing.
+#[test]
+fn run_batches_of_two_types_child() {
+    if std::env::var_os(TWO_TYPES_CHILD).is_none() {
+        return;
+    }
+    let sequences = std::fs::read_to_string(engine_tests("db_search/x76/kcp.fa")).unwrap();
+    let record = (sequences
+        .split('>')
+        .find(|text| text.starts_with("gb|KCW91010.1|")))
+    .unwrap();
+    let letters = record.split_once('\n').unwrap().1;
+    let options = [
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-query_loc",
+        "11-110",
+    ];
+    let search = validate(Program::Blastp, &options).unwrap();
+    let db = engine_tests("db_search/kb12c/kcp");
+    for (second, written) in [("gb", 2), ("emb", 1)] {
+        let query =
+            format!(">gb|KCW91010.1| one\n{letters}\n>{second}|KCW91010.1| two\n{letters}\n");
+        let records = read_fasta(&search, query.as_bytes()).unwrap();
+        let inputs = Inputs::database(&records, &db);
+        let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        assert_eq!(batches.len(), 2, "{second}");
+        let found = |batch: &&Result<_, _>| batch.is_ok();
+        assert_eq!(batches.iter().filter(found).count(), written, "{second}");
+        let first = batches[0].as_ref().map(|batch| batch.hsps.len());
+        assert!(first.is_ok_and(|hits| hits > 0), "{second}");
+        if let Err(error) = &batches[1] {
+            let words = "comes in a run that reports a sequence found as a query";
+            assert!(error.to_string().contains(words), "{error}");
+        }
+    }
+}
+
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 

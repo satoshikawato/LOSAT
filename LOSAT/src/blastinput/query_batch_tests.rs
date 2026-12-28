@@ -2591,6 +2591,53 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     }
 }
 
+// Line RG-XT item qloc-ownid: what a run notes of its ids (`ShownIds`): under a `-query_loc` range, or
+// where a `-subject` record has several ids; nothing in every other run. The calls of the library
+// that search one batch each go on in the notes of the calls before (`BatchScope::shown`).
+#[test]
+fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
+    use super::{BatchScope, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::SequenceRange;
+    use crate::seqid::id_scope::IdScope;
+    let range = Some(SequenceRange { from: 0, to: 1 });
+    let scopes = || QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    let of_subjects = |fasta: &[u8]| {
+        let ids = IdScope::new();
+        for record in parsed_records(fasta) {
+            ids.add_record(&record.believed().unwrap().ids, None, "subject");
+        }
+        // A query of several ids is no record.
+        ids.add_record(
+            &parsed_records(b">gi|5|gb|A00001.1| x\nAC\n")[0]
+                .believed()
+                .unwrap()
+                .ids,
+            None,
+            "query",
+        );
+        scopes().with_subject_ids(Some(&ids)).shown.is_some()
+    };
+    assert!(scopes().with_query_range(None).shown.is_none());
+    assert!(!of_subjects(b">gb|A1.1| x\nAC\n>lcl|b x\nAC\n"));
+    assert!(of_subjects(b">lcl|b x\nAC\n>gi|7|gb|A1.1| x\nAC\n"));
+
+    let shown = scopes().with_query_range(range).shown;
+    let call = |fasta: &[u8]| {
+        let shared = BatchScope {
+            shown: shown.clone(),
+            ..Default::default()
+        };
+        let mut call = scopes()
+            .with_batch_scope(Some(shared))
+            .with_query_range(range);
+        call.add_batch(&parsed_records(fasta), &[false], 0)?;
+        anyhow::Ok(call.ranged().unwrap().refuses_find())
+    };
+    assert!(!call(b">gb|KCW91010.1| x\nAC\n").unwrap());
+    assert!(!call(b">gb|KCW91011.1| x\nAC\n").unwrap());
+    assert!(call(b">emb|KCW91012.1| x\nAC\n").is_err());
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.

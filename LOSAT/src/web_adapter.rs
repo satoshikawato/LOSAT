@@ -978,8 +978,8 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
-// format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
+// psiblast's archive that shares a search that makes a PSSM with other formats, through the one
+// owner of a format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
 // LOSAT Web's archive as `api::run` does for a joined archive; and the command of the run alone of
 // a format that a search cannot serve (`alone_command`, for `ReportOutputs::search_formats_alone`,
@@ -999,11 +999,11 @@ pub fn alone_command_error(text: String) -> anyhow::Error {
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
 // pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
 pub use crate::api::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
-    ReportOutputs, ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, AlonePosts,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, LaterPosts, OutputSink,
+    PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};

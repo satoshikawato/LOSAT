@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 318" width="760" height="318" role="img">
+<title>Each BLAST+ thread holds six whole translated frames, LOSAT threads a packed copy and one short piece</title>
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
+.h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}.c{font-family:"Courier New","Liberation Mono",monospace;font-weight:700}
+.bg{fill:#FFFFFF;stroke:#CBD5E1}.p{fill:#F4F6F9}.box{fill:#FFFFFF;stroke:#94A3B8}
+.e{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:.8}.d{fill:none;stroke:#94A3B8;stroke-dasharray:4 3}
+.n1{fill:#CBD5E1}.n2{fill:#94A3B8}.n3{fill:#475569}.nt{fill:#334155}.ns{fill:none;stroke:#475569;stroke-width:1.6}
+.l1{fill:#F9CDBD}.l2{fill:#EE9A7A}.l3{fill:#D94E1F}.lt{fill:#B93E14}.ls{fill:none;stroke:#D94E1F;stroke-width:1.6}
+.t{fill:#475569}.k{fill:#0F172A}.inv{fill:#FFFFFF;font-weight:700}.thin{stroke-width:.9}.o{paint-order:stroke;stroke:#F4F6F9;stroke-width:7px}
+@media (prefers-color-scheme:dark){
+text{fill:#CBD5E1}.m{fill:#94A3B8}
+.bg{fill:#0F1117;stroke:#334155}.p{fill:#181D28}.box{fill:#0F1117;stroke:#64748B}
+.e{fill:#0F1117;stroke:#3A465A}.d{stroke:#64748B}
+.n1{fill:#3F4C61}.n2{fill:#64748B}.n3{fill:#B6C2D3}.nt{fill:#E2E8F0}.ns{stroke:#B6C2D3}
+.l1{fill:#5E2E1C}.l2{fill:#A34C29}.l3{fill:#F27441}.lt{fill:#F58A5E}.ls{stroke:#F27441}
+.t{fill:#7C93B8}.k{fill:#F8FAFC}.inv{fill:#0F1117}.o{stroke:#181D28}}
+</style>
+<defs><marker id="an" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="n3" d="M0 0L8 4L0 8z"/></marker><marker id="al" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="l3" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="759" height="317" rx="8"/>
+<rect class="p" x="20" y="16" width="348" height="286" rx="6"/>
+<text class="h nt" x="34" y="41">BLAST+</text>
+<rect class="p" x="392" y="16" width="348" height="286" rx="6"/>
+<text class="h lt" x="406" y="41">LOSAT</text>
+<text class="m" x="34" y="64">six translated frames of its chromosome</text>
+<text x="34" y="97">thread 1</text>
+<path class="n2" d="M112 76h240v4.6h-240zM112 82h240v4.6h-240zM112 88h240v4.6h-240zM112 94h240v4.6h-240zM112 100h240v4.6h-240zM112 106h240v4.6h-240z"/>
+<text x="34" y="140">thread 2</text>
+<path class="n2" d="M112 119h240v4.6h-240zM112 125h240v4.6h-240zM112 131h240v4.6h-240zM112 137h240v4.6h-240zM112 143h240v4.6h-240zM112 149h240v4.6h-240z"/>
+<text x="34" y="183">thread 3</text>
+<path class="n2" d="M112 162h240v4.6h-240zM112 168h240v4.6h-240zM112 174h240v4.6h-240zM112 180h240v4.6h-240zM112 186h240v4.6h-240zM112 192h240v4.6h-240z"/>
+<text x="34" y="226">thread 4</text>
+<path class="n2" d="M112 205h240v4.6h-240zM112 211h240v4.6h-240zM112 217h240v4.6h-240zM112 223h240v4.6h-240zM112 229h240v4.6h-240zM112 235h240v4.6h-240z"/>
+<text class="b nt" x="34" y="268">2 bytes per base in every thread</text>
+<text class="m" x="34" y="287">bar length = bytes</text>
+<text class="m" x="406" y="64">one packed copy of its chromosome, and one piece</text>
+<text x="406" y="97">thread 1</text>
+<rect class="l3" x="484" y="84" width="180" height="4.6"/>
+<path class="d" d="M484 100.3H724"/>
+<rect class="l3" x="570.4" y="98" width="14.5" height="4.6"/>
+<text x="406" y="140">thread 2</text>
+<rect class="l3" x="484" y="127" width="180" height="4.6"/>
+<path class="d" d="M484 143.3H724"/>
+<rect class="l3" x="503.2" y="141" width="14.5" height="4.6"/>
+<text x="406" y="183">thread 3</text>
+<rect class="l3" x="484" y="170" width="180" height="4.6"/>
+<path class="d" d="M484 186.3H724"/>
+<rect class="l3" x="678.4" y="184" width="14.5" height="4.6"/>
+<text x="406" y="226">thread 4</text>
+<rect class="l3" x="484" y="213" width="180" height="4.6"/>
+<path class="d" d="M484 229.3H724"/>
+<rect class="l3" x="616" y="227" width="14.5" height="4.6"/>
+<text class="b lt" x="406" y="268">¼ byte per base, and one short piece</text>
+<text class="m" x="406" y="287">bar length = bytes</text>
+</svg>

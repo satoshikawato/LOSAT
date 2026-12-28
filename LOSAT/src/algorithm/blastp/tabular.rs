@@ -881,6 +881,7 @@ pub(super) fn write_blastp_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     write_report(writer, warnings, &queries, &report)?;
     Ok(())
@@ -1006,6 +1007,7 @@ pub(super) fn write_phi_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     let report = match no_statistics {
         Some(cause) => report.with_unsearched_cause(cause),
@@ -1210,16 +1212,10 @@ fn write_tabular_rows<const RPS: bool>(
         let lists =
             &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
         let coverage = if needs.qcovs {
-            let parsed = tab.subjects.parsed();
             crate::report::tabular::subject_coverage(
                 lists,
                 |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
+                tab.subjects.parsed(),
             )
         } else {
             Vec::new()

@@ -1161,10 +1161,10 @@ fn the_other_search_reads_names_against_the_runs_files() {
         let (program, command, requested) = parse_run(&words).unwrap();
         search_groups(&outputs(program, &requested), &command)
     };
-    // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
-    // WUX-3 W1): with `-out_pssm` it keeps the uncut lists of its own search
-    // (`losat::web_adapter::search_groups`).
-    assert_eq!(groups.len(), 3, "three searches");
+    // Two searches of the formats (sizes 3 and 2). The archive (stream 13, line WUX's WUX-3 W1)
+    // joins the tabular formats' at rounds that write PSSM files too
+    // (`losat::web_adapter::search_groups`; it had a search of its own until 2026-12-26).
+    assert_eq!(groups.len(), 2, "two searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);
     result.unwrap();
@@ -2294,4 +2294,57 @@ fn a_file_handed_over_after_the_runs_files_went_out_is_refused() {
             b"export_search_strategy".to_vec()
         )]
     );
+}
+
+/// What the run's BLAST archive (stream 13) adds to stream 3 is what the CLI's `-outfmt 11` of the
+/// argv writes beyond the CLI's standard error of the argv, each line counted on top of the lines
+/// that every format's run writes: the strategy file's `Bad char` posts of a subject title that is
+/// not ASCII end with the title's line, which the archive's posts of the title end with too, so
+/// the argv's own `-outfmt 0` holds the title's line as many times as the strategy's posts, and the
+/// archive adds its posts whole, as the CLI's `-outfmt 11` writes them after the strategy's posts
+/// (line WQA's walk F2: the full random walk of PR #2177, walk 7 step 36, 2026-12-24, where the
+/// archive's lines of the title were dropped as copies of the strategy's).
+#[test]
+fn the_archive_adds_its_posts_on_top_of_the_lines_that_the_strategy_file_posts() {
+    const CODING: &str = "ATGAAAACCGCGTATATTGCGAAACAGCGTCAGATTAGCTTTGTGAAAAGCCATTTTAGCCGTCAGCTGGAAGAACGTCTGGGCCTGATTGAAGTGCAGGCGCCGATTCTGAGCCGTGTGGGCGATGGCACCCAGGATAACCTGAGCGGCGCGGAAAAAGCGGTGCAGGTGAAAGTGAAAGCGCTGCCGGATGCGCAG";
+    let query = format!(">q\n{CODING}\n").into_bytes();
+    let subject = format!(">s1 x\u{e9}y title\n{CODING}\n").into_bytes();
+    let words = [
+        "tblastx",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-export_search_strategy",
+        "st.asn",
+        "-num_threads",
+        "1",
+    ];
+    let stream_3 = |streams: &BTreeMap<u32, Vec<u8>>| {
+        String::from_utf8_lossy(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .map_or(&[][..], Vec::as_slice),
+        )
+        .into_owned()
+    };
+    // The CLI's `-outfmt 11` of the argv: the strategy's posts, then the archive's (its 0, 6 and
+    // 7 add nothing: the query has residues).
+    let (result, own_11) =
+        run_inputs_of(&[&words[..], &["-outfmt", "11"]].concat(), &query, &subject);
+    result.unwrap();
+    let own_11 = stream_3(&own_11);
+    let title = own_11
+        .lines()
+        .find(|line| line.contains("title"))
+        .unwrap_or_else(|| panic!("{own_11}"))
+        .to_string();
+    let archive = own_11
+        .find("Blast4-archive")
+        .unwrap_or_else(|| panic!("{own_11}"));
+    assert!(own_11[..archive].contains(&title), "{own_11}");
+    let (result, streams) = run_inputs_of(&words, &query, &subject);
+    result.unwrap();
+    assert!(!streams[&STREAM_ARCHIVE].is_empty());
+    assert_eq!(stream_3(&streams), own_11);
 }

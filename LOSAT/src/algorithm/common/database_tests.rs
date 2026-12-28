@@ -2756,7 +2756,6 @@ fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
         seqdb: &db,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     for several_batches in [false, true] {
         assert_eq!(
@@ -2817,7 +2816,6 @@ fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
         seqdb: &db,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     let serves = |several_batches: bool| {
         database
@@ -2908,7 +2906,6 @@ fn loader_oid_answers_the_lookups_own_utf8_string_read() {
         seqdb: &db,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     for several_batches in [false, true] {
         assert_eq!(

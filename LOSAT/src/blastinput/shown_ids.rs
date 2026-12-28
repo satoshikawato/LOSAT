@@ -78,8 +78,8 @@ struct Noted {
 /// What the finds of several queries read ([`ShownIds::first_added`]), nothing before the first.
 #[derive(Debug, Default)]
 struct Several {
-    /// By a key that several queries have, those past the first one, of the first `later` of the
-    /// index's (`QueryFinds::later_holders`).
+    /// By a key that several queries have, those past the first one that repeat no earlier query
+    /// ([`ShownIds::repeats`]), of the first `later` of the index's (`QueryFinds::later_holders`).
     holders: FxHashMap<u64, Vec<usize>>,
     later: usize,
     /// The ids of the queries asked for, which a later batch asks where the caller no longer holds
@@ -289,7 +289,9 @@ impl ShownIds {
     /// NCBI's scope takes of those that the id `id` of the `-subject` record `subject` finds, its
     /// Seq-align id where `own`, by the keys `keys` (`QueryFinds::first_added`; `record` as
     /// [`Self::read_to`]'s). The keys tell the queries that the id can find, so no other is read;
-    /// `None` also where the caller no longer holds one of them.
+    /// `None` also where the caller no longer holds one of them. Nor is a query that repeats an
+    /// earlier one: where [`Self::read_to`] does not refuse, it holds no handle that the earlier one
+    /// does not, and the first added is taken.
     pub(crate) fn first_added<'r>(
         &self,
         queries: QueryFinds<'_>,
@@ -308,8 +310,14 @@ impl ShownIds {
         let keys = || keys.into_iter().flatten();
         let later = queries.later_holders();
         while let Some(&(key, item)) = later.get(*read).filter(|&&(_, item)| item < end) {
-            holders.entry(key).or_default().push(item);
             *read += 1;
+            if self
+                .repeats
+                .binary_search_by_key(&item, |&(item, _)| item)
+                .is_err()
+            {
+                holders.entry(key).or_default().push(item);
+            }
         }
         let mut held: Vec<usize> = keys()
             .filter_map(|&key| queries.first_holder(key))

@@ -195,7 +195,7 @@ fn a_query_that_is_gone_refuses_a_find_of_several() {
 #[test]
 fn the_first_added_of_several_is_found_batch_by_batch() {
     let queries = all(
-        "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1|NAMEA lcl|A gb|KCW91004.2| gb|KCW91004.1|NAMEA \
+        "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1| lcl|A gb|KCW91004.2| gb|KCW91004.2| \
          lcl|c gb||NAMEA pir|AB1234| prf||NAM12 lcl|d",
     );
     let records: Vec<(ParsedSeqId, ReportedKeys)> = [
@@ -248,6 +248,11 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
     once.dedup();
     assert_eq!(once.len(), asked.borrow().len(), "{:?}", asked.borrow());
     assert!(!once.contains(&2) && !once.contains(&11), "{once:?}");
+    // Nor one that repeats an earlier one.
+    assert!(
+        ![3, 4, 6].iter().any(|repeat| once.contains(repeat)),
+        "{once:?}"
+    );
 }
 
 // A find of several, one of which the caller no longer holds: no query is told, also of those that a

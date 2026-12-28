@@ -1272,9 +1272,10 @@ impl FoundShown {
             let made = self.holder_bioseq(taken, reported, &of, protein)?;
             Ok((taken.0, made))
         });
-        // A record that the range skips, beside queries of its accession and version that may have been
-        // there at the first lookup: those take the id then.
+        // A record that the range skips, beside queries of its accession and version that were there at
+        // the first lookup, in a batch before the query's: those took the id then.
         let skipped_later = matches!(found, Some(Found::Several { weak: false }))
+            && first_lookup(span.clone()).end <= query
             && made
                 .as_ref()
                 .is_ok_and(|&(holder, _)| holder >= SKIPPED_HOLDER);

@@ -1295,7 +1295,17 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:174-262
+    /// The rows of a subject that is the query's own Bioseq have the query's Seq-id: `CAlnMix` keeps
+    /// one id a Bioseq, that of its handle in the scope.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        if let (SeqKey::Query, SeqKey::Subject(s_idx)) | (SeqKey::Subject(s_idx), SeqKey::Query) =
+            (a, b)
+        {
+            if self.sequences.subject_is_query(self.q_idx, s_idx) {
+                return true;
+            }
+        }
         let id = |seq: SeqKey| match seq {
             SeqKey::Query => self.sequences.query_seq_id(self.q_idx),
             SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),

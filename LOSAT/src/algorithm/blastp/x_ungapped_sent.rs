@@ -89,9 +89,9 @@
 
 use super::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use super::x_ungapped_fast::{MatrixTable, Table};
-// The key walks (`walk`, `best_of`), their keys (`KeyTable`) and the query codes they read
-// (`XQueryCode`) are in algorithm/common (`x_key_walk.rs`), where TBLASTX's sentinel walks take
-// them too.
+// The word loop and the key walks (`word_and_left_walk`, `walk`, `best_of`), their keys
+// (`KeyTable`) and the query codes they read (`XQueryCode`) are in algorithm/common
+// (`x_key_walk.rs`), where TBLASTX's sentinel walks take them too.
 use crate::algorithm::common::x_key_walk::{best_of, walk, word_and_left_walk, KEY_TABLE_LEN};
 pub(crate) use crate::algorithm::common::x_key_walk::{KeyTable, XQueryCode};
 use std::sync::OnceLock;
@@ -400,7 +400,7 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// reading it at run time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's
 /// instance its own, and a const `W` makes the word loop's length the instance's, chosen once per
 /// subject by the caller (never per candidate); beside the word loop only the check that the word
-/// fits and the word's second reading (`word_and_left`) take `W` (the module comment of
+/// fits and the word's second reading (`x_key_walk::word_and_left`) take `W` (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.

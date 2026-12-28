@@ -121,7 +121,7 @@
 //!   reads a key of the table. A walk takes
 //!   fewer than `MAX_SENT_LEN` steps, inside the keys' step part (`2^32 - 1`), and the scores stay
 //!   as in the item above. The left walk is taken up one letter before the word with the word loop's
-//!   sums (`x_key_walk::word_and_left_walk`), so the word is read once.
+//!   sums (`x_key_walk::word_and_left_walk`): only a word whose scores fall by the X-drop is read again.
 //! * Other matrices and word lengths (`TbxScore::sent_two_hit`, `two_hit_sent_in::<W>`): the same
 //!   walks on the keys of the matrix's byte table after the word loop over `W` letters, for a table
 //!   whose cells of code 0 all hold -128 (`MatrixWalkTable::x_sentinels_stop`); the arguments above
@@ -919,7 +919,8 @@ pub(crate) unsafe fn two_hit_sent_in<const W: usize>(
 /// have returned; `KeyTable`, read at `q << 5 | s`), with words of `W` letters (`WORD` for
 /// BLOSUM62's keys) and the key walks (`x_key_walk::walk`, `word_and_left_walk`).
 ///
-/// SAFETY: those of `two_hit_sent` and `x_key_walk::walk` (module comment, LOSAT_X_TBXUNGAPSENT).
+/// SAFETY: those of `two_hit_sent`, `x_key_walk::walk` and `x_key_walk::word_and_left_walk` (module
+/// comment, LOSAT_X_TBXUNGAPSENT; the word loop's argument is the bound on a code 0 in a word).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it; `W` is
 // its `word_size`).
 #[inline(always)]

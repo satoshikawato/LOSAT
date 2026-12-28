@@ -1505,17 +1505,6 @@ fn write_run(
     })
 }
 
-/// The records of the run's loads for the call's formats `outfmts`
-/// (`BlastxDatabase::keeping_scope`): one, and with outfmt 5 beside another format that of the
-/// formats of a batch's scope (`database::BATCH_SCOPE`).
-fn run_records<'a>(
-    outfmts: impl ExactSizeIterator<Item = &'a [u8]> + Clone,
-) -> impl Iterator<Item = Option<bool>> {
-    use crate::report::db_subject::FormatThrow;
-    let both = outfmts.len() > 1 && outfmts.clone().any(FormatThrow::outfmt_keeps_scope);
-    std::iter::once(FormatThrow::record_keeps_scope(outfmts)).chain(both.then_some(Some(false)))
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// The formats of the call that a batch still writes (not `refused`), each by its index with its
 /// throw answer where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the
@@ -1785,7 +1774,9 @@ fn search_database(
     .keeping_scope(
         keeps_scope,
         separate_xml2,
-        run_records(outputs.formats.iter().map(|format| format.outfmt)),
+        crate::report::db_subject::FormatThrow::record_keeps_scope(
+            outputs.formats.iter().map(|format| format.outfmt),
+        ),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707

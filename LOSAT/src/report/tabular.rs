@@ -373,6 +373,15 @@ impl SubjectFetch {
             Self::WithIdentities => num_ident > 0,
         }
     }
+
+    /// The rows that this report or `other` reads, for both.
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (one, other) if one == other => one,
+            (Self::Never, rows) | (rows, Self::Never) => rows,
+            _ => Self::Every,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660

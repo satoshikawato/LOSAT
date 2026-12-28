@@ -5193,9 +5193,6 @@ fn run_batch_loop(
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-    // A later format of the call that prefetches where the first does not (outfmt 6 after 8).
-    let later_prefetch = super::super::database::loads_format(&outputs.formats)
-        .later_than(prefetch_format, prefetch_limit);
     // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
     let title_prefetch =
         super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
@@ -5760,20 +5757,11 @@ fn run_batch_loop(
                     }
                 }};
             }
-            let goes_on = !run_loads.ended();
-            if let Some(later) = later_prefetch.filter(|_| goes_on) {
+            if !run_loads.ended() {
                 let scope = || batch_scope(input_start..input_end);
-                let seen = reports.seen.borrow();
-                super::super::database::refuse_later_stop(
-                    database,
-                    (later, prefetch_limit),
-                    ordered,
-                    &reports.titles.borrow(),
-                    &PrefetchQueries::new(start, None, &scope)
-                        .finding(seen.numbered_from(0), start..end),
-                )?;
+                reports.refuse_later_stop(database, &outputs.formats, ordered, start..end, &scope)?;
             }
-            if prefetches && goes_on && (taxdb_found || database.parsed_seqids()) {
+            if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {
                     // The batch's Seq-aligns (`database::seq_aligns_of`).
                     let seq_aligns = super::super::database::seq_aligns_of(ordered);
@@ -6262,6 +6250,31 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    /// LOSAT's refusal of the batch of the searched queries `span`, whose reported hits are
+    /// `ordered`, where a later format of `formats` stops at its prefetch and the first goes on
+    /// (`database::refuse_later_stop`); `scope` makes the batch's query records.
+    fn refuse_later_stop(
+        &self,
+        database: &super::super::database::TblastxDatabase,
+        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        ordered: &[super::TblastxHsp],
+        span: std::ops::Range<usize>,
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> Result<()> {
+        if formats.len() < 2 {
+            return Ok(());
+        }
+        let seen = self.seen.borrow();
+        super::super::database::refuse_later_stop(
+            database,
+            (formats, self.prefetch_limit),
+            ordered,
+            &self.titles.borrow(),
+            &crate::algorithm::common::database::PrefetchQueries::new(span.start, None, scope)
+                .finding(seen.numbered_from(0), span),
+        )
+    }
+
     /// Notes the finds of the batch just resolved whose found query's Bioseq the archive writes
     /// (`SubjectFinds::archived`, `archived`).
     fn note_archived(&self, finds: &crate::blastinput::query_batch::SubjectFinds) {
@@ -6441,10 +6454,6 @@ impl BatchReports<'_> {
                             &outputs.formats,
                             self.args.formatting.report_sort(),
                             self.args.report_counts,
-                        ),
-                        super::super::database::batch_scope_throw(
-                            &outputs.formats,
-                            self.args.html_links.is_some(),
                         ),
                     ),
                     &|hsp| {

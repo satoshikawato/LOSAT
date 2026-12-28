@@ -72,15 +72,6 @@ pub(crate) struct BlastxDatabase {
     pub(crate) program: &'static str,
 }
 
-/// The run's record of the loads of the formats that NCBI writes in the scope of one query batch,
-/// in a call of outfmt 5 beside them, whose own record is `FormatAnswers::FIRST`
-/// (`ReportedSubjects::note_loaded`): BLASTX notes each batch before it searches the next, and the
-/// loads of the two runs can part although the reports of a batch read alike (a load that the
-/// run's scope answers registers nothing in the data loader's `m_Ids`, where one that the loader
-/// answers may register its blob's ids again; a report that NCBI's XML stream cuts loads
-/// nothing).
-pub(super) const BATCH_SCOPE: usize = crate::report::db_subject::FormatAnswers::FIRST + 1;
-
 impl BlastxDatabase {
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
@@ -106,19 +97,17 @@ impl BlastxDatabase {
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`). `record_keeps`: by record of the run's loads,
-    /// whether it keeps earlier batches' scopes (`shared::TaxdbRun::set_record_keeps_scope`): one
-    /// record, and [`BATCH_SCOPE`]'s in a call of outfmt 5 beside another format.
+    /// (`shared::TaxdbRun::set_separate_xml2`).
     pub(crate) fn keeping_scope(
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: impl IntoIterator<Item = Option<bool>>,
+        record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -585,12 +574,6 @@ pub(crate) struct ReportedSubjects {
     /// where the walk tells no order (`HitLoads::of_noted`) or the batch loads nothing
     /// (`resolves_subjects` false: no note of it has loads to order).
     walk: Option<crate::report::db_subject::WalkIds>,
-    /// The loads and the order of the walk of the formats of a batch's scope beside outfmt 5
-    /// (`for_batch`, by rank), until the note of the batch ([`BATCH_SCOPE`]'s record).
-    batch_scope: Option<Box<(HitLoads, Option<crate::report::db_subject::WalkIds>)>>,
-    /// Whether the batch's prefetch stops the run (`shared::batch_stops`): no report of the batch
-    /// is checked.
-    prefetch_stops: bool,
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none): their
     /// ids and titles come from their definition lines (`report::db_subject`), and `titles`
     /// holds the title of their first definition line.
@@ -985,10 +968,7 @@ impl ReportedSubjects {
     /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_noted` (where
     /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
     /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
-    /// `note_loaded`, take that one answer; of outfmt 5 beside formats of a batch's scope, the
-    /// answer of those formats is the third, whose own walk after their own record
-    /// ([`BATCH_SCOPE`]) must read each reported subject as the call's,
-    /// `shared::refuse_scopes_apart`), with how a pairwise report reads the subjects
+    /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
     /// (`pairwise_read_order`) and which sorts of the call's pairwise reports join its hits
     /// (`PairwiseReading::sorts`, for `shared::check_joined_hits`): the batch's reports come after
     /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`),
@@ -1016,7 +996,6 @@ impl ReportedSubjects {
         after: (
             crate::report::db_subject::FormatThrow,
             Option<crate::report::pairwise::PairwiseReading>,
-            Option<crate::report::db_subject::FormatThrow>,
         ),
         holder_tables: shared::HolderTables,
         prefetch_queries: &shared::PrefetchQueries<'_>,
@@ -1063,7 +1042,7 @@ impl ReportedSubjects {
                 (0..batch.queries.len()).map(move |qidx| batch.read_lists(qidx, cut, every_list))
             })
             .collect();
-        let (after, pairwise_reading, batch_throw) = after;
+        let (after, pairwise_reading) = after;
         let sorts = pairwise_reading.map_or([None; 2], |reading| reading.sorts());
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
@@ -1090,62 +1069,40 @@ impl ReportedSubjects {
         // The reports of one query batch, in its scope, with the walk's `m_Ids` for the batch's
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.
-        let mut hit_loads = |answer: usize, after: crate::report::db_subject::FormatThrow| {
-            HitLoads::of_noted(
-                database.taxdb.loads_before(answer, read.batch),
-                after,
-                report_lists.iter().map(|lists| {
-                    let keys = match pairwise_reads.next() {
-                        Some(reads) => crate::report::db_subject::ReportKeys::Pairwise(reads),
-                        None => crate::report::db_subject::ReportKeys::Entries(
-                            lists
-                                .iter()
-                                .map(|list| {
-                                    super::report::reported(list, gapped).then_some(list.oid)
-                                })
-                                .collect(),
-                        ),
-                    };
-                    (read, keys)
-                }),
-                |oid| parsed.get(&oid).map(Arc::as_ref),
-                // A list's rows read its subject where one of the HSPs that they show has
-                // identities (`report::reads_list`).
-                |report, list| {
-                    report_lists[report][list]
-                        .hsps
-                        .iter()
-                        .filter(|hsp| super::report::has_seqalign(hsp, gapped))
-                        .map(|hsp| hsp.identity)
-                        .max()
-                        .unwrap_or(0)
-                },
-                (
-                    &crate::report::db_subject::CallReads::default(),
-                    &|holder| shared::holder_lines(&database.db, holder),
-                ),
-            )
-        };
-        let (loads, walk) = hit_loads(crate::report::db_subject::FormatAnswers::FIRST, after);
-        // The walk of the formats of a batch's scope beside outfmt 5 (no pairwise report is among
-        // them, `FormatThrow::and`), after the loads of their own run.
-        let batch_scope = batch_throw
-            .filter(|_| reports && !parsed.is_empty())
-            .map(|throw| hit_loads(BATCH_SCOPE, throw));
-        if let Some((batch_loads, _)) = &batch_scope {
-            let reported = report_lists.iter().enumerate().flat_map(|(report, lists)| {
-                (lists.iter())
-                    .filter(|list| super::report::reported(list, gapped))
-                    .filter_map(move |list| Some((report, u32::try_from(list.oid).ok()?)))
-            });
-            shared::refuse_scopes_apart(
-                &database.db,
-                reported,
-                (&loads, batch_loads),
-                |oid| parsed.get(&oid).map(Arc::as_ref),
-                database.program,
-            )?;
-        }
+        let (loads, walk) = HitLoads::of_noted(
+            database
+                .taxdb
+                .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
+            after,
+            report_lists.iter().map(|lists| {
+                let keys = match pairwise_reads.next() {
+                    Some(reads) => crate::report::db_subject::ReportKeys::Pairwise(reads),
+                    None => crate::report::db_subject::ReportKeys::Entries(
+                        lists
+                            .iter()
+                            .map(|list| super::report::reported(list, gapped).then_some(list.oid))
+                            .collect(),
+                    ),
+                };
+                (read, keys)
+            }),
+            |oid| parsed.get(&oid).map(Arc::as_ref),
+            // A list's rows read its subject where one of the HSPs that they show has
+            // identities (`report::reads_list`).
+            |report, list| {
+                report_lists[report][list]
+                    .hsps
+                    .iter()
+                    .filter(|hsp| super::report::has_seqalign(hsp, gapped))
+                    .map(|hsp| hsp.identity)
+                    .max()
+                    .unwrap_or(0)
+            },
+            (
+                &crate::report::db_subject::CallReads::default(),
+                &|holder| shared::holder_lines(&database.db, holder),
+            ),
+        );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
@@ -1199,7 +1156,6 @@ impl ReportedSubjects {
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
             walk: walk.filter(|_| reads || prefetched),
-            prefetch_stops: !reports,
             ..ReportedSubjects::default()
         };
         // Whether the pairwise reports that the run makes show a subject (`shared::rank_read` of
@@ -1387,8 +1343,6 @@ impl ReportedSubjects {
             }
         }
         reported.loads = loads.renamed(|oid| rank.get(&oid).copied());
-        reported.batch_scope = batch_scope
-            .map(|(loads, walk)| Box::new((loads.renamed(|oid| rank.get(&oid).copied()), walk)));
         reported.past_cut = past_cut.iter().map(|oid| rank[oid]).collect();
         if reports && taxids {
             // The taxid of each reported sequence, read apart from the titles for the XML2 and
@@ -1414,12 +1368,6 @@ impl ReportedSubjects {
                 shared::title_decodes(&database.db, &reported.ordinals, database.program);
         }
         Ok(reported)
-    }
-
-    /// Whether the batch's prefetch stops the run ([`ReportedSubjects::batch_prefetch`] gives its
-    /// error).
-    pub(crate) fn prefetch_stops(&self) -> bool {
-        self.prefetch_stops
     }
 
     /// NCBI's prefetch of the query batch whose hit lists are `batches` (renamed to ranks by
@@ -1482,43 +1430,16 @@ impl ReportedSubjects {
     /// the recorded scope, where the walk knows the answer). Not where NCBI's XML stream cut a
     /// report of the batch before its hits: the walk makes that report's loads, which NCBI does
     /// not, so its order is not NCBI's there. The walk's `m_Ids` is dropped here.
-    ///
-    /// `batch_loads`: in a call of outfmt 5 beside formats of a batch's scope, the loads of those
-    /// formats' run, which their own record takes ([`BATCH_SCOPE`]) with their own walk's order.
     pub(crate) fn note_loaded(
         &mut self,
         (database, batch): (&BlastxDatabase, usize),
         batches: &[BatchResults],
         gapped: bool,
-        (loads, cuts): (shared::BatchLoads, shared::XmlCuts<'_>),
-        batch_loads: Option<shared::BatchLoads>,
+        loads: shared::BatchLoads,
+        cuts: shared::XmlCuts<'_>,
     ) {
         let walk = self.walk.take();
-        let batch_scope = self.batch_scope.take();
-        let first = crate::report::db_subject::FormatAnswers::FIRST;
-        let call = (batches, gapped);
-        self.note_answer(
-            (database, first, batch),
-            call,
-            (loads, cuts),
-            (&self.loads, walk),
-        );
-        if let (Some(scope), Some(loads)) = (batch_scope, batch_loads) {
-            let (walked, walk) = *scope;
-            let loads = (loads, shared::XmlCuts::NONE);
-            self.note_answer((database, BATCH_SCOPE, batch), call, loads, (&walked, walk));
-        }
-    }
-
-    /// [`ReportedSubjects::note_loaded`] in the run's record `answer`, with the loads `walked` and
-    /// the order `walk` of that record's walk.
-    fn note_answer(
-        &self,
-        (database, answer, batch): (&BlastxDatabase, usize, usize),
-        (batches, gapped): (&[BatchResults], bool),
-        (loads, cuts): (shared::BatchLoads, shared::XmlCuts<'_>),
-        (walked, walk): (&HitLoads, Option<crate::report::db_subject::WalkIds>),
-    ) {
+        let this = &*self;
         if database.parsed_seqids() {
             // Every report of the batch is one that NCBI writes (`report_spans`).
             let reports: usize = batches.iter().map(|batch| batch.queries.len()).sum();
@@ -1531,13 +1452,13 @@ impl ReportedSubjects {
                     == batch.queries.len()
             });
             let held = if uncut {
-                walked.held_loads(0..reports)
+                this.loads.held_loads(0..reports)
             } else {
                 Vec::new()
             };
             let order = walk.filter(|_| uncut);
             database.taxdb.note_loaded_with(
-                answer,
+                crate::report::db_subject::FormatAnswers::FIRST,
                 batch,
                 || {
                     loaded_lists(batches, gapped, loads, cuts)
@@ -1545,12 +1466,12 @@ impl ReportedSubjects {
                         // throws, or that is shown only after it), nor one in whose place the
                         // batch's scope finds a query (`found_unread`).
                         .filter(move |list| {
-                            walked.loaded(list.oid) && !self.found_unread.contains(&list.oid)
+                            this.loads.loaded(list.oid) && !this.found_unread.contains(&list.oid)
                         })
                         .map(|list| {
                             shared::PrefetchSubject::unflipped(
-                                self.ordinals[list.oid],
-                                self.parsed_subject(list.oid),
+                                this.ordinals[list.oid],
+                                this.parsed_subject(list.oid),
                             )
                         })
                 },

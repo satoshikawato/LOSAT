@@ -2253,8 +2253,8 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the batches of the reports' loads (`loads_format`) prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
-/// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
+/// taxids; the batches of the reports' loads (`loads_format`) prefetch the subjects. It reads
+/// `PRE_FETCH_SEQS_LIMIT` once (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
 /// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
 pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
@@ -2811,22 +2811,6 @@ pub(super) fn after_throw(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// The throw answer of the formats of `output_formats` that empty their scope after each query
-/// batch, beside outfmt 5, which keeps it (`FormatThrow::of_batch_scopes`), for the second walk of
-/// `reported_subjects`; `None` for a call of one format or without such a pair.
-pub(super) fn batch_scope_throw(
-    output_formats: &[BlastnOutputFormat],
-    html: bool,
-) -> Option<crate::report::db_subject::FormatThrow> {
-    if output_formats.len() < 2 || !output_formats.contains(&BlastnOutputFormat::Xml) {
-        return None;
-    }
-    let throws =
-        (output_formats.iter()).map(|format| after_throw(std::slice::from_ref(format), &[], html));
-    crate::report::db_subject::FormatThrow::of_batch_scopes(throws)
-}
-
 /// How the pairwise reports of the run's formats `output_formats` read each query's subjects
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
@@ -2984,8 +2968,8 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// take, with how the pairwise reports read them, `pairwise`, `pairwise_reading`, after the loads
 /// of the batches before that the run recorded, `BlastnDatabase::before_batch`, and of the
 /// calls before, `shared::TaxdbRun::unrecorded_calls`; the stream's batch is recorded after this
-/// walk of its loads, `BlastnDatabase::note_written`; `batch_scopes`: `batch_scope_throw`, whose
-/// loads are walked too and refused where outfmt 5's differ, `shared::refuse_scopes_apart`). The
+/// walk of its loads, `BlastnDatabase::note_written`; over several batches formats of different
+/// scopes refuse what may differ, `FormatThrow::over_batches`, `shared::refuse_found_apart`). The
 /// records are made on `pool`
 /// (`x_reported_records`). `writers`: the reports as line RG item X7 sorts them
 /// (`shared::ShownHolders`).
@@ -3000,10 +2984,9 @@ pub(super) fn reported_subjects(
         shared::PrefetchFormat,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
-    (after, pairwise, batch_scopes): (
+    (after, pairwise): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
-        Option<crate::report::db_subject::FormatThrow>,
     ),
     placements: &crate::blastinput::seq_range::Placements,
     batches: &[std::ops::Range<usize>],
@@ -3057,43 +3040,33 @@ pub(super) fn reported_subjects(
         .before
         .clone()
         .with_calls_before(database.taxdb.unrecorded_calls());
-    // The other formats' scope, where outfmt 5 keeps the call's over several batches (a call of
-    // both holds every batch: `x_rpt_stream` streams one format alone).
-    let batch_scopes = batch_scopes
-        .filter(|_| {
-            batches.len() > 1 && after.keeps_scope() == Some(true) && database.parsed_seqids()
-        })
-        .map(|throw| (throw, recorded.clone()));
-    let walk_loads = |after, pairwise, before| {
-        hit_loads(
-            hit_lists,
-            &prefetch,
-            (after, pairwise),
-            placements,
-            !gapped,
-            (before, &database.db),
-            |ordinal| titled_parsed(titles, ordinal),
-            seen,
-        )
-    };
-    let (loads, walk) = walk_loads(after, pairwise, recorded);
-    if let Some((throw, before)) = batch_scopes {
-        let (batch_loads, _) = walk_loads(throw, None, before);
-        let reported = (hit_lists.iter().enumerate())
-            .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
-            .flat_map(|(query, hit_list)| {
-                (hit_list.hsplist_array.iter())
-                    .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(move |hsp_list| (query, hsp_list.oid))
-            });
-        shared::refuse_scopes_apart(
-            &database.db,
-            reported,
-            (&loads, &batch_loads),
-            |ordinal| titled_parsed(titles, ordinal),
-            database.program,
-        )?;
-    }
+    // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
+    // holds every batch: `x_rpt_stream` streams one format alone).
+    let after = after.over_batches(batches.len() > 1);
+    let (loads, walk) = hit_loads(
+        hit_lists,
+        &prefetch,
+        (after, pairwise),
+        placements,
+        !gapped,
+        (recorded, &database.db),
+        |ordinal| titled_parsed(titles, ordinal),
+        seen,
+    );
+    let reported = (hit_lists.iter().enumerate())
+        .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
+        .flat_map(|(query, hit_list)| {
+            (hit_list.hsplist_array.iter())
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(move |hsp_list| (query, hsp_list.oid))
+        });
+    shared::refuse_found_apart(
+        &database.db,
+        reported,
+        &loads,
+        |ordinal| titled_parsed(titles, ordinal),
+        database.program,
+    )?;
     // The stream's batch is noted after this walk of its loads, which tells their order and the
     // loads that NCBI's places answered with another sequence; the walk's `m_Ids` goes with the
     // note.

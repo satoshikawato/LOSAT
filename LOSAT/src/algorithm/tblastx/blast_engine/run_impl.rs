@@ -5762,14 +5762,9 @@ fn run_batch_loop(
                 }};
             }
             if !run_loads.ended() {
+                let batch = (&outputs.formats[..], start..end);
                 let scope = || batch_scope(input_start..input_end);
-                reports.refuse_later_stop(
-                    database,
-                    &outputs.formats,
-                    ordered,
-                    start..end,
-                    &scope,
-                )?;
+                reports.refuse_later_stop(database, batch, ordered, &scope)?;
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {
@@ -6266,9 +6261,11 @@ impl BatchReports<'_> {
     fn refuse_later_stop(
         &self,
         database: &super::super::database::TblastxDatabase,
-        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        (formats, span): (
+            &[crate::api::local_blast::FormatOutput<'_>],
+            std::ops::Range<usize>,
+        ),
         ordered: &[super::TblastxHsp],
-        span: std::ops::Range<usize>,
         scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<()> {
         if formats.len() < 2 {

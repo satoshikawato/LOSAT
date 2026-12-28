@@ -1,18 +1,19 @@
 // Runs walks of walk/plan.ts with the steps of walk/steps.ts, and shrinks a failing walk to a
 // small reproduction (walk/shrink.ts) by replaying parts of it, each in a new browser context (no
 // storage, worker or lock left by the walk or an earlier replay), within a time limit.
-// A walk's steps and their draws are attached to the test as walk-steps.json, and a shrunk
-// reproduction as walk-shrunk.json; LOSAT_WEB_WALK_REPLAY=<one of them> replays it
-// (random-walk.spec.ts).
-import { readFileSync, writeFileSync } from 'node:fs';
+// A walk's steps and their draws are written to the test's output folder (and attached to the
+// test) as walk-steps.json, and a shrunk reproduction as walk-shrunk.json, files that CI uploads;
+// LOSAT_WEB_WALK_REPLAY=<one of them> replays it (random-walk.spec.ts).
+import { readFileSync } from 'node:fs';
 import type { Browser, BrowserContextOptions, Page, TestInfo } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from '../support/browser';
 import { NATIVE } from '../support/native';
 import { standInWakeLock } from '../support/test';
 import { makeFixtures, type FixtureLibrary } from './fixtures';
+import { saveWalkFile } from './oracle';
 import { createRandom, type PlannedStep, type WalkKind } from './plan';
 import { shrinkWalk } from './shrink';
-import { check, Draws, open, STEPS, StepFailure, watch, type RecordedStep, type Walker } from './steps';
+import { check, drain, Draws, open, STEPS, StepFailure, watch, type RecordedStep, type Walker } from './steps';
 
 /** LOSAT_WEB_WALK_TRACE=1 prints each step as it ends. */
 const TRACE = process.env['LOSAT_WEB_WALK_TRACE'] === '1';
@@ -80,6 +81,13 @@ export async function runSteps(
       if (recorded.length === index) recorded.push({ kind: step.kind, args: [...draws.taken], note: 'failed' });
       return fail(index, step.kind, error);
     }
+  }
+  // The runs that a 'start' step left running are checked at the end of the walk, as a later run step checks them.
+  try {
+    await drain(walker);
+    await check(walker);
+  } catch (error) {
+    return fail(steps.length - 1, steps.at(-1)?.kind ?? 'run', error);
   }
   return { steps: recorded, notes: walker.notes, counts: walker.counts };
 }
@@ -152,9 +160,8 @@ export async function walkTest(
     }
   }
   const file: WalkFile = { seed, walk, browser: browserName, steps: result.steps, ...(result.failure ? { failure: result.failure } : {}) };
-  // In the test's output directory as well, where a passing walk's steps can be read.
-  writeFileSync(testInfo.outputPath('walk-steps.json'), JSON.stringify(file, null, 1));
-  await testInfo.attach('walk-steps.json', { body: JSON.stringify(file, null, 1), contentType: 'application/json' });
+  // A file in the test's output folder (which CI uploads, web-walk.yml), where a passing walk's steps can be read too.
+  await testInfo.attach('walk-steps.json', { path: saveWalkFile((name) => testInfo.outputPath(name), 'walk-steps.json', file), contentType: 'application/json' });
   for (const note of result.notes) testInfo.annotations.push({ type: 'walk note', description: note });
   if (result.counts !== undefined) {
     const { compared, completed, failed, cancelled, refused, unmatched, offered, offeredLeftOut } = result.counts;
@@ -188,7 +195,7 @@ export async function walkTest(
     shrunk = outcome.indices.map((i) => result.steps[i]!);
     shrinkNote = `${outcome.confirmed ? 'shrunk' : 'not reproduced in'} ${outcome.replays} replays to ${shrunk.length} of ${failure.index + 1} steps${outcome.finished ? '' : ' (replays or time used up)'}`;
     const shrunkFile: WalkFile = { ...file, steps: shrunk };
-    await testInfo.attach('walk-shrunk.json', { body: JSON.stringify(shrunkFile, null, 1), contentType: 'application/json' });
+    await testInfo.attach('walk-shrunk.json', { path: saveWalkFile((name) => testInfo.outputPath(name), 'walk-shrunk.json', shrunkFile), contentType: 'application/json' });
   }
   const lines = shrunk.map((step, i) => `  ${i + 1}. ${step.kind}${step.note ? `: ${step.note}` : ''}`);
   throw new Error(

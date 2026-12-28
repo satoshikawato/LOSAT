@@ -8,19 +8,19 @@
 //!
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
 //! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
-//! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
-//! ISAM files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB
-//! databases of version 5 (`.?db`, `.?tf`, `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
-//! the files are read through the lookups of `-seqidlist`, `-negative_seqidlist`, `-taxids`,
-//! `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`, the search's lookup of the reported
-//! Seq-ids and the taxonomy columns: directly and, where a database is needed, through [`SeqDb`].
-//! Any result but a panic or a hang is accepted. Every value read (header fields included) and
-//! every error text goes into a digest; each target must have seeded rounds in which every reader
-//! opened and the digest differs from the intact copy's (the damage reached a reader that did not
-//! refuse it at opening), and the restored files must read as the intact ones did. The loops over
-//! OIDs and ordinal ids stop at `MAX_OIDS`. The taxonomy SQLite file is swept by
-//! `damaged_files_never_panic` (`tax_sqlite.rs`), and the LMDB pages themselves by
-//! `corrupt_files_give_errors_not_panics` (`lmdb_read.rs`).
+//! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`) ISAM
+//! files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB databases of
+//! version 5 (`.?db`, `.?tf`, `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`,
+//! `taxdb.btd`). After each damage the files are read through the lookups of `-seqidlist`,
+//! `-negative_seqidlist`, `-taxids`, `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`,
+//! the search's lookup of the reported Seq-ids and the taxonomy columns: directly and, where a
+//! database is needed, through [`SeqDb`]. Any result but a panic or a hang is accepted. Every
+//! value read (header fields included) and every error text goes into a digest; each target must
+//! have seeded rounds in which every reader opened and the digest differs from the intact copy's
+//! (the damage reached a reader that did not refuse it at opening), and the restored files must
+//! read as the intact ones did. The loops over OIDs and ordinal ids stop at `MAX_OIDS`. The
+//! taxonomy SQLite file is swept by `damaged_files_never_panic` (`tax_sqlite.rs`), and the LMDB
+//! pages themselves by `corrupt_files_give_errors_not_panics` (`lmdb_read.rs`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};

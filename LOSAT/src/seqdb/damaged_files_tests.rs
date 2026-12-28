@@ -3,15 +3,15 @@
 //! alias files (`.pal`, `.nal`) and a volume index that one of them names, and the index (`.?aa`)
 //! and little-endian data (`.?ac`) files of the mask columns. Each target file of a fixture under
 //! `LOSAT/tests/seqdb/db` is cut at many lengths, then damaged in rounds drawn from a fixed seed:
-//! bits flipped, a 4-byte word (a length, a count or an offset) rewritten, or some of its first
-//! 64 bytes written. After each damage the database is opened, and its sequences, headers,
-//! blocks and masks are read through the calls that the searches and `blastdbcmd` make
-//! (`exercise`, `exercise_tests.rs`). Any result but a panic or a hang is accepted: an error or,
-//! where the damage leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences
-//! and `MAX_BLOCKS` ranges, so a damaged count cannot keep a case going. A panic is caught and
-//! named with its file and case, and the test fails listing them all. Each target must also have seeded rounds
-//! that opened and seeded rounds whose outcome (opened or not, the number of errors) differs from
-//! the intact copy's, so that the damage reaches the reader.
+//! bits flipped, a 4-byte word (a length, a count or an offset) rewritten, or some of its first 64
+//! bytes written. After each damage the database is opened, and its sequences, headers, blocks and
+//! masks are read through the calls that the searches and `blastdbcmd` make (`exercise`,
+//! `exercise_tests.rs`). Any result but a panic or a hang is accepted: an error or, where the
+//! damage leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences and
+//! `MAX_BLOCKS` ranges, so a damaged count cannot keep a case going. A panic is caught and named
+//! with its file and case, and the test fails listing them all. Each target must also have seeded
+//! rounds that opened and seeded rounds whose outcome (opened or not, the number of errors)
+//! differs from the intact copy's, so that the damage reaches the reader.
 //!
 //! The LMDB files (`.pdb`, `.ndb`) are damaged by `corrupt_files_give_errors_not_panics`
 //! (`lmdb_read.rs`), and the index files on the `LOSAT_X_DBIDXREAD=0` path by

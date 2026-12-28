@@ -61,7 +61,7 @@ case "$command:$#" in
 # First every input of the corpus once: with -fork libFuzzer drops an input of the corpus that fails and
 # goes on. It also goes on after a hang or an oversized allocation, and ends with 0.
 run:*)
-    "$bin" "$corpus" $limits -runs=0 "-artifact_prefix=$artifacts/"
+    "$bin" "$corpus" $limits "-artifact_prefix=$artifacts/" "$@" -fork=0 -runs=0
     exec "$bin" "$corpus" $limits -ignore_timeouts=0 -ignore_ooms=0 "-artifact_prefix=$artifacts/" "$@"
     ;;
 one:0) usage ;;

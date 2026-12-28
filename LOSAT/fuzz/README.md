@@ -19,7 +19,7 @@ The targets and the damaged-input tests of `cargo test` call the same functions
 (`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input. An input changes the
 files of a fixture and cannot remove one, so a file that is read only where another is missing is not
 read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No fixture has a GI mask
-(`.gni`, `.gno`, `.gnd`, and `.?og`, which only its reader opens).
+(`.gni`, `.gno`, `.gnd`), so the `.?og` files, which only its reader opens, are not read.
 
 ## Use (Linux x86-64)
 
@@ -46,4 +46,4 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
    `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files; for `seqdb_lists` it writes `<dir>/list`.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
    (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
-   every pull request that changes Rust code.
+   every pull request that changes code under LOSAT/.

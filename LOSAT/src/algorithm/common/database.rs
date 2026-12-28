@@ -3486,7 +3486,6 @@ impl PrefetchFormat {
     pub(crate) fn batches_as(self, other: PrefetchFormat, limit: Option<i32>) -> bool {
         self.reads_at(limit) == other.reads_at(limit)
     }
-
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at

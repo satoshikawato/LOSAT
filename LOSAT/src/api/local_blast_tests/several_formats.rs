@@ -118,13 +118,12 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// Outfmt 5, whose formatter keeps one scope for the run, beside a table, whose formatter empties
 /// its scope after each query batch, on the split record with batches of one query and the prefetch
-/// off (the caller's child process): where the two scopes give a subject different records, the
-/// shared search refuses the call by name (`common::database::refuse_scopes_apart`; it wrote the
-/// run's scope's record in the table before) and the library writes each format's run alone. Where
-/// every batch loads the same record (the first query twice), the one search writes both. The same
-/// rule in TBLASTN: `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`.
+/// off (the caller's child process): the two scopes may give a subject different records, so the
+/// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
+/// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
+/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`.
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
-    for (queries, apart) in [("12", true), ("21", true), ("11", false)] {
+    for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
         let query = file.0.display().to_string();
         let database = split_database(program);
@@ -132,15 +131,8 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
         for formats in [["5", "6"], ["6", "5"], ["5", "7"]] {
             let formats = formats.map(|outfmt| (outfmt, false));
             assert_owned_formats_as_alone(&argv, &formats);
-            let refused = search_refusing(&argv, &formats).0.err();
-            assert_eq!(
-                refused.is_some(),
-                apart,
-                "{program} {queries} {formats:?}: {refused:?}"
-            );
             assert!(
-                refused.is_none_or(|refused| refused
-                    .contains("for which outfmt 5 and another format of the call may write")),
+                search_refusing(&argv, &formats).0.is_err(),
                 "{program} {queries} {formats:?}"
             );
         }
@@ -172,5 +164,197 @@ fn blastx_outfmt_5_beside_a_table_writes_each_formats_own_scope() {
     let test = "blastx_outfmt_5_beside_a_table_writes_each_formats_own_scope";
     if in_child(module_path!(), test, &BATCHES_WITHOUT_PREFETCH) {
         assert_split_outfmt_5_beside_a_table_as_alone("blastx");
+    }
+}
+
+/// The database names `names` of `tests/db_search/multidb`.
+fn multidb(names: &[&str]) -> String {
+    let paths: Vec<String> = names
+        .iter()
+        .map(|name| format!("tests/db_search/multidb/{name}"))
+        .collect();
+    paths.join(" ")
+}
+
+/// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
+/// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
+/// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
+/// and the table ends with the error of its own.
+#[test]
+fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
+    let nucleotide = multidb(&["na", "nnp"]);
+    let protein = multidb(&["pa", "put"]);
+    for (program, database, query) in [
+        ("blastn", &nucleotide, "mix2_q.fna"),
+        ("tblastx", &nucleotide, "mix2_q.fna"),
+        ("tblastn", &nucleotide, "mix2_qt.faa"),
+        ("blastx", &protein, "mix2_qcx.fna"),
+    ] {
+        let query = multidb(&[query]);
+        let argv = [
+            "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
+        ];
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", true)]);
+    }
+}
+
+/// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`).
+#[test]
+fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
+    let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
+    if !in_child(
+        module_path!(),
+        test,
+        &[("PRE_FETCH_SEQS_LIMIT", "2147483647")],
+    ) {
+        return;
+    }
+    let nucleotide = multidb(&["na", "nnp"]);
+    let protein = multidb(&["pa", "put"]);
+    for (program, database, query) in [
+        ("blastn", &nucleotide, "mix2_q.fna"),
+        ("tblastx", &nucleotide, "mix2_q.fna"),
+        ("tblastn", &nucleotide, "mix2_qt.faa"),
+        ("blastx", &protein, "mix2_qcx.fna"),
+    ] {
+        let query = multidb(&[query]);
+        let argv = [
+            "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
+        ];
+        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", true)]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
+/// Outfmt 0 looks the sequence of a description line up a second time, by the id that it shows:
+/// after outfmt 8 it writes the other sequence's title there, as its run alone (rows
+/// `db.hr1.bp.disp.*` of BLASTP).
+#[test]
+fn a_description_line_after_outfmt_8_shows_the_title_of_its_own_lookup() {
+    let protein = read_records("tests/db_search/multidb/pq_U.faa".as_ref());
+    let nucleotide: String = protein[0]
+        .seq()
+        .iter()
+        .map(|residue| codon(*residue))
+        .collect();
+    let file = TempFasta::new("display_query.fna", &[("qpU", nucleotide.as_bytes())]);
+    let query = file.0.display().to_string();
+    let database = multidb(&["zhApP", "zhBpP"]);
+    let argv = ["losat", "blastx", "-query", &query, "-db", &database];
+    for formats in [["8", "0"], ["11", "0"], ["8", "1"], ["6", "0"], ["0", "6"]] {
+        let formats = formats.map(|outfmt| (outfmt, false));
+        assert_owned_formats_as_alone(&argv, &formats);
+    }
+}
+
+/// A codon of the amino acid `residue`.
+fn codon(residue: u8) -> &'static str {
+    match residue {
+        b'A' => "GCT",
+        b'R' => "CGT",
+        b'N' => "AAC",
+        b'D' => "GAC",
+        b'C' => "TGC",
+        b'Q' => "CAG",
+        b'E' => "GAA",
+        b'G' => "GGT",
+        b'H' => "CAC",
+        b'I' => "ATC",
+        b'L' => "CTG",
+        b'K' => "AAA",
+        b'M' => "ATG",
+        b'F' => "TTC",
+        b'P' => "CCG",
+        b'S' => "TCT",
+        b'T' => "ACC",
+        b'W' => "TGG",
+        b'Y' => "TAC",
+        b'V' => "GTT",
+        _ => panic!("no codon for {residue}"),
+    }
+}
+
+/// The scope of outfmt 5's run still holds the query of an earlier batch, whose id hides a
+/// sequence there; the scope of the table's batch does not, so the table loads that sequence
+/// (`common::database::refuse_found_apart`): it stops at a lookup that NCBI ends with an error
+/// (`ldqn`'s sequence has the id of the first query), or writes the record of another sequence.
+#[test]
+fn a_table_beside_outfmt_5_loads_what_an_earlier_query_hides() {
+    let test = "a_table_beside_outfmt_5_loads_what_an_earlier_query_hides";
+    if !in_child(module_path!(), test, &BATCHES_WITHOUT_PREFETCH) {
+        return;
+    }
+    let letters = |name: &str| {
+        let path = multidb(&[name]) + ".fa";
+        read_records(path.as_ref())[0].seq().to_vec()
+    };
+    let (own, other) = (letters("vnN"), letters("xnN"));
+    let file = TempFasta::new(
+        "own_record.fna",
+        &[
+            ("ref|NM_100001| vtitle 1 unversioned", own.as_slice()),
+            ("qx", other.as_slice()),
+        ],
+    );
+    let query = file.0.display().to_string();
+    let database = multidb(&["xnN", "vnN"]);
+    for program in ["blastn", "tblastx"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            &query,
+            "-db",
+            &database,
+            "-parse_deflines",
+            "-evalue",
+            "1e-5",
+        ];
+        for formats in [["5", "6"], ["6", "5"]] {
+            let formats = formats.map(|outfmt| (outfmt, false));
+            assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+}
+
+/// [`a_table_beside_outfmt_5_loads_what_an_earlier_query_hides`] where the table's prefetch stops.
+#[test]
+fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
+    let test = "a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides";
+    if !in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = multidb(&["ldan", "ldqn"]);
+    let query = multidb(&["mix2_q.fna"]);
+    let argv = [
+        "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-10",
+    ];
+    let (xml, table, seq_annot) = (("5", false), ("6", true), ("8", false));
+    assert_owned_formats_as_alone(&argv, &[xml, table]);
+    assert_owned_formats_as_alone(&argv, &[table, xml]);
+    assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
+}
+
+/// A table of fields that read nothing of a sequence before one that reads it, in batches of one
+/// query with the prefetch off: the run's record holds what either reads (`LoadsFormat::of_all`).
+#[test]
+fn a_blastx_table_after_one_of_query_fields_reads_its_own_loads() {
+    let test = "a_blastx_table_after_one_of_query_fields_reads_its_own_loads";
+    if !in_child(module_path!(), test, &BATCHES_WITHOUT_PREFETCH) {
+        return;
+    }
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/db_search/hr2/nq_12x.fna",
+        "-db",
+        "tests/db_search/hr2/spP tests/db_search/multidb/pP",
+    ];
+    let fields = "6 qseqid evalue";
+    for formats in [&[fields, "6"][..], &["8", fields, "6"], &["6", fields]] {
+        let formats: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+        assert_owned_formats_as_alone(&argv, &formats);
     }
 }

@@ -899,6 +899,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
             first_row_ends: false,
             keeps_scope: false,
+            scope_mixed: false,
             bioseq_mixed: false,
         })
     );
@@ -968,8 +969,29 @@ fn the_formats_say_what_loads_after_a_throw() {
     );
     assert_eq!(
         answer(&["0", "17", "6"]),
+        FormatThrow::Refused(ThrowRefusal::FormatBeside)
+    );
+    assert_eq!(
+        answer(&["17", "8"]),
         FormatThrow::Refused(ThrowRefusal::Format)
     );
+    // Over several query batches, outfmt 5's scope of the run beside another format's of one batch
+    // is a mix too; not in one batch, nor with a format that reads no subject.
+    let mixed = FormatThrow::Refused(ThrowRefusal::Mixed);
+    for (outfmts, apart) in [
+        (&["5", "6"][..], true),
+        (&["18", "8", "5"], true),
+        (&["5", "8"], false),
+        (&["5", "5"], false),
+        (&["6", "18"], false),
+        (&["6"], false),
+    ] {
+        let one = answer(outfmts);
+        assert_eq!(one.over_batches(false), one, "{outfmts:?}");
+        let expected = if apart { mixed } else { one };
+        assert_eq!(one.over_batches(true), expected, "{outfmts:?}");
+    }
+    assert_eq!(answer(&["0", "5"]).over_batches(true), mixed);
     // Outfmt 5 loads after a throw what a table's rows load but its thrown `Hit`'s copies, which a
     // row of such a copy looks up itself; more than outfmt 13 to 16, which end there.
     // The call takes outfmt 5's scope, kept for the run, for both.
@@ -981,7 +1003,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["5", "6"]),
         Some(RunThrow {
             keeps_scope: true,
-            bioseq_mixed: false,
+            scope_mixed: true,
             ..sacc_rows
         })
     );
@@ -1073,6 +1095,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
             first_row_ends: false,
             keeps_scope: false,
+            scope_mixed: false,
             bioseq_mixed: false,
         })
     );
@@ -1080,7 +1103,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["18", "5", "8"]),
         Some(RunThrow {
             keeps_scope: true,
-            bioseq_mixed: false,
+            scope_mixed: true,
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );
@@ -1191,6 +1214,7 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
         bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
         first_row_ends: false,
         keeps_scope: false,
+        scope_mixed: false,
         bioseq_mixed: false,
     });
     // The identities of each report's entries: 1's rows have none, 3's have some.
@@ -2565,7 +2589,7 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
     // Outfmt 17 in another search: the call's refusal is outfmt 17's.
     assert_eq!(
         search(&["6"], &["17"]),
-        FormatThrow::Refused(ThrowRefusal::Format)
+        FormatThrow::Refused(ThrowRefusal::FormatBeside)
     );
     // Outfmt 5 in another search (line DBID pfoff-4): a table keeps its own answer, outfmt 0
     // refuses the mix.
@@ -2638,6 +2662,7 @@ fn a_refused_throw_gives_the_reason_of_its_situation() {
         ))));
     let reason = |load| thrown.fetched(false, load).unwrap_err();
     let format = reason(HitLoad::Refused(ThrowRefusal::Format));
+    assert_eq!(format, reason(HitLoad::Refused(ThrowRefusal::FormatBeside)));
     assert!(format.contains(LookupFailure::NCBI_THROWS), "{format}");
     assert!(format.contains(ThrowRefusal::Format.words()), "{format}");
     assert!(!format.contains("library"), "{format}");
@@ -9392,6 +9417,49 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
     assert_eq!(loads.load(2), HitLoad::Loaded);
     assert!(!loads.loaded(2) && !loads.loaded_in(1..2, 2));
     assert!(loads.loaded(3) && loads.loaded_in(1..2, 3));
+    // Formats that load in orders and scopes of their own (`ThrowRefusal::of_several`): a found
+    // subject is loaded by those whose scope does not hold the query, in the prefetch or one by
+    // one, so another sequence with its id (S4) may answer there; one whose lookup throws ends
+    // some of them. Not where nothing answers for it (S3), nor where no query hides it.
+    let s4 = sequence(vec![gb("AB000002", 1)], 4);
+    let parsed = |key: usize| match key {
+        4 => Some(&s4),
+        _ => parsed(key),
+    };
+    let every: &[(usize, usize)] = &[(0, 1), (0, 2), (0, 3)];
+    for (why, one_by_one, pairs, apart) in [
+        (ThrowRefusal::Mixed, true, every, [true, true, false]),
+        (ThrowRefusal::Mixed, false, every, [true, true, false]),
+        (
+            ThrowRefusal::FormatBeside,
+            false,
+            every,
+            [true, true, false],
+        ),
+        (ThrowRefusal::Format, true, every, [false; 3]),
+        (ThrowRefusal::Mixed, true, &[], [false; 3]),
+    ] {
+        let read = ReportRead {
+            one_by_one,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(why),
+            [(read, vec![Some(1), Some(2), Some(3), Some(4)])],
+            parsed,
+            |_, _| 0,
+            (&found(pairs), NO_HOLDER_LINES),
+        );
+        let case = format!("{why:?} {one_by_one} {pairs:?}");
+        let answers = [1, 2, 3].map(|key| loads.found_apart(0, key, parsed(key).unwrap()));
+        assert_eq!(answers, apart, "{case}");
+        if why == ThrowRefusal::Mixed {
+            assert!(matches!(loads.load(2), HitLoad::Shown(_)), "{case}");
+            assert!(matches!(loads.load(4), HitLoad::Shown(_)), "{case}");
+        }
+    }
     // A run whose formats refuse a throw: every subject is loaded but one found in each report
     // that shows it; one that another report shows unfound is loaded, but not for the rows of
     // the report that finds it.

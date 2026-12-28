@@ -812,10 +812,7 @@ pub(crate) fn batch_prefetch(
 /// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`).
 pub(crate) fn refuse_later_stop(
     database: &TblastxDatabase,
-    (formats, limit): (
-        &[crate::api::local_blast::FormatOutput<'_>],
-        Option<i32>,
-    ),
+    (formats, limit): (&[crate::api::local_blast::FormatOutput<'_>], Option<i32>),
     ordered: &[TblastxHsp],
     titles: &DatabaseTitles,
     queries: &shared::PrefetchQueries<'_>,

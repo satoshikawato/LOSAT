@@ -439,6 +439,41 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     assert!(table.runs_at(None, usize::MAX) && seq_annot.runs_at(Some(i32::MAX), usize::MAX));
 }
 
+// Line DBID hlb-mix5-scope: a call of several formats walks the loads of the first that reads the
+// subjects, and asks the stop of the first that prefetches where the call's first does not (at the
+// limit `INT_MAX` outfmt 8 after an archive).
+#[test]
+fn a_calls_loads_and_later_stop_are_of_its_formats() {
+    let of = |outfmts: &[i32]| -> Vec<PrefetchFormat> {
+        outfmts
+            .iter()
+            .map(|&outfmt| PrefetchFormat::of(outfmt, false))
+            .collect()
+    };
+    for (outfmts, loads, later, unlimited) in [
+        (&[8, 6, 0][..], 1, Some(6), None),
+        (&[11, 8, 5], 2, Some(5), Some(8)),
+        (&[11, 8], 0, None, Some(8)),
+        (&[6, 8], 0, None, None),
+        (&[6], 0, None, None),
+        (&[], 0, None, None),
+    ] {
+        assert_eq!(
+            FormatBatches::loads_index(of(outfmts)),
+            loads,
+            "{outfmts:?}"
+        );
+        for (limit, expected) in [(None, later), (Some(1), later), (Some(i32::MAX), unlimited)] {
+            let found = FormatBatches::later_prefetch(of(outfmts), limit);
+            assert_eq!(
+                found.map(PrefetchFormat::outfmt),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
+}
+
 // Line DBID dlz-thr-f0: a batch's prefetch fails at a reported subject whose lookup throws on its
 // id only where the batch's scope does not find it as a query (NCBI's scope gives the query's
 // Bioseq before its data loader is asked, so nothing throws).

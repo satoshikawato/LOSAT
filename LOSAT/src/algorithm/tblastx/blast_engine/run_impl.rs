@@ -5759,7 +5759,13 @@ fn run_batch_loop(
             }
             if !run_loads.ended() {
                 let scope = || batch_scope(input_start..input_end);
-                reports.refuse_later_stop(database, &outputs.formats, ordered, start..end, &scope)?;
+                reports.refuse_later_stop(
+                    database,
+                    &outputs.formats,
+                    ordered,
+                    start..end,
+                    &scope,
+                )?;
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {

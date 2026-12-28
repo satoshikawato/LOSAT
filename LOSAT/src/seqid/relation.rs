@@ -809,6 +809,9 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// Each key that a Bioseq has after another, with that Bioseq, in the order added (`held` keeps
+    /// the first alone): empty where no two Bioseqs have a key, as in an ordinary query file.
+    later: Vec<(u64, usize)>,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -917,8 +920,9 @@ impl ScopeIndex {
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
     fn insert(&mut self, key: u64, held: Held) {
+        let item = held >> 1;
         let joined = |before: Held| {
-            if before >> 1 != held >> 1 || held & 1 == 1 {
+            if before >> 1 != item || held & 1 == 1 {
                 before | 1
             } else {
                 before
@@ -927,13 +931,23 @@ impl ScopeIndex {
         if let Ok(at) = self.sorted.binary_search(&key) {
             // The low bit of a held number that fits the width fits it too.
             let width = usize::from(self.width);
-            let joined = joined(self.held_at(at)).to_le_bytes();
-            self.held[at * width..][..width].copy_from_slice(&joined[..width]);
+            let before = self.held_at(at);
+            self.held[at * width..][..width]
+                .copy_from_slice(&joined(before).to_le_bytes()[..width]);
+            if before >> 1 != item {
+                self.later.push((key, item as usize));
+            }
             return;
         }
+        let later = &mut self.later;
         self.open
             .entry(key)
-            .and_modify(|before| *before = joined(*before))
+            .and_modify(|before| {
+                if *before >> 1 != item {
+                    later.push((key, item as usize));
+                }
+                *before = joined(*before);
+            })
             .or_insert(held);
     }
 
@@ -1254,6 +1268,9 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
+        let later = other.later.iter();
+        self.later
+            .extend(later.map(|&(key, item)| (key, item + offset)));
     }
 }
 
@@ -2341,6 +2358,23 @@ impl QueryFinds<'_> {
         match self {
             QueryFinds::Keys(_) => None,
             QueryFinds::Index(index) => index.first_added(sought, handles, added, ids_of),
+        }
+    }
+
+    /// The first query with the key `key`, and [`ScopeIndex`]'s queries past the first ones with
+    /// their keys, in the order added (none of the keys alone, which number no query).
+    pub(crate) fn first_holder(self, key: u64) -> Option<usize> {
+        match self {
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => index.shown.first_holder(key),
+        }
+    }
+
+    /// [`Self::first_holder`]'s other queries.
+    pub(crate) fn later_holders(&self) -> &[(u64, usize)] {
+        match self {
+            QueryFinds::Keys(_) => &[],
+            QueryFinds::Index(index) => &index.shown.later,
         }
     }
 

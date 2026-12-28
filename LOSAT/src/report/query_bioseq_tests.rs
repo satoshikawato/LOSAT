@@ -7250,6 +7250,8 @@ fn resolve_subject_finds_with(
         queries.iter().map(|(query, ..)| ("", Some(query))),
     );
     let reported = ParsedSubject::of_record(&subject_record, b"subject");
+    let ids: Vec<_> = queries.iter().map(|(query, ..)| query.clone()).collect();
+    let shown = crate::blastinput::shown_ids::ShownIds::of_queries(&ids);
     let writers = FoundWriters {
         program: program.0,
         writers,
@@ -7261,8 +7263,8 @@ fn resolve_subject_finds_with(
     SubjectFinds::resolve(
         &scope,
         crate::seqid::relation::QueryFinds::Index(&index),
-        (first..queries.len(), &Default::default()),
-        [(4, &reported)],
+        (first..queries.len(), &shown),
+        [(4, &reported)].into_iter(),
         &record,
         &writers,
         program.1,

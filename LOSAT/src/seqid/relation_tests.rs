@@ -925,6 +925,73 @@ fn added_handles_confirm_a_key_by_the_handle() {
     );
 }
 
+// The first added of several is the same whether the handles are made at once or read on from lookup
+// to lookup (`KeptHandles`), each Bioseq's ids read for it once.
+#[test]
+fn kept_handles_read_on_as_new_ones() {
+    let queries = [
+        "lcl|a",
+        "gb|KCW91004.1|",
+        "lcl|b",
+        "gb|KCW91004.1|NAMEA",
+        "gb|KCW91004.2|",
+        "gb|KCW91004.1|NAMEA",
+        "lcl|a",
+    ]
+    .map(id);
+    let mut kept = KeptHandles::default();
+    let mut index = QueryIndex::default();
+    let reads = std::cell::Cell::new(0);
+    for (item, query) in queries.iter().enumerate() {
+        index.add(item, query);
+        let finds = QueryFinds::Index(&index);
+        for sought in [
+            "lcl|a",
+            "gb|KCW91004.1|",
+            "gb|KCW91004.1|NAMEA",
+            "gb|KCW91004|",
+        ] {
+            let ids_of = |item: usize| {
+                reads.set(reads.get() + 1);
+                [&queries[item]]
+            };
+            let new = KeptHandles::default().first_added(finds, &id(sought), item + 1, ids_of);
+            reads.set(0);
+            let found = kept.first_added(finds, &id(sought), item + 1, ids_of);
+            assert_eq!(found, new, "{sought} of {item}");
+        }
+    }
+    assert!(reads.get() < queries.len(), "{}", reads.get());
+}
+
+// The Bioseqs past the first with a key, in the order added: among the open keys, the sorted ones and
+// those of another index; a Bioseq with one id twice is one.
+#[test]
+fn an_index_tells_the_later_holders_of_a_key() {
+    let key = |text: &str| OwnKeys::of(&id(text)).keys()[0];
+    let later = |index: &ScopeIndex, text: &str| -> Vec<usize> {
+        let of_key = index.later.iter().filter(|&&(of, _)| of == key(text));
+        of_key.map(|&(_, item)| item).collect()
+    };
+    let mut index = ScopeIndex::default();
+    for (item, text) in ["lcl|a", "lcl|b", "lcl|A"].into_iter().enumerate() {
+        index.add(item, &id(text));
+        index.add(item, &id(text));
+    }
+    assert_eq!(later(&index, "lcl|a")[..1], [2]);
+    assert_eq!(later(&index, "lcl|b"), [0; 0]);
+    index.settle();
+    index.add(3, &id("lcl|b"));
+    index.add(4, &id("lcl|c"));
+    assert_eq!(later(&index, "lcl|b"), [3]);
+    let mut all = ScopeIndex::default();
+    all.add(0, &id("lcl|c"));
+    all.extend(&index, 10);
+    assert_eq!(later(&all, "lcl|c"), [14]);
+    assert_eq!(later(&all, "lcl|b"), [13]);
+    assert_eq!(all.first_holder(key("lcl|b")), Some(11));
+}
+
 // Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,
 // `CSAM_Headers::AddSequence`) holds a handle by its bytes, not by its key, a hash, which two
 // handles may share: two handles of one key are two, each held where it comes again, as

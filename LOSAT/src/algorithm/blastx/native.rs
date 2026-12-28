@@ -2579,16 +2579,15 @@ impl<'a> SubjectRecords<'a> {
         let kept = self.archived.get().map(|(_, records)| &records[..]);
         let record = |item: usize| {
             let Some(at) = item.checked_sub(input_before) else {
-                return query_record_ref(
-                    crate::report::archive::requests::FoundRecords::Kept(kept?).get(item)?,
-                );
+                let kept = crate::report::archive::requests::FoundRecords::Kept(kept?);
+                return Some(query_record_ref(kept.get(item)?));
             };
             let &(believed, length, place) = ordered.get(at)?;
             Some(match place {
-                super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?)?,
+                super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?),
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
-                        believed: Some(believed?),
+                        believed,
                         local_id: &skipped.internal_id,
                         title: &[],
                         length,
@@ -2705,17 +2704,15 @@ fn archived_records(
 
 /// A searched query record as `SubjectFinds::resolve` reads it: its Seq-ids (`None` for a record
 /// without them), local id, title and whole letters.
-fn query_record_ref(
-    record: &FastaRecord,
-) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
-    Some(crate::report::query_bioseq::QueryRecordRef {
-        believed: Some(record.seq_loc_believed()?),
+fn query_record_ref(record: &FastaRecord) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+    crate::report::query_bioseq::QueryRecordRef {
+        believed: record.seq_loc_believed(),
         local_id: &record.internal_id,
         title: &record.title,
         length: record.sequence.len(),
         letters: &record.sequence,
         source: None,
-    })
+    }
 }
 
 /// The loop's resolve of each batch's finds of the `-subject` records (`SubjectRecords::resolve`,

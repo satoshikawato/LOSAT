@@ -555,7 +555,9 @@ pub(crate) fn info_spelling(id: &ParsedSeqId) -> Option<u64> {
 pub(crate) fn handle_fasta_is_own(id: &ParsedSeqId) -> bool {
     let letters = |text: &[u8]| text.iter().filter(|c| c.is_ascii_alphabetic()).count();
     match id {
-        ParsedSeqId::Local(ObjectId::Str(text)) => letters(text) <= VARIANT_LETTERS,
+        ParsedSeqId::Local(ObjectId::Str(text)) => {
+            text.len() <= VARIANT_LETTERS || letters(text) <= VARIANT_LETTERS
+        }
         ParsedSeqId::General(dbtag) => {
             let tag = match &dbtag.tag {
                 ObjectId::Str(text) => letters(text),

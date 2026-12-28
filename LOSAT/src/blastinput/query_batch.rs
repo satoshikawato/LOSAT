@@ -1402,7 +1402,7 @@ impl SubjectFinds {
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
         (read, shown): (std::ops::Range<usize>, &ShownIds),
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
+        subjects: impl Iterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
@@ -1431,20 +1431,25 @@ impl SubjectFinds {
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
-        let records = (subjects.clone().into_iter())
-            .map(|(_, subject)| (subject.bioseq_ids(), subject.reported_keys()));
+        let records = (subjects.clone()).flat_map(|(_, subject)| subject.bioseq_ids());
         resolved.several = shown.read_to(read.end, records, record);
         // The query that NCBI's scope takes of those that find a record, by its Seq-align id (`own`)
         // or its display id.
-        let taken = |subject: &crate::report::db_subject::ParsedSubject, own: bool| {
-            let id = match own {
-                true => subject.alignment_id(),
-                false => subject.display_id()?,
+        let every = subjects.clone();
+        let taken = |index: u32, subject: &crate::report::db_subject::ParsedSubject, own: bool| {
+            let keys = subject.reported_keys();
+            let sought = match own {
+                true => (subject.alignment_id(), [&keys.own[..], &keys.weak]),
+                false => (
+                    subject.display_id()?,
+                    [&keys.display[..], &keys.display_weak],
+                ),
             };
-            shown.first_added(queries, id, read.end, record)
+            let records = every.clone().map(|(_, subject)| subject.reported_keys());
+            shown.first_added(queries, (index, own), sought, records, read.end, record)
         };
         // The records found, and in a call after the run's first those that no query of the call finds.
-        let judged: Vec<_> = (subjects.into_iter())
+        let judged: Vec<_> = subjects
             .filter_map(|(index, subject)| {
                 let keys = subject.reported_keys();
                 let found = queries.record_found(keys);
@@ -1458,15 +1463,18 @@ impl SubjectFinds {
         // earlier batch looked up, NCBI shows the record itself for those queries (on dev too, item
         // later-batch-repeat-finds-record). Asked where the reports can write one of several queries: the
         // scope finds several for a record, or the check does by the ids shown (`ShownIds::repeats`).
-        let several = |find: &RecordFound| matches!(find.found, Found::Several { .. });
+        let several = |find: &RecordFound| match find.found {
+            Found::Several { .. } => true,
+            Found::Query { item, .. } => shown.repeats(item),
+            _ => false,
+        };
         if resolved.several != OfSeveral::Refused
-            && (shown.repeats()
-                || (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several)))
-            && !(judged.iter()).all(|&(_, subject, _, found)| match found {
+            && (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several))
+            && !(judged.iter()).all(|&(index, subject, _, found)| match found {
                 Some(find) => match find.found {
-                    Found::Query { item, .. } => taken(subject, find.own) == Some(item),
+                    Found::Query { item, .. } => taken(index, subject, find.own) == Some(item),
                     Found::Several { .. } => {
-                        taken(subject, find.own).is_some_and(|item| item < read.start)
+                        taken(index, subject, find.own).is_some_and(|item| item < read.start)
                     }
                     _ => true,
                 },
@@ -1508,7 +1516,7 @@ impl SubjectFinds {
                 Some(RecordFound {
                     found: Found::Several { .. },
                     ..
-                }) => taken(subject, own).filter(|&item| {
+                }) => taken(index, subject, own).filter(|&item| {
                     item < read.start && !mapped(subject, item) && told != OfSeveral::Refused
                 }),
                 _ => None,
@@ -3217,6 +3225,12 @@ impl QueryScopes {
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
+            if let Meets::Repeat {
+                first: Some((first, _)),
+            } = read_meets
+            {
+                self.shown.add_repeat(before + place, first);
+            }
             if let Some(batch_reads) = reads
                 .as_mut()
                 .filter(|batch_reads| read_meets != Meets::New || !batch_reads.is_empty())

@@ -3,7 +3,7 @@
 //! RG-XT item X7-2g-R3, in a run whose reports show an id otherwise. Every such find was refused
 //! before, so such a run is refused as before.
 
-use std::hash::{DefaultHasher, Hasher};
+use std::cell::OnceCell;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,10 +15,7 @@ use crate::seqid::mask_handle::{
     general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{
-    exact_handle_key, key_holds_other_handles, kind_keys, KeptHandles, OwnKeys, QueryFinds,
-    ReportedKeys,
-};
+use crate::seqid::relation::{exact_handle_key, OwnKeys, QueryFinds, ReportedKeys};
 
 /// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
 /// its ids: the records' first, as NCBI's readers do, then the queries', each once and in the order
@@ -37,22 +34,28 @@ use crate::seqid::relation::{
 /// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling
 /// shows only in the formats of [`ButIn`] ([`OfSeveral::FirstAddedBut`]).
 ///
-/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`), empty and
-/// without an allocation in a run without such a record.
+/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). What it costs
+/// a query of a run with such a record is the test of its ids alone ([`Noted::shows_otherwise`]): the
+/// scope's index told at the add which query repeats an earlier one ([`ShownIds::repeats`]), and tells
+/// which queries have the key of a record (`QueryFinds::later_holders`), so no key is made again; the
+/// queries that a find of several asks for are read only there ([`ShownIds::first_added`]).
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
+    /// The queries that repeat an earlier one's ids, ascending, each with that one, by the scope's
+    /// numbers.
+    repeats: Vec<(usize, usize)>,
+    /// The earlier queries of `repeats`.
+    repeated: FxHashSet<usize>,
     noted: Mutex<Noted>,
 }
 
 #[derive(Debug, Default)]
 struct Noted {
-    /// Whether the `-subject` records are noted, and the scope's number below which the queries are.
+    /// Whether the `-subject` records are noted, and the scope's number below which the queries are,
+    /// with how many of `ShownIds::repeats`.
     records: bool,
     read: usize,
-    /// Whether a query read repeats an id of an earlier one ([`ShownIds::repeats`]).
-    repeats: bool,
-    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query with it.
-    queries: FxHashMap<u64, FirstQuery>,
+    repeats: usize,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
     /// accessions of one prefix, digit count and version, which keep one.
@@ -66,24 +69,22 @@ struct Noted {
     misread: Option<usize>,
     aligns: Option<usize>,
     sam: Option<usize>,
-    /// The queries' handles, for the find of several ([`ShownIds::first_added`]).
-    handles: KeptHandles,
-    /// The keys by which the scope looks a `-subject` record up (`ReportedKeys`), and by their
-    /// numbers the ids of the queries with one of them, which a later batch asks where the caller no
-    /// longer holds the query (BLASTX's).
-    sought: FxHashSet<u64>,
-    found: FxHashMap<usize, Box<[ParsedSeqId]>>,
+    several: Several,
 }
 
-/// The first query with an id, as a later one that repeats it is compared with it: by 64-bit hashes,
-/// as the run does not keep the ids of every query.
-#[derive(Clone, Copy, Debug)]
-struct FirstQuery {
-    /// The id's handle: its scope key where that holds no other handle's ids
-    /// (`key_holds_other_handles`), else `exact_handle_key`; 0 for an id without one.
-    handle: u64,
-    /// The name of the query's text Seq-id in SAM ([`text_name`]).
-    text: u64,
+/// What the finds of several queries read ([`ShownIds::first_added`]), nothing before the first.
+#[derive(Debug, Default)]
+struct Several {
+    /// By each key by which the scope looks a `-subject` record up, the queries past the first one
+    /// that have it, of the first `later` of the index's (`QueryFinds::later_holders`).
+    holders: Option<FxHashMap<u64, Vec<usize>>>,
+    later: usize,
+    /// The ids of the queries asked for, which a later batch asks where the caller no longer holds
+    /// the query (BLASTX's).
+    ids: FxHashMap<usize, Box<[ParsedSeqId]>>,
+    /// By the record's subject index and whether by its Seq-align id: the queries that hold a key of
+    /// it, and the one that NCBI's scope takes of them, which stays while they do.
+    taken: FxHashMap<(u32, bool), (Vec<usize>, Option<usize>)>,
 }
 
 impl Noted {
@@ -105,46 +106,33 @@ impl Noted {
         }
     }
 
-    /// Notes the ids `query` of the query read last, its own; whether an id of a record finds it.
-    fn note_query(&mut self, query: &BelievedIds) -> bool {
-        let mut sought = false;
-        let text = text_name(query);
-        let (mut repeated, mut best_otherwise) = (None, false);
+    /// Notes the ids `query` of the query `item`; `first`: of one that repeats an earlier query's ids,
+    /// that query's (`None`: the caller no longer holds them).
+    fn note_query(
+        &mut self,
+        item: usize,
+        query: &BelievedIds,
+        first: Option<Option<&BelievedIds>>,
+    ) {
+        let (mut otherwise, mut best_otherwise) = (false, false);
         for id in &query.ids {
-            let otherwise = self.shows_otherwise(id);
-            best_otherwise |= otherwise && *id == query.best;
-            // An id has one key at most.
-            let key = OwnKeys::of(id).keys().first().copied();
-            let handle = match key {
-                Some(key) if !key_holds_other_handles(id) => key,
-                _ => exact_handle_key(id).unwrap_or(0),
-            };
-            sought = sought
-                || key.is_some_and(|key| self.sought.contains(&key))
-                || holds_kind_key(id, &self.sought);
-            let Some(first) = key.and_then(|key| self.queries.get(&key).copied()) else {
-                since(&mut self.misread, self.read, otherwise);
-                if let Some(key) = key {
-                    self.queries.insert(key, FirstQuery { handle, text });
-                }
-                continue;
-            };
-            self.repeats = true;
-            let other_handle = handle == 0 || first.handle != handle;
-            since(&mut self.misread, self.read, other_handle);
-            since(&mut self.aligns, self.read, otherwise);
-            repeated = Some(first.text);
+            if self.shows_otherwise(id) {
+                otherwise = true;
+                best_otherwise |= *id == query.best;
+            }
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
-        // SAM names a query by the id of its Seq-loc (`report::sam::fasta_sam_id`): an accession
-        // with its version as it is, for another id the accession of the Bioseq that the scope
-        // finds for it, in NCBI the repeated query's (`X.1` for `gi|5|` after `gi|5|gb|X.1|`), else
-        // the id as its handle gives it back.
-        let otherwise = repeated.is_some_and(|first| {
-            !is_acc_ver(&query.best) && (first != text || (text == 0 && best_otherwise))
-        });
-        since(&mut self.sam, self.read, otherwise);
-        sought
+        let read = item + 1;
+        match first {
+            None => since(&mut self.misread, read, otherwise),
+            Some(first) => {
+                since(&mut self.aligns, read, otherwise);
+                let same = first.is_some_and(|first| same_handles(query, first));
+                since(&mut self.misread, read, !same);
+                let named =
+                    first.is_some_and(|first| sam_names_alike(query, first, best_otherwise));
+                since(&mut self.sam, read, !named);
+            }
+        }
     }
 
     /// What the records and the first `end` queries tell of a find of several queries.
@@ -169,25 +157,40 @@ fn since(from: &mut Option<usize>, read: usize, holds: bool) {
     }
 }
 
-/// Whether one of `sought` is a key by which an id that `id` does not equal finds it weakly.
-fn holds_kind_key(id: &ParsedSeqId, sought: &FxHashSet<u64>) -> bool {
-    let mut keys = Vec::new();
-    kind_keys(id, &mut keys);
-    keys.iter().any(|key| sought.contains(key))
+/// Whether each id of the query `query`, which repeats the ids of the query `first`, has the handle
+/// of the id of `first` that it repeats: of the one with its scope key.
+#[cold]
+fn same_handles(query: &BelievedIds, first: &BelievedIds) -> bool {
+    query.ids.iter().all(|id| {
+        let own = OwnKeys::of(id);
+        let repeated = (first.ids.iter()).find(|first| OwnKeys::of(first).keys() == own.keys());
+        exact_handle_key(id)
+            .is_some_and(|handle| repeated.and_then(exact_handle_key) == Some(handle))
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
+/// Whether LOSAT names the query `query`, which repeats the ids of the query `first`, in SAM as NCBI
+/// does, which names it by the id of its Seq-loc (`report::sam::fasta_sam_id`): an accession with its
+/// version as it is, for another id the accession of the Bioseq that the scope finds for it, in NCBI
+/// the repeated query's (`X.1` for `gi|5|` after `gi|5|gb|X.1|`), else the id as its handle gives it
+/// back (`best_otherwise`: otherwise than written).
+#[cold]
+fn sam_names_alike(query: &BelievedIds, first: &BelievedIds, best_otherwise: bool) -> bool {
+    if is_acc_ver(&query.best) {
+        return true;
+    }
+    let name = text_name(query);
+    name == text_name(first) && (name.is_some() || !best_otherwise)
 }
 
 /// The name in SAM (`report::seqid::SeqId::sam_name`) of the text Seq-id that names a query of the ids
-/// `query` whose best id is no accession with a version (`text_accession`), as its hash; 0 where it
-/// has none.
-fn text_name(query: &BelievedIds) -> u64 {
-    let Some(id) = text_accession(&query.ids) else {
-        return 0;
-    };
+/// `query` whose best id is no accession with a version (`text_accession`); `None` where it has none.
+fn text_name(query: &BelievedIds) -> Option<Vec<u8>> {
+    let id = text_accession(&query.ids)?;
     let mut name = Vec::new();
     crate::report::seqid::SeqId::Db(id).sam_name(&mut name);
-    let mut hasher = DefaultHasher::new();
-    hasher.write(&name);
-    hasher.finish() | 1
+    Some(name)
 }
 
 impl ShownIds {
@@ -195,66 +198,134 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The notes of the queries `queries` before any is read: those that repeat an earlier one, as
+    /// the scope tells them at its add (`query_batch::Meets::Repeat`).
+    #[cfg(test)]
+    pub(crate) fn of_queries(queries: &[impl std::borrow::Borrow<BelievedIds>]) -> Self {
+        let key = |id: &ParsedSeqId| OwnKeys::of(id).keys().first().copied();
+        let mut shown = Self::default();
+        for (item, query) in queries.iter().enumerate() {
+            let repeated = |first: &BelievedIds| {
+                let holds = |id| first.ids.iter().any(|first| key(first) == key(id));
+                query.borrow().ids.iter().all(holds)
+            };
+            let first = (queries[..item].iter()).position(|first| repeated(first.borrow()));
+            if let Some(first) = first {
+                shown.add_repeat(item, first);
+            }
+        }
+        shown
+    }
+
+    /// Notes that the query `item` that the scope adds repeats the ids of the query `first`.
+    pub(crate) fn add_repeat(&mut self, item: usize, first: usize) {
+        self.repeats.push((item, first));
+        self.repeated.insert(first);
+    }
+
+    /// Whether the reports can write one of several queries for a record of which the scope finds the
+    /// query `item` alone: they show a query that repeats its ids with them.
+    pub(crate) fn repeats(&self, item: usize) -> bool {
+        !self.repeated.is_empty() && self.repeated.contains(&item)
+    }
+
     /// Reads on to the query of the scope's number `end`: the queries added since the last call,
-    /// each by its record's own ids (`record`), after the `-subject` records `records` (the ids of
-    /// each, and the keys by which the scope looks it up), which the first call reads. What those ids
-    /// tell of a find of several queries.
+    /// each by its record's own ids (`record`), after the ids `records` of the `-subject` records,
+    /// which the first call reads. What those ids tell of a find of several queries. A query that the
+    /// caller no longer holds, where the first call comes after its batch, may show any id otherwise.
     pub(crate) fn read_to<'s, 'r>(
         &self,
         end: usize,
-        records: impl Iterator<Item = (&'s [ParsedSeqId], &'s ReportedKeys)>,
+        records: impl Iterator<Item = &'s ParsedSeqId>,
         record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> OfSeveral {
         let mut noted = self.noted();
         let noted = &mut *noted;
         if !std::mem::replace(&mut noted.records, true) {
-            for (ids, keys) in records {
-                for id in ids {
-                    let otherwise = noted.shows_otherwise(id);
-                    since(&mut noted.misread, 0, otherwise);
-                }
-                for keys in [&keys.own, &keys.weak, &keys.display, &keys.display_weak] {
-                    noted.sought.extend(keys);
-                }
+            for id in records {
+                let otherwise = noted.shows_otherwise(id);
+                since(&mut noted.misread, 0, otherwise);
             }
         }
         for item in noted.read..end {
-            noted.read = item + 1;
-            if let Some(query) = record(item).and_then(|record| record.believed) {
-                if noted.note_query(query) {
-                    noted.found.insert(item, query.ids.to_vec().into());
-                }
+            let first = (self.repeats.get(noted.repeats))
+                .filter(|&&(repeat, _)| repeat == item)
+                .map(|&(_, first)| first);
+            noted.repeats += usize::from(first.is_some());
+            let Some(query) = record(item) else {
+                since(&mut noted.misread, item + 1, true);
+                continue;
+            };
+            if let Some(query) = query.believed {
+                let first = first.map(|first| record(first).and_then(|first| first.believed));
+                noted.note_query(item, query, first);
             }
         }
+        noted.read = noted.read.max(end);
         noted.several(end)
     }
 
-    /// Whether a query read so far has an id of an earlier one by the scopes' keys: the reports show
-    /// it with that one's ids, so their check can find several queries for a record of which the
-    /// scope finds one.
-    pub(crate) fn repeats(&self) -> bool {
-        self.noted().repeats
-    }
-
     /// The query, by its number in the scope `queries` of the queries read, below `end`, that
-    /// NCBI's scope takes of the several that the id `id` of a `-subject` record finds
-    /// (`QueryFinds::first_added`; `record` as [`Self::read_to`]'s).
-    pub(crate) fn first_added<'r>(
+    /// NCBI's scope takes of those that the id `id` of the `-subject` record `subject` finds, its
+    /// Seq-align id where `own`, by the keys `keys` (`QueryFinds::first_added`; `record` as
+    /// [`Self::read_to`]'s; `records`: the keys of every record). The keys tell the queries that the
+    /// id can find, so no other is read; `None` also where the caller no longer holds one of them.
+    pub(crate) fn first_added<'s, 'r>(
         &self,
         queries: QueryFinds<'_>,
-        id: &ParsedSeqId,
+        (subject, own): (u32, bool),
+        (id, keys): (&ParsedSeqId, [&[u64]; 2]),
+        records: impl Iterator<Item = &'s ReportedKeys>,
         end: usize,
         record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Option<usize> {
         let mut noted = self.noted();
-        let Noted { handles, found, .. } = &mut *noted;
-        let ids_of = |item: usize| {
-            let kept = found.get(&item).map(|ids| &ids[..]);
-            kept.or_else(|| Some(&record(item)?.believed?.ids[..]))
-                .into_iter()
+        let Several {
+            holders,
+            later: read,
+            ids,
+            taken,
+        } = &mut noted.several;
+        let keys = || keys.into_iter().flatten();
+        let holders = holders.get_or_insert_with(|| {
+            records
+                .flat_map(|keys| [&keys.own, &keys.weak, &keys.display, &keys.display_weak])
                 .flatten()
+                .map(|&key| (key, Vec::new()))
+                .collect()
+        });
+        let later = queries.later_holders();
+        while let Some(&(key, item)) = later.get(*read).filter(|&&(_, item)| item < end) {
+            if let Some(holders) = holders.get_mut(&key) {
+                holders.push(item);
+            }
+            *read += 1;
+        }
+        let mut held: Vec<usize> = keys()
+            .filter_map(|&key| queries.first_holder(key))
+            .chain(keys().filter_map(|key| holders.get(key)).flatten().copied())
+            .filter(|&item| item < end)
+            .collect();
+        held.sort_unstable();
+        held.dedup();
+        if let Some((_, query)) = (taken.get(&(subject, own))).filter(|(asked, _)| *asked == held) {
+            return *query;
+        }
+        let known = held.iter().all(|item| {
+            ids.contains_key(item)
+                || record(*item)
+                    .and_then(|query| query.believed)
+                    .map(|query| ids.insert(*item, query.ids.to_vec().into()))
+                    .is_some()
+        });
+        let ids_of = &|item: usize| ids.get(&item).into_iter().flat_map(|ids| ids.iter());
+        let added = || (held.iter()).flat_map(|&item| ids_of(item).map(move |id| (item, id)));
+        let query = match known {
+            true => queries.first_added((&OwnKeys::of(id), id), &OnceCell::new(), added, ids_of),
+            false => None,
         };
-        handles.first_added(queries, id, end, ids_of)
+        taken.insert((subject, own), (held, query));
+        query
     }
 }
 

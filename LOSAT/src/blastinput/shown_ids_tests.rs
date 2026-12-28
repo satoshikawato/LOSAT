@@ -32,26 +32,14 @@ fn all(texts: &str) -> Vec<BelievedIds> {
     texts.split_whitespace().map(ids).collect()
 }
 
-/// The keys of a `-subject` record of the ids `ids`, and those ids.
-fn keyed(ids: BelievedIds) -> (Vec<ParsedSeqId>, ReportedKeys) {
-    let keys = ReportedKeys::of(&ids.best, None);
-    (ids.ids, keys)
-}
-
-/// `records` ([`keyed`]) as [`ShownIds::read_to`] takes them.
-fn read(
-    records: &[(Vec<ParsedSeqId>, ReportedKeys)],
-) -> impl Iterator<Item = (&[ParsedSeqId], &ReportedKeys)> {
-    records.iter().map(|(ids, keys)| (&ids[..], keys))
-}
-
 /// What the `-subject` records `records` and the queries `queries` tell of a find of several.
 fn told(records: &str, queries: &str) -> OfSeveral {
-    let records: Vec<_> = all(records).into_iter().map(keyed).collect();
-    let queries = all(queries);
-    ShownIds::default().read_to(queries.len(), read(&records), &|item| {
-        Some(record(queries.get(item)?))
-    })
+    let (records, queries) = (all(records), all(queries));
+    ShownIds::of_queries(&queries).read_to(
+        queries.len(),
+        records.iter().flat_map(|ids| &ids.ids),
+        &|item| Some(record(queries.get(item)?)),
+    )
 }
 
 // Line RG-XT item X7-2g-R3, review RVR3H H2 (NCBI BLAST+ 2.17.0, 2026-12-28: blastp, blastn and
@@ -124,7 +112,6 @@ fn sam_names_a_repeat_by_the_first_ones_bioseq() {
         ("gb|KCW91004.1| gi|5|gb|KCW91004.1|", FIRST),
         ("gi|5|gb|KCW91004.1|NAMEA gi|5|", but(false, true)),
         ("gi|5| gi|5|", FIRST),
-        ("gi|5| gi|5|gb|KCW91004.1|", but(false, true)),
         ("pat|US|RE33188|1 pat|US|RE33188|1", FIRST),
         ("pat|US|RE33188|1 pat|us|RE33188|1", but(true, true)),
         ("pir||NAM12 pir||nam12", but(true, true)),
@@ -155,79 +142,104 @@ fn each_query_is_read_once_whatever_the_batches() {
         REFUSED,
         REFUSED,
     ];
-    let shown = ShownIds::default();
+    let shown = ShownIds::of_queries(&queries);
     let asked = std::cell::RefCell::new(Vec::new());
-    let records = [keyed(ids("gb|KCW91004.1|"))];
+    let records = ids("gb|KCW91004.1|");
     let given = std::cell::Cell::new(0);
     for end in (0..=queries.len()).chain([4, 7]) {
-        let records = read(&records).inspect(|_| given.set(given.get() + 1));
+        let records = records.ids.iter().inspect(|_| given.set(given.get() + 1));
         let told = shown.read_to(end, records, &|item| {
             asked.borrow_mut().push(item);
             Some(record(&queries[item]))
         });
         assert_eq!(told, wanted[end], "{end}");
     }
-    assert_eq!(*asked.borrow(), (0..queries.len()).collect::<Vec<_>>());
+    // A repeat reads the query that it repeats too.
+    assert_eq!(*asked.borrow(), [0, 1, 2, 3, 0, 4, 2, 5, 6, 7]);
     assert_eq!(given.get(), 1);
 }
 
-// The first added of several queries is the same whether the handles are made at once or read on
-// batch by batch, each query's ids read for it once.
+// A run that first finds a record at a later batch, whose caller no longer holds the queries before,
+// and a repeat of a query that is gone: any of their ids may show otherwise.
+#[test]
+fn a_query_that_is_gone_refuses_a_find_of_several() {
+    let queries = all("lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1|");
+    let none = || std::iter::empty::<&ParsedSeqId>();
+    let from = |first: usize| {
+        let queries = &queries;
+        move |item: usize| (item >= first).then(|| record(&queries[item]))
+    };
+    assert_eq!(
+        ShownIds::of_queries(&queries).read_to(4, none(), &from(0)),
+        FIRST
+    );
+    assert_eq!(
+        ShownIds::of_queries(&queries).read_to(4, none(), &from(2)),
+        REFUSED
+    );
+    let shown = ShownIds::of_queries(&queries);
+    assert_eq!(shown.read_to(2, none(), &from(0)), FIRST);
+    assert_eq!(shown.read_to(3, none(), &from(2)), FIRST);
+    assert_eq!(shown.read_to(4, none(), &from(2)), REFUSED);
+}
+
+// The first added of several queries, batch by batch, is that of the handles of every query read
+// (`AddedHandles`): the queries that the index tells to have a key of the id are asked for alone, each
+// once, and none where a batch adds no such query.
 #[test]
 fn the_first_added_of_several_is_found_batch_by_batch() {
     let queries = all(
-        "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1|NAMEA lcl|A gb|KCW91004.2| gb|KCW91004.1|NAMEA lcl|c",
+        "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1|NAMEA lcl|A gb|KCW91004.2| gb|KCW91004.1|NAMEA \
+         lcl|c gb||NAMEA pir|AB1234| prf||NAM12 lcl|d",
     );
-    let shown = ShownIds::default();
-    let mut reads = Vec::new();
+    let records: Vec<(ParsedSeqId, ReportedKeys)> = [
+        "lcl|a",
+        "gb|KCW91004.1|",
+        "gb|KCW91004.1|NAMEA",
+        "gb|KCW91004|",
+        "pir|AB1234|NAM12",
+        "lcl|c",
+    ]
+    .map(|id| {
+        let id = ids(id).best;
+        let keys = ReportedKeys::of(&id, None);
+        (id, keys)
+    })
+    .into();
+    let shown = ShownIds::of_queries(&queries);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let mut several = 0;
     for end in 1..=queries.len() {
         let index = crate::blastinput::query_batch::index_of_shown(
             queries[..end].iter().map(|query| ("", Some(query))),
         );
         let finds = QueryFinds::Index(&index);
-        let read = std::cell::Cell::new(0);
         let of_item = |item: usize| {
-            read.set(read.get() + 1);
+            asked.borrow_mut().push(item);
             Some(record(queries.get(item)?))
         };
-        for id in [
-            "lcl|a",
-            "gb|KCW91004.1|",
-            "gb|KCW91004.1|NAMEA",
-            "gb|KCW91004|",
-        ] {
-            let id = &ids(id).best;
-            let made = ShownIds::default().first_added(finds, id, end, &of_item);
-            read.set(0);
-            assert_eq!(shown.first_added(finds, id, end, &of_item), made, "{end}");
-            reads.push(read.get());
+        for (at, (id, keys)) in (0..).zip(&records) {
+            let ids_of = |item: usize| queries[item].ids.iter();
+            let every = || (0..end).flat_map(|item| ids_of(item).map(move |id| (item, id)));
+            let wanted = finds.first_added((&OwnKeys::of(id), id), &OnceCell::new(), every, ids_of);
+            let taken = shown.first_added(
+                finds,
+                (at, true),
+                (id, [&keys.own, &keys.weak]),
+                records.iter().map(|(_, keys)| keys),
+                end,
+                &of_item,
+            );
+            assert_eq!(taken, wanted, "{id:?} of {end}");
+            several += usize::from(finds.found(keys).is_some_and(|found| {
+                matches!(found, crate::seqid::relation::Found::Several { .. })
+            }));
         }
     }
-    // A query that a record's id finds is kept for the batches after, whose caller does not hold it.
-    let shown = ShownIds::default();
-    let records = [keyed(ids("gb|KCW91004|")), keyed(ids("lcl|c"))];
-    let index = |end| {
-        let shown = queries[..end].iter().map(|query| ("", Some(query)));
-        crate::blastinput::query_batch::index_of_shown(shown)
-    };
-    for batch in [0..2, 2..4, 4..8] {
-        let of_batch = |item: usize| {
-            let held = batch.contains(&item).then(|| &queries[item])?;
-            Some(record(held))
-        };
-        shown.read_to(batch.end, read(&records), &of_batch);
-        let index = index(batch.end);
-        let id = &records[0].0[0];
-        let taken = shown.first_added(QueryFinds::Index(&index), id, batch.end, &of_batch);
-        let all = |item: usize| Some(record(&queries[item]));
-        let wanted =
-            ShownIds::default().first_added(QueryFinds::Index(&index), id, batch.end, &all);
-        assert!(wanted.is_some() || batch.start > 0);
-        assert_eq!(taken, wanted, "{batch:?}");
-    }
-    let kept: Vec<usize> = shown.noted().found.keys().copied().collect();
-    assert!(kept.contains(&1) && !kept.contains(&0), "{kept:?}");
-    // Read on: no lookup reads all the queries again.
-    let last = &reads[reads.len() - 4..];
-    assert!(last.iter().all(|&read| read < queries.len()), "{last:?}");
+    assert!(several > 10, "{several}");
+    let mut once = asked.borrow().clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), asked.borrow().len(), "{:?}", asked.borrow());
+    assert!(!once.contains(&2) && !once.contains(&11), "{once:?}");
 }

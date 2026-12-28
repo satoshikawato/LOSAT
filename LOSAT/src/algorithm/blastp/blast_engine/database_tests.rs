@@ -2993,12 +2993,12 @@ fn loader_answers_join_asks_of_one_handle() {
     let section_own = loader_ask(true, true, 1, false);
     for (first, second) in [(section_own, main_own), (main_own, section_own)] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         assert_eq!(one_ask(&mut answers, b"pdb|2XYZ|B", first), None);
         assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", second), Some(first));
     }
     let mut answers = LoaderAnswers::default();
-    answers.next_batch(false, false, LastReport::InBatch);
+    answers.next_batch(false, false, LastReport::InBatch, false);
     assert_eq!(one_ask(&mut answers, b"pdb|1ABC|A", section_own), None);
     assert_eq!(one_ask(&mut answers, b"pdb|1ABC|a", main_own), None);
     // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
@@ -3041,9 +3041,9 @@ fn loader_answers_join_across_batches() {
     let section_db = loader_ask(true, false, 5, false);
     let asks = |keeps_scope: bool, first: (&[u8], LoaderAsk), second: (&[u8], LoaderAsk)| {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        answers.next_batch(false, keeps_scope, LastReport::InBatch, false);
         assert_eq!(one_ask(&mut answers, first.0, first.1), None);
-        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        answers.next_batch(false, keeps_scope, LastReport::InBatch, false);
         one_ask(&mut answers, second.0, second.1)
     };
     let lower = b"pdb|2xyz|B".as_slice();
@@ -3089,14 +3089,14 @@ fn loader_answers_join_other_ids_of_a_domain_bioseq() {
         let main_db = loader_ask(false, false, 0, prefetched);
         for section_first in [true, false] {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(sections_first, false, LastReport::InBatch);
+            answers.next_batch(sections_first, false, LastReport::InBatch, false);
             let ask = |answers: &mut LoaderAnswers, section: bool| match section {
                 true => answers.ask_joins(&main2, held, section_own),
                 false => answers.ask_joins(&lower, [], main_db),
             };
             assert_eq!(ask(&mut answers, section_first), None);
             if batches {
-                answers.next_batch(sections_first, false, LastReport::InBatch);
+                answers.next_batch(sections_first, false, LastReport::InBatch, false);
             }
             let named = match section_first {
                 true => (&lower, section_own, true),
@@ -3128,7 +3128,7 @@ fn loader_answers_keep_one_record_per_handle() {
     let lower = test_id(b"pdb|1abc|A");
     let mut answers = LoaderAnswers::default();
     for _ in 0..2000 {
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         assert_eq!(
             answers.ask_joins(&main2, [&main2, &upper], section_own),
             None
@@ -3155,7 +3155,7 @@ fn loader_answers_join_the_latest_batch_of_a_record() {
     for sections_first in [false, true] {
         let mut answers = LoaderAnswers::default();
         for _ in 0..3 {
-            answers.next_batch(sections_first, false, LastReport::InBatch);
+            answers.next_batch(sections_first, false, LastReport::InBatch, false);
             assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
         }
         let joined = match sections_first {
@@ -3206,7 +3206,7 @@ fn loader_answers_records_answer_as_every_batch_ask() {
             let mut reference = EveryBatchAsk::default();
             for _ in 0..24 {
                 if answers.batch == 0 || next(3) == 0 {
-                    answers.next_batch(next(2) == 0, keeps_scope, last_report);
+                    answers.next_batch(next(2) == 0, keeps_scope, last_report, false);
                 }
                 let id = &ids[next(ids.len() as u64) as usize];
                 let pssm_read = next(3) == 0;
@@ -3327,13 +3327,13 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
         let joins = defers && last_report && gap == 1;
         let batch_one = || {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(false, false, of(defers));
+            answers.next_batch(false, false, of(defers), false);
             // An earlier query of the batch.
             let earlier = loader_ask(false, false, 2, true);
             assert_eq!(one_ask(&mut answers, b"pdb|1abc|A", earlier), None);
             assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
             for _ in 0..gap {
-                answers.next_batch(false, false, of(defers));
+                answers.next_batch(false, false, of(defers), false);
             }
             answers
         };
@@ -3352,7 +3352,7 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
     // `pdb|2xyz|B` holds its id where NCBI makes the report in the epilog's scope.
     for (defers, last_report) in [(false, true), (true, false), (true, true)] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, of(defers));
+        answers.next_batch(false, false, of(defers), false);
         let ask = |ask: LoaderAsk| LoaderAsk { last_report, ..ask };
         let main_db = ask(loader_ask(false, false, 0, true));
         assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
@@ -3394,7 +3394,7 @@ fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
         };
         let answers = || {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(false, false, last);
+            answers.next_batch(false, false, last, false);
             answers
         };
         let case = format!("{prefetched} {last:?}");
@@ -3439,10 +3439,10 @@ fn a_version_joins_in_one_scope_in_the_order_of_the_sections() {
     let section = loader_ask(true, true, 1, false);
     let batches = |keeps_scope: bool, last: LastReport, count: usize| {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, keeps_scope, last);
+        answers.next_batch(false, keeps_scope, last, false);
         assert_eq!(answers.version_joins(&third, [&third], section), None);
         for _ in 0..count {
-            answers.next_batch(false, keeps_scope, last);
+            answers.next_batch(false, keeps_scope, last, false);
         }
         answers.version_joins(&bare, [&first], main)
     };
@@ -3457,19 +3457,51 @@ fn a_version_joins_in_one_scope_in_the_order_of_the_sections() {
     };
     for (gap, joined) in [(1, Some(last(section))), (2, None)] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, LastReport::NextBatch);
+        answers.next_batch(false, false, LastReport::NextBatch, false);
         assert_eq!(answers.version_joins(&third, [&third], last(section)), None);
         for _ in 0..gap {
-            answers.next_batch(false, false, LastReport::NextBatch);
+            answers.next_batch(false, false, LastReport::NextBatch, false);
         }
         assert_eq!(answers.version_joins(&bare, [&first], main), joined);
     }
+
+    // A batch that the held report goes on through: the report is made after it, with its last.
+    for (joined, gap, found) in [(true, 1, true), (true, 2, true), (false, 1, false)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::NextBatch, false);
+        assert_eq!(answers.version_joins(&third, [&third], last(main)), None);
+        for _ in 0..gap {
+            answers.next_batch(true, false, LastReport::NextBatch, joined);
+        }
+        let asked = answers.version_joins(&bare, [&first], last(section));
+        assert_eq!(asked, found.then_some(last(main)));
+    }
+
+    // With rounds the sections come before the main reports' loads, but with outfmt 13 to 16: the
+    // batch's last section is written after round 1's prefetch, and the last report of the batch
+    // before when the batch's first section comes.
+    let loaded = loader_ask(false, true, 0, true);
+    for (report, joined) in [(LastReport::InBatch, false), (LastReport::NextBatch, true)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, report, false);
+        assert_eq!(answers.version_joins(&bare, [&first], section), None);
+        assert_eq!(
+            answers.version_joins(&third, [&third], loaded),
+            joined.then_some(section)
+        );
+    }
+    let mut answers = LoaderAnswers::default();
+    answers.next_batch(true, false, LastReport::NextBatch, false);
+    assert_eq!(answers.version_joins(&third, [&third], last(loaded)), None);
+    answers.next_batch(true, false, LastReport::NextBatch, false);
+    let asked = answers.version_joins(&bare, [&first], section);
+    assert_eq!(asked, Some(last(loaded)));
 
     // Two domain sections: the one that asks without a version is the later.
     let other = loader_ask(true, true, 0, false);
     let sections = |asks: [(&crate::seqid::ParsedSeqId, LoaderAsk); 2]| {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(true, false, LastReport::InBatch);
+        answers.next_batch(true, false, LastReport::InBatch, false);
         let [(id, ask), (later, later_ask)] = asks;
         assert_eq!(answers.version_joins(id, [], ask), None);
         answers.version_joins(later, [], later_ask)
@@ -3523,9 +3555,9 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
         let section_own = last(loader_ask(true, true, 1, false), section_loads);
         let batch_one = || {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(sections_first, false, last_report);
+            answers.next_batch(sections_first, false, last_report, false);
             assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
-            answers.next_batch(sections_first, false, last_report);
+            answers.next_batch(sections_first, false, last_report, false);
             answers
         };
         let case = format!("{sections_first} {loads} {section_loads} {last_report:?}");
@@ -3554,9 +3586,9 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
             ..loader_ask(false, true, 1, false)
         };
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(true, false, LastReport::NextBatch);
+        answers.next_batch(true, false, LastReport::NextBatch, false);
         assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
-        answers.next_batch(true, false, LastReport::NextBatch);
+        answers.next_batch(true, false, LastReport::NextBatch, false);
         assert_eq!(
             one_ask(&mut answers, b"pdb|2XYZ|B", main_domain),
             pssm_read.then_some(main_db)
@@ -3602,7 +3634,7 @@ fn loader_answers_join_a_load_for_the_next_scope_only_to_later_asks_of_its_batch
         // Either recording order.
         for [earlier, later] in [[first, last_ask], [last_ask, first]] {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(false, false, last_report);
+            answers.next_batch(false, false, last_report, false);
             assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
             assert_eq!(
                 one_ask(&mut answers, id(later), later),
@@ -3650,7 +3682,7 @@ fn loader_answers_join_the_last_report_where_a_pssm_reads_it_in_its_batch() {
         // Either recording order.
         for [earlier, later] in [[section_db, round_two], [round_two, section_db]] {
             let mut answers = LoaderAnswers::default();
-            answers.next_batch(true, false, last_report);
+            answers.next_batch(true, false, last_report, false);
             assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
             assert_eq!(
                 one_ask(&mut answers, id(later), later),
@@ -3699,13 +3731,13 @@ fn loader_answers_join_the_ids_of_a_main_sequence_loaded_for_a_section() {
         ),
     ] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         assert_eq!(
             answers.ask_joins(&domain_hit, [&domain_hit, &second], load),
             None
         );
         if next_batch {
-            answers.next_batch(false, false, LastReport::InBatch);
+            answers.next_batch(false, false, LastReport::InBatch, false);
         }
         let held = LoaderAsk {
             served: true,
@@ -3725,9 +3757,9 @@ fn loader_answers_join_the_ids_of_a_main_sequence_loaded_for_a_section() {
         (unserved(loaded), unserved(main), false),
     ] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         assert_eq!(one_ask(&mut answers, b"pdb|1AB1|A", first), None);
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         assert_eq!(
             one_ask(&mut answers, b"pdb|1AB1|A", later),
             joins.then_some(first),
@@ -3750,7 +3782,7 @@ fn loader_answers_join_an_id_with_a_name_and_the_same_id_without() {
         (b"gb|AB600003.2|", false),
     ] {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(false, false, LastReport::InBatch);
+        answers.next_batch(false, false, LastReport::InBatch, false);
         let load = loader_ask(true, true, 1, false);
         assert_eq!(
             answers.ask_joins(&domain_hit, [&domain_hit, &named], load),
@@ -4142,6 +4174,7 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
                 false,
                 false,
                 LastReport::of(outfmts.iter().map(FormatThrow::is_xml2)),
+                false,
             );
             answers.catch_sections(
                 outfmts.iter().map(|outfmt| {
@@ -4326,7 +4359,7 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     let run = |outfmt: &str, pssm_reads: bool| {
         let mut answers = LoaderAnswers::default();
         let xml2 = FormatThrow::is_xml2(outfmt);
-        answers.next_batch(false, false, LastReport::of([xml2]));
+        answers.next_batch(false, false, LastReport::of([xml2]), false);
         let format =
             FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false);
         answers.catch_sections([format], pssm_reads);
@@ -4547,7 +4580,7 @@ fn a_domain_section_hit_that_the_main_database_serves_counts_its_other_holders()
     // the count of the subjects shown, and the run's answers.
     let section = |(domain, main): (&BlastpDatabase, &BlastpDatabase), oid: u32, outfmt: &str| {
         let mut answers = LoaderAnswers::default();
-        answers.next_batch(true, false, LastReport::InBatch);
+        answers.next_batch(true, false, LastReport::InBatch, false);
         let format =
             FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false);
         answers.catch_sections([format], false);
@@ -4683,6 +4716,7 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
                 false,
                 false,
                 LastReport::of(["15"].map(FormatThrow::is_xml2)),
+                false,
             );
             answers.catch_sections(
                 [FormatThrow::of_outfmt(

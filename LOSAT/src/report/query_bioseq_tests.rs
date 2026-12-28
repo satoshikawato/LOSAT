@@ -7094,7 +7094,7 @@ fn a_domain_database_answers_an_id_that_another_of_its_sequences_holds() {
     ] {
         let seqdb = open_protein_db(name);
         let lookups = ScopeLookups::of(&seqdb);
-        let domain = lookups.database(DOMAIN_DATABASE_SEQUENCE, Some(&norm));
+        let domain = lookups.database(DOMAIN_DATABASE_SEQUENCE);
         assert_eq!(domain.answers(&record), answers, "{name}");
         let serves = |id: &crate::seqid::ParsedSeqId, loads| domain.serves(id, loads).unwrap();
         let id_of_record = record.alignment_id();
@@ -7384,7 +7384,7 @@ fn a_scope_database_names_another_sequence_that_holds_an_id() {
     ] {
         let seqdb = open_protein_db(name);
         let lookups = ScopeLookups::of(&seqdb);
-        let database = lookups.database(DATABASE_SEQUENCE, None);
+        let database = lookups.database(DATABASE_SEQUENCE);
         assert_eq!(
             database.holder_beside(&id(text), shown).unwrap(),
             expected,
@@ -7411,7 +7411,7 @@ fn a_scope_database_visits_each_other_sequence_that_holds_an_id() {
     ] {
         let mut visited = Vec::new();
         let looked = lookups
-            .database(DATABASE_SEQUENCE, None)
+            .database(DATABASE_SEQUENCE)
             .visit_holders(&id(text), shown, |oid, _| {
                 visited.push(oid);
                 Ok(ends)

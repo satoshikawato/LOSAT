@@ -3892,6 +3892,13 @@ fn a_hit_shown_by_another_id_gets_that_ids_title_or_is_refused() {
         lines.into_iter().map(words).collect::<Vec<_>>(),
         ["1AC1_A dom second"]
     );
+    // `gb|AB600003|`, which the domain database's `gb|AB600003.1|` serves: that `-db`'s first
+    // sequence holds the shown id too changes nothing (rows `db.fqb.o3.dl.copy.{ac,ca}.*`).
+    let lines = described("pdbcopya pdbcopyc", 2, "pdbdualdomn", true).unwrap();
+    assert_eq!(
+        lines.into_iter().map(words).collect::<Vec<_>>(),
+        ["AB600003.1 dom after"]
+    );
     let none = Vec::<String>::new();
     assert_eq!(
         described("pdbtitleg", 0, "pdbdualdomok", true).unwrap(),

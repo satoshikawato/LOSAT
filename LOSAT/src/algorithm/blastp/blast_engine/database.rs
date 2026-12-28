@@ -3639,18 +3639,17 @@ impl DescribedHolders<'_> {
         use crate::report::query_bioseq::{
             ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
         };
-        let ((database, lookups), other, sequence, place) = match main {
-            true => (&self.main, self.domain.0, DATABASE_SEQUENCE, "-db"),
+        let ((database, lookups), sequence, place) = match main {
+            true => (&self.main, DATABASE_SEQUENCE, "-db"),
             false => (
                 &self.domain,
-                self.main.0,
                 DOMAIN_DATABASE_SEQUENCE,
                 "the domain database (-rpsdb)",
             ),
         };
         let database = lookups
             .get_or_init(|| ScopeLookups::of(database.seqdb()))
-            .database(sequence, Some(other.seqdb()));
+            .database(sequence);
         (database, place)
     }
 
@@ -4923,8 +4922,9 @@ impl ListedTitles<'_> {
     /// domain database first and registers every id of what it finds for the rest of the run. Where
     /// the record alone holds the id, it finds that record, whose first line of the id gives the
     /// title. Where another sequence holds it (`ScopeDatabase::holder_beside`; of the domain
-    /// database alone for a main report's that `-db` serves: the walk answers among `-db`'s, but does
-    /// not know a domain section's loads, `PD-LOSAT-DATABASE-SEARCH #2266`, "Not covered" (5)), the
+    /// database alone for a main report's: where that database serves it, the lookup never comes to
+    /// `-db`; where `-db` does, the walk answers among `-db`'s, but does not know a domain section's
+    /// loads, `PD-LOSAT-DATABASE-SEARCH #2266`, "Not covered" (5)), the
     /// loads before decide which one NCBI finds, and the load can change what later reports show:
     /// LOSAT refuses. A main report's that `-db` serves can be shown as any `-db` sequence of its
     /// Seq-align id, whose shown id is looked up the same way (`DescribedHolders::shown_beside`). A
@@ -4963,12 +4963,13 @@ impl ListedTitles<'_> {
             let id = asked.alignment_id();
             let own =
                 |database: &BlastpDatabase| Some(database.seqdb().oid(bioseq.ordinal()).get());
-            let (of_domain, of_main) = match section {
-                true => (None, own(main)),
-                false => (own(domain), None),
-            };
+            let of_domain = if section { None } else { own(domain) };
             self.refuse_other_holder((*rank, id), holders.beside(id, false, of_domain))?;
-            self.refuse_other_holder((*rank, id), holders.beside(id, true, of_main))?;
+            // The scope asks `-db` only for an id that the domain database does not answer, and the
+            // load of a main report's sequence has registered the shown id there.
+            if section {
+                self.refuse_other_holder((*rank, id), holders.beside(id, true, own(main)))?;
+            }
             // The `Hit`'s own line keeps its title where it holds the id.
             if bioseq.record.found_by(id) == crate::seqid::relation::LoadedFind::NotFound {
                 let mut record = Arc::unwrap_or_clone(Arc::clone(&bioseq.record));
@@ -5074,18 +5075,18 @@ impl ListedTitles<'_> {
         let of_domain = (
             DOMAIN_DATABASE_SEQUENCE,
             "the domain database (-rpsdb)",
-            (domain, main),
+            domain,
         );
-        let of_main = (DATABASE_SEQUENCE, "-db", (main, domain));
+        let of_main = (DATABASE_SEQUENCE, "-db", main);
         let (of_domain, of_main) = match load {
             CaughtLoad::Reported => (Some(of_domain), Some(of_main)),
             CaughtLoad::DomainAlone => (Some(of_domain), None),
             CaughtLoad::MainServed => (None, Some(of_main)),
         };
-        for (sequence, place, (database, other)) in of_domain.into_iter().chain(of_main) {
+        for (sequence, place, database) in of_domain.into_iter().chain(of_main) {
             let lookups = ScopeLookups::of(database.seqdb());
             let (served, _) = lookups
-                .database(sequence, Some(other.seqdb()))
+                .database(sequence)
                 .serves_loading(id, loads)
                 .map_err(|error| shared::database_error(error, self.program))?;
             let holder = match served {

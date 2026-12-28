@@ -1019,8 +1019,9 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     /// the dropped query `query` where it shows the catch's names and length (`caught`:
     /// `SubjectNames::of_caught_load`, its Seq-align id alone and the length of the sequence that
     /// the lookup of that id gives: first the domain database's of `with_caught_domain`, whose
-    /// lookup is opened for a caught subject alone, and whose `-db` tells whether the run posted
-    /// NCBI's warning of a UTF8String), which `held` reads where the report is made. A length
+    /// lookup is opened for a caught subject alone, and which shares `-db`'s state of NCBI's
+    /// warning of a UTF8String, `SeqDb::share_utf8_post_of`), which `held` reads where the report
+    /// is made. A length
     /// that LOSAT cannot tell is refused here (`program`'s words).
     pub(crate) fn make_dropped(
         &mut self,

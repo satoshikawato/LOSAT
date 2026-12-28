@@ -2157,7 +2157,7 @@ fn weak(text: &str, rank: Option<u64>, item: usize) -> WeakHandle {
 // `emb||AB12` wins, and `emb||AB12` made before `gb|AB12.1|`'s turn is kept out by it.
 #[test]
 fn weak_pick_walks_the_packed_handles_first_then_the_others_by_rank() {
-    assert!(weak("gb|AB12.1|", None, 0).order < weak("prf||AB12", None, 0).order);
+    assert!(weak("gb|AB12.1|", None, 0).traits.order < weak("prf||AB12", None, 0).traits.order);
     // `P_pg` and `P_gp`: either order of creation.
     for (prf, gb) in [(0, 1), (1, 0)] {
         let mut handles = [
@@ -2263,9 +2263,11 @@ fn group_picks_end_where_some_order_of_the_group_ends() {
         .flat_map(|tree| [None, Some(1), Some(2)].map(|version| (tree, version)))
         .collect();
     let handle = |(tree, version): (u8, Option<i32>), order: u64| WeakHandle {
-        tree,
-        version,
-        order,
+        traits: HandleTraits {
+            tree,
+            version,
+            order,
+        },
         rank: None,
         item: 0,
         sure: true,

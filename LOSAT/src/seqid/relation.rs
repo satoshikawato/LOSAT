@@ -582,8 +582,9 @@ fn only_name_match<'a>(
 /// (`report::db_subject::archive_listed`) and blast_formatter's loaded database sequences (line
 /// DBID item s7wk-a11) take it; [`weak_match_choice_in`] where the ranks of some records are
 /// known, [`AddedHandles::finds`] for Bioseqs added one by one (decision KB-60-FOLD of line
-/// RG-KB), and [`weak_match_ends`] for the Bioseqs that makeblastdb's feature lookups find
-/// (`writedb::asn_defline`, item wm-wdb of line RG-KB) take the same walk.
+/// RG-KB), [`weak_match_ends`] for the Bioseqs that makeblastdb's feature lookups find
+/// (`writedb::asn_defline`, item wm-wdb of line RG-KB), and [`weak_ends`] for the database
+/// sequences that a run's scope loaded (`report::db_subject::IdMatch::best`) take the same walk.
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
     weak_match_choice_in(held, &HandleRanks::default())
 }
@@ -624,9 +625,7 @@ fn weak_match_walk<T>(held: &[(&ParsedSeqId, T)], ranks: &HandleRanks) -> Vec<Op
         .enumerate()
         .map(|(at, (id, _))| WeakHandle::of(id, ranks.rank(id), at))
         .collect();
-    let mut ends = weak_ends(&mut handles);
-    ends.sort_unstable();
-    ends
+    weak_ends(&mut handles)
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -1748,17 +1747,39 @@ impl AddedHandles {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:201-208
-/// A handle that an id matches weakly, held by the data source that NCBI's scope asks
-/// ([`weak_pick`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WeakHandle {
-    /// Its tree (`handle_tree`).
+/// What NCBI's walk of the handles that an id matches weakly ([`weak_pick`]) reads of the Seq-id
+/// of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HandleTraits {
+    /// Its tree (`handle_tree`: GenBank, EMBL and DDBJ share one).
     pub(crate) tree: u8,
-    /// Its version.
+    /// Its version, `None` without one, as every id of no text tree is.
     pub(crate) version: Option<i32>,
     /// Its place in the set's order among handles of another `m_Packed` (`mask_handle_order` of
     /// `mask_handle_packed`).
     pub(crate) order: u64,
+}
+
+impl HandleTraits {
+    fn of(id: &ParsedSeqId) -> Self {
+        Self {
+            tree: handle_tree(id),
+            version: id.textseq().and_then(|text| text.version),
+            order: mask_handle_order(mask_handle_packed(id)),
+        }
+    }
+
+    /// `IsBetter`: in one tree, a version where `other` has none or a lower one.
+    fn is_better(self, other: Self) -> bool {
+        self.tree == other.tree && self.version > other.version
+    }
+}
+
+/// A handle that an id matches weakly, held by the data source that NCBI's scope asks
+/// ([`weak_pick`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WeakHandle {
+    pub(crate) traits: HandleTraits,
     /// The rank of its record's creation among the run's ([`HandleRanks`]), which orders handles
     /// of one `m_Packed`; `None` where it is not known.
     pub(crate) rank: Option<u64>,
@@ -1773,21 +1794,16 @@ impl WeakHandle {
     /// The handle of the id `id`, of the rank `rank`, for the item `item`, surely matched.
     pub(crate) fn of(id: &ParsedSeqId, rank: Option<u64>, item: usize) -> Self {
         Self {
-            tree: handle_tree(id),
-            version: id.textseq().and_then(|text| text.version),
-            order: mask_handle_order(mask_handle_packed(id)),
+            traits: HandleTraits::of(id),
             rank,
             item,
             sure: true,
         }
     }
 
-    /// `IsBetter`: in one tree, a version where `other` has none or a lower one.
+    /// [`HandleTraits::is_better`].
     fn is_better(&self, other: &Self) -> bool {
-        self.tree == other.tree
-            && self
-                .version
-                .is_some_and(|version| other.version.is_none_or(|lower| version > lower))
+        self.traits.is_better(other.traits)
     }
 }
 
@@ -1817,20 +1833,20 @@ pub(crate) fn weak_pick(handles: &mut [WeakHandle]) -> Option<Finds> {
 }
 
 /// The items of the handles at which NCBI's walk of `handles` ([`weak_pick`]) may end, one per
-/// such handle, `None` for a walk that takes no handle (the one end where there is no handle). The
-/// one owner of this walk. The handles come back sorted.
-fn weak_ends(handles: &mut [WeakHandle]) -> Vec<Option<usize>> {
-    handles.sort_unstable_by_key(|handle| (handle.order, handle.rank));
+/// such handle, ascending, `None` first for a walk that takes no handle (the one end where there is
+/// no handle). The one owner of this walk. The handles come back sorted.
+pub(crate) fn weak_ends(handles: &mut [WeakHandle]) -> Vec<Option<usize>> {
+    handles.sort_unstable_by_key(|handle| (handle.traits.order, handle.rank));
     // The handles at which a walk may stand (`None`: before the first).
     let mut picks: Vec<Option<usize>> = vec![None];
     let mut next = Vec::new();
     let mut start = 0;
     while start < handles.len() {
-        let order = handles[start].order;
+        let order = handles[start].traits.order;
         let end = start
             + handles[start..]
                 .iter()
-                .take_while(|handle| handle.order == order)
+                .take_while(|handle| handle.traits.order == order)
                 .count();
         let ranked = handles[start..end]
             .windows(2)
@@ -1847,10 +1863,12 @@ fn weak_ends(handles: &mut [WeakHandle]) -> Vec<Option<usize>> {
         }
         start = end;
     }
-    picks
+    let mut ends: Vec<Option<usize>> = picks
         .into_iter()
         .map(|pick| pick.map(|at| handles[at].item))
-        .collect()
+        .collect();
+    ends.sort_unstable();
+    ends
 }
 
 /// The handles at which NCBI's walk ([`weak_pick`]) may stand after the handles `group` (a range
@@ -1884,7 +1902,9 @@ fn group_picks(
                 .filter(move |&(other, _)| other != at)
                 .map(|(_, other)| other);
             (
-                others.clone().any(|other| other.tree != handle.tree),
+                others
+                    .clone()
+                    .any(|other| other.traits.tree != handle.traits.tree),
                 others
                     .clone()
                     .any(|other| other.sure && other.is_better(handle)),

@@ -2790,12 +2790,14 @@ const BY_TOTAL_SCORE: ReportSort = ReportSort {
     hsps: None,
 };
 
-/// `refuse_unnamed_hits`: a sort that puts another Bioseq first in its hit, two Seq-aligns of a hit
-/// next to each other whose ids do not match, or two hits next to each other whose ids do, and a
-/// hit whose first Seq-align outfmt 0 skips. The same hits are served where the order keeps the
-/// name and the hits, without a sort, and past the hits that the report shows.
+/// `refuse_unnamed_hits`: two Seq-aligns of a hit that a sort puts next to each other whose ids do
+/// not match, or two hits whose ids do and that the writer does not join, and a hit whose first
+/// Seq-align outfmt 0 skips. The same hits are served without a sort, where the order keeps them,
+/// where the writer joins them, and where the part of the report that shows them otherwise is not
+/// written; so is a hit that a sort begins with another Bioseq, whose name the writer shows.
 #[test]
 fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
     const BY_BITS: ReportSort = ReportSort {
         hits: Some(1),
         hsps: Some(1),
@@ -2804,17 +2806,46 @@ fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
     const ACCESSION: &str = "genbank { accession \"XY000002\", version 1 }";
     const BOTH: &str = "genbank { name \"LOCN\", accession \"XY000002\", version 1 }";
     const OTHER: &str = "local str \"other\"";
+    const ALL: usize = 500;
     let unsorted = ReportSort::default();
+    let merged = ReportFormat::from_number(3)
+        .and_then(PairwiseView::of)
+        .expect("outfmt 3's view");
     let hit = |aligns: &[(&str, u32)]| -> Vec<_> {
         aligns.iter().map(|&at| align_of(at, "", "")).collect()
     };
-    let why = |pq: PlannedQuery<'_>, sort: ReportSort, shown: usize, skipped: &[usize]| {
+    let shown_of = |parsed: Option<Arc<ParsedSubject>>| SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed,
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let record = |name: Option<&[u8]>| {
+        let id = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: name.map(<[u8]>::to_vec),
+            accession: Some(b"XY000002".to_vec()),
+            release: None,
+            version: Some(1),
+        });
+        let strand = crate::report::archive::bioseq::SeqLocStrand::Unknown;
+        let ids = BelievedIds::new(vec![id], strand);
+        shown_of(Some(Arc::new(ParsedSubject::of_record(&ids, b"title"))))
+    };
+    // Three sources without parsed ids, of which the writer joins no two.
+    let unjoined = [None, None, None].map(shown_of);
+    type Limits = (usize, usize, PairwiseView);
+    let why = |pq: PlannedQuery<'_>,
+               shown: &[SourceShown],
+               sort: ReportSort,
+               (descriptions, alignments, view): Limits,
+               skipped: &[usize]| {
         // The scores of every Seq-align read.
         pq.lists_in_scores.store(false, Ordering::Relaxed);
         let refusal = refuse_unnamed_hits(
-            &[pq],
-            (sort, false, shown),
-            (shown, PairwiseView::Pairwise, false),
+            (&[pq], shown),
+            (sort, false, descriptions),
+            (alignments, view, false),
             false,
             &[(0, skipped_aligns(skipped))],
         );
@@ -2826,51 +2857,78 @@ fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
             "{why:?}"
         );
     };
+    let all = (ALL, ALL, PairwiseView::Pairwise);
+    let no_table = (0, ALL, PairwiseView::Pairwise);
 
     // The hits `other` and that of two Bioseqs, whose second Seq-align is the other Bioseq's.
-    let two_bioseqs = |hits: &[Vec<_>], sort, shown, skipped: &[usize]| {
-        let mut pq = plan_of_hits(hits, sort, shown);
+    let two_bioseqs = |bits: [u32; 2], sort, skipped: &[usize]| {
+        let hits = [hit(&[(OTHER, 95)]), hit(&bits.map(|bits| (BOTH, bits)))];
+        let mut pq = plan_of_hits(&hits, sort, ALL);
         pq.runs.push(2);
+        pq.run_ids.push(pq.run_ids[0]);
         pq.joined_aligns.push((2, 0));
-        why(pq, sort, shown, skipped)
+        pq.hits_by_runs = true;
+        why(pq, &unjoined, sort, all, skipped)
     };
-    let renamed = [hit(&[(OTHER, 95)]), hit(&[(BOTH, 10), (BOTH, 90)])];
-    let kept = [hit(&[(OTHER, 95)]), hit(&[(BOTH, 90), (BOTH, 10)])];
-    refused_as(two_bioseqs(&renamed, BY_BITS, 2, &[]), SORT_RENAMES);
-    assert_eq!(two_bioseqs(&renamed, BY_BITS, 1, &[]), None);
-    assert_eq!(two_bioseqs(&renamed, unsorted, 2, &[]), None);
-    assert_eq!(two_bioseqs(&kept, BY_BITS, 2, &[]), None);
-    refused_as(two_bioseqs(&kept, unsorted, 2, &[1]), SKIP_RENAMES);
-    assert_eq!(two_bioseqs(&kept, unsorted, 2, &[2]), None);
-    assert_eq!(two_bioseqs(&kept, unsorted, 2, &[1, 2]), None);
+    assert_eq!(two_bioseqs([10, 90], BY_BITS, &[]), None);
+    assert_eq!(two_bioseqs([10, 90], BY_BITS, &[1]), None);
+    refused_as(two_bioseqs([10, 90], BY_BITS, &[2]), SKIP_RENAMES);
+    refused_as(two_bioseqs([90, 10], unsorted, &[1]), SKIP_RENAMES);
+    assert_eq!(two_bioseqs([90, 10], unsorted, &[2]), None);
+    assert_eq!(two_bioseqs([90, 10], unsorted, &[1, 2]), None);
 
     // One hit of three ids of one Bioseq: name, both, accession in the archive.
-    let one_bioseq = |bits: [u32; 3], sort| {
+    let one_bioseq = |bits: [u32; 3], sort, limits: Limits| {
         let ids = [NAME, BOTH, ACCESSION];
         let hits = [hit(&[0, 1, 2].map(|at| (ids[at], bits[at])))];
         let pq = PlannedQuery {
             ids_differ: true,
-            ..plan_of_hits(&hits, sort, 1)
+            ..plan_of_hits(&hits, sort, limits.0)
         };
-        why(pq, sort, 1, &[])
+        why(pq, &unjoined, sort, limits, &[])
     };
-    refused_as(one_bioseq([90, 10, 50], BY_BITS), SORT_SPLITS);
-    assert_eq!(one_bioseq([90, 50, 10], BY_BITS), None);
-    assert_eq!(one_bioseq([90, 10, 50], unsorted), None);
+    refused_as(one_bioseq([90, 10, 50], BY_BITS, all), SORT_SPLITS);
+    refused_as(one_bioseq([90, 10, 50], BY_BITS, no_table), SORT_SPLITS);
+    refused_as(
+        one_bioseq([90, 10, 50], BY_BITS, (0, 1, merged)),
+        SORT_SPLITS,
+    );
+    refused_as(
+        one_bioseq([90, 10, 50], BY_BITS, (1, 2, merged)),
+        SORT_SPLITS,
+    );
+    assert_eq!(one_bioseq([90, 10, 50], BY_BITS, (0, 2, merged)), None);
+    assert_eq!(one_bioseq([90, 50, 10], BY_BITS, all), None);
+    assert_eq!(one_bioseq([90, 10, 50], unsorted, all), None);
 
-    // Two hits of matching ids with another between them.
-    let apart = |bits: [u32; 3], sort, shown| {
+    // Two hits of matching ids with another between them, of two subjects that the writer does
+    // not join and of two records.
+    let records = [record(Some(b"LOCN")), shown_of(None), record(None)];
+    let apart = |bits: [u32; 3], shown: &[SourceShown], sort, limits: Limits| {
         let ids = [BOTH, OTHER, ACCESSION];
         let hits = [0, 1, 2].map(|at| hit(&[(ids[at], bits[at])]));
         let pq = PlannedQuery {
             ids_shared: true,
-            ..plan_of_hits(&hits, sort, shown)
+            ..plan_of_hits(&hits, sort, limits.0)
         };
-        why(pq, sort, shown, &[])
+        why(pq, shown, sort, limits, &[])
     };
-    refused_as(apart([90, 10, 50], BY_BITS, 1), SORT_JOINS);
-    assert_eq!(apart([90, 50, 10], BY_BITS, 3), None);
-    assert_eq!(apart([90, 10, 50], unsorted, 3), None);
+    refused_as(apart([90, 10, 50], &unjoined, BY_BITS, all), SORT_JOINS);
+    let one_line = (1, 0, PairwiseView::Pairwise);
+    refused_as(
+        apart([90, 10, 50], &unjoined, BY_BITS, one_line),
+        SORT_JOINS,
+    );
+    let two_shown = (0, 2, PairwiseView::Pairwise);
+    refused_as(
+        apart([90, 10, 50], &unjoined, BY_BITS, two_shown),
+        SORT_JOINS,
+    );
+    assert_eq!(apart([90, 10, 50], &unjoined, BY_BITS, no_table), None);
+    assert_eq!(apart([90, 95, 50], &unjoined, BY_BITS, one_line), None);
+    assert_eq!(apart([90, 10, 50], &records, BY_BITS, all), None);
+    assert_eq!(apart([90, 50, 10], &unjoined, BY_BITS, all), None);
+    assert_eq!(apart([90, 10, 50], &unjoined, unsorted, all), None);
 }
 
 /// `shown_lines` under a sort: the shown hits are those after it, and the merged view under

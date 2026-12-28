@@ -50,7 +50,9 @@ use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubject};
+use crate::report::db_subject::{
+    rank_joins_in_hit, rank_read_join, HitLoad, HitLoads, ParsedSubject,
+};
 use crate::report::defline::SourceTaxname;
 use crate::report::hit_sort::ReportSort;
 use crate::report::ostream::{ReportWrite, Site};
@@ -1001,7 +1003,7 @@ fn plan_hit_lists(
             if !has_own && !pq.aligns.iter().any(has_list) {
                 continue;
             }
-            if let Some(hits) = sorted_hits(pq, (sort, tblastx)) {
+            if let Some(hits) = sorted_hits(pq, (sort, tblastx), |_, _| false) {
                 for (at, hit) in hits.into_iter().enumerate() {
                     let printed = (
                         shows_heading && (every_hit || at < num_alignments),
@@ -1315,7 +1317,7 @@ fn described_aligns(
         let first = |run: usize| pq.align_s_idx.partition_point(|&at| (at as usize) < run);
         return (0..pq.hits.min(pq.table_rows)).map(first).collect();
     }
-    match sorted_hits(pq, (sort, tblastx)) {
+    match sorted_hits(pq, (sort, tblastx), |_, _| false) {
         Some(groups) => (groups.iter().take(count))
             .filter_map(|group| group.first().copied())
             .collect(),
@@ -2244,13 +2246,14 @@ pub(super) fn print_object(
                 matrix,
                 stopped.as_ref().map_or(queries.len(), |(q, ..)| *q),
             )?;
-            refuse_unnamed_hits(&planned, table, display, psi_task, &validated_rows.1)?;
+            let ends = &validated_rows.1;
+            refuse_unnamed_hits((&planned, &shown), table, display, psi_task, ends)?;
             plan_hit_lists(
                 &planned,
                 (&subjects.sources, &shown, &own_lines),
                 (table, display),
                 psi_task,
-                &validated_rows.1,
+                ends,
                 &|source, listed| {
                     let query = describing_query(listed, &scope, subjects.looked_at(source))?;
                     let oid = || shown[source].oid.expect("a database subject");
@@ -3139,7 +3142,7 @@ fn first_runs(
     if !sort.sorts() || hits <= count {
         return (0..hits.min(count)).collect();
     }
-    match sorted_hits(pq, (sort, tblastx)) {
+    match sorted_hits(pq, (sort, tblastx), |_, _| false) {
         Some(groups) => groups
             .iter()
             .take(count)
@@ -3152,17 +3155,19 @@ fn first_runs(
 
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
 /// is TBLASTX), each the indices of its Seq-aligns (`aligns`) in the sort's order
-/// (`QueryGroup::sorted_reads`); `None` where the sort sorts nothing or reads what does not read
-/// (the order of `sorted_unread_refusal`).
+/// (`QueryGroup::sorted_reads`), two that then follow each other one where `joins` of their runs;
+/// `None` where the sort sorts nothing or reads what does not read (the order of
+/// `sorted_unread_refusal`).
 fn sorted_hits(
     pq: &PlannedQuery<'_>,
     (sort, tblastx): (ReportSort, bool),
+    joins: impl Fn(u32, u32) -> bool,
 ) -> Option<Vec<Vec<usize>>> {
     let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
     match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         &pq.align_s_idx,
         &scores,
-        |_, _| false,
+        joins,
         sort,
         tblastx,
     )? {
@@ -3183,7 +3188,7 @@ fn shown_aligns(
     (sort, tblastx, count): (ReportSort, bool, usize),
 ) -> Vec<usize> {
     if sort.sorts() {
-        return match sorted_hits(pq, (sort, tblastx)) {
+        return match sorted_hits(pq, (sort, tblastx), |_, _| false) {
             Some(groups) => groups.into_iter().take(count).flatten().collect(),
             None => (0..pq.aligns.len()).collect(),
         };
@@ -3996,18 +4001,6 @@ fn hits_of_one_subject(
     (false, Ok(()))
 }
 
-/// LOSAT's reason where a sort puts a Seq-align of another Bioseq first in its hit
-/// (`refuse_unnamed_hits`).
-const SORT_RENAMES: &str = "a hit that shows several Bioseqs, of which the sort of -sorthits or \
-     -sorthsps (1 to 4) puts another first than the archive does, where NCBI BLAST+ names the hit \
-     by the first after the sort";
-
-/// LOSAT's reason where a sort that shows a hit of several Bioseqs has no order known here
-/// (`refuse_unnamed_hits`).
-const SORT_UNKNOWN: &str = "a hit that shows several Bioseqs under a sort of -sorthits or \
-     -sorthsps (1 to 4) whose order is not known here, where NCBI BLAST+ names the hit by the \
-     first after the sort";
-
 /// LOSAT's reason where a sort leaves the ids of one hit in an order in which they do not match
 /// (`refuse_unnamed_hits`).
 const SORT_SPLITS: &str = "a hit whose Seq-aligns have different subject ids, two of which do not \
@@ -4029,88 +4022,128 @@ const SKIP_RENAMES: &str = "a hit that shows several Bioseqs, where NCBI BLAST+ 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 /// Refuses an object with a shown hit that the report would name or bound otherwise than NCBI's.
-/// The writer takes a hit as the plan's run (`PlannedQuery::runs`), named by the Bioseq of its
-/// first Seq-align in the archive; NCBI's report takes it from the Seq-aligns as they follow each
-/// other after the sort, and heads it by the first that it does not skip. The two differ where:
-/// 1. a sort puts a Seq-align of another Bioseq first in the hit (`SORT_RENAMES`);
-/// 2. a sort puts two Seq-aligns of the hit next to each other whose ids do not match
+/// NCBI takes the hits from the Seq-aligns as they follow each other after the sort, a new hit
+/// where two ids do not match. The writer sorts the plan's hits, joins two that then follow each
+/// other where their subjects are records whose ids match (`db_subject::joins_in_hit`), and names
+/// each by the subject of its first Seq-align. The two differ where:
+/// 1. a sort puts two Seq-aligns of one hit next to each other whose ids do not match
 ///    (`gb||LOCN` and `gb|XY000002.1|`, joined in the archive by `gb|XY000002.1|LOCN` between
 ///    them): NCBI shows two hits (`SORT_SPLITS`);
-/// 3. a sort puts two hits of matching ids next to each other: NCBI shows one (`SORT_JOINS`; of
-///    subjects that no sequence holds `hits_of_one_subject` asked it before);
-/// 4. outfmt 0, sorted or not, skips the hit's first Seq-aligns and the first that it shows is of
+/// 2. a sort puts two hits of matching ids next to each other that the writer does not join, as
+///    in a query with a hit of several Bioseqs (`ParsedSubject::in_hit`): NCBI shows one
+///    (`SORT_JOINS`; of subjects that no sequence holds `hits_of_one_subject` asked it before);
+/// 3. outfmt 0, sorted or not, skips the hit's first Seq-aligns and the first that it shows is of
 ///    another Bioseq (`SKIP_RENAMES`).
 ///
-/// 1 and 3 go when the shared writer names and joins the sorted hits itself (#2167).
+/// 1 and 2 are refused only where the report shows them (`shown_otherwise`).
 ///
-/// `table` and `display` are `HitReads::of`'s: only the hits that the description lines or the
-/// alignments show are asked (every one of a PSI-BLAST report, `every_hit`), for 3 with the hit
-/// after them. A query whose hits show one Bioseq each, under one id that no other hit's matches,
-/// is not asked. Without a known order of the sort (`sorted_hits`) a hit of several Bioseqs is
-/// refused.
+/// `table` and `display` are `HitReads::of`'s; every hit of a PSI-BLAST report is shown
+/// (`every_hit`). `shown`: the sources as the report shows them. A query whose hits show one
+/// Bioseq each, under one id that no other hit's matches, is not asked, nor one whose sort does
+/// not reach its end, where NCBI's report ends before any hit.
 fn refuse_unnamed_hits(
-    planned: &[PlannedQuery<'_>],
+    (planned, shown): (&[PlannedQuery<'_>], &[SourceShown]),
     (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
     (num_alignments, view, _): (usize, PairwiseView, bool),
     every_hit: bool,
     unread: &[(usize, QueryEnds)],
 ) -> Result<()> {
     let up_to = |count: usize| if every_hit { usize::MAX } else { count };
-    let shown = up_to(num_descriptions.max(num_alignments));
-    let headed = match view {
-        PairwiseView::Pairwise if num_alignments > 0 => up_to(num_alignments),
-        _ => 0,
-    };
+    let pairwise = view == PairwiseView::Pairwise;
     for (q, pq) in planned.iter().enumerate() {
         let several = !pq.joined_aligns.is_empty();
         if !several && !(sort.sorts() && (pq.ids_shared || pq.ids_differ)) {
             continue;
         }
-        let hits = if !sort.sorts() {
+        let hits = if sort.sorts() {
+            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
+            let joins = |previous: u32, run: u32| {
+                rank_joins_in_hit(&parsed, previous as usize, run as usize)
+            };
+            let Some(hits) = sorted_hits(pq, (sort, tblastx), joins) else {
+                continue;
+            };
+            let described = if pq.shows_table() {
+                up_to(num_descriptions)
+            } else {
+                0
+            };
+            let counts = (described, up_to(num_alignments));
+            if let Some(reason) = shown_otherwise(&pq.aligns, &hits, counts, pairwise) {
+                return Err(refused(reason));
+            }
+            hits
+        } else {
             let mut hits = vec![Vec::new(); pq.hits];
             for (i, &run) in pq.align_s_idx.iter().enumerate() {
                 hits[run as usize].push(i);
             }
             hits
-        } else if let Some(hits) = sorted_hits(pq, (sort, tblastx)) {
-            hits
-        } else if several {
-            return Err(refused(SORT_UNKNOWN));
-        } else {
-            continue;
         };
         let ends = of_query(unread, q);
-        for (at, hit) in hits.iter().enumerate().take(shown) {
-            let Some(&first) = hit.first() else {
-                continue;
-            };
-            let named = pq.align_s_idx[first];
-            if sort.sorts() {
-                if pq.subject_of(first) != named {
-                    return Err(refused(SORT_RENAMES));
-                }
-                let apart =
-                    |pair: &[usize]| subject_ids_match(&pq.aligns, pair[0], pair[1]) == Some(false);
-                if hit.windows(2).any(apart) {
-                    return Err(refused(SORT_SPLITS));
-                }
-                let next = hits.get(at + 1);
-                if next.is_some_and(|next| hits_join(&pq.aligns, hit, next)) {
-                    return Err(refused(SORT_JOINS));
-                }
-            }
-            if several && at < headed {
-                // The Seq-align that heads the hit; none past one that is never converted.
-                let head = (hit.iter())
-                    .take_while(|&&i| pq.never_converted(i).is_none())
-                    .find(|&&i| !pq.heads_no_hit(i, ends));
-                if head.is_some_and(|&head| pq.subject_of(head) != named) {
-                    return Err(refused(SKIP_RENAMES));
-                }
+        let headed = if pairwise { up_to(num_alignments) } else { 0 };
+        for hit in hits.iter().take(headed) {
+            // The Seq-align that heads the hit; none past one that is never converted.
+            let head = (hit.iter())
+                .take_while(|&&i| pq.never_converted(i).is_none())
+                .find(|&&i| !pq.heads_no_hit(i, ends));
+            if head.is_some_and(|&head| pq.subject_of(head) != pq.subject_of(hit[0])) {
+                return Err(refused(SKIP_RENAMES));
             }
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// Where the writer's sorted hits `hits` (indices in `aligns`) are not NCBI's, which begin where
+/// two Seq-aligns that follow each other have ids that do not match, and the report shows it: the
+/// reason (`refuse_unnamed_hits`). The description table shows its first `described` hits, the
+/// alignments those of the first `aligned`. These head a hit by the ids, as NCBI does, but for
+/// one that NCBI begins inside a hit of the writer's; the merged view (not `pairwise`) heads none.
+fn shown_otherwise(
+    aligns: &[ReadAlign<'_>],
+    hits: &[Vec<usize>],
+    (described, aligned): (usize, usize),
+    pairwise: bool,
+) -> Option<&'static str> {
+    let order = || hits.iter().flatten().copied();
+    // The places in the order at which a hit begins after the first: the writer's, NCBI's.
+    let starts: Vec<usize> = hits[..hits.len().saturating_sub(1)]
+        .iter()
+        .scan(0, |end, hit| {
+            *end += hit.len();
+            Some(*end)
+        })
+        .collect();
+    let ncbi: Vec<usize> = (order().zip(order().skip(1)).zip(1..))
+        .filter(
+            |&((one, next), at)| match subject_ids_match(aligns, one, next) {
+                Some(matching) => !matching,
+                None => starts.binary_search(&at).is_ok(),
+            },
+        )
+        .map(|(_, at)| at)
+        .collect();
+    let (at, reason) = match starts.iter().zip(&ncbi).position(|(own, ncbi)| own != ncbi) {
+        Some(at) if ncbi[at] < starts[at] => (at, SORT_SPLITS),
+        Some(at) => (at, SORT_JOINS),
+        None if ncbi.len() > starts.len() => (starts.len(), SORT_SPLITS),
+        None if ncbi.len() < starts.len() => (ncbi.len(), SORT_JOINS),
+        None => return None,
+    };
+    // The place at which the hits past the first `count` begin.
+    let cut = |starts: &[usize], count: usize| match count {
+        0 => Some(0),
+        _ => starts.get(count - 1).copied(),
+    };
+    let split_at = (ncbi.iter().copied())
+        .find(|at| starts.binary_search(at).is_err())
+        .filter(|&split| cut(&starts, aligned).is_none_or(|cut| split < cut));
+    let heads_fewer = pairwise && aligned > 0 && split_at.is_some();
+    (at < described || cut(&starts, aligned) != cut(&ncbi, aligned) || heads_fewer)
+        .then_some(reason)
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
@@ -5427,7 +5460,7 @@ fn pairwise_reads(
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
-        |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+        |previous, s_idx| rank_read_join(&parsed, previous as usize, s_idx as usize),
         reading,
         tblastx,
         None,
@@ -6773,7 +6806,11 @@ fn archive_hsps(
         num_alignments,
         group,
         rows,
-        (parsed, crate::report::pairwise::FoundRecords::default()),
+        (
+            parsed,
+            crate::report::pairwise::FoundRecords::default(),
+            None,
+        ),
         is_query,
         strandless,
         found,
@@ -6863,7 +6900,11 @@ fn refuse_anchored_aborts(
             // An archive's `parsed` already holds the found query's record in a subject's place
             // (`SubjectSource::Query`, `ParsedSubject::of_record`), so no records overlay it
             // (`FoundRecords::default`, as the writers take).
-            (parsed, crate::report::pairwise::FoundRecords::default()),
+            (
+                parsed,
+                crate::report::pairwise::FoundRecords::default(),
+                None,
+            ),
             is_query,
             found,
         )

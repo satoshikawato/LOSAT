@@ -9,3 +9,5 @@
   lists the HSPs that a file does not have, with the reason, and the sequences that are shorter than
   asked because the record ends there. Candidates are not saved: a reload of the page clears them and
   their notes, and your browser asks before you leave the page.
+- LOSAT Web: in the Dot Plot, Firefox could cut the query's ID in the title of the axis although there
+  was room for it. The plot is now as wide as that title needs.

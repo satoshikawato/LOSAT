@@ -11230,7 +11230,9 @@ fn run_in_pool(
                 &mut title_loads,
                 title_reads,
                 args.hits_only,
-                &|| batch_scope(input_end),
+                &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, &|| {
+                    batch_scope(input_end)
+                }),
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {

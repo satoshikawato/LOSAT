@@ -1895,7 +1895,7 @@ pub(crate) fn failed_batch_title_posts(
             }
         }
     }
-    let no_loads: (_, _, ParsedOf<'_, '_>) = (TitleReads::SeqAligns, &[][..], &|_| None);
+    let no_loads: (_, _, ParsedOf<'_, '_>) = (TitleReads::SeqAligns, &[][..], ParsedOf::NONE);
     let reads = title_reads.iter().copied();
     batch_title_posts(db, reads, utf8_posted, None, no_loads, program)
 }
@@ -4621,7 +4621,22 @@ impl<'a> HeaderReader<'a> {
         resolution.utf8 = self.lookup_utf8(lookup);
         let versions = lookup.take_versions(self.db.oid(ordinal).get());
         if !versions.is_empty() {
+            // The lookup reads their titles, which may post though no Seq-align names them.
+            let mut read = versions.iter().map(|&oid| self.db.ordinal_of(oid));
+            if read.any(|other| {
+                bioseq_lines(self.db, other).is_ok_and(|set| {
+                    let mut lines = set.deflines.iter();
+                    lines.any(|line| line.replaced_title_bytes > 0)
+                })
+            }) {
+                self.db.note_replaced_title();
+            }
             self.db.note_version_reads(ordinal, versions);
+        }
+        // An id `lcl|Query_N`: a batch's scope may find its query `N`, also of a run whose queries
+        // have generated ids alone ([`ParsedOf::named`]), so that the batch loads nothing for it.
+        if crate::seqid::relation::generated_number(id).is_some() {
+            self.db.note_other_given();
         }
         let first = match found {
             Ok(_) if giim => return resolution,
@@ -4851,25 +4866,32 @@ impl<'a> HeaderReader<'a> {
     }
 
     /// The other sequences, besides the one that its lookup gives (`given`), whose headers NCBI's
-    /// load of the subject `ordinal` may read, or whose load before may answer it by the id that
-    /// they hold (`m_Ids`): those whose version the lookup compared (`SeqDb::version_reads`), and
-    /// where the lookup gives another sequence, every other holder of the id (that sequence itself
-    /// where LOSAT cannot list them).
+    /// load of the subject `ordinal` may read: those whose version the lookup compared
+    /// (`SeqDb::version_reads`), and where the lookup gives another sequence, every other holder of
+    /// the id, whose load before may answer this one (`m_Ids`); and whether there is such a holder
+    /// (also where LOSAT cannot list them), so that the sequence whose blob the load keeps is not
+    /// known. Without another sequence given it costs the look at the noted versions, else the key
+    /// lookups of [`HeaderReader::id_holders`].
     fn more_loaded(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
         ordinal: u32,
         given: Option<u32>,
-    ) -> Vec<u32> {
+    ) -> (Vec<u32>, bool) {
+        let another = |&other: &u32| other != ordinal && Some(other) != given;
         let mut more = self.db.version_reads(ordinal);
-        if let Some(given) = given {
-            match self.id_holders(subject) {
-                Some(oids) => more.extend(oids.into_iter().map(|oid| self.db.ordinal_of(oid))),
-                None => return vec![given],
-            }
+        more.retain(another);
+        if given.is_none() {
+            return (more, false);
         }
-        more.retain(|&other| other != ordinal && Some(other) != given);
-        more
+        let Some(oids) = self.id_holders(subject) else {
+            return (more, true);
+        };
+        let versions = more.len();
+        let holders = oids.into_iter().map(|oid| self.db.ordinal_of(oid));
+        more.extend(holders.filter(another));
+        let held = more.len() > versions;
+        (more, held)
     }
 
     /// The OIDs of every sequence of the database that NCBI's scope or its data loader may give
@@ -7875,9 +7897,10 @@ fn batch_title_loads(
         assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
     }
     let mut unasked = None;
-    let read = LoadedRecords::of(db, subjects, parsed);
+    let read = || LoadedRecords::of(db, subjects, parsed);
     match titles {
         TitleReads::Prefetched if replaced => {
+            let read = read();
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
             posts.loads =
@@ -7886,12 +7909,15 @@ fn batch_title_loads(
                     loads
                 });
             unsure_title_loads(db, &read.unkept);
+            if read.unsure_blobs {
+                db.note_unsure_blobs();
+            }
         }
-        TitleReads::Prefetched => db.prefetch_blobs(&read.kept),
+        TitleReads::Prefetched => read().prefetch_blobs(db),
         TitleReads::Reports if replaced => {
             let own: Vec<_> = subjects.iter().copied().map(HeaderLoad::own).collect();
             unsure_title_loads(db, &own);
-            unsure_title_loads(db, &read.others);
+            unsure_title_loads(db, &read().others);
         }
         TitleReads::Reports | TitleReads::SeqAligns => {}
     }
@@ -7902,10 +7928,79 @@ fn batch_title_loads(
     Ok((posts, unasked))
 }
 
-/// The subject with parsed Seq-ids of an ordinal id (`None` without them), of the batch whose
-/// loads [`LoadedRecords`] takes.
-pub(crate) type ParsedOf<'a, 'p> =
-    &'a dyn Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>;
+/// What a batch's load of a subject reads, for [`LoadedRecords`].
+#[derive(Clone, Copy)]
+pub(crate) enum LoadOf<'p> {
+    /// Its own record: a subject without parsed Seq-ids, or one of a batch that loads none by its
+    /// Seq-align id.
+    Own,
+    /// Nothing: the batch's scope finds a query for each id by which a report asks for it.
+    Found,
+    /// Its own or its lookup's sequence, or nothing: the scope may find a query for it (a weak
+    /// match), or finds one by its Seq-align id and not by its display id, which the description
+    /// table of outfmt 0 to 4 looks up again.
+    Unsure(&'p crate::report::db_subject::ParsedSubject),
+    /// What the lookup of its parsed Seq-id gives.
+    Parsed(&'p crate::report::db_subject::ParsedSubject),
+}
+
+/// What the loads of a batch read of the subject of an ordinal id.
+#[derive(Clone, Copy)]
+pub(crate) struct ParsedOf<'a, 'p> {
+    /// Whether the batch's scope may find a subject by a query's own id (`-parse_deflines`, the
+    /// query of `-in_pssm`): without it, and where no lookup of the run gave another sequence, the
+    /// loads are not asked. A subject with a generated id notes itself (`HeaderReader::resolution`).
+    pub(crate) named: bool,
+    pub(crate) of: &'a dyn Fn(u32) -> LoadOf<'p>,
+}
+
+impl ParsedOf<'static, 'static> {
+    /// The loads of a batch that reads nothing by a parsed Seq-id.
+    pub(crate) const NONE: Self = Self {
+        named: false,
+        of: &|_| LoadOf::Own,
+    };
+}
+
+/// The scope of a batch's queries as its loads ask it, made at the first question.
+pub(crate) struct LoadScope<'a> {
+    pub(crate) named: bool,
+    make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+}
+
+impl<'a> LoadScope<'a> {
+    /// The scope that `make` gives; `named`: [`ParsedOf::named`].
+    pub(crate) fn new(
+        named: bool,
+        make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> Self {
+        Self {
+            named,
+            make,
+            index: Default::default(),
+        }
+    }
+
+    /// What the batch's load of `subject` reads (`None`: one without parsed Seq-ids).
+    pub(crate) fn load_of<'p>(
+        &self,
+        subject: Option<&'p crate::report::db_subject::ParsedSubject>,
+    ) -> LoadOf<'p> {
+        let Some(subject) = subject else {
+            return LoadOf::Own;
+        };
+        let keys = subject.reported_keys();
+        let index = self.index.get_or_init(self.make);
+        if index.surely_finds_each(keys) {
+            LoadOf::Found
+        } else if index.may_find(keys) {
+            LoadOf::Unsure(subject)
+        } else {
+            LoadOf::Parsed(subject)
+        }
+    }
+}
 
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
 pub(crate) fn titled_parsed(
@@ -7929,10 +8024,10 @@ pub(crate) fn titled_parsed(
 /// The sequences whose header records the loads of a batch's subjects read, by ordinal id: each
 /// subject's own, or the other one that its lookup gives (`ParsedSubject::load_reads_other`).
 /// Not modelled, so each sequence that the load may read leaves its slot open and a later posting
-/// read there is refused ([`HeaderReader::more_loaded`]): a load that NCBI's data loader may answer
-/// by an id that another load registered, and the headers of the other versions of an accession.
-/// `parsed` gives no subject for one that the batch's scope finds as a query, whose load reads no
-/// other sequence.
+/// read there is refused ([`HeaderReader::more_loaded`]): the headers of the other versions of an
+/// accession, and a load that NCBI's data loader may answer by an id that another load registered,
+/// after which no blob of the run is known to be held or not (`SeqDb::note_unsure_blobs`).
+/// A subject that the batch's scope finds as a query is not loaded ([`LoadOf::Found`]).
 pub(crate) struct LoadedRecords<'s> {
     /// The distinct sequences whose blobs the loads keep.
     kept: std::borrow::Cow<'s, [u32]>,
@@ -7941,65 +8036,79 @@ pub(crate) struct LoadedRecords<'s> {
     pub(crate) others: Vec<HeaderLoad>,
     /// The loads that read, or may read, a header without a blob of its sequence.
     unkept: Vec<HeaderLoad>,
+    /// Whether a load keeps the blob of a sequence that LOSAT cannot name.
+    unsure_blobs: bool,
 }
 
 impl<'s> LoadedRecords<'s> {
     /// The loads of the distinct `subjects`; they are the subjects where no lookup of the run
-    /// gave another sequence (`SeqDb::other_given`).
+    /// gave another sequence (`SeqDb::other_given`) and the batch's scope finds none of them
+    /// ([`ParsedOf::named`]).
     pub(crate) fn of(db: &SeqDb, subjects: &'s [u32], parsed: ParsedOf<'_, '_>) -> Self {
-        let (mut others, mut unkept) = (Vec::new(), Vec::new());
-        if !db.other_given() {
-            return Self {
-                kept: subjects.into(),
-                others,
-                unkept,
-            };
+        let mut read = Self {
+            kept: subjects.into(),
+            others: Vec::new(),
+            unkept: Vec::new(),
+            unsure_blobs: false,
+        };
+        if !db.other_given() && !parsed.named {
+            return read;
         }
         let mut kept = BatchSubjects::default();
-        let holders = db.replaced_titles().then(|| HeaderReader::new(db, false));
+        let holders = HeaderReader::new(db, false);
         for &ordinal in subjects {
-            let subject = parsed(ordinal);
-            let other = subject.and_then(|subject| subject.load_reads_other());
-            // Which headers the load reads is not known: every slot is open.
-            if let (Some(holders), Some(subject)) = (&holders, subject) {
-                let given = other.map(|(other, _)| other.ordinal());
-                let more = holders.more_loaded(subject, ordinal, given);
-                if !more.is_empty() {
-                    let reads = std::iter::once(ordinal).chain(given).chain(more);
-                    let first = unkept.len();
-                    unkept.extend(reads.map(|read| HeaderLoad {
-                        read,
-                        subject: ordinal,
-                    }));
-                    others.extend_from_slice(&unkept[first..]);
+            let (subject, unsure) = match (parsed.of)(ordinal) {
+                LoadOf::Found => continue,
+                LoadOf::Own => {
+                    kept.unlisted_read(ordinal, || true);
                     continue;
                 }
-            }
-            let (read, keeps) =
-                other.map_or((ordinal, true), |(other, keeps)| (other.ordinal(), keeps));
-            let load = HeaderLoad {
+                LoadOf::Unsure(subject) => (subject, true),
+                LoadOf::Parsed(subject) => (subject, false),
+            };
+            let other = subject.load_reads_other();
+            let given = other.map(|(other, _)| other.ordinal());
+            let (more, held) = holders.more_loaded(subject, ordinal, given);
+            let unsure = unsure || held;
+            let (loaded, keeps) = other.map_or((ordinal, true), |(_, keeps)| {
+                (given.unwrap_or(ordinal), keeps)
+            });
+            let load = |read| HeaderLoad {
                 read,
                 subject: ordinal,
             };
-            if other.is_some() {
-                others.push(load);
-            }
-            if keeps {
-                kept.unlisted_read(read, || true);
+            if unsure || !more.is_empty() {
+                // Which headers the load reads besides that of the blob it keeps is not known:
+                // their slots are open.
+                let surely_kept = (keeps && !unsure).then_some(loaded);
+                let reads = std::iter::once(ordinal).chain(given).chain(more);
+                read.others.extend(reads.clone().map(load));
+                read.unkept
+                    .extend(reads.filter(|&one| Some(one) != surely_kept).map(load));
+                read.unsure_blobs |= unsure;
             } else {
-                unkept.push(load);
+                if other.is_some() {
+                    read.others.push(load(loaded));
+                }
+                if !keeps {
+                    read.unkept.push(load(loaded));
+                }
+            }
+            if keeps && !unsure {
+                kept.unlisted_read(loaded, || true);
             }
         }
-        Self {
-            kept: kept.listed.into(),
-            others,
-            unkept,
-        }
+        read.kept = kept.listed.into();
+        read
     }
 
-    /// The distinct sequences whose blobs the loads keep.
-    pub(crate) fn kept(&self) -> &[u32] {
-        &self.kept
+    /// The prefetch of a batch whose loads nobody asks, no title that posts being met yet
+    /// (`SeqDb::prefetch_blobs`).
+    pub(crate) fn prefetch_blobs(&self, db: &SeqDb) {
+        db.prefetch_blobs(&self.kept);
+        if self.unsure_blobs {
+            db.note_unsure_blobs();
+        }
     }
 }
 
@@ -8026,12 +8135,22 @@ pub(crate) fn check_loaded_title(
         HitLoad::Shown(shown) if shown.holder().is_some() => shown.holder(),
         _ => subject.load_reads_other().map(|(other, _)| other),
     };
+    // The other versions whose headers the lookup reads (not other holders of the id, which the
+    // walk names where one was loaded).
+    let versions = match load {
+        HitLoad::Unread | HitLoad::Placed => Vec::new(),
+        _ => subject.version_reads(db),
+    };
     let prefix = program.to_ascii_lowercase();
     let posts = |ordinal: &u32| {
         db.location_of(*ordinal)
             .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
     };
-    match read.map(|other| other.ordinal()).filter(posts) {
+    let mut reads = read
+        .map(|other| other.ordinal())
+        .into_iter()
+        .chain(versions);
+    match reads.find(posts) {
         Some(other) => Err(reported_title_refusal(db, other, program)),
         None => Ok(()),
     }
@@ -8167,7 +8286,7 @@ fn prefetch_title_posts(
             continue;
         }
         if held[index] == BlobHeld::Unsure {
-            return Err(refuse(*ordinal, "NCBI's data source may still hold its sequence from a batch before, after a release of more sequences than it keeps (10), in an order that comes from the addresses of NCBI's objects"));
+            return Err(refuse(*ordinal, "NCBI's data source may still hold its sequence from a batch before, after a release of more sequences than it keeps (10), in an order that comes from the addresses of NCBI's objects, or after a load of a Seq-id that several of its sequences hold"));
         }
         if let (BlobHeld::Out, Some(why)) = (held[index], places[index].many) {
             return Err(refuse(*ordinal, why));

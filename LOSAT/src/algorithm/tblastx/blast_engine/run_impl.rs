@@ -4707,7 +4707,10 @@ fn read_batch_titles(
         usize,
         crate::algorithm::common::database::TitleReads,
     ),
-    reports: &BatchReports<'_>,
+    (reports, scope): (
+        &BatchReports<'_>,
+        &crate::algorithm::common::database::LoadScope<'_>,
+    ),
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
@@ -4770,6 +4773,7 @@ fn read_batch_titles(
                 aligned(),
                 utf8_posted,
                 (title_reads, subjects.listed(), &reports.titles.borrow()),
+                scope,
             );
             let titled = match titled {
                 Ok(titled) => titled,
@@ -5389,11 +5393,18 @@ fn run_batch_loop(
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         let mut title_loads = Ok(Posts::default());
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
+            let scope = || batch_scope(input_start..input_end);
             title_loads = read_batch_titles(
                 args,
                 database,
                 (&mut batch, start, title_reads),
-                reports,
+                (
+                    reports,
+                    &crate::algorithm::common::database::LoadScope::new(
+                        args.parse_deflines,
+                        &scope,
+                    ),
+                ),
                 outputs,
                 &mut done,
                 &mut warnings,

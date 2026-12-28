@@ -805,13 +805,16 @@ impl<'a> CallReads<'a> {
     /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
     /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
     /// database. `batch_scope`: the queries of a batch (`range`), which NCBI's scope finds before it
-    /// loads a subject with their id.
+    /// loads a subject with their id (`named`: `shared::ParsedOf::named`).
     pub(super) fn titles(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
-        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+        (named, batch_scope): (
+            bool,
+            &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+        ),
     ) -> Option<anyhow::Error> {
         let database = self.database?;
         let fetched = self
@@ -852,26 +855,28 @@ impl<'a> CallReads<'a> {
                 // No load of the batch takes another sequence where its prefetch is off and no
                 // report reads a Bioseq (`shared::LoadedRecords`; the walk of the reports, which
                 // leaves such loads out in the other programs, comes after every batch's titles).
-                let (reads_other, scope) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+                let reads_other = std::cell::OnceCell::new();
+                let scope = || batch_scope(range);
+                let scope = shared::LoadScope::new(named, &scope);
                 let reads_other = || {
                     *reads_other.get_or_init(|| {
                         self.prefetch.shown.reads_bioseq()
                             || !self.prefetch.off(seq_aligns_of(hitlists, self.gapped))
                     })
                 };
-                let loaded = |subject: &&ParsedSubject| {
-                    reads_other()
-                        && !scope
-                            .get_or_init(|| batch_scope(range))
-                            .surely_finds(subject.reported_keys())
+                let loaded = |ordinal: u32| {
+                    let subject = shared::titled_parsed(titles, ordinal as usize);
+                    scope.load_of(subject.filter(|_| reads_other()))
                 };
                 let (posts, loads) = match shared::batch_title_posts_before_loads(
                     &database.db,
                     aligned,
                     utf8,
-                    (self.prefetch.shown.titles, subjects.listed(), &|ordinal| {
-                        shared::titled_parsed(titles, ordinal as usize).filter(loaded)
-                    }),
+                    (
+                        self.prefetch.shown.titles,
+                        subjects.listed(),
+                        shared::ParsedOf { named, of: &loaded },
+                    ),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),

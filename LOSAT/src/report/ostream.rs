@@ -426,6 +426,33 @@ struct Core {
     /// write fault, or `Close`'s failed flush, after which NCBI's run goes on): a run that ends
     /// well or silently ends as a failed write (`end`).
     side_failed: bool,
+    /// The bytes of the insertions from here on that the stream took already and leaves out
+    /// (`ReportStream::leave_out`): while there are any, `room` is 0, so that every insertion takes
+    /// `insert_slow`.
+    skip: u64,
+    /// The bytes inserted by the objects of other streams (`enter_object`), which a report
+    /// written again does not write again.
+    apart: u64,
+    /// The report's bytes since `ReportStream::written_mark`, which those left out must equal.
+    #[cfg(debug_assertions)]
+    kept: Option<Vec<u8>>,
+}
+
+// No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
+// search of all queries (`algorithm::blastp` `x_hand_over`), which writes the report from its start.
+/// Where a report stream is (`ReportStream::written_mark`): the bytes that its report and the
+/// objects of other streams have inserted.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WrittenMark {
+    inserted: u64,
+    apart: u64,
+}
+
+/// The start of another stream's object in the report's (`Core::begin_apart`).
+struct Apart {
+    inserted: u64,
+    #[cfg(debug_assertions)]
+    kept: Option<Vec<u8>>,
 }
 
 /// Where the object whose write failed started (`Core::undecided`): NCBI's buffer and the
@@ -725,6 +752,7 @@ impl Core {
             self.room -= n;
             self.inserted += n as u64;
             self.held.extend_from_slice(buf);
+            self.keep(buf);
             return Ok(());
         }
         self.insert_slow(buf, false)
@@ -739,9 +767,57 @@ impl Core {
             self.room -= 1;
             self.inserted += 1;
             self.held.extend_from_slice(buf);
+            self.keep(buf);
             return Ok(());
         }
         self.insert_slow(buf, true)
+    }
+
+    /// Debug builds: the inserted bytes `bytes` with those since the mark (`kept`).
+    #[inline(always)]
+    fn keep(&mut self, _bytes: &[u8]) {
+        #[cfg(debug_assertions)]
+        if let Some(kept) = self.kept.as_mut() {
+            kept.extend_from_slice(_bytes);
+        }
+    }
+
+    /// The insertion (or `put`) `buf` while bytes are left out (`skip`): the first of its bytes that
+    /// the stream took already go nowhere, the rest is inserted.
+    #[cold]
+    #[inline(never)]
+    fn leave_out(&mut self, buf: &[u8], put: bool) -> std::io::Result<()> {
+        let out = buf
+            .len()
+            .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
+        #[cfg(debug_assertions)]
+        if let Some(kept) = self.kept.as_ref() {
+            let at = kept.len() - self.skip as usize;
+            assert_eq!(
+                String::from_utf8_lossy(&kept[at..at + out]),
+                String::from_utf8_lossy(&buf[..out]),
+                "the report written again is the one written before"
+            );
+        }
+        self.skip -= out as u64;
+        if self.skip == 0 {
+            self.end_leaving_out();
+        }
+        match &buf[out..] {
+            [] => Ok(()),
+            [_] if put => self.put(buf),
+            rest => self.insert(rest),
+        }
+    }
+
+    /// The insertions from here on are the stream's again (`leave_out`).
+    fn end_leaving_out(&mut self) {
+        self.skip = 0;
+        #[cfg(debug_assertions)]
+        {
+            self.kept = None;
+        }
+        self.update_room();
     }
 
     /// NCBI's buffer as the bytes it holds make it.
@@ -756,7 +832,7 @@ impl Core {
     /// `room` after a change of NCBI's buffer or of the stream's state.
     fn update_room(&mut self) {
         self.room = match self.model() {
-            Some(buffer) if !self.bad => buffer.room(),
+            Some(buffer) if !self.bad && self.skip == 0 => buffer.room(),
             _ => 0,
         };
     }
@@ -774,9 +850,13 @@ impl Core {
         if buf.is_empty() {
             return Ok(());
         }
+        if self.skip > 0 {
+            return self.leave_out(buf, put);
+        }
         if self.bad {
             return self.insert_bad();
         }
+        self.keep(buf);
         let start = self.inserted;
         self.inserted += buf.len() as u64;
         let Some(before) = self.model() else {
@@ -1029,7 +1109,7 @@ impl Core {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.skip == 0) else {
             let mut at = from;
             for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
                 let end = cut_end.max(at);
@@ -1042,6 +1122,7 @@ impl Core {
             }
             return Ok(());
         };
+        self.keep(&report[from..to]);
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
@@ -1090,7 +1171,7 @@ impl Core {
     /// (`CutBuffer::of_writes`), followed by any tail up to `report.len()`: identical to
     /// `insert_cut_run` of those `Cut::Insertion` ends, without building a `Cuts` vector.
     fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.skip == 0) else {
             let mut at = 0;
             let mut i = 0;
             while i < deltas.len() {
@@ -1106,6 +1187,7 @@ impl Core {
             }
             return Ok(());
         };
+        self.keep(report);
         let start = self.inserted;
         let mut at = 0;
         let mut chunk_start = 0;
@@ -1350,6 +1432,10 @@ impl Core {
     /// object streams, NCBI's pieces decide where NCBI's writes failed (`resolve_object`): the
     /// flush's failure is undecided too.
     fn flush_buffer(&mut self, tie: Tie) -> std::io::Result<()> {
+        // The flush was made when the bytes before it were written (`leave_out`).
+        if self.skip > 0 {
+            return Ok(());
+        }
         // NCBI's buffer as the bytes held make it (`model`: insertions held within `room` are
         // counted only here), then emptied: a buffer that was made stays made (macOS's file
         // buffer keeps its put area after `sync`, `NcbiBuffer::flush`).
@@ -1700,7 +1786,8 @@ impl Core {
     fn change_site(&mut self, site: Site) {
         self.region_posted = false;
         self.site = site;
-        let inserted = self.inserted;
+        // The object's place in the report, also where its first bytes are left out.
+        let inserted = self.inserted - self.skip;
         self.object_start = if site.object() {
             self.model().map(|buffer| (buffer, inserted))
         } else {
@@ -1732,6 +1819,25 @@ impl Core {
     /// insertions go on in its region `report`.
     fn leave_object(&mut self, report: Site) -> std::io::Result<()> {
         self.set_site(report)
+    }
+
+    /// The insertions from here on are another stream's object (`apart`), until `end_apart`, which
+    /// takes what this returns.
+    fn begin_apart(&mut self) -> Apart {
+        Apart {
+            inserted: self.inserted,
+            #[cfg(debug_assertions)]
+            kept: self.kept.take(),
+        }
+    }
+
+    /// The end of the insertions of `begin_apart`.
+    fn end_apart(&mut self, start: Apart) {
+        self.apart += self.inserted - start.inserted;
+        #[cfg(debug_assertions)]
+        {
+            self.kept = start.kept;
+        }
     }
 
     /// `cerr`'s tie: standard output writes what it holds before a text on standard error. A
@@ -1897,6 +2003,10 @@ impl ReportStream {
             closed: false,
             untied_posts: false,
             side_failed: false,
+            skip: 0,
+            apart: 0,
+            #[cfg(debug_assertions)]
+            kept: None,
         })))
     }
 
@@ -2224,6 +2334,57 @@ impl ReportStream {
     }
 }
 
+impl ReportHandle {
+    /// Where the stream is before a report that may be written again (`leave_out`). Debug builds
+    /// keep the report's bytes from here on.
+    pub(crate) fn written_mark(&self) -> WrittenMark {
+        let mut core = lock(&self.0);
+        #[cfg(debug_assertions)]
+        {
+            core.kept = Some(Vec::new());
+        }
+        WrittenMark {
+            inserted: core.inserted,
+            apart: core.apart,
+        }
+    }
+
+    /// Whether a write of the stream, or of a side file of its run, failed.
+    pub(crate) fn failed(&self) -> bool {
+        let core = lock(&self.0);
+        core.bad || core.side_failed
+    }
+
+    /// The report is written again from `mark` (`written_mark`): the bytes that it has inserted
+    /// since are left out of the insertions from here on, until `end_leaving_out`. The objects of
+    /// other streams (the search strategy's requests of `-export_search_strategy -`) are not
+    /// written again.
+    pub(crate) fn leave_out(&self, mark: WrittenMark) {
+        let mut core = lock(&self.0);
+        core.skip = (core.inserted - mark.inserted) - (core.apart - mark.apart);
+        if core.skip == 0 {
+            core.end_leaving_out();
+        } else {
+            core.update_room();
+        }
+    }
+
+    /// The end of the report that is written again: the insertions from here on are the stream's
+    /// again. Returns the bytes that were still to be left out: none after a whole report.
+    pub(crate) fn end_leaving_out(&self) -> u64 {
+        let mut core = lock(&self.0);
+        let left = core.skip;
+        core.end_leaving_out();
+        left
+    }
+
+    /// The report ended without being written again (`written_mark`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn drop_kept(&self) {
+        lock(&self.0).kept = None;
+    }
+}
+
 impl std::io::Write for ReportStream {
     /// One insertion of NCBI's.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -2477,6 +2638,10 @@ impl StreamInserter<'_> {
         core.held.reserve(max_bytes);
         f(&mut core.held);
         let n = core.held.len() - before;
+        #[cfg(debug_assertions)]
+        if let Some(kept) = core.kept.as_mut() {
+            kept.extend_from_slice(&core.held[before..]);
+        }
         debug_assert!(n <= max_bytes);
         core.room -= n;
         core.inserted += n as u64;
@@ -4907,7 +5072,10 @@ fn insert_request(
         return Ok(());
     }
     diagnostics.flush()?;
-    let report = lock(core).enter_object()?;
+    let (report, apart) = {
+        let mut core = lock(core);
+        (core.enter_object()?, core.begin_apart())
+    };
     let mut pos = 0usize;
     let mut next_post = 0usize;
     let mut result = Ok(());
@@ -4937,6 +5105,7 @@ fn insert_request(
         }
         other => other,
     };
+    core.end_apart(apart);
     let left = core.leave_object(report);
     resolved.and(left)
 }

@@ -282,6 +282,91 @@ fn query_rows<'h>(
     })
 }
 
+/// The call's finds `seen` with the `-subject` records in whose place NCBI's scope gives the record
+/// whose title an earlier batch's report made (`titles`, the run's scopes before this call;
+/// `made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
+/// `made_title_finds`: of each format of `output_formats` over its batches (`batches`, by format),
+/// in a call whose first query is the run's searched query `first`. `None` where there is none.
+#[cold]
+#[inline(never)]
+pub(super) fn made_title_finds<'b>(
+    args: &crate::algorithm::blastn::args::BlastnArgs,
+    (formats, output_formats): (
+        &mut Vec<crate::api::local_blast::FormatOutput<'_>>,
+        &[BlastnOutputFormat],
+    ),
+    (titles, seen): (
+        &mut crate::report::made_titles::RunTitles,
+        &crate::report::query_bioseq::FoundShown,
+    ),
+    batches: impl Fn(usize) -> &'b crate::algorithm::common::database::BatchPrefetch,
+    (queries, first): (&[FastaRecord], usize),
+    (records, records_parsed): (
+        &[FastaRecord],
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+    (hit_lists, placements): (
+        &[Option<BlastnHitList>],
+        &crate::blastinput::seq_range::Placements,
+    ),
+) -> Result<Option<crate::report::query_bioseq::FoundShown>> {
+    let program = args.app().name();
+    let mut finds = Vec::with_capacity(formats.len());
+    for (index, (format, output_format)) in formats.iter().zip(output_formats).enumerate() {
+        let reading = database::pairwise_reading(
+            std::slice::from_ref(output_format),
+            args.formatting.report_sort(),
+            args.report_counts,
+        );
+        finds.push(titles.call_finds(
+            (index, format.outfmt),
+            || crate::report::made_titles::MadeTitles::of_records(records, false),
+            (
+                batches(index).report_batches().map(|(batch, _)| batch),
+                |at| crate::report::made_titles::ids_and_title(&queries[at]),
+            ),
+            |batch| {
+                database::seq_align_lists(&hit_lists[batch])
+                    .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
+            },
+            |query| {
+                Ok(database::pairwise_read_order(
+                    std::slice::from_ref(&hit_lists[query]),
+                    |_| placements.offset(query),
+                    args.ungapped,
+                    reading.expect("a pairwise report has its reading"),
+                    |subject| {
+                        records_parsed
+                            .get(subject as usize)
+                            .and_then(Option::as_deref)
+                    },
+                ))
+            },
+            (true, program),
+        )?);
+    }
+    if finds.iter().all(|format| format.finds.is_empty()) {
+        return Ok(None);
+    }
+    let reported = |queries: std::ops::Range<usize>, subject: usize| {
+        let reports = |query: &usize| {
+            database::seq_align_lists(&hit_lists[*query..*query + 1])
+                .any(|list| list.hsps.iter().any(|hsp| hsp.s_idx as usize == subject))
+        };
+        let pair = |query: usize| (first + query, subject as u32);
+        queries.filter(reports).map(pair).collect()
+    };
+    let record = |subject: usize| {
+        let record = records.get(subject)?;
+        Some(crate::report::query_bioseq::QueryRecordRef::of_subject(
+            record,
+        ))
+    };
+    let mut seen = seen.clone();
+    seen.note_made_titles(finds, &mut formats[..], reported, record, false)?;
+    Ok(Some(seen))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported

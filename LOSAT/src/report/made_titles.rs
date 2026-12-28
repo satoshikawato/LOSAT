@@ -247,6 +247,41 @@ impl RunTitles {
         };
         Some(&mut self.formats[at].1)
     }
+
+    /// What one call finds in the scope of its format `format` ([`RunTitles::format`], `start`),
+    /// whose `-outfmt` is `outfmt`: [`MadeTitles::batch_finds`] of each of the call's batches
+    /// `batches` (the queries by the call's numbers, `query`: [`ids_and_title`] of each), whose
+    /// Seq-aligns' records are `loads` and whose pairwise reports read them as `read`
+    /// ([`TitledBy::records`]). `last`: the call is the last of its batch. Nothing for a format that makes no title, and in a run
+    /// without such titles. The one loop of the programs over a call's batches for these finds.
+    pub(crate) fn call_finds<'r, H: IntoIterator<Item = usize>>(
+        &mut self,
+        (format, outfmt): (usize, impl AsRef<[u8]>),
+        start: impl FnOnce() -> Option<MadeTitles>,
+        (batches, query): (
+            impl Iterator<Item = std::ops::Range<usize>>,
+            impl Fn(usize) -> (Option<&'r BelievedIds>, &'r [u8]),
+        ),
+        loads: impl Fn(std::ops::Range<usize>) -> H,
+        mut read: impl FnMut(usize) -> anyhow::Result<PairwiseReads>,
+        (last, program): (bool, &str),
+    ) -> anyhow::Result<FormatFinds> {
+        let mut call = FormatFinds::default();
+        let number = crate::blastinput::app::parse_formatting_string(outfmt)?.number;
+        let (Some(by), Some(titles)) = (TitledBy::of(number), self.format(format, start)) else {
+            return Ok(call);
+        };
+        for batch in batches {
+            let titled = by.records(batch.clone(), &loads, &mut read)?;
+            let of_batch = batch.clone().map(&query);
+            for find in titles.batch_finds(by, of_batch, loads(batch.clone()), titled, last) {
+                call.refusal
+                    .get_or_insert_with(|| titles.refusal(find, program));
+                call.finds.push((batch.clone(), find));
+            }
+        }
+        Ok(call)
+    }
 }
 
 /// A record that a query's report titles.

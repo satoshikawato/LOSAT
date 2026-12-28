@@ -12510,6 +12510,8 @@ fn write_reports_untimed(
     // in that batch, against those of the run's earlier batches (a stream's earlier calls',
     // `Written::record_hits`). A stream's batch is refused before its reports, after those of the
     // batches before (`x_rpt_stream`), as the stream's other refusals.
+    let made_seen;
+    let mut subjects = subjects;
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_letters
             .records()
@@ -12611,47 +12613,19 @@ fn write_reports_untimed(
                             }),
                         args.app().name(),
                     ))?;
-                // The records found in another's place by the titles of the earlier batches.
-                let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
-                if let (Some(by), Some(titles)) = (
-                    crate::report::made_titles::TitledBy::of(number),
-                    earlier.titles.format(index, || {
-                        crate::report::made_titles::MadeTitles::of_records(
-                            subject_letters.records(),
-                            false,
-                        )
-                    }),
-                ) {
-                    for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
-                        let titled = by.records(batch.clone(), &batch_records, |query| {
-                            Ok(database::pairwise_read_order(
-                                std::slice::from_ref(&hit_lists[query]),
-                                |_| ranges.queries.placements.offset(query),
-                                args.ungapped,
-                                reading.expect("a pairwise report has its reading"),
-                                |subject| {
-                                    records_parsed
-                                        .get(subject as usize)
-                                        .and_then(Option::as_deref)
-                                },
-                            ))
-                        });
-                        let queries = &query_records[batch.clone()];
-                        format.refusal.check(titled.and_then(|titled| {
-                            titles.refuse_batch(
-                                by,
-                                queries
-                                    .iter()
-                                    .map(crate::report::made_titles::ids_and_title),
-                                batch_records(batch),
-                                titled,
-                                true,
-                                args.app().name(),
-                            )
-                        }))?;
-                    }
-                }
             }
+        }
+        if let Some(seen) = report_write::made_title_finds(
+            args,
+            (&mut outputs.formats, output_formats),
+            (&mut earlier.titles, subjects.seen),
+            |format| format_batches.format(format, &prefetch),
+            (query_records, written.queries),
+            (subject_letters.records(), &records_parsed),
+            (&hit_lists, &ranges.queries.placements),
+        )? {
+            made_seen = seen;
+            subjects.seen = &made_seen;
         }
         earlier.add(batch_records(0..hit_lists.len()));
     }

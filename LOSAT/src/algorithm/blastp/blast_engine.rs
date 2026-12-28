@@ -13022,7 +13022,6 @@ fn made_title_finds(
         &BlastpReports<'_>,
     ),
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
-    use crate::report::made_titles::{ids_and_title, FormatFinds, TitledBy};
     let Some(run) = reports.record_hits else {
         return Ok(seen);
     };
@@ -13040,51 +13039,42 @@ fn made_title_finds(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut finds = Vec::with_capacity(formats.len());
     for (index, (format, outfmt)) in formats.iter().zip(format_plans).enumerate() {
-        let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
-        let mut own = FormatFinds::default();
-        if let (Some(by), Some(titles)) = (
-            TitledBy::of(number),
-            held.format(index).titles.format(0, || run.titles.clone()),
-        ) {
-            let (batches, reads) = reads.format(index, batch_prefetch);
-            let rows = (index > 0).then(|| {
-                report_prep::format_report_rows(
-                    *outfmt,
-                    args.phi.is_some(),
-                    args.archive_after_prefetch(),
-                )
-            });
-            let reading = report_prep::pairwise_reading(args, *outfmt);
-            for (batch, _) in batches.report_batches() {
-                let own_loads = |queries| reads.format_loads(queries, rows);
-                let titled = by.records(batch.clone(), own_loads, |query| {
-                    let mut order = report_prep::pairwise_read_order(
-                        records_parsed,
-                        std::slice::from_ref(&hit_lists[query]),
-                        query,
-                        engine_counts,
-                        reading.expect("a pairwise report has its reading"),
-                        None,
-                    );
-                    for hit in &mut order.hits {
-                        for subject in hit {
-                            *subject += first_subject;
-                        }
+        let (batches, reads) = reads.format(index, batch_prefetch);
+        let rows = (index > 0).then(|| {
+            report_prep::format_report_rows(
+                *outfmt,
+                args.phi.is_some(),
+                args.archive_after_prefetch(),
+            )
+        });
+        let reading = report_prep::pairwise_reading(args, *outfmt);
+        finds.push(held.format(index).titles.call_finds(
+            (0, format.outfmt),
+            || run.titles.clone(),
+            (batches.report_batches().map(|(batch, _)| batch), |at| {
+                crate::report::made_titles::ids_and_title(&query_records[at])
+            }),
+            |queries| reads.format_loads(queries, rows),
+            |query| {
+                let mut order = report_prep::pairwise_read_order(
+                    records_parsed,
+                    std::slice::from_ref(&hit_lists[query]),
+                    query,
+                    engine_counts,
+                    reading.expect("a pairwise report has its reading"),
+                    None,
+                );
+                for hit in &mut order.hits {
+                    for subject in hit {
+                        *subject += first_subject;
                     }
-                    Ok(order)
-                })?;
-                let queries = query_records[batch.clone()].iter().map(ids_and_title);
-                // deltablast's prefetch loads the records of all of its batch's results, each a
-                // call, before the first one's report.
-                for find in titles.batch_finds(by, queries, own_loads(batch.clone()), titled, last)
-                {
-                    own.refusal
-                        .get_or_insert_with(|| titles.refusal(find, args.app.name()));
-                    own.finds.push((batch.clone(), find));
                 }
-            }
-        }
-        finds.push(own);
+                Ok(order)
+            },
+            // deltablast's prefetch loads the records of all of its batch's results, each a call,
+            // before the first one's report.
+            (last, args.app.name()),
+        )?);
     }
     drop(held);
     if finds.iter().all(|format| format.finds.is_empty()) {

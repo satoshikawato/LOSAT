@@ -4453,6 +4453,12 @@ impl<'db> Subjects<'db> {
         index
     }
 
+    /// When the report reads the subjects looked up from here on: those of the prefetch
+    /// (`prefetch_object`), which takes no `When` of its own.
+    pub(super) fn set_when(&mut self, when: When) {
+        self.when = when;
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3368
     /// The reads of a query's alignments, in their order, once the driver has looked up all ids of

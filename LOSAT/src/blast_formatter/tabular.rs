@@ -3463,6 +3463,14 @@ fn passes_own_key(scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) -> 
     matches!(own, Some(Finds::One(held)) if held != at)
 }
 
+/// Whether `id` matches the id `held` of a `-subject` Bioseq (`loaded_match`), or LOSAT does not
+/// know it.
+fn may_match(scope: &ScopeBioseqs<'_, '_>, held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
+    let registered = || scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
+    let held = std::slice::from_ref(held);
+    loaded_match(scope, held, registered, id, subject_unsure).unwrap_or(true)
+}
+
 /// LOSAT's refusal of an id for which NCBI's scope finds a loaded Bioseq that is not LOSAT's
 /// (`Subjects::refuse_loaded_match`, `Subjects::end_query`).
 fn loaded_match_refusal(formats: FormatsName) -> anyhow::Error {
@@ -4157,9 +4165,13 @@ pub(super) struct Subjects<'db> {
     /// (`note_joined_in_sort`).
     joined_in_sort: bool,
     /// Whether LOSAT takes for an id found another `-subject` Bioseq than the one that the id's own
-    /// key finds by another handle (`note_copied`, `index_apart`): the better match `gb|AB000013.2|` for
-    /// `gb|AB000013|LOCN`, not `gb|AB000013|`.
+    /// key finds by another handle (`note_copied`, `index_apart`): the better match
+    /// `gb|AB000013.2|` for `gb|AB000013|LOCN`, not `gb|AB000013|`.
     passed_own_key: bool,
+    /// Whether a sort's read of an id, without the prefetch, matches another `-subject` Bioseq than
+    /// LOSAT's that the report has looked up too (`matches_found`). Beside an id that several
+    /// `-subject` Bioseqs hold the report is refused, in this query or a later one.
+    matched_in_sort: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -4308,7 +4320,15 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
     ) -> Result<()> {
         let further = std::mem::take(&mut self.further);
-        if self.joined_in_sort || further.iter().any(|&(_, when)| when.is_unordered()) {
+        let mut asked: FxHashSet<usize> = FxHashSet::default();
+        self.matched_in_sort = self.matched_in_sort
+            || further.iter().any(|&(key_at, when)| {
+                when == When::Sorted && asked.insert(key_at) && self.matches_found(scope, key_at)
+            });
+        if self.joined_in_sort
+            || self.matched_in_sort
+            || further.iter().any(|&(_, when)| when.is_unordered())
+        {
             self.note_copied(scope);
         }
         if self.joined_in_sort && (self.found_copies || !self.copied.is_empty()) {
@@ -4324,6 +4344,9 @@ impl<'db> Subjects<'db> {
                 "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id \
                  of the report matches several -subject Bioseqs",
             ));
+        }
+        if self.matched_in_sort && (self.found_copies || !self.copied.is_empty()) {
+            return Err(loaded_match_refusal(formats));
         }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
         for (key_at, when) in further {
@@ -4442,16 +4465,29 @@ impl<'db> Subjects<'db> {
         }
         let copied =
             |id: &ParsedSeqId| FoundKey::of(id).is_some_and(|key| self.copied.contains(&key));
-        let registered = || scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
-        let matched = |held: &ParsedSeqId| {
-            let held = std::slice::from_ref(held);
-            loaded_match(scope, held, registered, id, subject_unsure).unwrap_or(true)
-        };
         let id_copied = copied(id);
         scope.other_holders(id, at).into_iter().any(|other| {
             let read = id_copied && self.subject_of_bioseq(scope, other).is_some();
             let mut held = scope.subjects[other].ids();
-            held.any(|held| (read || copied(held)) && matched(held))
+            held.any(|held| (read || copied(held)) && may_match(scope, held, id))
+        })
+    }
+
+    /// Whether the id `key_at` of `keys` matches another `-subject` Bioseq of other bytes that the
+    /// report has looked up: under a sort LOSAT does not know which of the two NCBI's scope loads
+    /// first (`matched_in_sort`).
+    fn matches_found(&self, scope: &ScopeBioseqs<'_, '_>, key_at: usize) -> bool {
+        let (id, index) = &self.keys[key_at];
+        let SubjectSource::Bioseq(at) = self.sources[*index] else {
+            return false;
+        };
+        let value = |at: usize| scope.subjects[at].value().value;
+        scope.other_holders(id, at).into_iter().any(|other| {
+            self.subject_of_bioseq(scope, other).is_some()
+                && value(other) != value(at)
+                && scope.subjects[other]
+                    .ids()
+                    .any(|held| may_match(scope, held, id))
         })
     }
 

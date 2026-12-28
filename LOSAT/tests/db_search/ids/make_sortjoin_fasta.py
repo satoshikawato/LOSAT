@@ -63,6 +63,10 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 each other
   psort_2p.faa  gb|JHT00001.2| (residues 21-28 of Q1, a hit above psiblast's inclusion threshold), gb|JHT00001|
                 (61-150): one hit in both parts of the table of psiblast's second round
+  psort_3p.faa  gb|JHT00003.1| (residues 56-155 of Q1, a fifth of them replaced, most of 86-115), gb|JHT00001| (1-55),
+                gb|JHT00002.1| (34 residues of the first, which Q1 finds only by the first's model), gb|JHT00001.1|
+                (6-18): in psiblast's second round the third stands between the two of matching ids, which follow
+                each other in the part of the sequences found again
   psort_tx.faa  the records of psort_h2.faa, built with taxid 9606
   psort_qw.faa, psort_q1.faa  Q1 as gb|JHT00001.3| and as gb|JHT00001.1|
 Line WPUB S50:
@@ -210,6 +214,18 @@ def main() -> int:
     for name, records_of in (("psort_sp.faa", three), ("psort_2p.faa", parts), ("psort_tx.faa", pieces[:2])):
         (out / name).write_text("".join(
             f">{title}\n{wrap(''.join(pair[0] for pair in record))}" for title, record in records_of))
+    model = random.Random(93)
+
+    def letters(count: int) -> str:
+        return "".join(model.choice(AA) for _ in range(count))
+
+    far = "".join(model.choice(AA) if model.random() < (.8 if 30 <= at < 60 else .2) else residue
+                  for at, residue in enumerate(q1[55:155]))
+    (out / "psort_3p.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in (
+        ("gb|JHT00003.1| record three", letters(20) + far + letters(30)),
+        ("gb|JHT00001| record one again", letters(40) + q1[:55] + letters(50)),
+        ("gb|JHT00002.1| record two", letters(40) + far[28:62] + letters(60)),
+        ("gb|JHT00001.1| record one", letters(50) + q1[5:18] + letters(70)))))
     (out / "psort_qw.faa").write_text(f">gb|JHT00001.3| whole query\n{wrap(q1)}")
     (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0

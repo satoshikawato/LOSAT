@@ -1277,6 +1277,11 @@ of `ids/make_sortjoin_fasta.py`):
   only where all ids of the hit match one another, so it refuses these reports after the prolog.
 - Row `db.sortjoin.psiblast.found.parts.it2.0` (`psort_2p`; `psort_qo.faa`; two rounds): one hit has a line in both parts
   of the second round's description table, and each line has the name of its own first alignment's sequence.
+- Rows `db.sortjoin.psiblast.found.apart.it2.0` and `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; two rounds): a
+  hit that the first round did not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits.
+  NCBI splits the hits into the two parts of the table and then joins the lines of each part by the ids, so the two are
+  one line of the first part. With `psort_qo.faa`, whose id finds `gb|JHT00001|`, LOSAT joins them too; with
+  `psort_q.faa` it refuses the second round's report, since the two records are not copies.
 - Row `db.sortjoin.psiblast.found.dropped.15.reject` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
   from its scope before it makes an outfmt 13 to 16 report, so it reads both sequences of the hit from the database.
   LOSAT refuses the two records, which are not copies.

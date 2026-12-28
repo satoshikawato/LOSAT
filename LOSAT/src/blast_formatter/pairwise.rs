@@ -818,7 +818,7 @@ fn shown_sources<'a>(
         let record = described.described_as().expect("the record just set");
         records.own_lines[own].set_title_of((q, run), Arc::clone(record));
     }
-    refuse_shown_titles(planned, &records.title_refusals, psi_task)?;
+    refuse_shown_titles(planned, &records.title_refusals, table, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
@@ -1003,7 +1003,7 @@ fn plan_hit_lists(
             if !has_own && !pq.aligns.iter().any(has_list) {
                 continue;
             }
-            if let Some(hits) = sorted_hits(pq, (sort, tblastx), |_, _| false) {
+            if let Some(hits) = report_hits(pq, (sort, tblastx)) {
                 for (at, hit) in hits.into_iter().enumerate() {
                     let printed = (
                         shows_heading && (every_hit || at < num_alignments),
@@ -1250,14 +1250,6 @@ fn lines_of_others<'r>(
                 others.by_source.push((at, line));
             }
         }
-        // Under a sort another Bioseq than its run's can come first in a hit.
-        let joined = if pq.sorted_table {
-            pq.hits..
-        } else {
-            pq.runs.len()..
-        };
-        lined |= (pq.runs[joined].iter())
-            .any(|&at| scope.deflines_field(&sources[at as usize]).is_some());
         if lined {
             lines_of_hits((q, pq), sources, scope, table, &mut others)?;
         }
@@ -1317,7 +1309,7 @@ fn described_aligns(
         let first = |run: usize| pq.align_s_idx.partition_point(|&at| (at as usize) < run);
         return (0..pq.hits.min(pq.table_rows)).map(first).collect();
     }
-    match sorted_hits(pq, (sort, tblastx), |_, _| false) {
+    match report_hits(pq, (sort, tblastx)) {
         Some(groups) => (groups.iter().take(count))
             .filter_map(|group| group.first().copied())
             .collect(),
@@ -2726,10 +2718,7 @@ fn note_shown_subjects_read<'a>(
                 .map(source),
             SubjectRead::Loads,
         );
-        let joined = (pq.joined_aligns.iter())
-            .filter(|&&(align, _)| reads.shown.contains(&(pq.align_s_idx[align] as usize)))
-            .map(|&(_, at)| &sources[pq.runs[pq.hits + at] as usize]);
-        loaders.note_subjects_read(joined, SubjectRead::Loads);
+        loaders.note_subjects_read(reads.loaded.iter().map(source), SubjectRead::Loads);
     }
 }
 
@@ -2743,6 +2732,9 @@ struct HitReads<'a> {
     /// The runs (indices of `runs`) of the hits whose alignments the display shows: the first
     /// `-num_alignments` (after the sort: `first_runs`).
     shown: Vec<usize>,
+    /// The other subjects (indices of `runs`) that those hits show, whose Bioseqs the display
+    /// loads alone.
+    loaded: Vec<usize>,
     /// Each run's row id in the merged view under `-html` (`merged_row_ids`); empty elsewhere.
     row_ids: Vec<Option<&'a ParsedSeqId>>,
     /// Whether the view is the pairwise view of outfmt 0, which heads each alignment.
@@ -2765,13 +2757,26 @@ impl<'a> HitReads<'a> {
         } else {
             Vec::new()
         };
+        let shown = first_runs(pq, (sort, tblastx, num_alignments));
+        // More than the hits' first: those of hits of several Bioseqs, or that a sort can join.
+        let several =
+            !pq.joined_aligns.is_empty() || (sort.sorts() && (pq.ids_shared || pq.ids_differ));
+        let mut loaded: Vec<usize> = Vec::new();
+        if several {
+            let aligns = shown_aligns(pq, (sort, tblastx, num_alignments));
+            loaded.extend(aligns.into_iter().map(|i| pq.subject_of(i) as usize));
+            loaded.sort_unstable();
+            loaded.dedup();
+            loaded.retain(|run| !shown.contains(run));
+        }
         HitReads {
             described: if pq.shows_table() {
                 described_runs(pq, table)
             } else {
                 Vec::new()
             },
-            shown: first_runs(pq, (sort, tblastx, num_alignments)),
+            shown,
+            loaded,
             row_ids,
             pairwise,
         }
@@ -2954,24 +2959,28 @@ fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool)
 /// NCBI makes a subject's title for its description line (a hit among a query's first
 /// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
 /// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
-/// report (`every_hit`), every hit counts as shown: LOSAT does not know before the writer which
-/// hits those are. The walk is over the refused Bioseqs: none where LOSAT makes every title.
+/// report (`every_hit`), every hit counts as shown, each by the Bioseq that names it after the sort
+/// (`first_runs`; `table` as there). The walk is over the refused Bioseqs: none where LOSAT makes
+/// every title.
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
     refusals: &[super::tabular::TitleRefusal],
+    (sort, tblastx, _): (ReportSort, bool, usize),
     every_hit: bool,
 ) -> Result<()> {
+    if refusals.is_empty() {
+        return Ok(());
+    }
     for pq in planned {
-        let reported = if every_hit {
-            pq.hits
+        let shown = if every_hit || sort.sorts() {
+            first_runs(pq, (sort, tblastx, usize::MAX))
         } else {
-            pq.hits.min(pq.unread_from)
+            (0..pq.hits.min(pq.unread_from)).collect()
         };
-        let shown = &pq.runs[..reported];
         if let Some((_, what)) = refusals
             .iter()
             .filter_map(|refusal| {
-                let first = shown.iter().position(|&at| at as usize == refusal.at)?;
+                let first = (shown.iter()).position(|&run| pq.runs[run] as usize == refusal.at)?;
                 Some((first, refusal.what))
             })
             .min_by_key(|&(first, _)| first)
@@ -3085,10 +3094,7 @@ fn refuse_no_bioseq_lines(
         return Ok(());
     }
     for pq in planned {
-        if !pq.runs[..pq.hits]
-            .iter()
-            .any(|at| refused_sources.contains_key(at))
-        {
+        if !(pq.runs.iter()).any(|at| refused_sources.contains_key(at)) {
             continue;
         }
         let described = described_runs(pq, table);
@@ -3131,26 +3137,36 @@ fn described_runs(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) -> Ve
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
-/// The runs (indices of `runs`) of the first `count` hits of `pq`, under `-sorthits` or
-/// `-sorthsps` (`sort`; whether the program is TBLASTX) those after the sort, in the order of
-/// `sorted_unread_refusal` (every hit where it does not reach its end here).
+/// The subjects (indices of `runs`) that name the first `count` hits of `pq`, each that of the
+/// hit's first Seq-align: under `-sorthits` or `-sorthsps` (`sort`; whether the program is
+/// TBLASTX) of the hits after the sort (`report_hits`), whose first can be another Bioseq's than
+/// the run's (`PlannedQuery::subject_of`); every subject where the sort does not reach its end
+/// here.
 fn first_runs(
     pq: &PlannedQuery<'_>,
     (sort, tblastx, count): (ReportSort, bool, usize),
 ) -> Vec<usize> {
-    let hits = pq.hits;
-    if !sort.sorts() || hits <= count {
-        return (0..hits.min(count)).collect();
+    // No sort changes the names of hits that show one Bioseq each and whose ids do not match.
+    let kept = pq.joined_aligns.is_empty() && !pq.ids_shared && !pq.ids_differ;
+    if !sort.sorts() || (kept && pq.hits <= count) {
+        return (0..pq.hits.min(count)).collect();
     }
-    match sorted_hits(pq, (sort, tblastx), |_, _| false) {
-        Some(groups) => groups
-            .iter()
-            .take(count)
-            .filter_map(|group| group.first())
-            .map(|&first| pq.align_s_idx[first] as usize)
+    match report_hits(pq, (sort, tblastx)) {
+        Some(hits) => (hits.iter().take(count))
+            .filter_map(|hit| hit.first())
+            .map(|&first| pq.subject_of(first) as usize)
             .collect(),
-        None => (0..hits).collect(),
+        None => (0..pq.runs.len()).collect(),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// The hits of `pq` after its sort (`sorted_hits`) as NCBI's description table and alignments
+/// count them: two that then follow each other are one where their ids match (`joined_hits`).
+fn report_hits(pq: &PlannedQuery<'_>, sort: (ReportSort, bool)) -> Option<Vec<Vec<usize>>> {
+    let hits = sorted_hits(pq, sort, |_, _| false)?;
+    Some(joined_hits(&pq.aligns, hits))
 }
 
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
@@ -3188,7 +3204,7 @@ fn shown_aligns(
     (sort, tblastx, count): (ReportSort, bool, usize),
 ) -> Vec<usize> {
     if sort.sorts() {
-        return match sorted_hits(pq, (sort, tblastx), |_, _| false) {
+        return match report_hits(pq, (sort, tblastx)) {
             Some(groups) => groups.into_iter().take(count).flatten().collect(),
             None => (0..pq.aligns.len()).collect(),
         };
@@ -4146,30 +4162,29 @@ fn shown_otherwise(
         .then_some(reason)
 }
 
-/// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
-/// own Seq-align ids `run_ids`), which `refuse_hits` asks after `hits_of_one_subject` refused
-/// nothing. It reads the hits only where an id found a subject made for another id
+/// The refusal of a query's report by `refuse_hit_of_another_line` (`hits` as there), which
+/// `refuse_hits` asks after `hits_of_one_subject` refused nothing. It reads the hits only where an id found a subject made for another id
 /// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
 /// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`
 /// show the line's GI.
-fn refuse_another_line_in_hits(
+fn refuse_another_line_in_hits<'a>(
     subjects: &Subjects<'_>,
-    runs: &[u32],
-    run_ids: &[&ParsedSeqId],
+    hits: impl Iterator<Item = (u32, &'a ParsedSeqId)>,
     formatting: &super::formatting::Formatting,
 ) -> Result<()> {
     if !subjects.found_by_other_ids() {
         return Ok(());
     }
     let gi_shown = formatting.html || formatting.show_gis;
-    refuse_hit_of_another_line(runs, run_ids, &subjects.sources, gi_shown)
+    refuse_hit_of_another_line(hits, &subjects.sources, gi_shown)
 }
 
 /// The refusals of a query's hits by the loads of their subjects: a hit of another definition line
 /// (`refuse_another_line_in_hits`), then an id whose lookup throws and a load that registers it
 /// (`Subjects::refuse_registered_later`). `runs` and `run_ids`: the source and the Seq-align id of
-/// each hit; `joined`: the other Bioseqs shown in the hits, which the alignments alone read (so
-/// only a sort leaves open what is read first); `read_hits`: the hits that the report reads.
+/// each hit; `joined`: the other Bioseqs shown in the hits, which the alignments alone read but
+/// under a sort, which can put them first in the hit (`sorted`); `read_hits`: the hits that the
+/// report reads.
 fn refuse_hits(
     subjects: &Subjects<'_>,
     (runs, run_ids): (&[u32], &[&ParsedSeqId]),
@@ -4179,7 +4194,11 @@ fn refuse_hits(
     formatting: &super::formatting::Formatting,
     inputs: &ObjectInputs<'_>,
 ) -> Result<()> {
-    refuse_another_line_in_hits(subjects, runs, run_ids, formatting)?;
+    let hits = runs.iter().copied().zip(run_ids.iter().copied());
+    // Under a sort another Bioseq shown in the hit can come first and give its line.
+    let others = joined.joined.iter().filter(|_| sorted);
+    let lines = hits.chain(others.map(|&(_, source, id)| (source, id)));
+    refuse_another_line_in_hits(subjects, lines, formatting)?;
     // Without a sort, the hits that both the description table and the alignments read: none
     // under `-html`, where a throw in the table ends the report.
     let counts = &formatting.counts;
@@ -4197,8 +4216,8 @@ fn refuse_hits(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1586-1589
-/// Refuses a query's report where a hit's own Seq-align id (`run_ids`, of each hit's source in
-/// `runs`) is another id of its database sequence than the one of the subject kept for that
+/// Refuses a query's report where a hit's own Seq-align id (`hits`: each hit's source with it) is
+/// another id of its database sequence than the one of the subject kept for that
 /// sequence (`Subjects` keeps one per sequence, of the first id that found it, for every query of
 /// the object) and NCBI's description line of that id is another
 /// (`ParsedSubject::describes_hit_of`; `gi_shown`: `-show_gis` or `-html`, which show the line's
@@ -4209,13 +4228,12 @@ fn refuse_hits(
 /// (`Subjects::sources`) is a database subject is read. `refuse_another_line_in_hits` calls this
 /// only where an id found a subject made for another id (`Subjects::found_by_other_ids`).
 #[cold]
-fn refuse_hit_of_another_line(
-    runs: &[u32],
-    run_ids: &[&ParsedSeqId],
+fn refuse_hit_of_another_line<'a>(
+    mut hits: impl Iterator<Item = (u32, &'a ParsedSeqId)>,
     sources: &[SubjectSource],
     gi_shown: bool,
 ) -> Result<()> {
-    let other_line = runs.iter().zip(run_ids).any(|(&source, id)| {
+    let other_line = hits.any(|(source, id)| {
         matches!(
             sources.get(source as usize),
             Some(SubjectSource::Database {
@@ -8387,6 +8405,20 @@ fn hits_join(aligns: &[ReadAlign<'_>], hit: &[usize], next: &[usize]) -> bool {
     }
 }
 
+/// The hits `hits` (indices in `aligns`) of a sort in its order, those that follow each other and
+/// whose ids match (`hits_join`) as one: the hits that `-num_descriptions` and `-num_alignments`
+/// count.
+fn joined_hits(aligns: &[ReadAlign<'_>], hits: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let mut joined: Vec<Vec<usize>> = Vec::with_capacity(hits.len());
+    for hit in hits {
+        match joined.last_mut() {
+            Some(before) if hits_join(aligns, before, &hit) => before.extend(hit),
+            _ => joined.push(hit),
+        }
+    }
+    joined
+}
+
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its
 /// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
 /// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
@@ -8567,8 +8599,9 @@ fn sorted_read_hits<'a>(
     let sorted = sorted_set_hits(set, sort, tblastx)?;
     let hits = sorted.s_idxs.last().map_or(0, |&last| last as usize + 1);
     let mut read = vec![false; hits];
-    for group in sorted.groups.iter().take(shown) {
-        read[sorted.s_idxs[group[0]] as usize] = true;
+    let reported = joined_hits(&sorted.aligns, sorted.groups);
+    for &at in reported.iter().take(shown).flatten() {
+        read[sorted.s_idxs[at] as usize] = true;
     }
     Some(read)
 }
@@ -8620,8 +8653,8 @@ fn sorted_conversions(
     let values = sort_values(aligns, failed, (sort, tblastx))?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     // The sort's scores, under `-sorthits 3` with the `seq_` scores that do not read marked
-    // (`sort_scores`). The runs are the writer's hits (`refuse_writer_groups`): no run joins
-    // another.
+    // (`sort_scores`). The runs are the writer's hits (`refuse_writer_groups`); those that the
+    // sort puts next to each other are one hit where their ids match (`joined_hits`).
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &sort_scores(&values, sort),
@@ -8630,6 +8663,7 @@ fn sorted_conversions(
         tblastx,
     )
     .unwrap_or_default();
+    let groups = joined_hits(aligns, groups);
     let failure = |i: usize| failures.binary_search_by_key(&i, |(at, _)| *at).ok();
     // The refusal of a conversion that LOSAT does not write, where the report reaches it.
     let not_written = |i: usize| {

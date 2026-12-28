@@ -1073,6 +1073,11 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
 #[test]
 fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
     use crate::seqid::{BlastDefline, DeflineSet};
+    let of_another_line =
+        |runs: &[u32], ids: &[&ParsedSeqId], sources: &[SubjectSource], gi_shown| {
+            let hits = runs.iter().copied().zip(ids.iter().copied());
+            refuse_hit_of_another_line(hits, sources, gi_shown)
+        };
     let id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
             text.as_bytes(),
@@ -1103,10 +1108,10 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
         },
         SubjectSource::NoBioseq(kcd8_gi_subject()),
     ];
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&pir, &local], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line(&[0], &[&local], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line(&[0, 1], &[&pir, &local], &sources, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[1, 0], &[&local, &pir], &sources, false).is_ok());
+    assert!(of_another_line(&[0, 0], &[&pir, &local], &sources, false).is_err());
+    assert!(of_another_line(&[0], &[&local], &sources, false).is_err());
+    assert!(of_another_line(&[0, 1], &[&pir, &local], &sources, false).is_ok());
+    assert!(of_another_line(&[1, 0], &[&local, &pir], &sources, false).is_ok());
     let by_local = ParsedSubject::of_seq_align_id(
         DeflineSet {
             deflines: vec![
@@ -1123,8 +1128,8 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
         ordinal: 0,
         header: ReportedHeader::Parsed(Arc::new(by_local)),
     }];
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &name], &of_local, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &pir], &of_local, false).is_err());
+    assert!(of_another_line(&[0, 0], &[&local, &name], &of_local, false).is_ok());
+    assert!(of_another_line(&[0, 0], &[&local, &pir], &of_local, false).is_err());
     // Rows kb12id2_al10_np0: one line, which does not hold the second id `pir|ABCDE12|`: NCBI's
     // `GetDisplayIds` takes that last line for it too, with the GI 0, so both hits show the line
     // `ABCDE12 other loc`; a GI of the line, which `-show_gis` and `-html` show, is the first
@@ -1145,13 +1150,11 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
     };
     let without_gi = of_one_line(vec![local.clone(), id("gb||ABCDE12")]);
     for gi_shown in [false, true] {
-        assert!(
-            refuse_hit_of_another_line(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok()
-        );
+        assert!(of_another_line(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok());
     }
     let with_gi = of_one_line(vec![id("gi|7"), local.clone(), id("gb||ABCDE12")]);
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, true).is_err());
+    assert!(of_another_line(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
+    assert!(of_another_line(&[0, 0], &[&local, &other], &with_gi, true).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
@@ -2929,6 +2932,57 @@ fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
     assert_eq!(apart([90, 10, 50], &records, BY_BITS, all), None);
     assert_eq!(apart([90, 50, 10], &unjoined, BY_BITS, all), None);
     assert_eq!(apart([90, 10, 50], &unjoined, unsorted, all), None);
+}
+
+/// `first_runs`, `HitReads` and `sorted_read_hits` under a sort: a hit has the name of the Bioseq
+/// of its first Seq-align after the sort, and two hits whose ids match there count as one.
+#[test]
+fn sorted_hits_are_named_and_counted_as_the_report_shows_them() {
+    let one = |id: &'static str, bits| align_of((id, bits), "", "");
+    const BOTH: &str = "genbank { name \"LOCN\", accession \"XY000002\", version 1 }";
+    const ACCESSION: &str = "genbank { accession \"XY000002\", version 1 }";
+    const OTHER: &str = "local str \"other\"";
+    let sort = ReportSort {
+        hits: Some(1),
+        hsps: Some(1),
+    };
+    let display = |count| (count, PairwiseView::Pairwise, false);
+
+    // A hit of two Bioseqs, the second one's Seq-align the better.
+    let hits = [
+        vec![one(OTHER, 50)],
+        vec![one(BOTH, 10), one(ACCESSION, 90)],
+    ];
+    let mut pq = plan_of_hits(&hits, sort, 500);
+    pq.runs.push(2);
+    pq.run_ids.push(pq.run_ids[0]);
+    pq.joined_aligns.push((2, 0));
+    assert_eq!(first_runs(&pq, (sort, false, 500)), [2, 0]);
+    assert_eq!(first_runs(&pq, (sort, false, 1)), [2]);
+    let unsorted = (ReportSort::default(), false, 500);
+    assert_eq!(first_runs(&pq, unsorted), [0, 1]);
+    let reads = HitReads::of(&pq, (sort, false, 1), display(1));
+    assert_eq!((reads.shown, reads.loaded), (vec![2], vec![1]));
+    let reads = HitReads::of(&pq, unsorted, display(2));
+    assert_eq!((reads.shown, reads.loaded), (vec![0, 1], vec![2]));
+
+    // Two hits of matching ids that the sort puts before the one between them.
+    let hits = [
+        vec![one(BOTH, 90)],
+        vec![one(OTHER, 10)],
+        vec![one(ACCESSION, 50)],
+    ];
+    let pq = PlannedQuery {
+        ids_shared: true,
+        ..plan_of_hits(&hits, sort, 500)
+    };
+    assert_eq!(first_runs(&pq, (sort, false, 2)), [0, 1]);
+    assert_eq!(shown_aligns(&pq, (sort, false, 1)), [0, 2]);
+    let reads = HitReads::of(&pq, (sort, false, 1), display(1));
+    assert_eq!((reads.shown, reads.loaded), (vec![0], vec![2]));
+    let read = |count| sorted_read_hits(pq.aligns.iter().copied(), sort, false, count);
+    assert_eq!(read(1), Some(vec![true, false, true]));
+    assert_eq!(read(2), Some(vec![true; 3]));
 }
 
 /// `shown_lines` under a sort: the shown hits are those after it, and the merged view under

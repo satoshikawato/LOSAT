@@ -4867,12 +4867,17 @@ fn add_batch_to_scopes(
     skipped: &[bool],
     start: usize,
     (export, count): (bool, Option<&mut BatchCount>),
+    asks: Option<&crate::blastinput::query_batch::DustAsks<'_>>,
 ) -> (Option<anyhow::Error>, bool) {
-    let counted = count.map(BatchCount::take_counted);
+    let mut counted = count.map(BatchCount::take_counted);
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
         return (None, false);
     };
+    // A query that the scope takes for another one is a repeat of that one.
+    if let (Some(counted), Some(asks)) = (counted.as_mut(), asks) {
+        scopes.bind_dusted(counted, records, skipped, asks);
+    }
     let refusal = scopes
         .add_counted_batch(records, skipped, start, counted)
         .err();
@@ -5277,24 +5282,126 @@ fn read_batch_reported(
 }
 
 /// The end of the loop's batch from the input record `input_start` on, of at most `batch_size`
-/// letters, and whether it reached that size (`BatchCount::next_batch`, with the records read
-/// against the run's scopes `query_scopes`).
+/// letters, and whether it reached that size (`BatchCount::next_dusted_batch`, with the records read
+/// against the run's scopes, as the reports of the batches before have them, `with_scope_asks`).
 fn next_loop_batch(
     count: Option<&mut BatchCount>,
     query_runs: &QueryRuns<'_>,
     input_start: usize,
     batch_size: u32,
-    query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
+    (reports, subjects, orders): (
+        &BatchReports<'_>,
+        &ShownSubjects<'_>,
+        &[crate::report::lookup_order::Lookups],
+    ),
 ) -> (usize, bool) {
-    BatchCount::next_batch(
-        count,
-        &|record| query_runs.input_records[record].believed_shared(),
-        &query_runs.input.input_lengths,
-        &query_runs.input.skipped,
-        input_start,
-        batch_size,
-        query_scopes.borrow().as_ref(),
+    with_scope_asks(reports, subjects, orders, |asks| {
+        BatchCount::next_dusted_batch(
+            reports.query_scopes.borrow_mut().as_mut(),
+            count,
+            &|record| query_runs.input_records[record].believed_shared(),
+            (&query_runs.input.input_lengths, &query_runs.input.skipped),
+            input_start,
+            batch_size,
+            asks,
+        )
+    })
+}
+
+/// What the reports of the formats `outputs` ask NCBI's scope, by format.
+fn report_orders(
+    args: &TblastxArgs,
+    subjects: &ShownSubjects<'_>,
+    outputs: &ReportOutputs<'_>,
+) -> Vec<crate::report::lookup_order::Lookups> {
+    crate::report::lookup_order::Lookups::of_call(
+        outputs.formats.iter().map(|format| format.outfmt),
+        crate::report::lookup_order::CallShape {
+            subject: matches!(subjects, ShownSubjects::Fasta { .. }),
+            iterative: false,
+            archive_after_prefetch: false,
+            sorted: args.formatting.report_sort().sorts_hits(),
+        },
     )
+}
+
+/// `f` of what the run's scopes ask of the loop (`query_batch::DustAsks`), whose reports ask NCBI's
+/// scope as `orders` tells; `None` without `-parse_deflines`. No DUST reads TBLASTX's queries
+/// before their set-up.
+fn with_scope_asks<R>(
+    reports: &BatchReports<'_>,
+    subjects: &ShownSubjects<'_>,
+    orders: &[crate::report::lookup_order::Lookups],
+    f: impl FnOnce(Option<&crate::blastinput::query_batch::DustAsks<'_>>) -> R,
+) -> R {
+    use crate::blastinput::query_batch::{give_loaded, DustAsks, EarlierQuery};
+    let args = reports.args;
+    if !args.parse_deflines {
+        return f(None);
+    }
+    f(Some(&DustAsks {
+        masks: None,
+        requested: args.strategy.is_some(),
+        archive: false,
+        earlier: &|records, masked| {
+            let input = reports.query_runs.input_records;
+            (records.iter())
+                .map(|&record| EarlierQuery::of(input.get(record)?, masked))
+                .collect()
+        },
+        subjects: match subjects {
+            ShownSubjects::Fasta { records, .. } => records,
+            ShownSubjects::Database { .. } => &[],
+        },
+        id_scope: args.id_scope.as_deref(),
+        orders,
+        loaded: &|give| give_loaded(&reports.titles.borrow(), &reports.seen.borrow(), give),
+    }))
+}
+
+/// Tells the run's scopes, where they follow the reports (`QueryScopes::tell_reports`: none does in
+/// an ordinary run), what those of the batch of the searched queries `batch` ask, whose hits are
+/// `ordered`: NCBI reads the later batches by it. The warnings that its scope writes meanwhile.
+fn tell_batch_reports(
+    reports: &BatchReports<'_>,
+    subjects: &ShownSubjects<'_>,
+    orders: &[crate::report::lookup_order::Lookups],
+    batch: std::ops::Range<usize>,
+    ordered: &[super::TblastxHsp],
+) -> Vec<u8> {
+    use crate::blastinput::query_batch::{header_ids, ToldLines, ToldResults};
+    let mut scopes = reports.query_scopes.borrow_mut();
+    let Some(scopes) = scopes.as_mut().filter(|scopes| scopes.follows_reports()) else {
+        return Vec::new();
+    };
+    let args = reports.args;
+    let mut hits = super::super::database::subject_hsps(ordered).peekable();
+    let start = batch.start;
+    let queries = batch.map(|query| {
+        let mut subjects = Vec::new();
+        while let Some(hsps) = hits.next_if(|hsps| start + hsps[0].hit.q_idx as usize == query) {
+            subjects.push(hsps[0].hit.s_idx);
+        }
+        (query, subjects)
+    });
+    let lines = ToldLines {
+        descriptions: args.report_counts.num_descriptions,
+        alignments: args.report_counts.num_alignments,
+        sorted: args.formatting.report_sort().sorts_hits(),
+    };
+    let titles = reports.titles.borrow();
+    let database = matches!(subjects, ShownSubjects::Database { .. });
+    let told = ToldResults {
+        results: scopes.told_queries(queries, database.then_some(&*titles), lines),
+        ids: &header_ids(&titles),
+        prefetch: (
+            reports.prefetch_limit,
+            super::super::database::seq_aligns_of(ordered),
+        ),
+    };
+    with_scope_asks(reports, subjects, orders, |asks| {
+        asks.map_or_else(Vec::new, |asks| scopes.tell_reports(asks, &[told]))
+    })
 }
 
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
@@ -5445,6 +5552,9 @@ fn run_batch_loop(
     // Whether what ended the reading after the records (`reading`) has come.
     let mut reading_ended = false;
     let mut input_start = 0;
+    // What the reports ask NCBI's scope, and the warnings that it wrote in those of the batch before.
+    let orders = report_orders(args, &subjects.shown, outputs);
+    let mut asked_warnings = Vec::new();
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut count =
         BatchCount::of(query_scopes.borrow().as_ref()).map(|count| count.with_sizes(&sizes));
@@ -5459,7 +5569,7 @@ fn run_batch_loop(
             query_runs,
             input_start,
             sizes.current(),
-            query_scopes,
+            (reports, &subjects.shown, &orders),
         );
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
@@ -5469,12 +5579,10 @@ fn run_batch_loop(
         // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
         // NCBI's posts of the bytes replaced in the batch's search strategy request follow them
         // (below), so every error of the batch writes both.
-        let mut batch_warnings = Posts::of_lines(
-            query_runs.input_records[input_start..input_end]
-                .iter()
-                .flat_map(|record| record.warnings.iter().copied())
-                .collect(),
-        );
+        let read_warnings = (query_runs.input_records[input_start..input_end].iter())
+            .flat_map(|record| record.warnings.iter().copied());
+        asked_warnings.extend(read_warnings);
+        let mut batch_warnings = Posts::of_lines(std::mem::take(&mut asked_warnings));
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152
         // An `eEOF` ends the batch with the records read so far. A reader error (or LOSAT's
         // rejection of a Seq-id line) stops the run while the batch is read: after the
@@ -5522,13 +5630,17 @@ fn run_batch_loop(
         // (for the first batch, the prologs) and the messages of the batch's records. (Round 4
         // refused after the search, and wrote the
         // batch's request.)
-        let (mut scope_refusal, viewed) = add_batch_to_scopes(
-            query_scopes,
-            &query_runs.input_records[input_start..input_end],
-            &input.skipped[input_start..input_end],
-            start,
-            (args.strategy.is_some(), count.as_mut()),
-        );
+        let (mut scope_refusal, viewed) =
+            with_scope_asks(reports, &subjects.shown, &orders, |asks| {
+                add_batch_to_scopes(
+                    query_scopes,
+                    &query_runs.input_records[input_start..input_end],
+                    &input.skipped[input_start..input_end],
+                    start,
+                    (args.strategy.is_some(), count.as_mut()),
+                    asks,
+                )
+            });
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where
         // the read's refusal of such a record came, after the reports of the batches before and
@@ -5819,6 +5931,13 @@ fn run_batch_loop(
             &batch_scope,
             (batch.hits.as_slice(), prefetch_format),
         ));
+        asked_warnings = tell_batch_reports(
+            reports,
+            &subjects.shown,
+            &orders,
+            start..end,
+            batch.hits.as_slice(),
+        );
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
             // The sequences that the batch reports, read once each where NCBI fetches them before
@@ -6242,7 +6361,8 @@ fn run_batch_loop(
         reports.write_before_failed_batch(outputs, done, &warnings)?;
         return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
     }
-    reports.write_batches(outputs, done, &warnings, true)
+    reports.write_batches(outputs, done, &warnings, true)?;
+    Ok(outputs.diagnostics.write_all(&asked_warnings)?)
 }
 
 /// Which rows of the first format's report of `outputs` read the subjects' Bioseqs, which NCBI's

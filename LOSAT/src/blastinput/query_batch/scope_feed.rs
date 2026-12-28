@@ -1,0 +1,543 @@
+//! What the log of a run's scope is told besides the set-up of its batches (`dust_binds`): the
+//! records that it follows from the run's first batch on, and what each batch's reports ask of the
+//! scope, in NCBI's order (`report::lookup_order`; line RG-XT item pp-names-distinct-bioseq).
+//!
+//! A report resolves the Seq-id of each hit, and binds the synonyms of each record without a title
+//! that it titles: a query of a later batch with such an id is then read as that record, where
+//! NCBI keeps the scope for the run (`QueryScopeSpan::Run`). The log has to be told every report
+//! from the first on. So it is opened before the first batch, and follows every accession that may
+//! decide a query's reading, once the reads of the queries and the `-subject` records met
+//! ([`QueryScopes::open_log`]):
+//! - a `-subject` record that the scope finds as a query with other contents (`IdScope::differs`);
+//! - one without a title of an accession that a query has alone (`IdScope::binds_query`);
+//! - two queries of a database search in outfmt 5 of one accession in two forms or versions
+//!   (`QueryScopes::with_whole_run_of`).
+//!
+//! In any other run no report looks up or titles a record of a query's accession but the queries
+//! themselves, whose titles `QueryScopes::catch_up` plays. An ordinary run has no log.
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 3136-3205
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::dust_binds::{DustAsks, EarlierQuery};
+use super::{QueryScopeSpan, QueryScopes};
+use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::lookup_order::{Hit, QueryResult, Reports, SequenceIds};
+use crate::report::query_bioseq::{Described, HolderRecord};
+use crate::seqid::scope_log::{form_of, link_key, links_of, AccessionKey, Answer, ScopeLog, Taken};
+use crate::seqid::ParsedSeqId;
+
+/// What the log of the run's scope is fed with besides the batches.
+#[derive(Debug, Default)]
+pub(super) struct LogFeed {
+    /// The `-subject` records that hold each id or accession (`link_key`), by subject index.
+    pub(super) subjects: FxHashMap<AccessionKey, Vec<u32>>,
+    /// The run's reports, by the order in which they ask: the log is told of the first's.
+    reports: Vec<Reports>,
+    /// The accessions of which the orders of the call's formats have left the scope otherwise, each
+    /// with its handles that every order resolved to one record ([`QueryScopes::reads_apart`]).
+    apart: FxHashMap<AccessionKey, FxHashSet<Vec<u8>>>,
+}
+
+/// The results of a batch, or of one round of it, as its reports have them
+/// ([`QueryScopes::tell_reports`]).
+pub(crate) struct ToldResults<'t> {
+    pub(crate) results: Vec<ToldQuery>,
+    /// The ids of a hit's database sequence by its ordinal id (`BelievedIds::of_sequence`).
+    pub(crate) ids: &'t SequenceIds<'t>,
+    /// The run's `PRE_FETCH_SEQS_LIMIT` and the Seq-aligns of the results, which decide whether
+    /// they are prefetched.
+    pub(crate) prefetch: (Option<i32>, usize),
+}
+
+/// The result of the searched query `query` (the run's number).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ToldQuery {
+    pub(crate) query: usize,
+    /// Whether it has a reported hit.
+    pub(crate) aligned: bool,
+    /// The hits that the log follows ([`QueryScopes::follows_hit`]), in the reports' order.
+    pub(crate) hits: Vec<Hit>,
+}
+
+/// How many description lines and alignments a report of outfmt 0 to 4 writes of a query's hits,
+/// and whether in another order than the search's.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ToldLines {
+    pub(crate) descriptions: usize,
+    pub(crate) alignments: usize,
+    pub(crate) sorted: bool,
+}
+
+impl ToldLines {
+    /// The hit `subject` at `rank` of the `hits` hits of a query's final list.
+    pub(crate) fn hit(self, subject: Taken, rank: usize, hits: usize) -> Hit {
+        let written = |most| Described::of((rank, rank), hits, most, self.sorted);
+        Hit {
+            subject,
+            reported: true,
+            line: written(self.descriptions),
+            aligned: written(self.alignments),
+            included: false,
+        }
+    }
+}
+
+/// The reported database sequences of a run whose definition lines were read, by ordinal id
+/// (BLASTN's and TBLASTX's `DatabaseTitles`).
+type Headers = BTreeMap<u32, crate::algorithm::common::database::ReportedHeader>;
+
+/// The definition lines of the sequence `ordinal`, with its Seq-align id; `None` without parsed
+/// Seq-ids.
+fn sequence_of(headers: &Headers, ordinal: u32) -> Option<&crate::report::db_subject::ParsedSubject> {
+    match headers.get(&ordinal)? {
+        crate::algorithm::common::database::ReportedHeader::Parsed(subject) => Some(subject),
+        crate::algorithm::common::database::ReportedHeader::Stored(_) => None,
+    }
+}
+
+/// The ids of the sequence `subject` as a scope that loaded it has them.
+pub(crate) fn sequence_ids(
+    subject: &crate::report::db_subject::ParsedSubject,
+) -> Arc<BelievedIds> {
+    let ids = subject.deflines().iter().flat_map(|line| &line.ids);
+    Arc::new(BelievedIds::of_sequence(
+        ids.cloned().collect(),
+        subject.alignment_id().clone(),
+    ))
+}
+
+/// `SequenceIds` of the sequences `headers`.
+pub(crate) fn header_ids(headers: &Headers) -> impl Fn(u32) -> Option<Arc<BelievedIds>> + '_ {
+    |ordinal| sequence_of(headers, ordinal).map(sequence_ids)
+}
+
+/// `DustAsks::loaded` of the sequences `headers`: one that the reports of `seen` found as a query is
+/// not loaded.
+pub(crate) fn give_loaded(
+    headers: &Headers,
+    seen: &crate::report::query_bioseq::FoundShown,
+    give: &mut dyn FnMut(&ParsedSeqId, bool),
+) {
+    for &ordinal in headers.keys() {
+        let Some(subject) = sequence_of(headers, ordinal) else {
+            continue;
+        };
+        let found = seen.finds(ordinal);
+        for id in subject.deflines().iter().flat_map(|line| &line.ids) {
+            give(id, !found || id == subject.alignment_id());
+        }
+    }
+}
+
+impl QueryScopes {
+    /// Opens the log of the run's scope before the run's first batch, where a report may decide how
+    /// a later batch's query is read (the module's): it follows from then on every record that
+    /// shares an id or an accession with such a one. `believed`: the ids of each of the run's
+    /// `total` input records.
+    pub(super) fn open_log(
+        &mut self,
+        asks: &DustAsks<'_>,
+        believed: &dyn Fn(usize) -> Option<Arc<BelievedIds>>,
+        total: usize,
+    ) {
+        let first = self.batch_starts.is_empty() && self.log_feed.is_none();
+        if !first || self.after_calls || asks.orders.is_empty() {
+            return;
+        }
+        let records = || {
+            (asks.subjects.iter()).filter_map(|record| {
+                let ids = record.believed()?;
+                Some((&ids.ids[..], !super::dust_binds::is_untitled(record, ids)))
+            })
+        };
+        let of_records =
+            (asks.id_scope).is_some_and(|scope| scope.differs() || scope.binds_query(records()));
+        if !(of_records || self.logs_from_start) {
+            return;
+        }
+        let mut wanted: FxHashSet<AccessionKey> = FxHashSet::default();
+        // The records that link two keys.
+        let mut linked: Vec<Vec<AccessionKey>> = Vec::new();
+        let mut note_linked = |links: Vec<AccessionKey>| {
+            if links.len() > 1 {
+                linked.push(links);
+            }
+        };
+        let mut of_subjects: FxHashSet<AccessionKey> = FxHashSet::default();
+        for (ids, _) in records() {
+            let links = links_of(ids);
+            of_subjects.extend(links.iter().cloned());
+            note_linked(links);
+        }
+        let mut forms: FxHashMap<AccessionKey, Vec<u8>> = FxHashMap::default();
+        for ids in (0..total).filter_map(believed) {
+            for form in ids.ids.iter().filter_map(form_of) {
+                let link = link_key(&form);
+                if of_subjects.contains(&link) {
+                    wanted.insert(link);
+                } else if *forms.entry(link.clone()).or_insert_with(|| form.clone()) != form {
+                    wanted.insert(link);
+                }
+            }
+            note_linked(links_of(&ids.ids));
+        }
+        loop {
+            let before = wanted.len();
+            for links in &linked {
+                if links.iter().any(|link| wanted.contains(link)) {
+                    wanted.extend(links.iter().cloned());
+                }
+            }
+            if wanted.len() == before {
+                break;
+            }
+        }
+        if !wanted.is_empty() {
+            self.catch_up(wanted.into_iter().collect(), asks);
+        }
+    }
+
+    /// The log of the run's scope exists, with what made handles before the batch being read.
+    pub(super) fn start_feed(&mut self, asks: &DustAsks<'_>) {
+        if self.log_feed.is_some() {
+            return;
+        }
+        let mut feed = LogFeed {
+            reports: asks.orders.iter().copied().map(Reports::of).collect(),
+            ..LogFeed::default()
+        };
+        let adding = &mut self.adding;
+        let log = adding.log.get_or_insert_with(Default::default);
+        log.of_run(
+            self.after_calls,
+            !asks.orders.is_empty(),
+            self.program == "BLASTN",
+        );
+        for (index, record) in (0u32..).zip(asks.subjects) {
+            let ids = record.believed().map_or(&[][..], |ids| &ids.ids);
+            for form in ids.iter().filter_map(form_of) {
+                log.note_made(&form, 0);
+                let records = feed.subjects.entry(link_key(&form)).or_default();
+                if records.last() != Some(&index) {
+                    records.push(index);
+                }
+            }
+        }
+        for (record, form) in adding.handles.each() {
+            let batch = (self.batch_starts).partition_point(|&(_, first)| first <= record);
+            log.note_made(form, batch);
+        }
+        log.begin_batch(self.batch_starts.len() + 1);
+        (asks.loaded)(&mut |id, _| {
+            if let Some(form) = form_of(id) {
+                log.note_loaded(&form);
+            }
+        });
+        self.log_feed = Some(Box::new(feed));
+    }
+
+    /// The log of the scope of one batch exists, with what the sequences loaded for the batches
+    /// before made: their infos outlive the scope that loaded them.
+    pub(super) fn start_batch_log(&mut self, asks: &DustAsks<'_>) {
+        let log = (self.adding.log).get_or_insert_with(Default::default);
+        log.of_run(false, true, self.program == "BLASTN");
+        log.begin_batch(1);
+        (asks.loaded)(&mut |id, sure| {
+            if let Some(form) = form_of(id) {
+                match sure {
+                    true => log.note_made(&form, 0),
+                    false => log.may_be_made(&form),
+                }
+            }
+        });
+    }
+
+    /// Whether NCBI's scope has the record `record` of the batch being read for what the log gives
+    /// for its Seq-loc id, `taken`: a `-subject` record of the same ids, title and letters, or the
+    /// database sequence of that id, which a report shows only where it is a later query's own
+    /// record (`report::query_bioseq::check`).
+    pub(super) fn is_record(
+        &self,
+        log: &ScopeLog,
+        taken: Taken,
+        record: &FastaRecord,
+        asks: &DustAsks<'_>,
+    ) -> bool {
+        let (Some(ids), Some(of)) = (record.believed(), log.ids_of(taken)) else {
+            return false;
+        };
+        match taken {
+            Taken::Query(_) => false,
+            Taken::Sequence(_) => form_of(&of.best) == form_of(&ids.best),
+            Taken::Record(index) => {
+                let subject = &asks.subjects[index as usize];
+                let defline = |record: &FastaRecord| {
+                    let source = record.source.as_deref();
+                    source.map_or_else(Vec::new, |source| source.defline.clone())
+                };
+                ids.ids == of.ids
+                    && record.title == subject.title
+                    && record.seq().eq_ignore_ascii_case(subject.seq())
+                    && defline(record) == defline(subject)
+            }
+        }
+    }
+
+    /// Whether the formats of the call read the query of a later batch with the ids `ids` otherwise,
+    /// or may: their reports have left the scope otherwise of an accession of it.
+    pub(super) fn reads_apart(&self, log: &ScopeLog, ids: &BelievedIds) -> bool {
+        let Some(feed) = self
+            .log_feed
+            .as_deref()
+            .filter(|feed| !feed.apart.is_empty())
+        else {
+            return false;
+        };
+        let alike = |form: &Vec<u8>| {
+            feed.apart.values().any(|alike| alike.contains(form)) && log.resolved_to(form).is_some()
+        };
+        (links_of(&ids.ids).iter()).any(|link| feed.apart.contains_key(link))
+            && !form_of(&ids.best).is_some_and(|form| alike(&form))
+    }
+
+    /// The query that outfmt 5 and 13 to 16 show for the searched query `query`, by its number in
+    /// the scope.
+    fn shown_number(&self, query: usize) -> usize {
+        let show = Self::xml_show(Some(self), query);
+        self.item_of(HolderRecord::Searched(show.label.unwrap_or(query)))
+    }
+
+    /// The searched queries among `queries`, each its number in the run and in the scope.
+    fn searched_of<'q>(
+        &'q self,
+        queries: &'q BTreeMap<usize, Option<EarlierQuery>>,
+    ) -> impl Iterator<Item = (usize, usize)> + 'q {
+        let queries = (queries.iter()).filter(|&(&number, query)| {
+            query.is_some() && self.is_searched(number) && self.follows_query(number)
+        });
+        queries.filter_map(|(&number, _)| match self.holder_of(number) {
+            HolderRecord::Searched(query) => Some((query, number)),
+            HolderRecord::Skipped(_) => None,
+        })
+    }
+
+    /// Whether the log holds the query `number` of the scope.
+    fn follows_query(&self, number: usize) -> bool {
+        (self.adding.log.as_deref()).is_none_or(|log| log.holds(Taken::Query(number)))
+    }
+
+    /// The batch, from 1, whose reports write the title that the result of the searched query
+    /// `query` shows, which they held; `None` where none added has.
+    fn made_in(&self, query: usize) -> Option<usize> {
+        let searched = self.input_records - self.skipped.len();
+        let next = (query + 1..searched)
+            .find(|&next| !Self::xml_show(Some(self), next).joins_held)?;
+        Some((self.batch_starts).partition_point(|&(first, _)| first <= next))
+    }
+
+    /// The titles of the queries `queries` of the batches before that the reports of the batch
+    /// `batch` wrote (`Lookups::titles_queries`), and what those of SAM may have looked up.
+    pub(super) fn play_titles(
+        &self,
+        log: &mut ScopeLog,
+        queries: &BTreeMap<usize, Option<EarlierQuery>>,
+        batch: usize,
+        asks: &DustAsks<'_>,
+    ) {
+        let Some(&order) = asks.orders.first() else {
+            return;
+        };
+        let titled: Vec<usize> = (self.searched_of(queries))
+            .filter(|&(query, number)| match order.titles_queries() {
+                Some(true) => self.made_in(query) == Some(batch),
+                Some(false) => self.batch_of(number) == batch,
+                None => false,
+            })
+            .map(|(query, _)| match order.titles_queries() {
+                Some(true) => self.shown_number(self.held_first(query)),
+                _ => self.shown_number(query),
+            })
+            .collect();
+        for shown in titled {
+            let best = log.ids_of(Taken::Query(shown)).map(|ids| ids.best.clone());
+            if let Some(Answer::Of(of)) = best.and_then(|best| log.look_up(&best)) {
+                log.title(of, true);
+            }
+        }
+        if order.names_queries() {
+            let of_batch: Vec<usize> = (self.searched_of(queries))
+                .filter(|&(_, number)| self.batch_of(number) == batch)
+                .map(|(_, number)| number)
+                .collect();
+            for number in of_batch {
+                let named = log.ids_of(Taken::Query(number)).map(|ids| {
+                    crate::report::db_subject::forced_accession(&ids.best, &ids.ids).clone()
+                });
+                if let Some(named) = named {
+                    log.may_look_up(&named);
+                }
+            }
+        }
+    }
+
+    /// The first searched query of the held report that the result of `query` is in.
+    fn held_first(&self, query: usize) -> usize {
+        let joins = |&query: &usize| Self::xml_show(Some(self), query).joins_held;
+        let mut first = query;
+        while first > 0 && joins(&first) {
+            first -= 1;
+        }
+        first
+    }
+
+    /// The results of the queries `queries` of the batches before that no report has shown yet are
+    /// held (`Reports::hold`). Where the formats of the call do not write their titles alike, their
+    /// accessions are read apart from now on.
+    pub(super) fn hold_titles(
+        &mut self,
+        queries: &BTreeMap<usize, Option<EarlierQuery>>,
+        asks: &DustAsks<'_>,
+    ) {
+        let held: Vec<QueryResult> = (self.searched_of(queries))
+            .filter(|&(query, _)| self.made_in(query).is_none())
+            .map(|(query, number)| QueryResult {
+                query: number,
+                shown: self.shown_number(query),
+                joins: Self::xml_show(Some(self), query).joins_held,
+                ..QueryResult::default()
+            })
+            .collect();
+        let Some(feed) = self.log_feed.as_deref_mut() else {
+            return;
+        };
+        for reports in &mut feed.reports {
+            if reports.lookups().titles_queries() == Some(true) {
+                held.iter().for_each(|result| reports.hold(result.clone()));
+            }
+        }
+        let alike = asks.orders.windows(2).all(|orders| {
+            orders[0].titles_queries() == orders[1].titles_queries()
+                && orders[0].names_queries() == orders[1].names_queries()
+        });
+        if !alike {
+            for query in queries.values().flatten() {
+                for link in links_of(&query.ids.ids) {
+                    feed.apart.entry(link).or_default();
+                }
+            }
+        }
+    }
+
+    /// Whether the scopes follow what the run's reports ask ([`Self::tell_reports`]): none does in an
+    /// ordinary run.
+    #[inline]
+    pub(crate) fn follows_reports(&self) -> bool {
+        self.span == QueryScopeSpan::Run && self.log_feed.is_some()
+    }
+
+    /// The results `queries`, each searched query of the batch added last with its hits in the
+    /// reports' order, the ordinal ids of the database sequences `headers`, or the subject indices of
+    /// the `-subject` records (`None`), for [`Self::tell_reports`].
+    pub(crate) fn told_queries(
+        &self,
+        queries: impl Iterator<Item = (usize, Vec<u32>)>,
+        headers: Option<&Headers>,
+        lines: ToldLines,
+    ) -> Vec<ToldQuery> {
+        let told = |(query, subjects): (usize, Vec<u32>)| {
+            let hits = subjects.iter().enumerate().filter_map(|(rank, &subject)| {
+                let (taken, follows) = match headers {
+                    Some(headers) => {
+                        let taken = Taken::Sequence(subject);
+                        let lines = sequence_of(headers, subject)?.deflines().iter();
+                        (taken, self.follows_hit(taken, lines.flat_map(|line| &line.ids)))
+                    }
+                    None => {
+                        let taken = Taken::Record(subject);
+                        (taken, self.follows_hit(taken, []))
+                    }
+                };
+                follows.then(|| lines.hit(taken, rank, subjects.len()))
+            });
+            ToldQuery {
+                query,
+                aligned: !subjects.is_empty(),
+                hits: hits.collect(),
+            }
+        };
+        queries.map(told).collect()
+    }
+
+    /// Whether the log follows the hit `subject`, of a database sequence with the ids `ids`.
+    pub(crate) fn follows_hit<'i>(
+        &self,
+        subject: Taken,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> bool {
+        (self.adding.log.as_deref()).is_some_and(|log| match subject {
+            Taken::Sequence(_) => log.follows_sequence(ids),
+            _ => log.holds(subject),
+        })
+    }
+
+    /// Tells the scope's log what the reports of the batch added last asked, whose results are
+    /// `told` (one after the other of its rounds): the reader of the next batch reads by it. The
+    /// warnings that NCBI's scope writes while they ask for synonyms.
+    pub(crate) fn tell_reports(&mut self, asks: &DustAsks<'_>, told: &[ToldResults<'_>]) -> Vec<u8> {
+        if !self.follows_reports() {
+            return Vec::new();
+        }
+        if self.defers() {
+            // DUST read the batch's queries before its reports.
+            self.dust_deferred(asks);
+        }
+        let results: Vec<Vec<QueryResult>> = (told.iter())
+            .map(|told| told.results.iter().map(|told| self.result_of(told)).collect())
+            .collect();
+        let mut log = self.adding.log.take().expect("the feed made it");
+        let feed = self.log_feed.as_deref_mut().expect("tested above");
+        let tell = |reports: &mut Reports, log: &mut ScopeLog| {
+            for (told, results) in told.iter().zip(&results) {
+                reports.report(log, results, told.ids, told.prefetch);
+            }
+        };
+        let before = (feed.reports.len() > 1).then(|| log.clone());
+        let mut orders = feed.reports.iter_mut();
+        orders
+            .next()
+            .into_iter()
+            .for_each(|first| tell(first, &mut log));
+        for (other, before) in orders.zip(before.iter().cycle()) {
+            let mut own = before.clone();
+            tell(other, &mut own);
+            for (link, alike) in log.apart(&own) {
+                feed.apart.entry(link).or_insert(alike);
+            }
+        }
+        let asked = log.take_asked();
+        let warnings = super::dust_binds::report_warnings(&log, asked, self.program);
+        self.adding.log = Some(log);
+        warnings
+    }
+
+    /// `told` by the scope's numbers.
+    fn result_of(&self, told: &ToldQuery) -> QueryResult {
+        QueryResult {
+            query: self.item_of(HolderRecord::Searched(told.query)),
+            shown: self.shown_number(told.query),
+            joins: Self::xml_show(Some(self), told.query).joins_held,
+            aligned: told.aligned,
+            hits: told.hits.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "scope_feed_tests.rs"]
+mod tests;

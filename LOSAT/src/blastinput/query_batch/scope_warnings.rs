@@ -1,5 +1,6 @@
-//! NCBI's warnings of the synonyms that DUST asks its scope for and that are resolved to another
-//! Bioseq (`QueryScopes::bind_dusted`): one line a synonym,
+//! NCBI's warnings of the synonyms that DUST, or a report that writes the title of a record without
+//! one, asks its scope for and that are resolved to another Bioseq (`QueryScopes::bind_dusted`,
+//! `QueryScopes::tell_reports`): one line a synonym,
 //! `Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[<ids>]: id <id> is resolved to another
 //! Bioseq[<ids>]`, each id as its handle's `AsString()` writes it. `wording::INTERNAL_NAMES` has
 //! LOSAT's words for the method's name (`Seq-id synonyms: `).
@@ -104,9 +105,9 @@ pub(super) struct Texts<'r> {
     pub(super) records: std::cell::OnceCell<Vec<(Taken, &'r BelievedIds)>>,
     /// The ids of the records asked of the batches before (`DustAsks::earlier`).
     pub(super) read_earlier: &'r dyn Fn(&[usize]) -> Vec<Option<Arc<BelievedIds>>>,
-    /// The ids that DUST's synonyms took without their name, in order: each its record's number
-    /// in the scope and its place among the record's ids.
-    pub(super) nameless: &'r [(usize, usize)],
+    /// The ids that the synonyms asked for took without their name, in order: each its record and its
+    /// place among the record's ids.
+    pub(super) nameless: &'r [(Taken, usize)],
     /// Whether the batch's are the first Seq-ids of the run: the first batch of a database search.
     pub(super) first_ids: bool,
 }
@@ -139,7 +140,7 @@ impl<'r> Texts<'r> {
                 lines.extend_from_slice(b"] ");
                 lines.extend_from_slice(method.as_bytes());
                 lines.extend_from_slice(b"Bioseq[");
-                push_ids(&infos, &self.ids_of_query(bind.record)?.ids, &mut lines);
+                push_ids(&infos, &self.ids_of(bind.record)?.ids, &mut lines);
                 lines.extend_from_slice(b"]: id ");
                 crate::seqid::label::fasta(&self.shown_id(&infos, bind)?, &mut lines);
                 lines.extend_from_slice(b" is resolved to another Bioseq[");
@@ -174,7 +175,7 @@ impl<'r> Texts<'r> {
             packed < 2
                 && same.len() - packed < 2
                 && same.iter().all(|bind| {
-                    [Taken::Query(bind.record), bind.held]
+                    [bind.record, bind.held]
                         .into_iter()
                         .all(|record| {
                             (self.ids_of(record)).is_some_and(|ids| ids.ids.iter().all(sure))
@@ -188,7 +189,7 @@ impl<'r> Texts<'r> {
     fn of_log(&self) -> impl Iterator<Item = (Taken, &'r BelievedIds)> + '_ {
         let records = self.records.get_or_init(|| self.log.records());
         records.iter().copied().filter(|&(taken, _)| match taken {
-            Taken::Record(_) => true,
+            Taken::Record(_) | Taken::Sequence(_) => true,
             Taken::Query(number) => number < self.before,
         })
     }
@@ -222,13 +223,9 @@ impl<'r> Texts<'r> {
         }
     }
 
-    fn ids_of_query(&self, record: usize) -> Option<&BelievedIds> {
-        self.ids_of(Taken::Query(record))
-    }
-
     /// The id at the place `at` of the ids of the record `record`.
-    fn id_at(&self, record: usize, at: usize) -> Option<&ParsedSeqId> {
-        self.ids_of_query(record)?.ids.get(at)
+    fn id_at(&self, record: Taken, at: usize) -> Option<&ParsedSeqId> {
+        self.ids_of(record)?.ids.get(at)
     }
 
     /// The Seq-id that NCBI writes of the handle of `bind`: the asking id itself or without its
@@ -254,7 +251,7 @@ impl<'r> Texts<'r> {
             return Some(infos.kept(id));
         }
         // An id that no record holds: one of these without its name, or the accession alone.
-        (held.ids.iter().chain(&self.ids_of_query(bind.record)?.ids))
+        (held.ids.iter().chain(&self.ids_of(bind.record)?.ids))
             .flat_map(|id| [without_name(id, false), without_name(id, true)])
             .flatten()
             .find(|id| holds(&id))

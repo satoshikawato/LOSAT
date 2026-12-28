@@ -56,7 +56,8 @@ struct DbSequence {
 }
 
 impl DbSequence {
-    /// The HSPs of a sequence searched on the one-thread table, which hands nothing over; nothing
+    /// The HSPs of a sequence searched on a table that hands nothing over (every one that is not a
+    /// `begin_worker` table: the one-thread table, a two-hit table, the diagonal array); nothing
     /// when it has none.
     #[inline(always)]
     fn of_ordinal(hits: Vec<PrelimHit>) -> Option<Self> {
@@ -857,9 +858,9 @@ impl SubjectPasses<'_> {
                                 |$state: &mut SubjectState,
                                  $ordinal: u32,
                                  $subject: BlastnSubjectRef<'_>| {
-                                    // A table that is not a worker's (a one-thread search's, or
-                                    // a kind that no history changes) hands nothing over: this
-                                    // test is all it pays.
+                                    // A table without `begin_worker` (a one-thread search's, a
+                                    // two-hit one, the diagonal array) hands nothing over: this
+                                    // test is all its search pays here.
                                     if !$state.1.diag_hash.is_worker() {
                                         let (_, prelim_hits) = $search;
                                         return DbSequence::of_ordinal(prelim_hits);

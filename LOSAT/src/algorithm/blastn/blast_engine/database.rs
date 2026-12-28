@@ -109,7 +109,8 @@ pub(super) trait XWaitingBytes {
 /// stage of a database search keeps of a sequence searched on a scratch `T`.
 pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
     /// What a worker's scratch still holds for the hand-over in ordinal order after the last
-    /// sequence of a block, if anything: it is handed over as that sequence's result.
+    /// sequence of a block, if anything: it is handed over after that sequence's result, under the
+    /// block's last ordinal id.
     #[cfg_attr(
         not(all(
             feature = "parallel",

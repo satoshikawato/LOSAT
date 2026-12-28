@@ -824,6 +824,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 scan.scan_range,
                 scan.diagnostics,
                 !batch.use_parallel && reuse_prelim_hits,
+                scan.x_reach_recording,
             ) && x_pair_seed::run_na(
                 &x_pair_seed::NaInputs {
                     pv_direct_lookup: scan.pv_direct_lookup_ref,

@@ -317,7 +317,25 @@ pub(super) fn print_object(
             inputs
                 .loaders
                 .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
-            let slot = slots.slot_of((subject_id, source), &subjects, (&scope, resolved), spec)?;
+            let slot = match slots.of_id.get(subject_id) {
+                Some(&slot) => slot,
+                None => {
+                    let named = (!resolved)
+                        .then(|| scope.data_source_name(subject_id))
+                        .flatten();
+                    let reads = Reads {
+                        named,
+                        once: named.is_some() && read_once(subject_id, sets, alignments),
+                    };
+                    slots.add(
+                        (subject_id, source),
+                        &mut subjects,
+                        (inputs, &scope),
+                        reads,
+                        spec,
+                    )?
+                }
+            };
             records.push(ReadRecord {
                 slot,
                 dense_seg: align.pair_dense_seg().map_err(read_stop)?,
@@ -338,16 +356,25 @@ pub(super) fn print_object(
         } else {
             scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
         };
+        let name = forced_accession(query_id, lookups.entry(&queries, named).scope_ids()).clone();
+        // A query id that no query Bioseq holds, but a `-subject` Bioseq.
+        if named >= queries.len() && db.is_none() {
+            let source_name = scope.data_source_name(query_id);
+            if source_name.is_some_and(|source| source != Some(&name)) {
+                return Err(refused(NAMED_OTHERWISE));
+            }
+        }
+        // The records read the Bioseq that the scope gives for the name (`Slots::add`).
+        let named = if db.is_some() || name == *query_id {
+            named
+        } else {
+            scope.row_query(&name, None, &mut lookups, &scope_inputs, &mut subjects)?
+        };
         let entry = lookups.entry(&queries, named);
         let length = query_reference_length(entry.length)?;
-        let name = forced_accession(query_id, entry.scope_ids());
-        // A query id that no query Bioseq holds, but a `-subject` Bioseq.
-        if named >= queries.len() && db.is_none() && scope.named_otherwise(query_id, name) {
-            return Err(refused(NAMED_OTHERWISE));
-        }
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
-                id: SeqId::Db(name),
+                id: SeqId::Db(&name),
                 // The search's range, which only the search's Dense-segs read (the archive's
                 // are made; the records take `SamSequence::length`): a length past the `i32`
                 // range keeps `i32::MAX`, never a negative value.
@@ -471,10 +498,32 @@ pub(super) fn print_object(
     }
 }
 
-/// The refusal of a Seq-id that NCBI's formatter names by another sequence than the one whose
-/// letters and length its record shows (`ScopeBioseqs::named_otherwise`).
+/// The refusal of a Seq-id that NCBI's formatter names by another sequence than the one that its
+/// scope found before for it, where the names of its records or the sequence that has the name are
+/// not known (`Slots::add`).
 const NAMED_OTHERWISE: &str = "a Seq-id without a version that NCBI BLAST+ names by one Bioseq \
      of the request and reads in another, which it found before for an id that matches it";
+
+/// How NCBI's formatter meets the handle of a subject id of the request's Bioseqs at its first
+/// record.
+struct Reads<'i> {
+    /// `ScopeBioseqs::data_source_name`, where the prefetch did not look the subject ids up.
+    named: Option<Option<&'i ParsedSeqId>>,
+    /// Whether one Seq-align alone of the object has the id as its subject's: the record's lookup
+    /// of a name that is the id itself resolves its handle, so that a second record has the name
+    /// that the scope's Bioseq gives.
+    once: bool,
+}
+
+/// [`Reads::once`] of the subject id `id`.
+fn read_once(id: &ParsedSeqId, sets: &[Range<usize>], alignments: &[V<'_>]) -> bool {
+    let same = |align: &ReadAlign<'_>| align.seq_id(1).is_ok_and(|other| other == id);
+    let reads = sets.iter().map(|set| {
+        let set = read_set(&alignments[set.clone()], false);
+        set.iter().filter(|&align| same(align)).count()
+    });
+    reads.sum::<usize>() == 1
+}
 
 /// The refusal of the texts of the loads around a subject whose Bioseq handle throws
 /// (`HandleThrows`), where the prefetch did not load the subjects.
@@ -512,32 +561,27 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
 }
 
 impl<'a> Slots<'a> {
-    /// The slot of the Seq-align subject id `id` of the subject `source`, made where no Seq-align
-    /// before had it. `resolved`: whether the prefetch looked every subject id up; else an id
-    /// that NCBI names otherwise is refused (`ScopeBioseqs::named_otherwise`). With `SR` (the subjects are the references), a subject named by a second
-    /// id is refused: NCBI lists a reference in `@SQ` once per Bioseq within a query
-    /// (`m_KnownRefSeqs`) and once per Seq-id across the queries (`CSAM_Headers::AddSequence`).
-    fn slot_of(
+    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-172
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:125-136, 208-231
+    /// Makes the slot of the Seq-align subject id `id` of the subject `source`, which no Seq-align
+    /// before had. NCBI's formatter puts the name of the id's Bioseq (`forced_accession`) in the
+    /// id's place and looks that name up for the length and the letters: of the request's Bioseqs
+    /// another one can hold it (cell `ms1_1_wkfl3_c2_n` of line RG-F3, NCBI BLAST+ 2.17.0 rc 0:
+    /// `lcl|A` of a -subject Bioseq that is also `gb||LOCN`, the query's own id). Without the
+    /// prefetch (`reads`) the name is the data source's (`ScopeBioseqs::data_source_name`).
+    ///
+    /// With `SR` (the subjects are the references), a subject named by a second id is refused: NCBI
+    /// lists a reference in `@SQ` once per Bioseq within a query (`m_KnownRefSeqs`) and once per
+    /// Seq-id across the queries (`CSAM_Headers::AddSequence`).
+    fn add<'db>(
         &mut self,
-        (id, source): (&'a ParsedSeqId, usize),
-        subjects: &Subjects<'_>,
-        (scope, resolved): (&ScopeBioseqs<'_, '_>, bool),
+        (id, mut source): (&'a ParsedSeqId, usize),
+        subjects: &mut Subjects<'db>,
+        (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
+        reads: Reads<'_>,
         spec: SamSpec,
     ) -> Result<usize> {
-        if let Some(&slot) = self.of_id.get(id) {
-            return Ok(slot);
-        }
-        if self.first_of_source.len() <= source {
-            self.first_of_source.resize(source + 1, None);
-        }
-        if spec.subject_as_reference && self.first_of_source[source].is_some() {
-            return Err(refused(
-                "a subject named by two Seq-ids with the subjects as the references (SR), whose \
-                 @SQ lines NCBI BLAST+ keeps per Bioseq within a query and per Seq-id across \
-                 the queries",
-            ));
-        }
-        let name = match &subjects.sources[source] {
+        let mut name = match &subjects.sources[source] {
             SubjectSource::Database { header, .. } => match header {
                 ReportedHeader::Parsed(subject) => {
                     forced_accession(id, &subject.bioseq_defline().ids).clone()
@@ -555,9 +599,31 @@ impl<'a> Slots<'a> {
                 forced_accession(id, bioseq.ids()).clone()
             }
         };
-        let of_request = BioseqKey::of_subject(&subjects.sources[source]).is_some();
-        if !resolved && of_request && scope.named_otherwise(id, &name) {
-            return Err(refused(NAMED_OTHERWISE));
+        if BioseqKey::of_subject(&subjects.sources[source]).is_some() {
+            if let Some(named) = reads.named.filter(|&named| named != Some(&name)) {
+                // The handles that an earlier object's records resolved are not followed here.
+                match named {
+                    Some(other)
+                        if inputs.loaders.first_object() && (reads.once || is_acc_ver(other)) =>
+                    {
+                        name = other.clone();
+                    }
+                    _ => return Err(refused(NAMED_OTHERWISE)),
+                }
+            }
+            if name != *id {
+                source = subjects.index_of(inputs, scope, &name)?;
+            }
+        }
+        if self.first_of_source.len() <= source {
+            self.first_of_source.resize(source + 1, None);
+        }
+        if spec.subject_as_reference && self.first_of_source[source].is_some() {
+            return Err(refused(
+                "a subject named by two Seq-ids with the subjects as the references (SR), whose \
+                 @SQ lines NCBI BLAST+ keeps per Bioseq within a query and per Seq-id across \
+                 the queries",
+            ));
         }
         let slot = self.names.len();
         self.of_id.insert(id, slot);

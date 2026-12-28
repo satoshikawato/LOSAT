@@ -2806,20 +2806,25 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2786
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1540-1546
-    /// Whether NCBI's `CScope::GetAccVer` can name `id` otherwise than `name`, the name that the
-    /// Bioseq which the scope finds for it gives (`forced_accession`): of an id whose own handle no
-    /// lookup resolved before, it reads the Bioseq that the data sources find, the query Bioseqs'
-    /// first, not the one that the scope found before for another id that matches it (cell
-    /// `mf3_d60_bnu_gall` of review 16, NCBI BLAST+ 2.17.0 rc 0: `gb|AB000001|` after
-    /// `gb|AB000001.1|NAMEX`). The lookup of a query location's id resolves its handle first.
-    pub(super) fn named_otherwise(&self, id: &ParsedSeqId, name: &ParsedSeqId) -> bool {
+    /// The name that NCBI's `CScope::GetAccVer` gives for `id` (`forced_accession`) where no
+    /// lookup resolved its own handle before: of the Bioseq that the data sources find for it, the
+    /// query Bioseqs' first, not of the one that the scope found before for another id that
+    /// matches it (cell `mf3_d60_bnu_gall` of review 16, NCBI BLAST+ 2.17.0 rc 0:
+    /// `gb|AB000001|` after `gb|AB000001.1|NAMEX`). `None` where the scope's Bioseq gives the name:
+    /// a query Bioseq's id, a query location's (its lookup resolves the handle first), an accession
+    /// with a version, an id that the data source does not find; `Some(None)` where several
+    /// Bioseqs match it alike.
+    pub(super) fn data_source_name<'i>(
+        &'i self,
+        id: &'i ParsedSeqId,
+    ) -> Option<Option<&'i ParsedSeqId>> {
         if is_acc_ver(id) {
-            return false;
+            return None;
         }
         let entry = self.id_entry(id);
-        let otherwise = self.with_blockers(|blockers| {
+        let found = self.with_blockers(|blockers| {
             if (self.query_bioseqs_holding(&entry, id, blockers)).is_some() {
-                return false;
+                return None;
             }
             let found = subject_finds(
                 &self.subject_ids,
@@ -2831,15 +2836,15 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
                 || self.handle_ranks(),
             );
             match found.or_else(SubjectMiss::taken) {
-                Ok(Some(Finds::One(at))) => forced_accession(id, self.subjects[at].ids()) != name,
-                Ok(Some(Finds::Several)) => true,
-                Ok(None) | Err(_) => false,
+                Ok(Some(Finds::One(at))) => Some(Some(at)),
+                Ok(Some(Finds::Several)) => Some(None),
+                Ok(None) | Err(_) => None,
             }
-        });
-        otherwise
-            && !(self.queries.iter())
-                .filter_map(|query| query.location.as_ref())
-                .any(|location| handle_key(location) == handle_key(id))
+        })?;
+        let located = (self.queries.iter())
+            .filter_map(|query| query.location.as_ref())
+            .any(|location| handle_key(location) == handle_key(id));
+        (!located).then(|| found.map(|at| forced_accession(id, self.subjects[at].ids())))
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now

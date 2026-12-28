@@ -12,13 +12,12 @@
 use super::db_subject::PairwiseReads;
 use super::defline::{bioseq_facts, bioseq_title_from_source, generate_bioseq_defline};
 use crate::blastinput::fasta_reader::{believed::BelievedIds, FastaRecord};
-use crate::seqid::defline_set::scope_keys;
 use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
 };
 use crate::seqid::model::{ParsedSeqId, TextseqId};
 use crate::seqid::rank::{find_best, text_score};
-use crate::seqid::relation::{kind_keys, weak_keys};
+use crate::seqid::relation::ScopeIndex;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Bioseq of the run's scope: a `-subject` record or a query, each by its index in the run.
@@ -106,11 +105,11 @@ impl Bioseq {
         defline.ok().map(|defline| defline.text)
     }
 
-    /// Whether the scope finds this query by `id` (`QueryIds::find` of it alone).
-    fn found_by(&self, id: &ParsedSeqId) -> bool {
-        let mut ids = QueryIds::default();
-        ids.add(&self.ids, 0);
-        ids.find(id).is_some()
+    /// Whether a lookup of `id` finds this query by its ids.
+    fn answers(&self, id: &ParsedSeqId) -> bool {
+        let mut own = ScopeIndex::default();
+        self.ids.iter().for_each(|held| own.add(0, held));
+        own.first_found(id).is_some()
     }
 }
 
@@ -206,45 +205,6 @@ impl Handles {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
-// `seqid::id_scope::IdScope::add_record`: a subject's id is looked up among the queries first)
-/// The ids of the run's queries, by which a lookup finds one before any subject record: the query
-/// with the id itself, else one that the id matches weakly (an accession without a version finds
-/// its versions), the first read of several.
-#[derive(Clone, Debug, Default)]
-struct QueryIds {
-    /// By `scope_keys`.
-    own: FxHashMap<u64, usize>,
-    /// By `kind_keys`.
-    weak: FxHashMap<u64, usize>,
-}
-
-impl QueryIds {
-    fn add(&mut self, ids: &[ParsedSeqId], query: usize) {
-        let (mut own, mut weak) = (Vec::new(), Vec::new());
-        for id in ids {
-            scope_keys(id, &mut own);
-            kind_keys(id, &mut weak);
-        }
-        for (held, keys) in [(&mut self.own, own), (&mut self.weak, weak)] {
-            for key in keys {
-                held.entry(key).or_insert(query);
-            }
-        }
-    }
-
-    fn find(&self, id: &ParsedSeqId) -> Option<usize> {
-        let (mut own, mut weak) = (Vec::new(), Vec::new());
-        scope_keys(id, &mut own);
-        let found = own.iter().find_map(|key| self.own.get(key));
-        let found = found.or_else(|| {
-            weak_keys(id, &mut weak);
-            weak.iter().find_map(|key| self.weak.get(key))
-        });
-        found.copied()
-    }
-}
-
 /// The scope of one run and one format, as far as made titles change what a later lookup finds.
 #[derive(Clone, Debug)]
 pub struct MadeTitles {
@@ -252,7 +212,11 @@ pub struct MadeTitles {
     protein: bool,
     subjects: Vec<Option<Bioseq>>,
     queries: Vec<Bioseq>,
-    query_ids: QueryIds,
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+    // `seqid::id_scope::IdScope::add_record`: a subject's id is looked up among the queries first)
+    /// The run's queries, by which a lookup finds one before any subject record: the query with the
+    /// id itself, else one that the id matches weakly, the first read of several.
+    query_ids: ScopeIndex,
     handles: Handles,
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1768-1801
     /// `m_Seq_idMap`: a handle keeps the first Bioseq found for it.
@@ -445,7 +409,7 @@ impl MadeTitles {
                 protein,
                 subjects,
                 queries: Vec::new(),
-                query_ids: QueryIds::default(),
+                query_ids: ScopeIndex::default(),
                 pending: Vec::new(),
                 handles,
                 found: FxHashMap::default(),
@@ -461,28 +425,11 @@ impl MadeTitles {
     /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
     pub fn add_query(&mut self, ids: &BelievedIds, title: &[u8]) -> Holder {
         ids.ids.iter().for_each(|id| self.handles.add(id));
-        self.query_ids.add(&ids.ids, self.queries.len());
-        let query = Holder::Query(self.queries.len());
+        let number = self.queries.len();
+        ids.ids.iter().for_each(|id| self.query_ids.add(number, id));
+        let query = Holder::Query(number);
         self.queries.push(Bioseq::of(ids, title));
         self.load(query)
-    }
-
-    /// [`MadeTitles::batch_finds`] of a program whose reports do not show the record found: LOSAT's
-    /// refusal of the first record that another one is found for.
-    pub fn refuse_batch<'r>(
-        &mut self,
-        by: TitledBy,
-        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, &'r [u8])>,
-        loads: impl IntoIterator<Item = usize>,
-        titled: Vec<Vec<Titled>>,
-        last: bool,
-        program: &str,
-    ) -> anyhow::Result<()> {
-        let finds = self.batch_finds(by, queries, loads, titled, last);
-        match finds.first() {
-            Some(&find) => Err(self.refusal(find, program)),
-            None => Ok(()),
-        }
     }
 
     /// One query batch of the run's report by `by`, or one of the calls that write it (`last`: its
@@ -616,7 +563,7 @@ impl MadeTitles {
     /// title: the reports find it on their own (`query_batch::SubjectFinds`, `report::query_bioseq`).
     fn query_found(&self, found: Holder, id: &ParsedSeqId) -> bool {
         matches!(found, Holder::Query(_))
-            && self.bioseq(found).is_some_and(|query| query.found_by(id))
+            && self.bioseq(found).is_some_and(|query| query.answers(id))
     }
 
     /// Whether a description line of `shown` with the title of `found` is NCBI's line of `shown`
@@ -681,10 +628,10 @@ impl MadeTitles {
     }
 
     /// The Bioseq that the scope gives for `id`, whose handle is `key`: the one found for it
-    /// before, else the query that it finds (`QueryIds::find`), else `holder`, which has it.
+    /// before, else the query that it finds (`ScopeIndex::first_found`), else `holder`, which has it.
     fn look_up(&mut self, key: Vec<u8>, id: &ParsedSeqId, holder: Holder) -> Holder {
         let query_ids = &self.query_ids;
-        let find = || query_ids.find(id).map_or(holder, Holder::Query);
+        let find = || query_ids.first_found(id).map_or(holder, Holder::Query);
         *self.found.entry(key).or_insert_with(find)
     }
 

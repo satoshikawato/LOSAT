@@ -4,6 +4,25 @@
 use super::*;
 use crate::report::archive::bioseq::SeqLocStrand;
 
+impl MadeTitles {
+    /// The refusal of the first find of `MadeTitles::batch_finds`.
+    fn refuse_batch<'r>(
+        &mut self,
+        by: TitledBy,
+        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, &'r [u8])>,
+        loads: impl IntoIterator<Item = usize>,
+        titled: Vec<Vec<Titled>>,
+        last: bool,
+        program: &str,
+    ) -> anyhow::Result<()> {
+        let finds = self.batch_finds(by, queries, loads, titled, last);
+        match finds.first() {
+            Some(&find) => Err(self.refusal(find, program)),
+            None => Ok(()),
+        }
+    }
+}
+
 fn text(accession: Option<&str>, name: Option<&str>, version: Option<i32>) -> TextseqId {
     TextseqId {
         accession: accession.map(|text| text.as_bytes().to_vec()),

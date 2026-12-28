@@ -2644,6 +2644,39 @@ fn note_call_finds(
     query_bioseqs.note_made_titles(finds, &mut outputs.formats[..], reported, record, false)
 }
 
+/// [`records_parsed`] of a search's reports, after LOSAT's refusals of these records
+/// ([`refuse_parsed_records`]).
+fn checked_records(
+    (args, resolved): (&TblastnArgs, &ResolvedTblastnArgs),
+    (subject_found, database): (Option<&mut SubjectFound>, bool),
+    (subjects, subject_letters, queries): (&[FastaRecord], SubjectLetters<'_>, &[FastaRecord]),
+    listing: &crate::report::db_subject::ArchiveListing,
+    (results, batch_spans): (
+        &[super::stage_d_results::KappaResultHitList],
+        &[std::ops::Range<usize>],
+    ),
+    (outputs, query_bioseqs): (
+        &mut ReportOutputs<'_>,
+        &mut crate::report::query_bioseq::FoundShown,
+    ),
+) -> Result<Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>> {
+    let parsed = records_parsed(args, subject_found, subjects, database);
+    if !parsed.is_empty() {
+        refuse_parsed_records(
+            &parsed,
+            (subjects, subject_letters),
+            queries,
+            listing,
+            results,
+            batch_spans,
+            resolved,
+            outputs,
+            query_bioseqs,
+        )?;
+    }
+    Ok(parsed)
+}
+
 /// The records of a run's subject set whose ids `-parse_deflines` read, by subject index: those
 /// read already where the scope finds a record as a query (`subject_found`,
 /// `resolve_subject_finds`); none for a database (`database`).
@@ -4087,22 +4120,14 @@ fn search(
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
         // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-        let records_parsed =
-            records_parsed(args, subject_found.as_mut(), subjects, reported.is_some());
-        // LOSAT's refusals of these records (`refuse_parsed_records`).
-        if !records_parsed.is_empty() {
-            refuse_parsed_records(
-                &records_parsed,
-                (subjects, subject_letters),
-                queries,
-                &listing,
-                &results,
-                &batch_spans,
-                &resolved,
-                outputs,
-                &mut query_bioseqs,
-            )?;
-        }
+        let records_parsed = checked_records(
+            (args, &resolved),
+            (subject_found.as_mut(), reported.is_some()),
+            (subjects, subject_letters, queries),
+            &listing,
+            (&results, &batch_spans),
+            (outputs, &mut query_bioseqs),
+        )?;
         let (report_records, report_letters, shown) = match (&reported, database) {
             (Some(reported), Some(database)) => (
                 reported.records.as_slice(),

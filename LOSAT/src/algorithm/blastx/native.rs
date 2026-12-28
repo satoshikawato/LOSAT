@@ -1039,29 +1039,15 @@ fn run_inner(
                 let numbered_scopes = held_scopes
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before));
-                let mut found = check_subject_finds(
+                let found = check_run_finds(
                     &subject_finds,
-                    (&records_parsed.subjects, subject_records.as_ref()),
+                    (&records_parsed, subject_records.as_ref()),
                     results,
-                    queries,
+                    (queries, queries_before, &subjects),
                     numbered_scopes,
-                    (
-                        &options,
-                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
-                    ),
+                    &options,
                 )
                 .inspect_err(drop_held)?;
-                // The records in whose place the scope gives one whose title was made before.
-                report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
-                records_parsed
-                    .made_title_finds(
-                        &mut found,
-                        (queries, queries_before, &subjects),
-                        results,
-                        std::slice::from_ref(&options),
-                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
-                    )
-                    .inspect_err(drop_held)?;
                 report::render_queries(
                     writer,
                     diagnostics,
@@ -1516,6 +1502,35 @@ fn skipped_records(
             source: None,
         },
     })
+}
+
+/// What the scope finds in the place of the `-subject` records that the batch `results` of a run
+/// of the one format `options` reports: the queries ([`check_subject_finds`]), and the records
+/// whose titles the earlier batches' reports made (`RecordsParsed::made_title_finds`, of the lists
+/// in the report's order). `queries`: the batch's, of which `before` are read before it.
+fn check_run_finds(
+    finds: &crate::blastinput::query_batch::SubjectFinds,
+    (parsed, records): (&report::RecordsParsed, Option<&SubjectRecords<'_>>),
+    results: &mut [BatchResults],
+    (queries, before, subjects): (&[FastaRecord], usize, &[FastaRecord]),
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    options: &super::args::ResolvedOptions,
+) -> Result<crate::report::query_bioseq::FoundShown> {
+    let refusals = &mut [crate::api::local_blast::FormatRefusal::FailsCall][..];
+    let of_records = (&parsed.subjects[..], records);
+    let mut found = check_subject_finds(
+        finds,
+        of_records,
+        results,
+        queries,
+        scopes,
+        (options, &mut *refusals),
+    )?;
+    report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
+    let formats = std::slice::from_ref(options);
+    let of_call = (queries, before, subjects);
+    parsed.made_title_finds(&mut found, of_call, results, formats, refusals)?;
+    Ok(found)
 }
 
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch

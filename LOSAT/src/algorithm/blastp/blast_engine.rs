@@ -12866,14 +12866,13 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
 /// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
 /// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
-/// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
+/// query of the call's first (`FoundShown::numbered_from`); `None` without finds or scopes. Each
 /// format of the call is judged as its command line alone (`query_bioseq::per_format`, line RG
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_subject_finds(
-    finds: &crate::blastinput::query_batch::SubjectFinds,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
     query_records: &[FastaRecord],
@@ -12885,7 +12884,7 @@ fn check_subject_finds(
     ),
     can_show: bool,
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
-    let Some(scopes) = reports.query_scopes else {
+    let (Some(finds), Some(scopes)) = (args.subject_finds.as_deref(), reports.query_scopes) else {
         return Ok(None);
     };
     let all_queries = reports.all_searched_queries;
@@ -13006,7 +13005,7 @@ fn check_subject_finds(
 fn made_title_finds(
     seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
     (reads, batch_prefetch): (
-        &report_prep::FormatReads,
+        Option<&report_prep::FormatReads>,
         &crate::algorithm::common::database::BatchPrefetch,
     ),
     (records_parsed, hit_lists, engine_counts): (
@@ -13022,7 +13021,8 @@ fn made_title_finds(
         &BlastpReports<'_>,
     ),
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
-    let Some(run) = reports.record_hits else {
+    let of_titles = |run: &&RunRecords| run.titles.is_some();
+    let (Some(run), Some(reads)) = (reports.record_hits.filter(of_titles), reads) else {
         return Ok(seen);
     };
     let (mut seen, first) = seen.unwrap_or_else(|| {
@@ -14898,32 +14898,23 @@ fn prefetch_call<'a>(
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6, `ResolvedBlastpArgs::subject_finds`): the check of each reported pair
     // (`check_subject_finds`), whose finds the reports read as a database search's.
-    let subject_seen = match args.subject_finds.as_deref() {
-        Some(finds) => check_subject_finds(
-            finds,
-            &records_parsed,
-            (&hit_lists, &query_batches),
-            query_records,
-            &args,
-            &requested_formats,
-            (reports, &mut outputs.formats[..]),
-            ranges.query_input.range_length.is_none(),
-        )?,
-        None => None,
-    };
-    let subject_seen = match record_reads.as_deref() {
-        Some(reads) if reports.record_hits.is_some_and(|run| run.titles.is_some()) => {
-            made_title_finds(
-                subject_seen,
-                (reads, &batch_prefetch),
-                (&records_parsed, &hit_lists, &engine_counts),
-                (query_records, subject_records),
-                &args,
-                (format_plans, &mut outputs.formats[..], reports),
-            )?
-        }
-        _ => subject_seen,
-    };
+    let subject_seen = check_subject_finds(
+        &records_parsed,
+        (&hit_lists, &query_batches),
+        query_records,
+        &args,
+        &requested_formats,
+        (reports, &mut outputs.formats[..]),
+        ranges.query_input.range_length.is_none(),
+    )?;
+    let subject_seen = made_title_finds(
+        subject_seen,
+        (record_reads.as_deref(), &batch_prefetch),
+        (&records_parsed, &hit_lists, &engine_counts),
+        (query_records, subject_records),
+        &args,
+        (format_plans, &mut outputs.formats[..], reports),
+    )?;
     let subject_found = subject_seen
         .as_ref()
         .map_or_else(Default::default, |(seen, first)| seen.numbered_from(*first));

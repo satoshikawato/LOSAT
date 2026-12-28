@@ -15,11 +15,183 @@ fn the_defline_field_quotes_a_line_feed() {
         title: b"a",
         letters: b"MKV",
         protein: true,
+        hist: false,
     };
     write_bioseq(&mut enc, &bioseq);
     assert_eq!(enc.error(), None);
     let text = String::from_utf8(buf).unwrap();
     assert!(text.contains(r#"str ">a\nb""#), "{text}");
+}
+
+/// The trimmed lines of the `hist { ... }` member of each Bioseq of the ASN.1 text `text`.
+fn hist_lines(text: &str) -> Vec<Vec<String>> {
+    let mut hists = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line != "hist {" {
+            continue;
+        }
+        let mut hist = vec![line.to_string()];
+        let mut depth = 1;
+        for line in lines.by_ref() {
+            depth += line.matches('{').count();
+            depth -= line.matches('}').count();
+            hist.push(line.to_string());
+            if depth == 0 {
+                break;
+            }
+        }
+        hists.push(hist);
+    }
+    hists
+}
+
+// NCBI BLAST+ 2.17.0 `blastn -query tiny.fa -subject tinys.fa -parse_deflines -outfmt 11` (line
+// RG-XT unit U11, `lead111/U11/probe/tiny.asn`, the local release build): the `hist` of each query
+// Bioseq, where `tiny.fa` is the three records below. A range of the plus strand has no strands, one
+// of the minus strand (`c40-10`) the strands plus and minus; the old id is written as the Seq-id it
+// is (`other`); `z:0-5` starts at 2^32 - 1, written as the `TSignedSeqPos` -1, and its length wraps
+// in 32 bits to 4294967292 (`xCreateAlignment`, fasta.cpp:536-541).
+#[test]
+fn a_ranged_record_s_bioseq_holds_ncbi_s_seq_hist_alignment() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::archive::requests::RequestRecord;
+    let fasta =
+        b">rq:10-40 t\nACGT\n>ref|NM_000001.1:c40-10 r\nACGT\n>z:0-5 z\nACGT\n>plain p\nACGT\n";
+    let config = ReaderConfig::query("BLASTN", false, false)
+        .with_parse_deflines(true)
+        .with_record_files(crate::api::input::RecordFiles::new(true, false));
+    let mut source = FastaInputSource::from_bytes(&fasta[..], config);
+    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    let mut buf = Vec::new();
+    let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+    for record in &records {
+        write_bioseq(&mut enc, &record.bioseq(false));
+    }
+    assert_eq!(enc.error(), None);
+    let text = String::from_utf8(buf).unwrap();
+    let hist = |ids: &[&str], starts: [&str; 2], len: &str, minus: bool| {
+        let mut lines = vec![
+            "hist {",
+            "assembly {",
+            "{",
+            "type partial,",
+            "dim 2,",
+            "segs denseg {",
+            "dim 2,",
+            "numseg 1,",
+            "ids {",
+        ];
+        lines.extend_from_slice(ids);
+        lines.extend(["},", "starts {"]);
+        let first = format!("{},", starts[0]);
+        lines.push(&first);
+        lines.push(starts[1]);
+        lines.extend(["},", "lens {", len]);
+        if minus {
+            lines.extend(["},", "strands {", "plus,", "minus"]);
+        }
+        lines.extend(["}", "}", "}", "}", "}"]);
+        lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        hist_lines(&text),
+        [
+            hist(
+                &["local str \"Query_1\",", "local str \"rq\""],
+                ["0", "9"],
+                "31",
+                false
+            ),
+            hist(
+                &[
+                    "local str \"Query_2\",",
+                    "other {",
+                    "accession \"NM_000001\",",
+                    "version 1",
+                    "}"
+                ],
+                ["0", "39"],
+                "31",
+                true
+            ),
+            hist(
+                &["local str \"Query_3\",", "local str \"z\""],
+                ["0", "-1"],
+                "4294967292",
+                true
+            ),
+        ],
+        "{text}"
+    );
+}
+
+// NCBI BLAST+ 2.17.0 `blastn -query <file> -subject <file> -outfmt 11`, with and without
+// `-parse_deflines` (probe U11I of line RG-XT 2026-12-24 on `tests/db_search/pd_range_tab_q.fna`,
+// rows `db.pd.blastn.range.tab.s.11` and `db.pd.blastn.range.tab.np.s.11`): a first word that a
+// tab, `\v` or `\f` ends, with a title that repeats it, gives both readers the title `rq:10-40`, and
+// the Bioseq holds the Seq-hist alignment only where `-parse_deflines` read the word as Seq-ids
+// (review RVU11C F3: the writer told the two readings apart by the line and the title, and wrote
+// the alignment without the option too). The alignment is the one of the line read
+// (`rt:3-20<TAB>other words` with the title `other words`).
+#[test]
+fn only_a_record_read_with_the_ids_holds_the_seq_hist_alignment() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::archive::requests::RequestRecord;
+    let fasta =
+        b">rq:10-40\trq:10-40\nACGT\n>rv:c30-5\x0brv:c30-5\nACGT\n>rf:5-30\x0crf:5-30\nACGT\n\
+                  >rt:3-20\tother words\nACGT\n";
+    for parse_deflines in [false, true] {
+        let config = ReaderConfig::query("BLASTN", false, false)
+            .with_parse_deflines(parse_deflines)
+            .with_record_files(crate::api::input::RecordFiles::new(true, false));
+        let mut source = FastaInputSource::from_bytes(&fasta[..], config);
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let titles: Vec<&[u8]> = records.iter().map(|record| &record.title[..]).collect();
+        let last: &[u8] = if parse_deflines {
+            b"other words"
+        } else {
+            b"rt:3-20"
+        };
+        assert_eq!(
+            titles,
+            [&b"rq:10-40"[..], b"rv:c30-5", b"rf:5-30", last],
+            "{parse_deflines}"
+        );
+        let mut buf = Vec::new();
+        let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+        for record in &records {
+            write_bioseq(&mut enc, &record.bioseq(false));
+        }
+        assert_eq!(enc.error(), None);
+        let text = String::from_utf8(buf).unwrap();
+        let hists = hist_lines(&text);
+        if !parse_deflines {
+            assert!(hists.is_empty(), "{text}");
+            continue;
+        }
+        let old_ids: Vec<&str> = hists
+            .iter()
+            .map(|hist| {
+                hist.iter()
+                    .find(|line| line.starts_with("local str \"r"))
+                    .map_or("", String::as_str)
+            })
+            .collect();
+        assert_eq!(
+            old_ids,
+            [
+                "local str \"rq\"",
+                "local str \"rv\"",
+                "local str \"rf\"",
+                "local str \"rt\""
+            ],
+            "{text}"
+        );
+    }
 }
 
 #[test]

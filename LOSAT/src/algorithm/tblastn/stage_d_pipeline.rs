@@ -36,7 +36,8 @@ use super::stage_d_results::{
     PrelimCulling,
 };
 use super::stage_d_stats::{
-    LocalParameterCall, LocalParameterOptions, LocalSubjectParameters, LocalUngappedSearch,
+    LocalContextLength, LocalParameterCall, LocalParameterOptions, LocalSubjectParameters,
+    LocalUngappedSearch,
 };
 use super::x_subject_store::{SubjectLetters, XPrelimSubject, XSearchSubject};
 use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};
@@ -55,7 +56,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     compo_matrix_data, read_aa_composition, BlastCompositionWorkspace,
 };
 use crate::core::composition_adjustment::redo_alignment::{
-    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
+    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoQuerySequence,
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
@@ -1157,8 +1158,9 @@ pub(super) fn set_up_batch(
 /// NCBI's engine error of a query batch's setup (`BLAST_GapAlignSetUp`, c++/src/algo/blast/core/blast_setup.c:888-1000):
 /// NCBI 2.17.0 tblastn writes the start of the outfmt 0 report (and the reports of the batches
 /// before), then `BLAST engine error: <text>`, exit status 3. `tblastn_app::batch_failure` fails
-/// the batch with it, as a read of the database that fails. The text is one of the constants, or
-/// the score block's error of an unknown matrix (`unknown_matrix`).
+/// the batch with it, as a read of the database that fails. The text is, for example,
+/// `NO_VALID_KARLIN_BLOCK`'s, `stats::setup::subject_length_error`'s, or the score block's error of an
+/// unknown matrix (`unknown_matrix`).
 #[derive(Debug)]
 pub(crate) struct SetupEngineError(pub(crate) std::borrow::Cow<'static, str>);
 
@@ -1169,22 +1171,6 @@ impl SetupEngineError {
     /// (`query_set_setup`; probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review).
     pub(crate) const NO_VALID_KARLIN_BLOCK: Self = Self(std::borrow::Cow::Borrowed(
         crate::report::query_warnings::INVALID_QUERY_MESSAGE,
-    ));
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
-    /// `BLASTERR_SUBJECT_LENGTH_INVALID` (`run_local_search_with_pool`, blast_setup.c:969-980):
-    /// `-subject` of three empty records, or of `A`, `` and ``, with `-searchsp` or `OLD_FSC`
-    /// (env parity probe f_probe of 2026-11-12).
-    pub(crate) const SUBJECT_LENGTH_INVALID: Self = Self(std::borrow::Cow::Borrowed(
-        crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT,
-    ));
-
-    /// `BlastHitSavingParametersNew`'s status 1 (`stats::setup::hit_saving_parameters_fail`):
-    /// sum statistics with a setup subject length that is not positive, the average of a negative
-    /// `NSEQ` without the Gumbel block (NCBI 2.17.0 `-searchsp` over `NSEQ 4294967295`, probe
-    /// run1 of line RG D1a-3).
-    pub(crate) const HIT_SAVING_PARAMETERS: Self = Self(std::borrow::Cow::Borrowed(
-        crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR,
     ));
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
@@ -1208,7 +1194,7 @@ impl SetupEngineError {
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
                 queries.iter().enumerate().map(|(at, query)| {
-                    messages_of(query, QueryRead::Protein, repeat(at), true, false, false)
+                    messages_of(query, QueryRead::Protein, repeat(at), true, None, false)
                 }),
             ),
         ))
@@ -1236,8 +1222,8 @@ impl std::error::Error for SetupEngineError {}
 /// two queries without letters to search then a valid one, the 152 bytes of their outfmt 7 reports
 /// without the last line; the crash cuts the buffered output of the other formats short): the
 /// refusal comes after them (`blastinput::app::ErrorAfterBatchReports`). Then NCBI's engine error of
-/// a subject length of `min_subject_length` (`None`: not positive, `SUBJECT_LENGTH_INVALID`) and of
-/// the hit-saving parameters it gives (`HIT_SAVING_PARAMETERS`) for a gapped search or not
+/// a subject length of `min_subject_length` (`None`: 0) or of the hit-saving
+/// parameters it gives (`stats::setup::subject_length_error`), for a gapped search or not
 /// (`gapped`).
 fn preliminary_setup_checks(
     setup_total: i64,
@@ -1256,14 +1242,9 @@ fn preliminary_setup_checks(
     .map_err(|refusal| {
         anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
     })?;
-    match min_subject_length {
-        None => Err(SetupEngineError::SUBJECT_LENGTH_INVALID.into()),
-        Some(length)
-            if crate::stats::setup::hit_saving_parameters_fail(do_sum_stats, gapped, length) =>
-        {
-            Err(SetupEngineError::HIT_SAVING_PARAMETERS.into())
-        }
-        Some(_) => Ok(()),
+    match crate::stats::setup::subject_length_error(min_subject_length, do_sum_stats, gapped) {
+        Some(text) => Err(SetupEngineError(std::borrow::Cow::Borrowed(text)).into()),
+        None => Ok(()),
     }
 }
 
@@ -1830,10 +1811,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // c++/src/algo/blast/core/blast_kappa.c:2309-2337,3244-3248,515-526:
     // For TBLASTN s_ComputeNumIdentities passes the working query sequence.
     // Stage C uses these same hard-masked bytes for extension and traceback.
-    let encoded: Vec<Vec<u8>> = working_frames
-        .iter()
-        .map(|frames| frames[0].aa_seq[1..1 + frames[0].aa_len].to_vec())
-        .collect();
+    let query_infos = redo_query_infos(&working_frames, &parameters.lengths);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:983-1021:
     // The formatter reads the original query, not the hard-masked Kappa buffer.
     let report_queries: Vec<Vec<u8>> = queries
@@ -1844,17 +1822,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 .copied()
                 .map(|aa| aa_char_to_ncbistdaa(aa.to_ascii_uppercase()))
                 .collect()
-        })
-        .collect();
-    let query_infos: Vec<_> = encoded
-        .iter()
-        .enumerate()
-        .map(|(index, seq)| BlastCompoQueryInfo {
-            origin: 0,
-            seq: BlastCompoSequenceData::from_ncbistdaa(seq),
-            composition: read_aa_composition(seq),
-            eff_search_space: parameters.lengths[index].eff_searchsp as f64,
-            words: Some(build_query_word_hashes(seq)),
         })
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2428,2450-2479:
@@ -2020,7 +1987,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let (ident, positives, length, mismatches, gap_opens, gap_letters) =
                     postredo_converted_stats_with_matrix(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         scoring.matrix,
                     )?;
@@ -2029,7 +1996,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let positives = match matrix_state.as_ref().filter(|_| profile.engine_positives) {
                     Some(adjusted) => postredo_engine_positives(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         adjusted,
                     )?,
@@ -3256,7 +3223,7 @@ struct QuerySetInputs<'a> {
     total_nt: i64,
     num_subjects: i32,
     /// The setup's subject length of the hit-saving parameters (`setup_subject_length`), 0
-    /// where the setup fails (`SetupEngineError::SUBJECT_LENGTH_INVALID`).
+    /// where the setup fails (`stats::setup::SUBJECT_LENGTH_TOO_SHORT`).
     min_subject_length: i32,
     compo_adjust_mode: BlastCompoAdjustMode,
     do_sum_stats: bool,
@@ -3614,8 +3581,8 @@ fn query_set_setup<'a>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:960-961
             // `BlastExtensionParametersNew` looks for a valid `sbp->kbp`, which is `kbp_psi`
             // (blast_stat.c:2826; cited at `SetupEngineError::NO_VALID_KARLIN_BLOCK`), before the
-            // average subject length (`SUBJECT_LENGTH_INVALID`, below). A PSSM query whose letters give its
-            // context a valid `kbp_std` but whose file's ungapped values make `kbp_psi` invalid
+            // average subject length (`SUBJECT_LENGTH_TOO_SHORT`, below). A PSSM query whose letters
+            // give its context a valid `kbp_std` but whose file's ungapped values make `kbp_psi` invalid
             // (`lambdaUngapped`, `kappaUngapped` or `hUngapped` negative) stops the search's
             // setup, before any subject is read, with NCBI's engine error of an invalid query
             // (probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review).
@@ -4434,7 +4401,10 @@ fn ungapped_subject_steps(
     if let Some(fetches) = steps.fetch_excluded {
         let ordinal = u32::try_from(oid)?;
         let excludes = fetches.excludes(ordinal).map_err(|error| {
-            crate::algorithm::common::database::FetchExcluded::refusal((ordinal, error), "TBLASTN")
+            crate::algorithm::common::database::FetchExcluded::preliminary_refusal(
+                (ordinal, error),
+                "TBLASTN",
+            )
         })?;
         if excludes {
             return Ok(LinkedHspList {
@@ -5073,6 +5043,28 @@ fn finish_local_mode0_no_sum_stats(
         }
     }
     Ok(results)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+/// The redo's query information (`s_GetQueryInfo`); its letters are the working frames' own.
+fn redo_query_infos<'a>(
+    working_frames: &'a [Vec<crate::algorithm::tblastx::translation::QueryFrame>],
+    lengths: &[LocalContextLength],
+) -> Vec<BlastCompoQueryInfo<'a>> {
+    working_frames
+        .iter()
+        .zip(lengths)
+        .map(|(frames, length)| {
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(&frames[0].aa_seq);
+            BlastCompoQueryInfo {
+                origin: 0,
+                composition: read_aa_composition(seq.data()),
+                eff_search_space: length.eff_searchsp as f64,
+                words: Some(build_query_word_hashes(seq.data())),
+                seq,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

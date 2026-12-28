@@ -23,6 +23,23 @@ const GI_MASK_EXTENSIONS = ['gni', 'gno', 'gnd'] as const;
 /** Safety cap for reading small `.nal`/`.pal` alias text files during folder discovery. */
 const MAX_ALIAS_BYTES = 256 * 1024;
 
+/**
+ * The files of a volume's IDs, after the letter of its molecule type (`.pos`, `.nsi`), that makeblastdb writes only with
+ * -parse_seqids (NCBI BLAST+ 2.17.0): the GI of each OID (`og`), the IDs of each OID of version 5 (`os`, whose accessions its
+ * LMDB file holds), and the string, GI, trace ID and PIG indexes (`si`/`sd`, `ni`/`nd`, `ti`/`td`, `pi`/`pd`). A volume made
+ * without -parse_seqids has none of them, and blastdbcmd finds none of its sequences by an ID.
+ */
+const ID_FILE_EXTENSIONS = ['og', 'os', 'si', 'sd', 'ni', 'nd', 'ti', 'td', 'pi', 'pd'] as const;
+
+/**
+ * Whether a database of `kind` in a run's directory (`fileNames`) may have IDs of its own: false where no volume of that kind
+ * has a file of its IDs (`ID_FILE_EXTENSIONS`), as in a directory of a database made without -parse_seqids.
+ */
+export function databaseFilesHaveIds(fileNames: readonly string[], kind: SequenceKind): boolean {
+  const molecule = kind === 'protein' ? 'p' : 'n';
+  return fileNames.some((name) => ID_FILE_EXTENSIONS.some((extension) => name.endsWith(`.${molecule}${extension}`)));
+}
+
 export type DbMaskMode = 'none' | 'soft' | 'hard';
 
 export interface DbMaskState {
@@ -756,6 +773,8 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
  *   same `BLASTDB` (EngineRunRequest.blastdb)
  * - all picked files of BLASTN's `-filtering_db` repeats DB
  * - all picked DB filter list files (`-seqidlist`, `-taxidlist`, etc.), mounted at root by `file.name`
+ * - the files of the form's options of the kind `file` that the run reads from its directory (PSIBLAST's
+ *   `-phi_pattern`), mounted at root by `file.name` as the filter list files are
  *
  * Refuses with `duplicateRunFileMessage` whenever two different files claim the same mount path
  * or collide as file vs. directory. The same `File` reference or a second pick of the same disk
@@ -765,6 +784,8 @@ export function assembleSearchDirectory(parts: {
   /** The database of `-db`: its pick, its name and its molecule type (whose alias file `-db` names: `.nal` or `.pal`). */
   readonly subjectDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string; readonly kind: SequenceKind };
   readonly filterFiles?: Readonly<Record<string, File>>;
+  /** The files of the form's `file` options that the run reads from its directory, by flag (`-phi_pattern`). */
+  readonly optionFiles?: Readonly<Record<string, File>>;
   readonly filteringDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string };
   /** File-based query (`-in_pssm` or `-in_msa`) mounted at root by `file.name`. */
   readonly queryFile?: File;
@@ -784,12 +805,10 @@ export function assembleSearchDirectory(parts: {
     for (const entry of parts.filteringDb.discovery.files) dir.add(entry.name, entry.file);
   }
 
-  if (parts.filterFiles !== undefined) {
-    for (const file of Object.values(parts.filterFiles)) {
-      const name = normalizeRunPath(file.name);
-      if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
-      dir.add(name, file);
-    }
+  for (const file of [...Object.values(parts.filterFiles ?? {}), ...Object.values(parts.optionFiles ?? {})]) {
+    const name = normalizeRunPath(file.name);
+    if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
+    dir.add(name, file);
   }
 
   if (parts.queryFile !== undefined) {

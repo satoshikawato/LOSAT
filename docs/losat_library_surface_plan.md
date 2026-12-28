@@ -447,7 +447,7 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 | BLASTX の複数形式 | `report_batches`：`-subject` と `-db` が同じ batch loop を通る。1 回の検索で全形式を書き、`for_batch` の引数は全形式の和（`ReportedAsks::or`） | CLI の `run_inner` は 1 形式で、ライブラリは 1 回の検索で全形式を書く |
 | HSP の subject | `FormatObserver::database_subjects`（`ReportedSubject`：OID、`saccver`、長さ）。`HspRecord::s_idx` は database の順序 ID（`gnl\|BL_ORD_ID\|n` の n） | engine の `Hit::s_idx` は報告の rank で、バッチごとに意味が変わる。ID は表形式の報告が拒否するときも検索を失敗させない（`library_subject`） |
 | `-parse_deflines` | `read_inputs(&search, query, b"")`。query の id のスコープは各 program が batch を切る所で作る（`query_batch::QueryScopes`、線 RG の Q1c） | NCBI は batch ごとにスコープを空にする（outfmt 5 と `-subject` は空にしない）。データベースの配列は報告する batch のスコープに query の id を尋ねるだけ |
-| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。範囲の拒否は outfmt 11 を求める検索で行う（`check_archive_inputs`）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。どちらも記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
+| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。`-parse_deflines` で最初の語に範囲のある record は、archive と search strategy に NCBI と同じ Seq-hist alignment とともに書く（読み手がその record に印を付け、保持した defline から読む。line RG-XT U11 で拒否をやめた）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。この拒否は記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
 | BLASTN のバッチ | `QueryBatchSizes::of_database`：全体の文字数（リストがあっても全体）で `CBatchSizeMixer` を始める | `run_in_pool` と同じ値 |
 | archive | `ReportOutputs::finish_archive`：失敗と、どの archive にも載らなかったメッセージの error archive を CLI と同じく書く | `PrintErrorArchive` |
 
@@ -639,7 +639,7 @@ NCBI の行番号は固定した tree（NCBI BLAST+ 2.17.0、`598d8ae6`）のも
 
 | # | Rust（`losat::api`） | Python（`pylosat`） | npm の `losat` と LOSAT Web |
 |---|---|---|---|
-| 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
+| 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし（2026-12-26 注: Rust は結果側の `Outcome::subject_row`、`Batch::subject_row` で引く。`SubjectHits` は dev のまま。#2338） | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
 | 2 | ツールと `run` は変えない。`run_collect` は項目の中で決める | `SearchError`、`InputError` が、失敗までの出力（ツールは標準出力、検索は書きかけの報告）と診断の byte を属性で持つ。`message_bytes` はそのまま | 失敗した run の診断（stream 3）と、`-logfile` と `-export_search_strategy` の file（stream 8）を host は既に保つ（ABI v2 §5）。変えない |
 | 3 | ある。record の報告の id（`api::Id`）を足す（受け入れ条件により binding では作らない。`FastaRecord::local_id` は `Query_N`） | `Search.read`。records（番号、id、題、長さ、読み手の警告）を返し、`run`、`batches`、`run_to_file` に `Sequences` の代わりに渡せる | LOSAT Web には record の一覧がある（`register` の `records`：番号、題の最初の語、長さ。ABI v2 §4、§9）。id は報告の id ではなく、読み手の警告は run の stream 3。変えない |
 | 4 | ある（`run`） | `Search.run_into(query, subject, outfmt=, output=)`。出力先を閉じるのは呼び出し側で、返り値は診断を持つ。書き込みのたびに中断の要求を確かめる案は項目の中で確かめる | 既にある（`EngineGateway.run` は出力を `RunOutputSink` に 1 MiB ずつ送る）。変えない |

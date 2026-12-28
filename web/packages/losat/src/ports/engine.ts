@@ -1,7 +1,7 @@
 // Engine port: the application's only view of the search engine. The Wasm implementation
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
-import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import type { RecordKeys, ShownIds } from '../domain/dataset.js';
 import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
@@ -151,26 +151,36 @@ export interface HspRecord {
   readonly out0_subject: readonly [number, number] | null;
   /** 1-based PSI-BLAST iteration round number, present for multi-round `psiblast` searches. */
   readonly round?: number;
+  /** psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose result holds the HSP. */
+  readonly occurrence?: number;
+  /** With `occurrence`: the 1-based query positions of every occurrence of the pattern, as outfmt 0 writes them. */
+  readonly occurrences?: readonly number[];
 }
 
 /**
  * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
  * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
- * records, in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
- * null for a subject for which NCBI's table has no row. One case is not NCBI's (§8): with `-sorthits` 1 to 4, copies of one
- * record (`-db` with the record in two databases) that only the sort brings next to each other keep a row each, where NCBI
- * joins them into one row.
+ * records (and pattern occurrence of psiblast's PHI-BLAST round), in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
+ * null for a subject for which NCBI's table has no row.
  */
 export interface SubjectScores {
   /** The numbers of the HSP records of the subject (`HspRecord`). */
   readonly q_idx: number;
   readonly s_idx: number;
   readonly round?: number;
+  /**
+   * psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose description table the row is in
+   * (outfmt 0 has a table per occurrence); the values are those of the subject's HSPs in that occurrence.
+   */
+  readonly occurrence?: number;
   /** The highest bit score of the subject's HSPs. */
   readonly max_score: number | null;
   /** The sum of their bit scores. */
   readonly total_score: number | null;
-  /** The part of the query that they cover together, in percent. */
+  /**
+   * The part of the query that they cover together, in percent. Also null, alone, for a query without letters (psiblast's
+   * PHI-BLAST results under a record of length 0): `text` has `N/A`, as NCBI's tabular writes its qcovs without `-query_loc`.
+   */
   readonly query_cover: number | null;
   /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */
   readonly e_value: number | null;
@@ -178,7 +188,7 @@ export interface SubjectScores {
   readonly text: SubjectScoresText | null;
 }
 
-/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover. */
+/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover (`N/A` for a query without letters). */
 export interface SubjectScoresText {
   readonly max_score: string;
   readonly total_score: string;
@@ -241,9 +251,17 @@ export interface RuntimeInfo {
    * Absent when the engine read the same records as the table.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it says (ABI v2 §9 *database*). It decides which definition line of a database sequence gives the title that
+   * the run's outputs show: under a list, the first line that the list keeps; without one, the record's first line. False
+   * without a list and for a list that gave no ID (a list file of comments only; `-taxids` without the taxonomy file and
+   * without `-no_taxid_expansion`). Absent for a run of `-subject` and where the engine sent no answer.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /** One input of a run: the exact FASTA bytes of the run snapshot and their record table. */
@@ -259,7 +277,7 @@ export interface EngineInput {
    * the run with InputMismatchError, before searching, if they differ (plan §5.4), unless
    * `assembled` is true.
    */
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Because NCBI's line reader keeps line-end state across parts,

@@ -49,8 +49,9 @@ pub(super) struct SubjectFrames {
 /// A read of a `-db` subject that fails is the error.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
-/// (`BLAST_GetAllTranslations`, c++/src/algo/blast/core/blast_util.c:1045), :1318-1330
-/// (`s_GetMinimumSubjSeqLen`) and :1429-1432 (the subject loop skips a shorter subject).
+/// (`BLAST_GetAllTranslations`, c++/src/algo/blast/core/blast_util.c:1045),
+/// blast_engine.c:1318-1330 (`s_GetMinimumSubjSeqLen`) and :1429-1432 (the subject loop skips a
+/// shorter subject).
 pub(super) fn subject_frames(
     subjects: Subjects<'_>,
     s_idx: usize,

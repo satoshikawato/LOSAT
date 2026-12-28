@@ -438,6 +438,10 @@ fn a_block_cut_carries_its_records_without_moving_an_entry() {
 // each run its own slot in the items' order, so each block's table equals a fresh build of its
 // batches (runs read in another order, or one slot per record, put hits in other places).
 #[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
 fn a_carried_record_of_several_runs_keeps_their_slots() {
     let (query, locs, batch_ends) = make_query_and_batches(
         0x5678_9abc_def0_1234,

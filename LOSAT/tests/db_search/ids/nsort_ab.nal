@@ -1,0 +1,5 @@
+#
+# Alias file of line WPUB, SORT
+#
+TITLE nsort_ab (two databases, parsed Seq-ids)
+DBLIST nsort_a nsort_b

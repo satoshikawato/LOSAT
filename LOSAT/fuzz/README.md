@@ -12,12 +12,12 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 | `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
-| `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML of the types that the programs read, as values |
+| `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML, as values: the types of the files that the next five targets read, but for search strategies, and two types that such files hold (`Seq-annot`, `Bioseq`) |
 | `asn_pssm` | `-in_pssm` of psiblast and tblastn, the profiles of makeprofiledb |
-| `asn_archive` | BLAST archives: blast_formatter in formats 0, 5, 6, 11, 15 and 17, and the reader of rpsbproc |
+| `asn_archive` | BLAST archives: blast_formatter in formats 0, 5, 6, 11, 15 and 17, and rpsbproc's readers of archives and of BLAST XML |
 | `asn_strategy` | `-import_search_strategy` of blastn, blastp, blastx, tblastn and tblastx |
-| `asn_seq_entry` | `-input_type asn1_txt` and `asn1_bin` of makeblastdb, and its `-mask_data` |
-| `defline_ber` | the records of a database's header file |
+| `asn_seq_entry` | `-input_type asn1_txt` and `asn1_bin` of makeblastdb with the binary definition lines of the entries, and its `-mask_data` |
+| `defline_ber` | one record of a database's header file |
 
 A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
 checks are on), a hang, an allocation past the limit and a report of the address sanitizer are findings.
@@ -27,6 +27,14 @@ reads databases changes the files of a fixture and cannot remove one, so a file 
 another is missing is not read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No
 fixture has a GI mask (`.gni`, `.gno`, `.gnd`), so the `.?og` files, which only its reader opens, are not
 read.
+
+Not read by the `asn_` targets either:
+
+- delta sequences whose literals state more than 2^26 letters in all: makeblastdb allocates the length
+  that they state, as NCBI's does, so the allocation is no finding, and `asn_seq_entry` does not expand them;
+- the second reading of an archive that blast_formatter makes with `-logfile` (`next_request`);
+- the merging of the masks read, by sequence (`MaskedRangeSet::insert`): `asn_seq_entry` stops at the
+  objects of the mask file.
 
 ## Use (Linux x86-64)
 
@@ -50,8 +58,9 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
 2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the
    release binary and NCBI BLAST+ 2.17.0 on them. It prints the path to open: a database, except for
-   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files; for `seqdb_lists`, the `asn_` targets
-   and `defline_ber` it writes `<dir>/file` and prints how a program reads it.
+   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files. For the targets of one file it writes
+   `<dir>/file`; for `asn_pssm`, `asn_archive`, `asn_strategy` and `asn_seq_entry` it prints the command
+   that reads it (what follows a `#` is the variant for other files), for the others what the file is.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
    (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`,
    `src/report/serial/asn_types/damaged_asn_tests.rs`), which run in

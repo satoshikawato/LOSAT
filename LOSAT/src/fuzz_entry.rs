@@ -15,8 +15,9 @@
 //! bytes. A length past the end takes what is left; of two chunks of one file the last counts; a file
 //! without a chunk is the fixture's own. So one input can damage two files that must agree.
 //!
-//! An input of the other targets is the bytes of one file, after no byte (`seqdb_lists`, `asn_pssm`,
-//! `defline_ber`), one byte or two (`asn_document`) that say how it is read ([`OneFile`]).
+//! An input of the other targets is the bytes of one file (of `defline_ber`, of one record of a header
+//! file), after no byte (`seqdb_lists`, `asn_pssm`, `defline_ber`), one byte or two (`asn_document`)
+//! that say how it is read ([`OneFile`]).
 //!
 //! Two more environment variables turn a target into a tool instead (`LOSAT/fuzz/README.md`):
 //! `LOSAT_FUZZ_SEEDS=<dir>` writes the target's seed inputs to `<dir>` and ends the process;
@@ -27,8 +28,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::seqdb::exercise_tests::{
-    exercise, file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_sqlite,
-    read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally, Trace,
+    exercise, file_gis, header_records, read_isams, read_lists, read_lmdb_files, read_pigs,
+    read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally, Trace,
 };
 use crate::seqdb::{SeqDb, SeqType};
 
@@ -367,15 +368,27 @@ struct OneFile {
     head: usize,
     /// Reads the file (the second argument) as the head says.
     read: fn(&[u8], &[u8], &mut Trace),
-    /// How a head reads the file, in words.
+    /// How a head reads the file: a command line (for `sh`) where a program reads such a file, with
+    /// `FILE` in place of its path, else words.
     describe: fn(&[u8]) -> String,
     /// The files under `LOSAT/tests` that seeds are made of, each a directory and the ends of the
     /// names taken, with the heads that read them.
     seeds: Vec<(&'static str, &'static [&'static str], Heads)>,
+    /// The inputs, without their heads, that a seed file (its path and its inflated bytes) gives.
+    inputs: fn(&Path, Vec<u8>) -> Vec<Vec<u8>>,
 }
 
-/// The heads of a seed file, from its name and its number among those of its directory.
-type Heads = fn(&str, usize) -> Vec<u8>;
+/// The head of a seed, from the name of its file, the file's number among those of its directory and
+/// the seed's bytes.
+type Heads = fn(&str, usize, &[u8]) -> Vec<u8>;
+
+/// The seed of a file that is read as a whole ([`OneFile::inputs`]).
+fn whole(_: &Path, file: Vec<u8>) -> Vec<Vec<u8>> {
+    vec![file]
+}
+
+/// LOSAT's directory, for the paths in the command lines printed.
+const LOSAT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// The largest seed file, and the most seeds of a target that read their file and that do not.
 const MAX_SEED: u64 = 64 << 10;
@@ -391,6 +404,11 @@ const ARCHIVES: &str = "tests/blast_formatter/in";
 const ARCHIVES_FROM: &str = "tests/blast_formatter";
 const RPSBPROC: &str = "tests/fixtures/rpsbproc/arch";
 const ENTRIES: &str = "tests/fixtures/asn1/makeblastdb/in";
+/// The entries of the cases of the object manager and of the titles.
+const ENTRIES_OM: &str = "tests/fixtures/asn1/makeblastdb/in/om";
+const ENTRIES_D3C6: &str = "tests/fixtures/asn1/makeblastdb/in/d3c6";
+/// Seq-entries in BER as other encoders may write it.
+const ENTRIES_BER: &str = "tests/fixtures/asn1/ber";
 const MASKS: &str = "tests/seqdb/mask_parse";
 
 /// The number of the value of `values` that `is` holds for.
@@ -423,22 +441,32 @@ fn document() -> OneFile {
             )
         },
         seeds: vec![
-            (PSSM, &[".asn", ".asnb", ".xml", ".gz"], |name, _| {
+            (PSSM, &[".asn", ".asnb", ".xml", ".gz"], |name, _, _| {
                 head(name, named::PSSMWITHPARAMETERS)
             }),
-            (ARCHIVES, &[".asn", ".asnb", ".xml"], |name, _| {
+            (ARCHIVES, &[".asn", ".asnb", ".xml"], |name, _, _| {
                 head(name, named::BLAST4_ARCHIVE)
             }),
-            (ENTRIES, TEXT, |name, _| head(name, named::SEQ_ENTRY)),
-            (ENTRIES, BINARY, |name, _| head(name, named::SEQ_ENTRY)),
-            (ENTRIES, TEXT, |name, _| head(name, named::BIOSEQ_SET)),
-            (MASKS, &[".asn", ".asnt", ".asnb"], |name, _| {
+            (ENTRIES, TEXT, |name, _, _| head(name, named::SEQ_ENTRY)),
+            (ENTRIES, BINARY, |name, _, _| head(name, named::SEQ_ENTRY)),
+            (ENTRIES, TEXT, |name, _, _| head(name, named::BIOSEQ_SET)),
+            (ENTRIES_OM, &[".asn", ".asnb"], |name, _, _| {
+                head(name, named::SEQ_ENTRY)
+            }),
+            (ENTRIES_D3C6, &[".asn", ".asnb"], |name, _, _| {
+                head(name, named::SEQ_ENTRY)
+            }),
+            (ENTRIES_BER, BINARY, |name, _, _| {
+                head(name, named::SEQ_ENTRY)
+            }),
+            (MASKS, &[".asn", ".asnt", ".asnb"], |name, _, _| {
                 head(name, named::BLAST_DB_MASK_INFO)
             }),
-            ("tests/seqdb/db", &[".phr", ".nhr"], |_, _| {
+            ("tests/seqdb/db", &[".phr", ".nhr"], |_, _, _| {
                 vec![1, number_of(&ROOTS, |&of| of == named::BLAST_DEF_LINE_SET)]
             }),
         ],
+        inputs: whole,
     }
 }
 
@@ -448,14 +476,20 @@ fn pssm() -> OneFile {
         read: |_, file, trace| {
             crate::algorithm::pssm_search::exercise_tests::read_pssm_file(file, trace)
         },
-        describe: |_| "-in_pssm FILE; the profile of makeprofiledb".to_string(),
+        describe: |_| {
+            format!(
+                "psiblast -in_pssm FILE -db {LOSAT}/tests/seqdb/db/prot_v4; \
+                 echo FILE > LIST; makeprofiledb -in LIST -out DB # -binary: a binary file"
+            )
+        },
         seeds: vec![
-            (PSSM, TEXT, |_, _| vec![]),
-            (PSSM, BINARY, |_, _| vec![]),
-            (PSSM, XML, |_, _| vec![]),
-            (PROFILES, TEXT, |_, _| vec![]),
-            (PROFILES, BINARY, |_, _| vec![]),
+            (PSSM, TEXT, |_, _, _| vec![]),
+            (PSSM, BINARY, |_, _, _| vec![]),
+            (PSSM, XML, |_, _, _| vec![]),
+            (PROFILES, TEXT, |_, _, _| vec![]),
+            (PROFILES, BINARY, |_, _, _| vec![]),
         ],
+        inputs: whole,
     }
 }
 
@@ -470,10 +504,7 @@ fn archive() -> OneFile {
     }
     // Half of the archives name their database by its path from this directory. The process stays in
     // its own, where libFuzzer finds the corpus.
-    std::env::set_var(
-        "BLASTDB",
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(ARCHIVES_FROM),
-    );
+    std::env::set_var("BLASTDB", Path::new(LOSAT).join(ARCHIVES_FROM));
     OneFile {
         head: 1,
         read: |head, file, trace| match head[0] % (RPSBPROC_HEAD + 1) {
@@ -481,26 +512,39 @@ fn archive() -> OneFile {
             format => format_archive_as(format, file, trace),
         },
         describe: |head| match head[0] % (RPSBPROC_HEAD + 1) {
-            RPSBPROC_HEAD => "rpsbproc -i FILE".to_string(),
+            RPSBPROC_HEAD => {
+                format!("rpsbproc -i FILE -d {LOSAT}/tests/fixtures/rpsbproc/data")
+            }
             format => format!(
-                "BLASTDB=LOSAT/{ARCHIVES_FROM} blast_formatter -archive FILE -outfmt {}",
+                "BLASTDB={LOSAT}/{ARCHIVES_FROM} blast_formatter -archive FILE -outfmt {}",
                 FORMATS[usize::from(format)]
             ),
         },
         seeds: vec![
-            (ARCHIVES, TEXT, |_, number| vec![format_of(number)]),
-            (ARCHIVES, BINARY, |_, number| vec![format_of(number)]),
-            (ARCHIVES, XML, |_, number| vec![format_of(number)]),
-            ("tests/fixtures/archive_read", &[""], |_, number| {
+            (ARCHIVES, TEXT, |_, number, _| vec![format_of(number)]),
+            (ARCHIVES, BINARY, |_, number, _| vec![format_of(number)]),
+            (ARCHIVES, XML, |_, number, _| vec![format_of(number)]),
+            ("tests/fixtures/archive_read", &[""], |_, number, _| {
                 vec![format_of(number)]
             }),
-            (RPSBPROC, TEXT, |_, _| vec![RPSBPROC_HEAD]),
+            (RPSBPROC, TEXT, |_, _, _| vec![RPSBPROC_HEAD]),
+            (RPSBPROC, XML, |_, _, _| vec![RPSBPROC_HEAD]),
         ],
+        inputs: whole,
     }
 }
 
 fn strategy() -> OneFile {
     use crate::api::exercise_tests::{read_strategy_file, PROGRAMS};
+    /// The number of the program that a strategy in text names.
+    fn program_of(strategy: &[u8]) -> Option<usize> {
+        const BEFORE: &[u8] = b"program \"";
+        let at = strategy.windows(BEFORE.len()).position(|w| w == BEFORE)?;
+        let name = strategy[at + BEFORE.len()..].split(|&b| b == b'"').next()?;
+        PROGRAMS
+            .iter()
+            .position(|(_, program)| program.as_bytes() == name)
+    }
     OneFile {
         head: 1,
         read: |head, file, trace| read_strategy_file(head[0], file, trace),
@@ -508,14 +552,12 @@ fn strategy() -> OneFile {
             let (_, name) = PROGRAMS[usize::from(head[0]) % PROGRAMS.len()];
             format!("{name} -import_search_strategy FILE")
         },
-        // A strategy's name starts with that of its program; one of a program that is not here goes
-        // to the others in turn.
-        seeds: vec![(STRATEGIES, &[".ss"], |name, number| {
-            let program = PROGRAMS
-                .iter()
-                .position(|(_, program)| name.split('.').next() == Some(program));
-            vec![program.unwrap_or(number % PROGRAMS.len()) as u8]
+        // A strategy goes to the program that it names: most others refuse it before they read its
+        // options. The programs take those that name none in turn.
+        seeds: vec![(STRATEGIES, &[".ss"], |_, number, strategy| {
+            vec![program_of(strategy).unwrap_or(number % PROGRAMS.len()) as u8]
         })],
+        inputs: whole,
     }
 }
 
@@ -524,17 +566,27 @@ fn seq_entry() -> OneFile {
     OneFile {
         head: 1,
         read: |head, file, trace| read_makeblastdb_input(head[0], file, trace),
-        describe: |head| {
-            format!(
-                "makeblastdb {} FILE",
-                KINDS[usize::from(head[0]) % KINDS.len()]
-            )
+        describe: |head| match usize::from(head[0]) % KINDS.len() {
+            2 => format!(
+                "makeblastdb -in {LOSAT}/tests/seqdb/mask_nucl.fna -dbtype nucl {} FILE -out DB",
+                KINDS[2]
+            ),
+            kind => format!(
+                "makeblastdb -in FILE {} -dbtype nucl -out DB # -dbtype prot: protein entries",
+                KINDS[kind]
+            ),
         },
         seeds: vec![
-            (ENTRIES, TEXT, |_, _| vec![0]),
-            (ENTRIES, BINARY, |_, _| vec![1]),
-            (MASKS, &[".asn", ".asnt", ".asnb"], |_, _| vec![2]),
+            (ENTRIES, TEXT, |_, _, _| vec![0]),
+            (ENTRIES, BINARY, |_, _, _| vec![1]),
+            (ENTRIES_OM, TEXT, |_, _, _| vec![0]),
+            (ENTRIES_OM, BINARY, |_, _, _| vec![1]),
+            (ENTRIES_D3C6, TEXT, |_, _, _| vec![0]),
+            (ENTRIES_D3C6, BINARY, |_, _, _| vec![1]),
+            (ENTRIES_BER, BINARY, |_, _, _| vec![1]),
+            (MASKS, &[".asn", ".asnt", ".asnb"], |_, _, _| vec![2]),
         ],
+        inputs: whole,
     }
 }
 
@@ -544,9 +596,29 @@ fn defline() -> OneFile {
         read: |_, file, trace| crate::seqid::exercise_tests::read_deflines(file, trace),
         describe: |_| "a record of the header file (.phr, .nhr) of a database".to_string(),
         seeds: vec![
-            ("tests/seqdb/db", &[".phr", ".nhr"], |_, _| vec![]),
-            ("tests/fixtures/asn1/ber", BINARY, |_, _| vec![]),
+            (
+                "tests/seqdb/db",
+                &[
+                    "prot_v4.phr",
+                    "prot_ids_v4.phr",
+                    "seqp.phr",
+                    "user-column-db.phr",
+                    "nucl_v4.nhr",
+                    "seqn.nhr",
+                ],
+                |_, _, _| vec![],
+            ),
+            (
+                "tests/db_search/ids",
+                &["prot_v4.phr", "nucl_v4.nhr"],
+                |_, _, _| vec![],
+            ),
         ],
+        // The database of the header file is opened, whose index says where each record ends.
+        inputs: |path, _| {
+            let protein = path.extension().is_some_and(|ext| ext == "phr");
+            header_records(&path.with_extension(""), protein)
+        },
     }
 }
 
@@ -558,19 +630,23 @@ fn lists() -> OneFile {
         seeds: vec![(
             "tests/db_search/idlist",
             &crate::seqdb::exercise_tests::ID_LIST_FILES,
-            |_, _| vec![],
+            |_, _, _| vec![],
         )],
+        inputs: whole,
     }
 }
 
-/// The seed inputs of a target of one file: of its files of at most [`MAX_SEED`] bytes, inflated
-/// where they are compressed, at most [`MAX_SEEDS`] that a reader opens and that none does, spread
-/// evenly over each directory's names, whose first letters are the kind of a case.
+/// The seed inputs of a target of one file, each under a name of its own: of its files of at most
+/// [`MAX_SEED`] bytes, inflated where they are compressed, at most [`MAX_SEEDS`] that a reader opens
+/// and that none does, spread evenly over each directory's names, whose first letters are the kind of
+/// a case.
 fn one_file_seeds(target: &OneFile) -> Vec<(String, Vec<u8>)> {
     use std::io::Read;
     let mut read: [Vec<(String, Vec<u8>)>; 2] = Default::default();
+    // Of all seeds of the target: a file taken twice with other heads gives two names.
+    let mut number = 0;
     for (dir, ends, heads) in &target.seeds {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        let path = Path::new(LOSAT).join(dir);
         let mut names: Vec<String> = std::fs::read_dir(&path)
             .unwrap()
             .map(|entry| entry.unwrap())
@@ -579,24 +655,28 @@ fn one_file_seeds(target: &OneFile) -> Vec<(String, Vec<u8>)> {
             .filter(|name| ends.iter().any(|end| name.ends_with(end)))
             .collect();
         names.sort();
-        for (number, name) in names.iter().enumerate() {
-            let file = std::fs::File::open(path.join(name)).unwrap();
+        for (place, name) in names.iter().enumerate() {
+            let path = path.join(name);
+            let file = std::fs::File::open(&path).unwrap();
             let bytes: Box<dyn Read> =
                 match crate::blastinput::compressed::compression_of_name(Path::new(name)) {
                     Some(compression) => compression.decoder(file),
                     None => Box::new(file),
                 };
-            let mut input = heads(name, number);
-            let head = input.len();
+            let mut file = Vec::new();
             // A file that does not inflate is a seed as far as it goes.
-            let _ = bytes.take(MAX_SEED + 1).read_to_end(&mut input);
-            if (input.len() - head) as u64 > MAX_SEED {
+            let _ = bytes.take(MAX_SEED + 1).read_to_end(&mut file);
+            if file.len() as u64 > MAX_SEED {
                 continue;
             }
-            let mut trace = Trace::default();
-            (target.read)(&input[..head], &input[head..], &mut trace);
-            let label = format!("{number:04}-{}-{name}", dir.replace('/', "-"));
-            read[usize::from(trace.opened == 0)].push((label, input));
+            for bytes in (target.inputs)(&path, file) {
+                let head = heads(name, place, &bytes);
+                let mut trace = Trace::default();
+                (target.read)(&head, &bytes, &mut trace);
+                let label = format!("{number:04}-{}-{name}", dir.replace('/', "-"));
+                number += 1;
+                read[usize::from(trace.opened == 0)].push((label, [head, bytes].concat()));
+            }
         }
     }
     read.into_iter()
@@ -624,8 +704,9 @@ struct State {
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 
-/// Prepares the target `name`: copies its fixtures and reads them once, so that what a process
-/// computes once is computed from intact files.
+/// Prepares the target `name`. One that reads database files copies its fixtures and reads them once,
+/// so that what a process computes once is computed from intact files; a target of one file reads
+/// nothing before its first input.
 fn start(name: &str) {
     let work = work_dir();
     let target = match name {
@@ -675,9 +756,11 @@ fn run(data: &[u8]) {
             match unpack {
                 Some(dir) => {
                     std::fs::create_dir_all(&*dir).unwrap();
-                    let path = dir.join("file");
+                    let path = std::path::absolute(dir.join("file")).unwrap();
                     std::fs::write(&path, file).unwrap();
-                    eprintln!("{}: {}", path.display(), (target.describe)(head));
+                    let path = path.display().to_string();
+                    let how = (target.describe)(head).replace("FILE", &path);
+                    eprintln!("{path}: {how}");
                 }
                 None => (target.read)(head, file, &mut Trace::default()),
             }

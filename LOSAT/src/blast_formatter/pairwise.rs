@@ -761,7 +761,7 @@ struct SourceShown {
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_runs`); `display` `-num_alignments`, the view
 /// and `-html` (`HitReads`); `psi_task` whether every hit counts as shown
-/// (`refuse_shown_titles`); `links` the run's links with `-html`. The models of the reads of the
+/// (`shown_subjects`); `links` the run's links with `-html`. The models of the reads of the
 /// queries' hits come with them where `reads_lines` or a Bioseq with lines of its own asked for
 /// them (`shown_lines`; else none), for `note_shown_subjects_read`.
 fn shown_sources<'a, 'db>(
@@ -861,7 +861,7 @@ fn shown_sources<'a, 'db>(
         PairwiseView::QueryAnchored { .. } => 0,
     };
     let refusals = &records.title_refusals;
-    refuse_shown_titles(planned, refusals, &shown, table, (headings, psi_task))?;
+    refuse_shown_titles(planned, refusals, &shown, table, headings)?;
     let sources = &subjects.sources;
     refuse_description_lines((planned, table), sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
@@ -2908,7 +2908,7 @@ impl<'a> HitReads<'a> {
 /// `-html`, and the description line. Where the report prints any heading or description line,
 /// they count as read of a `-subject` Bioseq shown in a hit that is not its first Seq-align's
 /// (`PlannedQuery::runs` past `hits`) and of every hit where each counts as shown (`every_hit`, a
-/// PSI-BLAST report: `refuse_shown_titles`). With them the models, by query (`None` for one
+/// PSI-BLAST report). With them the models, by query (`None` for one
 /// without a hit).
 fn shown_lines<'a>(
     planned: &[PlannedQuery<'a>],
@@ -3045,7 +3045,7 @@ fn identify_row_sequences(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The subjects, by subject index of the object's `sources` sources, whose titles the report may
-/// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
+/// read: those of the hits that it shows (every one under `every_hit`, a PSI-BLAST report) and the
 /// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
 /// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
 fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
@@ -3070,22 +3070,21 @@ fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool)
 /// refused: NCBI makes a subject's title for its description line (`described_runs`, `table` as
 /// there), but not where the line shows another Bioseq's (`shown`: `described_by_other`), and for
 /// its alignment heading, which only outfmt 0 has (the first `headings` hits; 0 at outfmt 1 to
-/// 4). In a PSI-BLAST report (`every_hit`) every hit counts as shown. The walk is over the
-/// refused Bioseqs: none where LOSAT makes every title. Line RG-F3 item WKF-L3, review 20 (cells
-/// `r20_n4` to `r20_n6`, NCBI BLAST+ 2.17.0 with its warning only where it makes the title).
+/// 4), a PSI-BLAST report's too. The walk is over the refused Bioseqs: none where LOSAT makes
+/// every title. Line RG-F3 item WKF-L3, review 20 (cells `r20_n4` to `r20_n6`, NCBI BLAST+ 2.17.0
+/// with its warning only where it makes the title).
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
     refusals: &[super::tabular::TitleRefusal],
     shown: &[SourceShown],
     table: (ReportSort, bool, usize),
-    (headings, every_hit): (usize, bool),
+    headings: usize,
 ) -> Result<()> {
     if refusals.is_empty() {
         return Ok(());
     }
     for pq in planned {
-        let count = if every_hit { usize::MAX } else { headings };
-        let headed = first_runs(pq, (table.0, table.1, count));
+        let headed = first_runs(pq, (table.0, table.1, headings));
         let described = described_runs(pq, table);
         if let Some((_, what)) = refusals
             .iter()

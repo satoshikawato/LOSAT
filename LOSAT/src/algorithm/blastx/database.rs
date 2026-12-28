@@ -1144,7 +1144,7 @@ impl ReportedSubjects {
     /// holder besides its record (`shared::HolderTables`), which decides whether the reports write
     /// the record of a holder (`shown_records`).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn for_batch(
+    pub(crate) fn for_batch<'q>(
         database: &BlastxDatabase,
         subjects: Subjects<'_>,
         batches: &mut [BatchResults],
@@ -1166,7 +1166,7 @@ impl ReportedSubjects {
             Option<crate::report::pairwise::PairwiseReading>,
         ),
         holder_tables: shared::HolderTables,
-        (prefetch_queries, finds): (shared::PrefetchQueries<'_>, BatchFinds),
+        (prefetch_queries, finds): (shared::PrefetchQueries<'q>, &'q BatchFinds),
     ) -> Result<Self> {
         let seen = finds.numbered();
         let prefetch_queries = finds.left_out_of(prefetch_queries);
@@ -1591,8 +1591,12 @@ impl ReportedSubjects {
             reported.title_decodes =
                 shared::title_decodes(&database.db, &reported.ordinals, database.program);
         }
-        reported.finds = finds;
         Ok(reported)
+    }
+
+    /// The batch's reported subjects with the batch's finds `finds`, those given to `for_batch`.
+    pub(crate) fn with_finds(self, finds: BatchFinds) -> Self {
+        Self { finds, ..self }
     }
 
     /// NCBI's prefetch of the query batch whose hit lists are `batches` (renamed to ranks by

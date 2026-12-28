@@ -414,7 +414,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
                     Some(0),
                     &crate::seqid::relation::QueryIndex::default,
                 ),
-                Default::default(),
+                &Default::default(),
             ),
         )
         .unwrap();
@@ -509,7 +509,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                     Some(0),
                     &crate::seqid::relation::QueryIndex::default,
                 ),
-                Default::default(),
+                &Default::default(),
             ),
         )
         .unwrap();

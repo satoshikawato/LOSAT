@@ -489,7 +489,7 @@ impl ArchiveBatch<'_> {
                                     Some(queries_before),
                                     &crate::seqid::relation::QueryIndex::default,
                                 ),
-                                Default::default(),
+                                &Default::default(),
                             ),
                         )
                         .map_err(reported_error)?,

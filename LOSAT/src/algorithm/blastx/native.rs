@@ -1747,12 +1747,12 @@ impl BatchPrefetch {
     /// loaded); the answer of `common::database::BatchPrefetch` (the one producer, of the batch
     /// alone; review 1 of line DBID pf7, M2), in the scope of the batch of `queries` (numbered
     /// `batch`, its first query in the run): a subject that it finds as a query is not looked up.
-    pub(super) fn report_read(
+    pub(super) fn report_read<'q>(
         &self,
         titles: &super::database::BatchTitles,
-        finds: &super::database::BatchFinds,
+        finds: &'q super::database::BatchFinds,
         batch: usize,
-        queries: &crate::algorithm::common::database::PrefetchQueries<'_>,
+        queries: &crate::algorithm::common::database::PrefetchQueries<'q>,
     ) -> crate::report::db_subject::ReportRead {
         if self.fails {
             return crate::report::db_subject::ReportRead {
@@ -1911,6 +1911,19 @@ fn xml_report_cut(
     })
 }
 
+/// The queries that the prefetch of the batch after the run's `queries_before` queries asks: those
+/// of the batch's scope `scope`, or of the run's scopes under `-parse_deflines` (`shown`). Made
+/// anew for each reader: each one borrows the batch's finds for its own time
+/// (`BatchFinds::left_out_of`).
+fn batch_queries<'q>(
+    queries_before: usize,
+    scope: &'q dyn Fn() -> crate::seqid::relation::QueryIndex,
+    shown: Option<crate::seqid::relation::FindsAtPrefetch<'q>>,
+) -> crate::algorithm::common::database::PrefetchQueries<'q> {
+    crate::algorithm::common::database::PrefetchQueries::new(0, Some(queries_before), scope)
+        .shown_by(shown)
+}
+
 pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
@@ -2023,12 +2036,8 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
         queries.held(checked, &*refusals)
     };
-    let prefetch_queries = crate::algorithm::common::database::PrefetchQueries::new(
-        0,
-        Some(queries_before),
-        batch_scope,
-    )
-    .shown_by(query_scopes.and_then(|scopes| scopes.at_prefetch()));
+    let at_prefetch = query_scopes.and_then(|scopes| scopes.at_prefetch());
+    let prefetch_queries = batch_queries(queries_before, batch_scope, at_prefetch);
     let read = prefetch.report_read(&titles, &finds, queries_before, &prefetch_queries);
     let x_t = super::x_timing::lap();
     let reported = ReportedSubjects::for_batch(
@@ -2057,10 +2066,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             crate::blastinput::app::Program::Blastx,
             matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
         ),
-        (prefetch_queries, finds),
+        (
+            batch_queries(queries_before, batch_scope, at_prefetch),
+            &finds,
+        ),
     );
     super::x_timing::run(XRun::Titles, x_t);
-    let mut reported = reported.map_err(reported_error)?;
+    let mut reported = reported.map_err(reported_error)?.with_finds(finds);
     // `-db_soft_mask` and `-db_hard_mask`: the rows of outfmt 0 to 4 show the stored masks in
     // lower case (`ReportedSubjects::shown_db_masks`).
     if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise.is_some()) {
@@ -2103,7 +2115,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 results,
                 options.gapped,
                 &reported
-                    .finding(prefetch_queries)
+                    .finding(batch_queries(queries_before, batch_scope, at_prefetch))
                     .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
             )
             .map_err(reported_error)?;

@@ -2804,47 +2804,11 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             .is_some_and(|&first| first != id.alternative())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2786
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1540-1546
-    /// The name that NCBI's `CScope::GetAccVer` gives for `id` (`forced_accession`) where no
-    /// lookup resolved its own handle before: of the Bioseq that the data sources find for it, the
-    /// query Bioseqs' first, not of the one that the scope found before for another id that
-    /// matches it (cell `mf3_d60_bnu_gall` of review 16, NCBI BLAST+ 2.17.0 rc 0:
-    /// `gb|AB000001|` after `gb|AB000001.1|NAMEX`). `None` where the scope's Bioseq gives the name:
-    /// a query Bioseq's id, a query location's (its lookup resolves the handle first), an accession
-    /// with a version, an id that the data source does not find; `Some(None)` where several
-    /// Bioseqs match it alike.
-    pub(super) fn data_source_name<'i>(
-        &'i self,
-        id: &'i ParsedSeqId,
-    ) -> Option<Option<&'i ParsedSeqId>> {
-        if is_acc_ver(id) {
-            return None;
-        }
-        let entry = self.id_entry(id);
-        let found = self.with_blockers(|blockers| {
-            if (self.query_bioseqs_holding(&entry, id, blockers)).is_some() {
-                return None;
-            }
-            let found = subject_finds(
-                &self.subject_ids,
-                None,
-                (self.subjects, self.tied),
-                &entry.own,
-                id,
-                blockers,
-                || self.handle_ranks(),
-            );
-            match found.or_else(SubjectMiss::taken) {
-                Ok(Some(Finds::One(at))) => Some(Some(at)),
-                Ok(Some(Finds::Several)) => Some(None),
-                Ok(None) | Err(_) => None,
-            }
-        })?;
-        let located = (self.queries.iter())
-            .filter_map(|query| query.location.as_ref())
-            .any(|location| handle_key(location) == handle_key(id));
-        (!located).then(|| found.map(|at| forced_accession(id, self.subjects[at].ids())))
+    /// The names of the two Seq-ids of the object's Seq-align `at` in the SAM report, the query's
+    /// first ([`SubjectScope::sam_names`]); `None` where the object has no scope of `-subject`
+    /// Bioseqs, or the scope's lookups ended before the Seq-align's result set.
+    pub(super) fn sam_names(&self, at: usize) -> Option<[Option<&ParsedSeqId>; 2]> {
+        self.subject_scope()?.sam_names(at)
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now
@@ -8576,6 +8540,8 @@ pub(super) struct SubjectScope {
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
+    /// The names of the SAM records ([`Self::sam_rows`]).
+    sam_names: SamNames,
     /// Whether the second lookup of a printed description line gave another answer than the
     /// line's own Bioseq ([`Self::line_lookups`]): the report's reader asks which
     /// ([`ScopeBioseqs::line_shows`]) only then.
@@ -8598,24 +8564,32 @@ impl HandleState {
     fn is_bound(&self) -> bool {
         self.resolved.is_some() || self.queries.is_some()
     }
-}
 
-/// The binding of a handle in [`SubjectScope`]: the query Bioseqs that the query data source gave
-/// (`HandleState::queries`), or the `-subject` Bioseqs' answer kept (`HandleState::resolved`).
-#[derive(Clone)]
-enum Bound {
-    Queries(Finds),
-    Subjects(ScopeAnswer),
-}
-
-impl Bound {
-    /// The answer of [`SubjectScope::find_after_queries`] that the binding gives.
-    fn answer(self) -> std::result::Result<ScopeAnswer, Finds> {
-        match self {
-            Bound::Queries(queries) => Err(queries),
-            Bound::Subjects(answer) => Ok(answer),
+    /// The answer of [`SubjectScope::find_after_queries`] that the binding gives, if bound.
+    fn answer(&self) -> Option<std::result::Result<ScopeAnswer, Finds>> {
+        match &self.resolved {
+            Some((answer, _)) => Some(Ok(answer.clone())),
+            None => self.queries.map(Err),
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-173, 420-430
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 179-210
+/// The names that NCBI's SAM formatter writes for the two Seq-ids of each Seq-align, as the
+/// object's scope found them record by record ([`SubjectScope::sam_rows`]).
+#[derive(Default)]
+struct SamNames {
+    /// The names, by their number in the object's table (`SubjectScope::ids`).
+    ids: FxHashMap<u32, ParsedSeqId>,
+    /// By Seq-align of the object, the numbers of its two names, the query's first
+    /// ([`SamNames::UNDECIDED`]: none). It ends before the result set in which a read throws.
+    rows: Vec<[u32; 2]>,
+}
+
+impl SamNames {
+    /// The number of a name that the input alone does not decide ([`SubjectScope::sam_name`]).
+    const UNDECIDED: u32 = u32::MAX;
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -8627,7 +8601,8 @@ pub(super) enum RowIds<'s> {
     Fields(RowLookups<'s>),
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181, 210
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:48, 54-65, 90-93
-    /// The reference's, then the target's (SAM), of each record in the report's order
+    /// The names of the reference and of the target (SAM), not the Seq-align's own ids
+    /// ([`SubjectScope::sam_rows`]), of each record in the report's order
     /// (`sam_archive::record_order`: the default mode's sort): the query is the reference, or
     /// with `SR` (`subject_reference`) the subject.
     RefTarget { subject_reference: bool },
@@ -8675,15 +8650,9 @@ impl RowIds<'_> {
     ) -> bool {
         let rows = match self {
             RowIds::Fields(lookups) => return lookups.walk(align, look),
-            RowIds::QuerySubject
-            | RowIds::Pairwise { .. }
-            | RowIds::RefTarget {
-                subject_reference: false,
-            } => [Some(0), Some(1)],
-            RowIds::RefTarget {
-                subject_reference: true,
-            } => [Some(1), Some(0)],
+            RowIds::QuerySubject | RowIds::Pairwise { .. } => [Some(0), Some(1)],
             RowIds::TaxSubjects(_) => [Some(1), None],
+            RowIds::RefTarget { .. } => unreachable!("the names' lookups (`sam_rows`)"),
         };
         for row in rows.into_iter().flatten() {
             let Ok(id) = align.seq_id(row) else {
@@ -9009,6 +8978,7 @@ impl SubjectScope {
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
+            sam_names: SamNames::default(),
             shows_other: false,
         }
     }
@@ -9189,14 +9159,8 @@ impl SubjectScope {
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
         let entry = self.ids.entry(id);
-        if let Some(state) = self.state(entry.handle) {
-            let bound = match &state.resolved {
-                Some((answer, _)) => Some(Bound::Subjects(answer.clone())),
-                None => state.queries.map(Bound::Queries),
-            };
-            if let Some(bound) = bound {
-                return bound.answer();
-            }
+        if let Some(answer) = (self.state(entry.handle)).and_then(HandleState::answer) {
+            return answer;
         }
         self.find_unbound(held, entry, id)
     }
@@ -9425,6 +9389,7 @@ impl SubjectScope {
             let Some(set) = plan.sets.get(at).filter(|_| !stopped) else {
                 continue;
             };
+            let first = set.start;
             let set = &plan.alignments[set.clone()];
             let read = match plan.rows {
                 RowIds::Pairwise {
@@ -9434,9 +9399,7 @@ impl SubjectScope {
                 } => self.pairwise_rows(held, set, order, (descriptions, alignments)),
                 RowIds::TaxSubjects(steps) => self.tax_rows(held, set, steps),
                 RowIds::RefTarget { subject_reference } => {
-                    super::sam_archive::record_order(set, subject_reference).is_some_and(|aligns| {
-                        self.walk_rows(held, aligns.iter().copied(), plan.rows)
-                    })
+                    self.sam_rows(held, (first, set), subject_reference)
                 }
                 rows => match plan.numbered {
                     Some(numbered) => self.numbered_rows(held, numbered.own, at),
@@ -9489,6 +9452,104 @@ impl SubjectScope {
             }
         }
         true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-173, 420-430
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-210
+    /// The lookups of the SAM records of the result set `set`, whose first Seq-align is the
+    /// object's `first`: for each record, in the report's order (`sam_archive::record_order`), the
+    /// name of the target's Seq-id and of the reference's ([`Self::sam_name`]), then the
+    /// reference's name is looked up, then the target's. The Seq-align's own ids are not. Keeps the
+    /// names for the writer (`sam_names`); `false` where a read throws (the lookups end there, and
+    /// the set has no names).
+    fn sam_rows(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        (first, set): (usize, &[V<'_>]),
+        subject_reference: bool,
+    ) -> bool {
+        let Some(records) = super::sam_archive::record_order(set, subject_reference) else {
+            return false;
+        };
+        let mut names = vec![[SamNames::UNDECIDED; 2]; set.len()];
+        let reference = usize::from(subject_reference);
+        for (at, align) in records {
+            for row in [1 - reference, reference] {
+                let Ok(id) = align.seq_id(row) else {
+                    return false;
+                };
+                if let Some(name) = self.sam_name(held, id) {
+                    let (number, _) = self.ids.number(name);
+                    (self.sam_names.ids.entry(number)).or_insert_with(|| name.clone());
+                    names[at][row] = number;
+                }
+            }
+            for number in [names[at][reference], names[at][1 - reference]] {
+                if number == SamNames::UNDECIDED {
+                    continue;
+                }
+                let entry = self.ids.at(number);
+                if !(self.state(entry.handle)).is_some_and(HandleState::is_bound) {
+                    let name = self.sam_names.ids[&number].clone();
+                    let _ = self.find_unbound(held, entry, &name);
+                }
+            }
+        }
+        let rows = &mut self.sam_names.rows;
+        rows.resize(first, [SamNames::UNDECIDED; 2]);
+        rows.append(&mut names);
+        true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2786
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1540-1546
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:598-599
+    /// The name that NCBI's SAM formatter gives the Seq-id `id` of a record now
+    /// (`CScope::GetAccVer`): an accession with a version is itself; else the accession of the
+    /// Bioseq that a lookup of `id` itself found before; else that of the Bioseq that the data
+    /// sources find, the queries' first, which binds nothing; `id` where there is none. `None`
+    /// where the input alone does not decide it: several Bioseqs match alike, other handles
+    /// decide whether one is found ([`SubjectMiss::Unsure`]), or `id` has no [`ScopeHandle`]
+    /// (`giim`): NCBI finds none for it here and asks its servers.
+    fn sam_name<'n, 'a: 'n, 'r: 'n>(
+        &mut self,
+        held: ScopeHeld<'_, 'r>,
+        id: &'a ParsedSeqId,
+    ) -> Option<&'n ParsedSeqId> {
+        if let Some(handles) = &mut self.handles {
+            handles.add_ids([id]);
+        }
+        if is_acc_ver(id) {
+            return Some(id);
+        }
+        let entry = self.ids.entry(id);
+        let bound = (self.state(Some(entry.handle?))).and_then(HandleState::answer);
+        let found = match bound.and_then(|answer| held.bioseq_of(answer)) {
+            Some(found) => Some(found),
+            None => {
+                let queries =
+                    (held.queries_hold).and_then(|holds| holds(&entry, id, self.blockers()));
+                let answer = queries.map_or_else(
+                    || Ok(self.finds_in(held, false, &entry.own, id, self.blockers())),
+                    Err,
+                );
+                if matches!(answer, Ok(Err(SubjectMiss::Unsure))) {
+                    return None;
+                }
+                held.bioseq_of(answer)
+            }
+        };
+        match found {
+            None => Some(id),
+            Some(found) => found.map(|(bioseq, _)| forced_accession(id, bioseq.ids())),
+        }
+    }
+
+    /// The names of the two Seq-ids of the object's Seq-align `at`, the query's first
+    /// ([`Self::sam_rows`]; `None`: undecided); `None` where the lookups ended before its set.
+    fn sam_names(&self, at: usize) -> Option<[Option<&ParsedSeqId>; 2]> {
+        let numbers = self.sam_names.rows.get(at)?;
+        Some(numbers.map(|number| self.sam_names.ids.get(&number)))
     }
 
     /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of `aligns`, in

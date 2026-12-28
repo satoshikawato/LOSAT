@@ -101,7 +101,8 @@ struct ReadRecord {
     sort_evalue: Option<f64>,
 }
 
-/// The subjects' names of the object: one slot per distinct Seq-align subject id, its name
+/// The subjects' names of the object: one slot per distinct Seq-align subject id, or per distinct
+/// name where the object's scope gives the names (`ScopeBioseqs::sam_names`), its name
 /// (`forced_accession` of the id and its Bioseq's ids, owned), its subject index and its length
 /// (`subject_reference_length`).
 #[derive(Default)]
@@ -124,8 +125,9 @@ fn sort_evalue(align: &ReadAlign<'_>) -> Option<f64> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, 208-210
 /// One query's Seq-aligns `set` in the order of the records of NCBI's SAM report, which its
-/// formatter makes one by one (`AddRow` looks the reference's Seq-id up, then the target's;
-/// `RowIds::RefTarget`, whose lookups the object's scope replays in this order): in the default
+/// formatter makes one by one (`AddRow` looks the reference's name up, then the target's;
+/// `RowIds::RefTarget`, whose lookups the object's scope replays in this order), each with its
+/// place in the set: in the default
 /// mode the order of its sort before the first record (`MasterStart::order`, the order in which
 /// `SamDocument::query_aligns` writes them), with `SR` (`subject_reference`) the archive's.
 /// `None` where that sort throws, or a Seq-align's Dense-seg does not read: the report ends in the
@@ -134,10 +136,10 @@ fn sort_evalue(align: &ReadAlign<'_>) -> Option<f64> {
 pub(super) fn record_order<'a>(
     set: &[V<'a>],
     subject_reference: bool,
-) -> Option<Vec<ReadAlign<'a>>> {
+) -> Option<Vec<(usize, ReadAlign<'a>)>> {
     let aligns = read_set(set, false);
     if subject_reference {
-        return Some(aligns);
+        return Some(aligns.into_iter().enumerate().collect());
     }
     let mut segments = Segments::default();
     let records = (aligns.iter())
@@ -151,7 +153,7 @@ pub(super) fn record_order<'a>(
         })
         .collect::<Option<Vec<_>>>()?;
     let order = MasterStart::order(&records)?;
-    Some(order.into_iter().map(|at| aligns[at]).collect())
+    Some(order.into_iter().map(|at| (at, aligns[at])).collect())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
@@ -217,14 +219,11 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let prefetches = read.is_some();
     let prefetch = read
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();
-    // The prefetch resolved the handle of every subject id before the first record.
-    let resolved = prefetches && !prefetch.threw;
 
     let spec = SamSpec::parse(&inputs.choice.spec);
     let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
@@ -248,6 +247,7 @@ pub(super) fn print_object(
     };
     let mut lookups = QueryLookups::new();
     for (q, set) in sets.iter().enumerate() {
+        let first = set.start;
         let set = &alignments[set.clone()];
         if set.is_empty() {
             continue;
@@ -266,8 +266,16 @@ pub(super) fn print_object(
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
+        // Where the object's scope found the names of the set's records, they stand for the ids.
+        let names_of = |at| scope.sam_names(first + at);
+        let scope_names = names_of(0).is_some();
+        if scope_names {
+            // NCBI's formatter makes the handles of the Seq-aligns' own ids too.
+            let ids = |row| all.iter().filter_map(move |align| align.seq_id(row).ok());
+            scope.note_handles(ids(0).chain(ids(1)));
+        }
         let mut query_id: Option<(&ParsedSeqId, usize)> = None;
-        for align in &all {
+        for (at, align) in all.iter().enumerate() {
             match align.variant() {
                 "dendiag" if dendiag => {}
                 "denseg" if !dendiag => {}
@@ -284,6 +292,12 @@ pub(super) fn print_object(
                 }
             }
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
+            let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
+            let [id, subject_id] = match names_of(at) {
+                Some([Some(name), Some(subject_name)]) => [name, subject_name],
+                Some(_) => return Err(refused(NAMED_OTHERWISE)),
+                None => [id, subject_id],
+            };
             match query_id {
                 None => {
                     // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
@@ -295,7 +309,7 @@ pub(super) fn print_object(
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));
-                    if inputs.seq_loc_list && !block_sequence {
+                    if !scope_names && inputs.seq_loc_list && !block_sequence {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
@@ -304,14 +318,15 @@ pub(super) fn print_object(
                     query_id = Some((id, if block_sequence { block } else { row }));
                 }
                 Some((first, _)) if first != id => {
-                    return Err(refused(
+                    return Err(refused(if scope_names {
+                        NAMED_OTHERWISE
+                    } else {
                         "Seq-aligns of one query under different query ids, which NCBI \
-                         BLAST+'s SAM formatter lists once in @SQ",
-                    ))
+                         BLAST+'s SAM formatter lists once in @SQ"
+                    }))
                 }
                 Some(_) => {}
             }
-            let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
             let source = subjects.index_of(inputs, &scope, subject_id)?;
             // `@SQ` and the record read the subject's Bioseq.
             inputs
@@ -320,20 +335,20 @@ pub(super) fn print_object(
             let slot = match slots.of_id.get(subject_id) {
                 Some(&slot) => slot,
                 None => {
-                    let named = (!resolved)
-                        .then(|| scope.data_source_name(subject_id))
-                        .flatten();
-                    let reads = Reads {
-                        named,
-                        once: named.is_some() && read_once(subject_id, sets, alignments),
-                    };
-                    let (name, renamed) = reads.name((subject_id, source), &subjects, &scope)?;
-                    let source = if renamed {
-                        subjects.index_of(inputs, &scope, &name)?
+                    let named = if scope_names {
+                        (subject_id.clone(), source)
                     } else {
-                        source
+                        let name = bioseq_name((subject_id, source), &subjects, &scope);
+                        let of_request = BioseqKey::of_subject(&subjects.sources[source]).is_some();
+                        // The formatter looks the name up for the length and the letters.
+                        let source = if of_request && name != *subject_id {
+                            subjects.index_of(inputs, &scope, &name)?
+                        } else {
+                            source
+                        };
+                        (name, source)
                     };
-                    slots.add(subject_id, (name, source), &subjects, spec)?
+                    slots.add(subject_id, named, &subjects, spec)?
                 }
             };
             records.push(ReadRecord {
@@ -346,24 +361,22 @@ pub(super) fn print_object(
         let (query_id, row) = query_id.expect("a result set with alignments");
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185, 208-226
         // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168
-        // The reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
+        // The scope's names are the reference's (`query_id`). Without them
+        // the reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
         // with a version is itself, the row's sequence (`row`); another id names the sequence whose
         // accession the scope gives for it (`ScopeBioseqs::accver_query`). That accession's
         // handle is the query row's one sequence: `@SQ` gives its whole length
         // (`GetBioseqLength`, also of a location), the records its letters and hard clips.
-        let named = if is_acc_ver(query_id) {
+        let named = if scope_names || is_acc_ver(query_id) {
             row
         } else {
             scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
         };
-        let name = forced_accession(query_id, lookups.entry(&queries, named).scope_ids()).clone();
-        // A query id that no query Bioseq holds, but a `-subject` Bioseq.
-        if named >= queries.len() && db.is_none() {
-            let source_name = scope.data_source_name(query_id);
-            if source_name.is_some_and(|source| source != Some(&name)) {
-                return Err(refused(NAMED_OTHERWISE));
-            }
-        }
+        let name = if scope_names {
+            query_id.clone()
+        } else {
+            forced_accession(query_id, lookups.entry(&queries, named).scope_ids()).clone()
+        };
         // The records read the Bioseq that the scope gives for the name (`Slots::add`).
         let named = if db.is_some() || name == *query_id {
             named
@@ -498,78 +511,39 @@ pub(super) fn print_object(
     }
 }
 
-/// The refusal of a Seq-id that NCBI's formatter names by another sequence than the one that its
-/// scope found before for it, where the names of its records or the sequence that has the name are
-/// not known (`Slots::add`).
-const NAMED_OTHERWISE: &str = "a Seq-id without a version that NCBI BLAST+ names by one Bioseq \
-     of the request and reads in another, which it found before for an id that matches it";
+/// The refusal of a Seq-id whose name in the SAM report the archive alone does not decide
+/// (`SubjectScope::sam_name`), or of a query whose records have different names of it.
+const NAMED_OTHERWISE: &str = "a Seq-id whose name in the SAM records the archive alone does not \
+     decide, or a query with two names in them";
 
-/// How NCBI's formatter meets the handle of a subject id of the request's Bioseqs at its first
-/// record.
-struct Reads<'i> {
-    /// `ScopeBioseqs::data_source_name`, where the prefetch did not look the subject ids up.
-    named: Option<Option<&'i ParsedSeqId>>,
-    /// Whether one Seq-align alone of the object has the id as its subject's: the record's lookup
-    /// of a name that is the id itself resolves its handle, so that a second record has the name
-    /// that the scope's Bioseq gives.
-    once: bool,
-}
-
-impl Reads<'_> {
-    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-172
-    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:125-136, 208-231
-    /// The name that NCBI's formatter puts in the place of the Seq-align subject id `id` of the
-    /// subject `source`, that of the id's Bioseq (`forced_accession`; without the prefetch the
-    /// data source's, `ScopeBioseqs::data_source_name`), and whether it is another id of a Bioseq
-    /// of the request. The formatter looks that name up for the length and the letters, and
-    /// another Bioseq of the request can hold it (row `wkfl3_Vc_17`, NCBI BLAST+ 2.17.0 rc 0:
-    /// `lcl|A` of a -subject Bioseq that is also `gb|ABCDE1.1|`, the query's own id).
-    fn name(
-        &self,
-        (id, source): (&ParsedSeqId, usize),
-        subjects: &Subjects<'_>,
-        scope: &ScopeBioseqs<'_, '_>,
-    ) -> Result<(ParsedSeqId, bool)> {
-        let mut name = match &subjects.sources[source] {
-            SubjectSource::Database { header, .. } => match header {
-                ReportedHeader::Parsed(subject) => {
-                    forced_accession(id, &subject.bioseq_defline().ids).clone()
-                }
-                ReportedHeader::Stored(_) => id.clone(),
-            },
-            // No Bioseq (length 0: the record has no clip after its alignment; no record at all
-            // where its handle throws, `HandleThrows`).
-            SubjectSource::NoBioseq(_) => id.clone(),
-            SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
-            SubjectSource::Query(at) => {
-                let bioseq = scope.queries[*at]
-                    .bioseq()
-                    .expect("a subject that is a query is a Bioseq of the request");
-                forced_accession(id, bioseq.ids()).clone()
+// NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-172
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:125-136, 208-231
+/// The name that NCBI's formatter puts in the place of the Seq-align subject id `id` of the
+/// subject `source`, that of the id's Bioseq (`forced_accession`), in a run whose scope gives no
+/// names (`ScopeBioseqs::sam_names`: with a database, or without `-subject` Bioseqs).
+fn bioseq_name(
+    (id, source): (&ParsedSeqId, usize),
+    subjects: &Subjects<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+) -> ParsedSeqId {
+    match &subjects.sources[source] {
+        SubjectSource::Database { header, .. } => match header {
+            ReportedHeader::Parsed(subject) => {
+                forced_accession(id, &subject.bioseq_defline().ids).clone()
             }
-        };
-        let of_request = BioseqKey::of_subject(&subjects.sources[source]).is_some();
-        if of_request {
-            if let Some(named) = self.named.filter(|&named| named != Some(&name)) {
-                match named {
-                    Some(other) if self.once || is_acc_ver(other) => name = other.clone(),
-                    _ => return Err(refused(NAMED_OTHERWISE)),
-                }
-            }
+            ReportedHeader::Stored(_) => id.clone(),
+        },
+        // No Bioseq (length 0: the record has no clip after its alignment; no record at all
+        // where its handle throws, `HandleThrows`).
+        SubjectSource::NoBioseq(_) => id.clone(),
+        SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
+        SubjectSource::Query(at) => {
+            let bioseq = scope.queries[*at]
+                .bioseq()
+                .expect("a subject that is a query is a Bioseq of the request");
+            forced_accession(id, bioseq.ids()).clone()
         }
-        let renamed = of_request && name != *id;
-        Ok((name, renamed))
     }
-}
-
-/// [`Reads::once`] of the subject id `id`.
-fn read_once(id: &ParsedSeqId, sets: &[Range<usize>], alignments: &[V<'_>]) -> bool {
-    let same = |align: &ReadAlign<'_>| align.seq_id(1).is_ok_and(|other| other == id);
-    let reads = sets.iter().map(|set| {
-        let set = read_set(&alignments[set.clone()], false);
-        set.iter().filter(|&align| same(align)).count()
-    });
-    reads.sum::<usize>() == 1
 }
 
 /// The refusal of the texts of the loads around a subject whose Bioseq handle throws
@@ -608,8 +582,8 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
 }
 
 impl<'a> Slots<'a> {
-    /// Makes the slot of the Seq-align subject id `id`, which no Seq-align before had, with its
-    /// name and the subject that the formatter reads for it (`Reads::name`).
+    /// Makes the slot of the Seq-align subject id `id` (or the name that stands for it), which no
+    /// Seq-align before had, with its name and the subject that the formatter reads for it.
     ///
     /// With `SR` (the subjects are the references), a subject named by a second id is refused: NCBI
     /// lists a reference in `@SQ` once per Bioseq within a query (`m_KnownRefSeqs`) and once per

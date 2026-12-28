@@ -2394,11 +2394,12 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
 #[test]
 fn records_whose_own_ids_match_do_not_join_hits_found_by_other_ids() {
     // Two `-subject` Bioseqs whose best ids match, `gb|AB000001.1|` alone and with
-    // `gi|7`: the hits of `gb|AB000001.1|` and `gi|7` are two of NCBI's
-    // (align_format_util.cpp:1750-1757), which the records' ids would join. Rows wkfl3_Vm_0,
+    // `lcl|7`, which ranks after it: the hits of `gb|AB000001.1|` and `lcl|7` are two of
+    // NCBI's (align_format_util.cpp:1750-1757), which the records' ids would join. Rows wkfl3_Vm_0,
     // wkfl3_Vg_1 (under a sort) and review 17 H-5.
     use crate::blastinput::fasta_reader::believed::BelievedIds;
     use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::seqid::model::ObjectId;
     use std::sync::LazyLock;
     static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| {
         ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
@@ -2407,7 +2408,7 @@ fn records_whose_own_ids_match_do_not_join_hits_found_by_other_ids() {
             ..Default::default()
         })
     });
-    static OTHER: ParsedSeqId = ParsedSeqId::Gi(7);
+    static OTHER: ParsedSeqId = ParsedSeqId::Local(ObjectId::Id(7));
     static THIRD: ParsedSeqId = ParsedSeqId::Gi(8);
     let shown_of = |ids: &[&ParsedSeqId]| {
         let ids = ids.iter().map(|&id| id.clone()).collect();

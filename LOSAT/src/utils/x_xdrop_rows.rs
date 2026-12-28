@@ -308,8 +308,8 @@ macro_rules! xdrop_costs {
 // Stored value = score - base + bias. Every value that can still matter (>= best - X) stays exact
 // after subtracting a gap cost, and anything derived from -inf stays below every threshold.
 // The additional limit of the prefix ramp is not here, since even at equal lane widths the kernels
-// use different unsigned intermediates: `fits_8bit` tests it for the 8-bit 128-bit kernel (`body8`),
-// each other kernel at its head. `fits_16bit` repeats the `i16` test.
+// use different unsigned intermediates: `fits_8bit` tests it for `body8` (x_xdrop_w128.rs), each
+// other kernel at its head. `fits_16bit` repeats the `i16` test.
 macro_rules! xdrop_bounds {
     (i16; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
         => $goe:ident, $x:ident, $bias:ident, $limit_rebase:ident) => {

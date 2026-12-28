@@ -29,8 +29,8 @@
 //!    cell of the band was dropped. The first and the last lane that passed the X-drop test, kept
 //!    in two scalars while the row runs (`lo_surv`, `hi_surv`), are therefore NCBI's
 //!    `first_b_index` and the end of its next band. In the cells past `b_size` the lanes also set
-//!    SCRIPT_EXTEND_GAP_A where NCBI stores SCRIPT_GAP_IN_A alone (blast_gapalign.c:661); the walk
-//!    comes from such a cell to another SCRIPT_GAP_IN_A either way (blast_gapalign.c:701).
+//!    SCRIPT_EXTEND_GAP_A where NCBI stores SCRIPT_GAP_IN_A alone (blast_gapalign.c:661); the bit
+//!    only sets SCRIPT_GAP_IN_A again (blast_gapalign.c:701-702), so the walk takes the same step.
 //! 2. Row gap (`score_gap_row`). The C loop carries
 //!    `max(score - gap_open_extend, score_gap_row - gap_extend)` from cell to cell. Over a block of
 //!    `L` lanes that is `F[i] = max(max_{j<i} (v[j] - (i-1-j)*g), carry - i*g)` with `g` =

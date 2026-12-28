@@ -856,7 +856,11 @@ impl XdropScratch {
     #[cold]
     #[inline(never)]
     fn grow32(&mut self, w: &mut Rows32, need: usize) {
-        let n = need.max(self.sb.len() * 2);
+        // `sb` doubles only when it is short itself, not for `w` or for the first use of `surv`
+        let n = match self.sb.len() {
+            len if len >= need => len,
+            len => need.max(len * 2),
+        };
         for r in [&mut w.ha, &mut w.hb, &mut w.e] {
             if r.len() < n {
                 r.resize(n, 0);

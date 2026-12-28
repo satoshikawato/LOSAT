@@ -918,8 +918,8 @@ Same values, faster computation:
   same. The fuzz tests against the scalar NCBI loops run each kernel with rows of 128 and 320 lanes to start with
   and with rows that hold every column (`x_test_rows`), and every family and lane width moves rows there
   (20,000 cases); `band_window_keeps_every_result` compares rows of 128 lanes to start with against every
-  column on long problems. All six kernels on 8-bit and 16-bit
-  lanes move their rows: AVX2, DPW128 and NEON2 (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default
+  column on long problems. All six 8-bit and 16-bit kernels of
+  `xdrop_align` move their rows: AVX2, DPW128 and NEON2 (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default
   on aarch64; its fuzz and window tests run in the platform checks). Until 2026-12-29 the two older
   ones of `xdrop_simd.rs`, now deleted, did too. Memory on the workstation
   (dev cd8e0f89 / this switch / `=0`, max RSS MiB, `v4-B/results/b16c/mem1/`, same output): Sakai x

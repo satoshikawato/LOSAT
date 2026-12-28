@@ -5124,15 +5124,20 @@ impl QueryScopes {
         id: &crate::seqid::ParsedSeqId,
         found: HolderRecord,
     ) -> Option<KeptFind> {
-        let follows = self.record_finds && self.reading.query_range.is_none();
         let mut handle = Vec::new();
-        (follows
+        (self.follows_record_finds()
             && (self.finds_ahead || !self.keeps(id))
             && crate::seqid::relation::query_handle_into(id, &mut handle))
         .then(|| KeptFind {
             handle,
             query: self.item_of(found),
         })
+    }
+
+    /// Whether the program reads its later batches by the finds of the `-subject` records that its
+    /// reports tell (`with_record_finds`): under a `-query_loc` range none does.
+    fn follows_record_finds(&self) -> bool {
+        self.record_finds && self.reading.query_range.is_none()
     }
 
     /// `record_find_to_keep` of a record's display id `id`, which a description line looked up and
@@ -5172,7 +5177,7 @@ impl QueryScopes {
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Vec<RecordFind> {
         let mut expected = Vec::new();
-        if !self.record_finds || self.reading.query_range.is_some() {
+        if !self.follows_record_finds() {
             return expected;
         }
         for (record, subject) in records {
@@ -5358,16 +5363,17 @@ impl QueryScopes {
     /// whose Seq-loc id has the handle of the Seq-id `id` (`best(item)`: that id of each query
     /// at hand), where an earlier query holds the own key of `id` by another handle and the scope
     /// does not keep the find of `id` (`SubjectFinds::resolve`): what a report found for `id`
-    /// decides how NCBI reads it. A query that has the handle by another id only is read by its
+    /// decides how NCBI reads it. Also where the scope keeps DUST's find of `id` in a run whose
+    /// reports look records up and tell no find (`follows_record_finds`): a report before DUST may
+    /// have resolved `id` to another query. A query that has the handle by another id only is read by its
     /// Seq-loc id (`gi|5|gb|X.1|` by the gi).
     pub(crate) fn later_own_handle<'r>(
         &self,
         id: &crate::seqid::ParsedSeqId,
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Option<usize> {
-        (!self.keeps(id))
-            .then(|| self.first_read_by(id, best))
-            .flatten()
+        let keeps = self.keeps(id) && (!self.record_finds || self.follows_record_finds());
+        (!keeps).then(|| self.first_read_by(id, best)).flatten()
     }
 
     /// `later_own_handle`, whether or not the scope keeps the find of `id`.

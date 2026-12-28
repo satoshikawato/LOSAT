@@ -21,54 +21,19 @@ Database: User specified sequence set (Input: tests/db_search/ppn/sgi.faa).
 
 
 
-Query= KCW99999.1 ppn names 1
+Query= KCW91010.1 first
 
-Length=320
+Length=120
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91010.1 two ids                                                    252     5e-90
+KCW91010.1 first                                                      253     2e-93
 
 
 >KCW91010.1 two ids
 Length=120
 
- Score = 252 bits (644),  Expect = 5e-90, Method: Compositional matrix adjust.
- Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
-
-Query  201  DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  260
-            DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI
-Sbjct  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
-
-Query  261  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  320
-            VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF
-Sbjct  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
-
-
-
-Lambda      K        H        a         alpha
-   0.324    0.138    0.511    0.792     4.96 
-
-Gapped
-Lambda      K        H        a         alpha    sigma
-   0.267   0.0410    0.140     1.90     42.6     43.6 
-
-Effective search space used: 77938
-
-
-Query= KCW99999.1 ppn names 2
-
-Length=160
-                                                                      Score     E
-Sequences producing significant alignments:                          (Bits)  Value
-
-KCW91010.1 two ids                                                    254     2e-93
-
-
->KCW91010.1 two ids
-Length=120
-
- Score = 254 bits (649),  Expect = 2e-93, Method: Compositional matrix adjust.
+ Score = 253 bits (645),  Expect = 2e-93, Method: Compositional matrix adjust.
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
 
 Query  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
@@ -82,13 +47,48 @@ Sbjct  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
 
 
 Lambda      K        H        a         alpha
-   0.324    0.139    0.494    0.792     4.96 
+   0.328    0.142    0.514    0.792     4.96 
 
 Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 38088
+Effective search space used: 28000
+
+
+Query= KCW91010.1 first
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91010.1 first                                                      210     4e-77
+
+
+>KCW91010.1 two ids
+Length=120
+
+ Score = 210 bits (535),  Expect = 4e-77, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
+           DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI
+Sbjct  1   DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
+
+Query  61  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNC  100
+           VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNC
+Sbjct  61  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNC  100
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.142    0.495    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 23288
 
 
   Database: User specified sequence set (Input: tests/db_search/ppn/sgi.faa).

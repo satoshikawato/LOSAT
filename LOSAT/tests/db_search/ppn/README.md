@@ -148,3 +148,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `random.Random(20261223)`, `many_acc.fa` first). NCBI BLAST+ 2.17.0 reads both files without a message
   (blastp `-db ../kb12c/kcp` and `-subject s.faa`, blastn `-db ../kb12c/kcn`; `-parse_deflines`, exit 0), and
   `many_names.fa` too (blastn `-subject s.fna`, blastx `-subject s.faa`).
+- Added 2026-12-28 (#2186 joined with #2244): `dustskip` (`qn_dustskip.fna`) `gb|KCW91010.1|KCNZ`, 40 random bases, which
+  `-query_loc 60-900` skips, then the records of `dust`: DUST binds the sequence's id to the first searched query, the scope's
+  second record.

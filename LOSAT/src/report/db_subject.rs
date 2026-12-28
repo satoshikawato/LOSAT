@@ -98,11 +98,8 @@ pub struct ParsedSubject {
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
     /// title (`with_source`).
     source: SourceTaxname,
-    /// Whether this is a `-subject` record (`of_record`): a Bioseq without definition lines.
-    record: bool,
-    /// Whether it is a record that the reports show as a record without `-parse_deflines`
-    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
-    local_record: bool,
+    /// What this subject is: a database sequence or a `-subject` record.
+    origin: Origin,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
     /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -123,9 +120,21 @@ pub struct ParsedSubject {
     /// of one Bioseq, as the hit's index plus 1: `None` elsewhere. A `NonZeroU32` so that the
     /// field fits the struct's padding (the size of a subject without it).
     hit: Option<std::num::NonZeroU32>,
-    /// Whether the scope of every query that reports this database sequence finds a query for its
+}
+
+/// What a [`ParsedSubject`] is, in one byte (the size of a subject).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// A database sequence.
+    Database,
+    /// A database sequence where the scope of every query that reports it finds a query for its
     /// Seq-align id ([`ParsedSubject::found_as_query`]).
-    found_as_query: bool,
+    FoundAsQuery,
+    /// A `-subject` record (`of_record`): a Bioseq without definition lines.
+    Record,
+    /// A record that the reports show as a record without `-parse_deflines`
+    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
+    LocalRecord,
 }
 
 // The size of a subject on 64-bit targets and on 32-bit ones (the Web build), so that a field added
@@ -5283,8 +5292,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
+            origin: Origin::Database,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5293,7 +5301,6 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
-            found_as_query: false,
         })
     }
 
@@ -5333,8 +5340,7 @@ impl ParsedSubject {
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
-            record: false,
-            local_record: false,
+            origin: Origin::Database,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
@@ -5342,7 +5348,6 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
-            found_as_query: false,
         })
     }
 
@@ -5480,8 +5485,11 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: true,
-            local_record: ids.subject_local(),
+            origin: if ids.subject_local() {
+                Origin::LocalRecord
+            } else {
+                Origin::Record
+            },
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5490,7 +5498,6 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
-            found_as_query: false,
         }
     }
 
@@ -5514,7 +5521,7 @@ impl ParsedSubject {
     /// hit with it as NCBI joins them, by the ids alone ([`joins_as_copy`]).
     pub fn found_as_query(&self) -> Self {
         Self {
-            found_as_query: true,
+            origin: Origin::FoundAsQuery,
             ..self.clone()
         }
     }
@@ -5547,8 +5554,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
+            origin: Origin::Database,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5557,7 +5563,6 @@ impl ParsedSubject {
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
             hit: None,
-            found_as_query: false,
         }
     }
 
@@ -5566,7 +5571,12 @@ impl ParsedSubject {
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
-        self.local_record
+        self.origin == Origin::LocalRecord
+    }
+
+    /// Whether this is a `-subject` record (`of_record`).
+    fn is_record(&self) -> bool {
+        matches!(self.origin, Origin::Record | Origin::LocalRecord)
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -7225,7 +7235,7 @@ impl ParsedSubject {
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
-        let replaced = !self.record && self.has_replaced_id();
+        let replaced = !self.is_record() && self.has_replaced_id();
         let word = if replaced {
             self.generated_title_word(protein)?
         } else {
@@ -7636,7 +7646,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
+                None => alignment_line_id(defline, self.show_gis, self.is_record(), &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7649,8 +7659,8 @@ impl ParsedSubject {
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
-                            !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
+                            !self.is_record(),
+                            |out| alignment_line_id(defline, self.show_gis, self.is_record(), out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7663,9 +7673,9 @@ impl ParsedSubject {
                 }
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
-            // The line of a Bioseq without definition lines (`self.record`) always has the space,
+            // The line of a Bioseq without definition lines (`is_record`) always has the space,
             // also after a bare `>` whose id is left out (`alignment_line_id`).
-            if self.record || !first || out.len() - start > 1 {
+            if self.is_record() || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;
@@ -7761,7 +7771,7 @@ impl ParsedSubject {
     /// both found. `None` for a database sequence's record (also a
     /// holder's and one that only writes a query's title, `set_described_as`).
     pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
-        if !self.record {
+        if !self.is_record() {
             return None;
         }
         self.set
@@ -7945,7 +7955,7 @@ impl ParsedSubject {
             // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
             title_of(self.bioseq_title(protein, false), protein)
         };
-        if self.record {
+        if self.is_record() {
             return vec![TaxDefline {
                 label: label_of(find_best(&self.target().ids, text_score)),
                 title: generated(),
@@ -7992,7 +8002,7 @@ impl ParsedSubject {
     /// the subject shown (`previousId`), so NCBI reads the subject again at its next HSP
     /// (`tax_report::organism_report`). A `-subject` record has no definition lines to walk.
     pub fn tax_walk_meets_lineless_line(&self) -> bool {
-        !self.record && self.has_lineless_line()
+        !self.is_record() && self.has_lineless_line()
     }
 
     /// The FASTA form of the Seq-align id (`CSeq_id::AsFastaString`): the id of the `HitDescr`
@@ -8220,6 +8230,7 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
         taxid: None,
         ..defline.clone()
     };
+    let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
     let one_record = || {
         earlier.set.deflines.len() == later.set.deflines.len()
             && earlier
@@ -8230,7 +8241,7 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
                 .all(|(a, b)| without_taxid(a) == without_taxid(b))
     };
     joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && (earlier.found_as_query || later.found_as_query || one_record())
+        && (found(earlier) || found(later) || one_record())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
@@ -8246,8 +8257,8 @@ pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
     }
-    (earlier.record
-        && later.record
+    (earlier.is_record()
+        && later.is_record()
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }
@@ -8349,7 +8360,7 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
     parsed
         .get(index)
         .and_then(Option::as_deref)
-        .is_some_and(|subject| subject.record)
+        .is_some_and(ParsedSubject::is_record)
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which

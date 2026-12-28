@@ -3,9 +3,10 @@
 // each of which returns a promise. Errors keep their name and message (`failureText`: fixed words for a reason that
 // cannot be read).
 //
-// Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table) that owns its whole buffer,
-// given as an argument of a call or of an update, or as its result, or as a property of one of them, is transferred
-// instead of copied; everything else is copied. A caller therefore passes, and a served object returns, buffers that it
+// Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table or of a record table) that owns
+// its whole buffer, given as an argument of a call or of an update, or as its result, or as a property of one of them or of a
+// plain object among their properties (a revision's record table, a run input's records), is transferred instead of copied;
+// everything else is copied. A caller therefore passes, and a served object returns, buffers that it
 // does not keep: a chunk of a tool run's output (DataGateway.toolOutput), a part of a counts file
 // (CountsStore.appendCounts), the bytes of a read. Until line WQA's D49b (2026-12-04) arguments were copied: a tool run's
 // output, whose buffers moved over a MessagePort before #1899, was copied on its way to the Data worker.
@@ -15,7 +16,15 @@
 // call, and the caller's function is called with them until the call settles; updates after that
 // are dropped. It may pass one AbortSignal as well (`signal`): the served method gets a signal of its
 // own in its place, which aborts once the caller's does.
+//
+// An answer that the browser has no memory to send (its result, or an update of the call) fails the call with a failure
+// that says so in LOSAT's words: the served side's own (`RpcServing.memory`: the Data worker's inputs give InputMemoryError,
+// serve.ts), else AnswerMemoryError. Before line WPUB-DB-READ's fix of 2026-12-22 the caller got the browser's error: in
+// Chromium a card of 9 million reads said "This input cannot be read: Failed to execute 'postMessage' on
+// 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory." An answer that cannot be sent for another reason (a
+// value that cannot be cloned at all) still fails the call with the browser's error.
 import { failureText } from 'losat/domain';
+import { isMemoryFailure } from '../memory-failure';
 
 export interface RpcEndpoint {
   postMessage(message: unknown, transfer: Transferable[]): void;
@@ -53,11 +62,29 @@ type RpcResponse =
 type Methods<T> = { [K in keyof T]: T[K] extends (...args: never[]) => Promise<unknown> ? K : never }[keyof T] &
   string;
 
+/** Why a call fails whose answer the browser had no memory to send, unless the served side names it (RpcServing.memory). */
+export class AnswerMemoryError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('The browser had no memory to pass this answer to the page.', options);
+    this.name = 'AnswerMemoryError';
+  }
+}
+
+/** How a served object's calls fail when their answers cannot be sent (serveRpc). */
+export interface RpcServing {
+  /**
+   * The failure of a call of `method` whose answer the browser had no memory to send (isMemoryFailure; `cause` is the
+   * browser's error), in the words its callers know; AnswerMemoryError when it gives undefined or is not given.
+   */
+  readonly memory?: (method: string, cause: unknown) => unknown;
+}
+
 /** Serves `methods` of `service` (which may still be starting) on `endpoint`. */
 export function serveRpc<T extends object>(
   endpoint: RpcEndpoint,
   service: T | Promise<T>,
   methods: readonly Methods<T>[],
+  serving: RpcServing = {},
 ): void {
   const allowed = new Set<string>(methods);
   const ready = Promise.resolve(service);
@@ -74,6 +101,18 @@ export function serveRpc<T extends object>(
     }
     const controller = request.signal === undefined ? undefined : new AbortController();
     if (controller !== undefined) signals.set(request.id, controller);
+    // The browser's error of the first answer of this call that it could not send. A call that then fails fails with it, as
+    // the served method may have wrapped it: an update's error is thrown in the method, and a method that goes on past it
+    // may still answer.
+    let unsent: { readonly cause: unknown } | undefined;
+    const send = (message: RpcResponse | RpcUpdate, transfer: Transferable[]) => {
+      try {
+        endpoint.postMessage(message, transfer);
+      } catch (error) {
+        unsent ??= { cause: error };
+        throw error;
+      }
+    };
     void (async () => {
       try {
         if (!allowed.has(request.method)) throw new Error(`unknown method ${request.method}`);
@@ -83,16 +122,22 @@ export function serveRpc<T extends object>(
         if (request.callback !== undefined) {
           args[request.callback] = (...values: unknown[]) => {
             const update: RpcUpdate = { id: request.id, update: values };
-            endpoint.postMessage(update, transferables(values));
+            send(update, transferables(values));
           };
         }
         if (request.signal !== undefined) args[request.signal] = controller!.signal;
         const value = await method.apply(target, args);
         const response: RpcResponse = { id: request.id, ok: true, value };
-        endpoint.postMessage(response, transferables([value]));
+        send(response, transferables([value]));
       } catch (error) {
+        const failure =
+          unsent === undefined
+            ? error
+            : isMemoryFailure(unsent.cause)
+              ? (serving.memory?.(request.method, unsent.cause) ?? new AnswerMemoryError({ cause: unsent.cause }))
+              : unsent.cause;
         // Answered whatever the reason: failureText never throws (a revoked Proxy, a getter that throws).
-        const response: RpcResponse = { id: request.id, ok: false, error: failureText(error) };
+        const response: RpcResponse = { id: request.id, ok: false, error: failureText(failure) };
         endpoint.postMessage(response, []);
       } finally {
         signals.delete(request.id);
@@ -199,7 +244,10 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
   return client as T;
 }
 
-/** The buffers of a message to transfer (the transfer rule above): those of `values`, and of their properties, that own them whole. */
+/**
+ * The buffers of a message to transfer (the transfer rule above): those of `values`, of their properties, and of the properties
+ * of plain objects among these, at any depth, that own them whole. Arrays below `values` are not looked into.
+ */
 function transferables(values: readonly unknown[]): Transferable[] {
   const found: Transferable[] = [];
   const add = (item: unknown) => {
@@ -214,10 +262,17 @@ function transferables(values: readonly unknown[]): Transferable[] {
       found.push(item.buffer);
     }
   };
+  const addPlain = (item: unknown) => {
+    add(item);
+    if (typeof item !== 'object' || item === null) return;
+    const prototype = Object.getPrototypeOf(item);
+    if (prototype !== Object.prototype && prototype !== null) return;
+    for (const inner of Object.values(item)) addPlain(inner);
+  };
   for (const value of values) {
     add(value);
     if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)) {
-      for (const item of Object.values(value)) add(item);
+      for (const item of Object.values(value)) addPlain(item);
     }
   }
   return found;

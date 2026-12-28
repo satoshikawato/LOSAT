@@ -482,7 +482,7 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
         BatchPrefetch::prefetch_fails_in(
             subjects.iter().copied(),
             std::convert::identity,
-            (seen.numbered_from(0), batch),
+            &PrefetchQueries::of_finds(seen.numbered_from(0), batch),
         )
     };
     // 4 throws on its id, 5 does not, 6 has no parsed Seq-ids.
@@ -495,7 +495,7 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     assert!(BatchPrefetch::prefetch_fails_in(
         reported,
         std::convert::identity,
-        (Default::default(), 0..3)
+        &PrefetchQueries::of_finds(Default::default(), 0..3)
     ));
     assert!(BatchPrefetch::prefetch_fails_among(
         reported.map(|(_, parsed)| parsed)
@@ -734,25 +734,20 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         .unwrap(),
         0
     );
-    // The same order as a sorted pairwise report reads it: no empty handle to join.
-    let read = crate::report::db_subject::PairwiseReads {
-        hits: order
-            .iter()
-            .map(|&ordinal| vec![ordinal as usize])
-            .collect(),
-        described: Vec::new(),
-        aligned: 0,
-    };
-    for sorted in [None, Some(read)] {
-        refuse_joined_hits(
-            0,
-            order.iter().map(|&ordinal| ordinal as usize),
-            |ordinal| Some((ordinal as u32, s.get(ordinal)?)),
-            || Ok(sorted),
-            crate::seqdb::OidMap::unrestricted(),
-            "BLASTP",
-        )
-        .unwrap();
+    let every = usize::MAX;
+    refuse_joined_hits(
+        0,
+        hits(),
+        (every, BY_FIRST),
+        crate::seqdb::OidMap::unrestricted(),
+        "BLASTP",
+    )
+    .unwrap();
+    // The same order as a sort of a pairwise report gives it (the total score of copies, that of
+    // -sorthits 2, is another): the copies are one hit there too.
+    let subjects: Vec<_> = hits().flatten().collect();
+    for sort in [1, 3, 4] {
+        ordered_refusal(&subjects, &order, 0, sort).0.unwrap();
     }
     // A subject without parsed Seq-ids between copies parts them.
     let parted = [Some((3, &s[3])), None, Some((0, &s[0]))];
@@ -777,9 +772,8 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     assert_eq!(pair.len(), 2);
     let error = refuse_joined_hits(
         1,
-        pair.iter().flatten().map(|&(ordinal, _)| ordinal as usize),
-        |ordinal| Some((ordinal as u32, f.get(ordinal)?)),
-        || Ok(None),
+        pair.clone(),
+        (every, BY_PREVIOUS),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -818,14 +812,507 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     );
 }
 
+/// How the pairwise formats join hits, and how outfmt 5 and 13 to 16 and the tables with `qcovs` do.
+const BY_PREVIOUS: JoinedHits = JoinedHits {
+    by_previous: true,
+    by_first: false,
+};
+const BY_FIRST: JoinedHits = JoinedHits {
+    by_previous: false,
+    by_first: true,
+};
+
+/// `check_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`, `-sorthsps`), and
+/// whether it asked for the HSPs. The bit scores and the query starts fall as the ordinal ids rise.
+fn sorted_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    (hits, hsps): (Option<u8>, Option<u8>),
+) -> (Result<()>, bool) {
+    formats_refusal(subjects, &[0], (hits, hsps), 500)
+}
+
+/// `sorted_refusal` of a call that writes the pairwise formats `outfmts`, in that order, with
+/// `-num_descriptions descriptions`.
+fn formats_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
+    sort: (Option<u8>, Option<u8>),
+    descriptions: usize,
+) -> (Result<()>, bool) {
+    loads_refusal(subjects, outfmts, sort, descriptions, &Default::default())
+}
+
+/// `formats_refusal` of the call's second query, whose reports load as `loads`.
+fn loads_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
+    (hits, hsps): (Option<u8>, Option<u8>),
+    descriptions: usize,
+    loads: &crate::report::db_subject::HitLoads,
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::HspScores;
+    let scores = |ordinal: u32| {
+        let bits = 100.0 - f64::from(ordinal);
+        let start = 100 - ordinal as usize;
+        HspScores::of_values(bits, 1e-9, 30, 30, (start, start + 29), (1, 30))
+    };
+    scored_refusal(
+        subjects,
+        outfmts,
+        (hits, hsps),
+        (descriptions, loads),
+        scores,
+    )
+}
+
+/// `sorted_refusal` of a call of `-outfmt outfmt` and `-sorthits sort`, 1 to 4, which puts the
+/// subjects in the order `order` of their ordinal ids: the bit scores, the identities and the query
+/// cover fall in that order.
+fn ordered_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    order: &[u32],
+    outfmt: i32,
+    sort: u8,
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::HspScores;
+    let scores = |ordinal: u32| {
+        let place = order.iter().position(|&own| own == ordinal).unwrap();
+        let bits = 100.0 - place as f64;
+        HspScores::of_values(bits, 1e-9, 30 - place as i64, 30, (1, 100 - place), (1, 30))
+    };
+    let loads = Default::default();
+    scored_refusal(
+        subjects,
+        &[outfmt],
+        (Some(sort), None),
+        (500, &loads),
+        scores,
+    )
+}
+
+/// `loads_refusal` with the values `scores` of the HSP of each ordinal id.
+fn scored_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
+    (hits, hsps): (Option<u8>, Option<u8>),
+    (descriptions, loads): (usize, &crate::report::db_subject::HitLoads),
+    scores: impl Fn(u32) -> crate::report::hit_sort::HspScores,
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::pairwise::{PairwiseReading, PairwiseView};
+    let shown = crate::report::db_subject::Shown {
+        descriptions,
+        alignments: 250,
+    };
+    let sorts = outfmts
+        .iter()
+        .filter_map(|&outfmt| {
+            let format = crate::blastinput::app::ReportFormat::from_number(outfmt)?;
+            Some(PairwiseView::of(format)?.reading(ReportSort { hits, hsps }, shown))
+        })
+        .reduce(PairwiseReading::with_later)
+        .unwrap()
+        .sorts();
+    let asked = std::cell::Cell::new(false);
+    let result = check_joined_hits(
+        1,
+        (loads, 1, BY_PREVIOUS),
+        || subjects.iter().copied().map(Some),
+        (sorts, false),
+        || {
+            asked.set(true);
+            Ok(subjects.iter().map(|&(ordinal, _)| (ordinal, ordinal)))
+        },
+        |&ordinal: &u32| scores(ordinal),
+        |ordinal| subjects.iter().copied().find(|&(own, _)| own == ordinal),
+        (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
+    );
+    (result, asked.get())
+}
+
+// Pair 4 of pfound_v5 (6 and 7) with 8 between them in the search's order: `-sorthits 1` puts
+// 7 right after 6.
+#[test]
+fn matching_ids_that_other_hits_part_are_refused_where_the_sort_joins_them() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let (result, _) = sorted_refusal(&hits, (Some(1), None));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 6 and 7 follow each other in the hits of query 2"),
+        "{error}"
+    );
+}
+
+// `-sorthsps` alone keeps the order of the hits, and none of them shows two subjects.
+#[test]
+fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    for sort in [(None, Some(1)), (Some(0), Some(2))] {
+        let (result, asked) = sorted_refusal(&hits, sort);
+        result.unwrap();
+        assert!(!asked, "{sort:?}");
+    }
+}
+
+// psort_hs: gb|JHT00001| finds gb|JHT00001.1|, a copy for the report; gb|JHT00001.2| matches the
+// first, not the one before it. Formats that compare with the hit's first are refused, outfmt 0 is
+// not. In the order gb|JHT00001.1|, gb|JHT00001|, gb|JHT00001.2| it is the other way round: the
+// third matches the one before it alone, which NCBI's outfmt 5 shows in a hit of its own.
+#[test]
+fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_with() {
+    let bare = genbank_subject("JHT00001", None);
+    let first = genbank_subject("JHT00001", Some(1));
+    let held = crate::report::db_subject::ParsedSubject::shown_by(&first, 0, &bare).unwrap();
+    let second = genbank_subject("JHT00001", Some(2));
+    let refused = |subjects: [(u32, &crate::report::db_subject::ParsedSubject); 3], joined| {
+        refuse_joined_hits(
+            0,
+            subjects.map(Some),
+            (usize::MAX, joined),
+            crate::seqdb::OidMap::unrestricted(),
+            "BLASTP",
+        )
+        .map_err(|error| error.to_string())
+    };
+    let hits = [(1, &held), (0, &first), (2, &second)];
+    assert_eq!(refused(hits, BY_PREVIOUS), Ok(true));
+    assert_eq!(
+        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
+        refused(hits, BY_FIRST)
+    );
+    let error = refused(hits, BY_FIRST).unwrap_err();
+    assert!(
+        error.contains(
+            "database sequences 1 and 2 are in the hits of query 1 with only sequences between \
+             them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it \
+             takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as \
+             one hit, its tabular qcovs and qcovus count them as one) but are not copies"
+        ),
+        "{error}"
+    );
+    let hits = [(0, &first), (1, &held), (2, &second)];
+    assert_eq!(refused(hits, BY_FIRST), Ok(true));
+    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+        let error = refused(hits, joined).unwrap_err();
+        assert!(
+            error.contains(
+                "database sequences 1 and 2 follow each other in the hits of query 1 and have \
+                 Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports \
+                 show their alignments as one hit) but are not copies"
+            ),
+            "{error}"
+        );
+    }
+    // The hit's first and its neighbour at once: every format that joins them.
+    let error = refused([(0, &first), (1, &bare), (2, &second)], BY_FIRST).unwrap_err();
+    assert!(
+        error.contains(
+            "database sequences 0 and 1 follow each other in the hits of query 1 and have \
+             Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 \
+             reports show their alignments as one hit, its tabular qcovs and qcovus count them as \
+             one) but are not copies"
+        ),
+        "{error}"
+    );
+    for joined in [BY_FIRST, BY_PREVIOUS] {
+        assert_eq!(
+            refused([(2, &second), (0, &first), (1, &held)], joined),
+            Ok(true)
+        );
+    }
+}
+
+/// The subject `gb|<accession>|` with the version `version`.
+fn genbank_subject(
+    accession: &str,
+    version: Option<i32>,
+) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![ParsedSeqId::Genbank(TextseqId {
+                accession: Some(accession.as_bytes().to_vec()),
+                version,
+                ..Default::default()
+            })],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+// NCBI BLAST+ 2.17.0 (`-parse_seqids` database of gb|AAA11111|, .1 and .2): the ID of the first
+// finds the second, so the two are one hit, and .1 does not match .2. `-sorthsps 2` puts the HSP
+// of the ID without a version last in that hit; it matches .2, which NCBI then shows in the hit.
+#[test]
+fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit() {
+    use crate::report::db_subject::ParsedSubject;
+    let subject = |version| genbank_subject("AAA11111", version);
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let hits = [(0u32, &found), (1, &first), (2, &second)];
+    for sort in [(None, None), (Some(0), None)] {
+        let (result, asked) = sorted_refusal(&hits, sort);
+        result.unwrap();
+        assert!(!asked, "{sort:?}");
+    }
+    // By the score, the hit still ends on .1.
+    let (result, asked) = sorted_refusal(&hits, (None, Some(1)));
+    result.unwrap();
+    assert!(asked);
+    for sort in [(None, Some(2)), (Some(0), Some(2))] {
+        let error = sorted_refusal(&hits, sort).0.unwrap_err().to_string();
+        assert!(
+            error.contains("database sequences 0 and 2 follow each other in the hits of query 2"),
+            "{sort:?}: {error}"
+        );
+    }
+}
+
+// Outfmt 1 to 4 do not read `-sorthsps`, so a call of outfmt 0 and one of them has two sorts, and
+// each is checked, whichever format is first.
+#[test]
+fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
+    use crate::report::db_subject::ParsedSubject;
+    let subject = |version| genbank_subject("AAA11111", version);
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let apart = genbank_subject("BBB22222", Some(1));
+    // `-sorthsps 2` ends the joined hit on the ID without a version in outfmt 0 only.
+    let outfmt_0 = [(0u32, &found), (1, &first), (2, &second)];
+    // `-sorthits 2` puts .2 right after the joined hit, which ends on the ID without a version in
+    // outfmt 1 and, by `-sorthsps 1`, on .1 in outfmt 0.
+    let outfmt_1 = [(1u32, &first), (0, &found), (3, &apart), (2, &second)];
+    for (hits, sort, joins, other) in [
+        (&outfmt_0[..], (None, Some(2)), 0, 1),
+        (&outfmt_1[..], (Some(2), Some(1)), 1, 0),
+    ] {
+        formats_refusal(hits, &[other], sort, 500).0.unwrap();
+        for outfmts in [&[joins][..], &[joins, other], &[other, joins]] {
+            let error = formats_refusal(hits, outfmts, sort, 500).0.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("database sequences 0 and 2 follow each other"),
+                "{outfmts:?}: {error}"
+            );
+        }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd0.1): outfmt 1 to 4 show which hits are joined
+// in the description table alone, so without descriptions the sort's join is not refused; outfmt 0
+// shows it in the headings of the alignments too, whichever format is first.
+#[test]
+fn the_sort_of_a_query_anchored_report_without_descriptions_is_not_checked() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let sort = (Some(1), None);
+    for outfmts in [&[1][..], &[2], &[3], &[4], &[1, 3]] {
+        let (result, asked) = formats_refusal(&hits, outfmts, sort, 0);
+        result.unwrap();
+        assert!(!asked, "{outfmts:?}");
+        formats_refusal(&hits, outfmts, sort, 1).0.unwrap_err();
+    }
+    for outfmts in [&[0][..], &[0, 1], &[1, 0], &[1, 3, 0]] {
+        formats_refusal(&hits, outfmts, sort, 0).0.unwrap_err();
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd1.1, .nd2.1.reject): the description table takes
+// the Seq-aligns after its last line's into that line while their ids match, so a pair on the last
+// line is joined there and one behind it is not shown. Outfmt 0 shows the pair in the headings of
+// the alignments, whichever format is first.
+#[test]
+fn a_pair_behind_the_description_table_of_a_query_anchored_report_is_not_refused() {
+    let f = parsed_subjects("pfound_v5");
+    // `-sorthits 1`: 0, then the pair 6 and 7, then 8.
+    let hits = [6u32, 8, 7, 0].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let sort = (Some(1), None);
+    let refused = |outfmts: &[i32], descriptions| {
+        let error = formats_refusal(&hits, outfmts, sort, descriptions)
+            .0
+            .err()?;
+        Some(error.to_string())
+    };
+    for outfmts in [&[1][..], &[2], &[3], &[4], &[1, 3]] {
+        assert_eq!(refused(outfmts, 1), None, "{outfmts:?}");
+        let error = refused(outfmts, 2).unwrap();
+        assert!(
+            error.contains("database sequences 6 and 7 follow each other in the hits of query 2"),
+            "{outfmts:?}: {error}"
+        );
+    }
+    // One sort, two numbers of hits: the larger one holds.
+    for outfmts in [&[0][..], &[0, 1], &[1, 0], &[1, 3, 0]] {
+        assert!(refused(outfmts, 1).is_some(), "{outfmts:?}");
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (psort_m2 searched with a copy of its gb|JHT00002.1|, `-sorthits 2`): copies of
+// one record before the pair are one line of the description table.
+#[test]
+fn copies_before_the_pair_count_as_one_line_of_the_description_table() {
+    let copy = genbank_subject("BBB22222", Some(1));
+    let (first, second) = (
+        genbank_subject("AAA11111", None),
+        genbank_subject("AAA11111", Some(1)),
+    );
+    // `-sorthits 1`: the two copies, then the pair.
+    let hits = [(0u32, &copy), (2, &first), (1, &copy), (3, &second)];
+    formats_refusal(&hits, &[1], (Some(1), None), 1).0.unwrap();
+    let error = formats_refusal(&hits, &[1], (Some(1), None), 2)
+        .0
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("database sequences 2 and 3 follow each other"),
+        "{error}"
+    );
+}
+
+/// The loads of a call of an outfmt 0 whose run ended in the report `report`, at its first
+/// alignment, after `lines` description lines.
+fn run_ended_in(report: usize, lines: usize) -> crate::report::db_subject::HitLoads {
+    use crate::report::db_subject::{
+        AfterThrow, FoundInstead, HitLoads, LoadsBefore, LookupFailure, PairwiseReads, ReportKeys,
+        RunThrow,
+    };
+    let throws = genbank_subject("CCC33333", Some(1)).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+            html: false,
+        })),
+        (0..=report).map(|number| {
+            let reads = if number == report {
+                PairwiseReads {
+                    hits: (0..lines.max(1)).map(|hit| vec![hit]).collect(),
+                    described: (0..lines).collect(),
+                    aligned: 1,
+                }
+            } else {
+                PairwiseReads::default()
+            };
+            (true, ReportKeys::Pairwise(reads))
+        }),
+        |key| (key == 0).then_some(&throws),
+        |_, _| 0,
+    );
+    assert!(loads.reaches(report) && !loads.reaches(report + 1));
+    loads
+}
+
+// NCBI BLAST+ 2.17.0 (t5/ppig1 with ids/psort_m2, `-sorthits 2`): the application ends at the
+// report whose load throws, so a pair of a later query's hits is in no output.
+#[test]
+fn a_pair_of_a_query_after_the_end_of_the_run_is_not_refused() {
+    let f = parsed_subjects("pfound_v5");
+    let next = [6u32, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let parted = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    for (hits, sort) in [
+        (&next[..], (None, None)),
+        (&next, (None, Some(2))),
+        (&next, (Some(1), None)),
+        (&parted, (Some(1), None)),
+    ] {
+        for outfmt in [0, 1] {
+            let refused = |loads| loads_refusal(hits, &[outfmt], sort, 500, &loads);
+            let (result, asked) = refused(run_ended_in(0, 9));
+            result.unwrap();
+            assert!(!asked, "{outfmt} {sort:?}");
+            // The run reaches a query before its end.
+            refused(run_ended_in(2, 0)).0.unwrap_err();
+            refused(Default::default()).0.unwrap_err();
+        }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (one query that finds ids/pdupe_at and the pair of ids/pfound_v5,
+// PRE_FETCH_SEQS_LIMIT=0): the report that ends at its first alignment shows the pair as one
+// description line, which `-num_descriptions` 0 and 1 leave out.
+#[test]
+fn a_pair_of_the_query_that_ends_the_run_is_refused_on_its_description_lines_alone() {
+    let f = parsed_subjects("pfound_v5");
+    let of = |ordinals: [u32; 3]| ordinals.map(|ordinal| (ordinal, &f[ordinal as usize]));
+    // The pair (6 and 7) is the second hit in the search's order.
+    let next = of([0, 6, 7]);
+    for sort in [(None, None), (Some(0), None)] {
+        for lines in 0..4 {
+            let (result, _) = loads_refusal(&next, &[0], sort, lines, &run_ended_in(1, lines));
+            assert_eq!(result.is_err(), lines > 1, "{sort:?} {lines}");
+        }
+    }
+    // Only `-sorthits 1` makes it the first (6, 7, 8).
+    let parted = of([6, 8, 7]);
+    for lines in 0..3 {
+        let sort = (Some(1), None);
+        let (result, _) = loads_refusal(&parted, &[0], sort, lines, &run_ended_in(1, lines));
+        assert_eq!(result.is_err(), lines > 0, "{lines}");
+    }
+    // NCBI sorts the pair of the search's order as one hit, by its total score and with the HSPs
+    // of both, so the lines and the first alignment may be others than LOSAT's: refused whatever
+    // the lines.
+    for sort in [(Some(2), None), (None, Some(2)), (Some(0), Some(1))] {
+        let (result, _) = loads_refusal(&next, &[0], sort, 0, &run_ended_in(1, 0));
+        result.unwrap_err();
+    }
+}
+
+// The report wrote one line, .2's. `-sorthsps 1` begins the next hit, a joined one of .1 and the
+// ID without a version, with the latter, which NCBI takes into that line.
+#[test]
+fn a_hit_after_the_written_lines_that_begins_with_its_other_subject_is_checked() {
+    use crate::report::db_subject::ParsedSubject;
+    let subject = |version| genbank_subject("AAA11111", version);
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let hits = [(2u32, &second), (1, &first), (0, &found)];
+    let refused = |sort, lines| loads_refusal(&hits, &[0], sort, lines, &run_ended_in(1, lines)).0;
+    let error = refused((None, Some(1)), 1).unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 2 and 0 follow each other in the hits of query 2"),
+        "{error}"
+    );
+    refused((None, Some(1)), 0).unwrap();
+    // In the search's order the hit begins with .1.
+    refused((None, None), 1).unwrap();
+    // The same where .1 and the ID without a version are two records: NCBI joins them before it
+    // sorts their HSPs, LOSAT refuses them.
+    let apart = subject(None);
+    let hits = [(2u32, &second), (1, &first), (0, &apart)];
+    let (result, _) = loads_refusal(&hits, &[0], (None, Some(1)), 1, &run_ended_in(1, 1));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 1 and 0 follow each other in the hits of query 2"),
+        "{error}"
+    );
+}
+
+// One subject of each pair: no order joins two of them.
+#[test]
+fn the_check_of_the_sort_reads_no_hsp_where_no_two_ids_match() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [0u32, 2, 6, 8].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let (result, asked) = sorted_refusal(&hits, (Some(1), None));
+    result.unwrap();
+    assert!(!asked);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Reviews 2 (S2) and 3 (S-a) of line DBID item pdbblank (rows db.kb12i.blastp.pv4.f0s1 to f0s4,
-// and db.id.blastn.look.all.0s2): with -sorthits 1 to 4 an empty Bioseq handle whose lookup gives
-// another sequence first is refused only where the order of the sort (as the pairwise writer reads
-// the hits, `PairwiseReads::hits`) puts it next to a hit whose Seq-align id matches its own, which
-// NCBI then shows with it as one hit; where the sort keeps the two apart (pv4's -sorthits 1 and 3:
-// pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no hit's id matches (`lcl|300` beside
-// `bbs|300`), it is written.
+// Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
+// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// written as any subject, and with -sorthits 1 to 4 refused as any subject: where the sort puts it
+// next to a hit whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where
+// the sort keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A)
+// and where no hit's id matches (`lcl|300` beside `bbs|300`), it is written.
 #[test]
 fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id() {
     use crate::report::db_subject::{FoundInstead, GivenBuild, ParsedSubject, ScopeResolution};
@@ -845,80 +1332,52 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
     };
     let (chain, record, blank, unmatched) = (parsed(0), parsed(1), empty(2), empty(1));
     assert!(blank.scope_finds_none_of_other() && unmatched.scope_finds_none_of_other());
-    // The hits of the hit list in its order, each named by its place in `hits`; `sorted`: the
-    // places in the order of the pairwise report's sort, one subject per hit.
-    let refuse = |hits: &[(u32, &ParsedSubject)], sorted: Option<&[usize]>| {
-        let sorted = sorted.map(|order| crate::report::db_subject::PairwiseReads {
-            hits: order.iter().map(|&place| vec![place]).collect(),
-            described: Vec::new(),
-            aligned: 0,
-        });
-        refuse_joined_hits(
-            0,
-            0..hits.len(),
-            |place| hits.get(place).copied(),
-            || Ok(sorted),
-            crate::seqdb::OidMap::unrestricted(),
-            "BLASTP",
-        )
-        .map_err(|error| error.to_string())
-    };
     // The blank chain two hits after pdb|1ABC|A: no neighbours whose ids match in the hit list.
     let apart = [(0, &chain), (1, &record), (2, &blank)];
-    assert_eq!(refuse(&apart, None), Ok(()));
-    // NCBI's -sorthits 1 and 3 of pv4 (pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A, rows f0s1 and f0s3)
-    // and any other order that keeps the two apart: written.
-    assert_eq!(refuse(&apart, Some(&[2, 1, 0][..])), Ok(()));
-    assert_eq!(refuse(&apart, Some(&[0, 1, 2][..])), Ok(()));
-    // NCBI's -sorthits 2 and 4 (gb|JHT00002.1|, then pdb|1ABC| next to pdb|1ABC|A, rows f0s2 and
-    // f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first. The refusal
-    // names the id as every refusal does, in NCBI's FASTA form (`ParsedSubject::alignment_fasta`):
-    // `pdb|1ABC| ` for the blank chain, as NCBI's tables and XML write it.
-    for order in [[1, 2, 0], [0, 2, 1]] {
-        let error = refuse(&apart, Some(&order[..])).unwrap_err();
-        assert!(
-            error.starts_with(
-                "database sequence 2 has the Seq-align id pdb|1ABC| , by which NCBI BLAST+'s \
-                 lookup gives database sequence 0 first, whose Bioseq NCBI BLAST+'s scope does not \
-                 get for that id; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts \
-                 it next to database sequence 0, another hit of query 1 whose Seq-align id matches \
-                 it, and the report shows the two as one hit"
-            ),
-            "{order:?}: {error}"
-        );
-        assert!(
-            error.ends_with("; this is not supported by LOSAT's BLASTP"),
-            "{error}"
-        );
-    }
-    // No other hit whose id matches the blank chain's: written in any order.
+    sorted_refusal(&apart, (None, None)).0.unwrap();
+    // The refusal of the pair is that of its ids alone: a blank chain that its own lookup finds.
+    let own = parsed(2);
+    let found = [(0, &chain), (1, &record), (2, &own)];
+    // No other hit whose id matches the blank chain's.
     let alone = [(1, &record), (2, &blank)];
-    for order in [[0, 1], [1, 0]] {
-        assert_eq!(refuse(&alone, Some(&order[..])), Ok(()));
-    }
     // An empty handle whose Seq-align id matches no hit's (gb|JHT00002.1| beside pdb|1ABC|A, as
-    // lcl|300 beside bbs|300): written in any order.
+    // lcl|300 beside bbs|300).
     let lone = [(0, &chain), (1, &unmatched)];
-    for order in [[0, 1], [1, 0]] {
-        assert_eq!(refuse(&lone, Some(&order[..])), Ok(()));
+    for (outfmt, sort) in (0..=4).flat_map(|outfmt| (1..=4).map(move |sort| (outfmt, sort))) {
+        // NCBI's -sorthits 1 and 3 of pv4 (pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A, rows f0s1 and
+        // f0s3) and any other order that keeps the two apart: written.
+        for order in [[2, 1, 0], [0, 1, 2]] {
+            let (result, asked) = ordered_refusal(&apart, &order, outfmt, sort);
+            result.unwrap();
+            assert!(asked, "{outfmt} {sort} {order:?}");
+        }
+        // NCBI's -sorthits 2 and 4 (gb|JHT00002.1|, then pdb|1ABC| next to pdb|1ABC|A, rows f0s2
+        // and f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first.
+        for (order, pair) in [([1, 2, 0], "2 and 0"), ([0, 2, 1], "0 and 2")] {
+            for hits in [&apart, &found] {
+                let (result, _) = ordered_refusal(hits, &order, outfmt, sort);
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    format!(
+                        "database sequences {pair} follow each other in the hits of query 2 as \
+                         -sorthits and -sorthsps sort them and have Seq-align ids that NCBI BLAST+ \
+                         takes for one sequence (its outfmt 0 to 4 reports show their alignments as \
+                         one hit) but are not copies of one record; this is not supported by \
+                         LOSAT's BLASTP"
+                    ),
+                    "{outfmt} {sort}"
+                );
+            }
+        }
+        // No two ids match: written in any order, and the check reads no HSP.
+        for (hits, orders) in [(&alone, [[1, 2], [2, 1]]), (&lone, [[0, 1], [1, 0]])] {
+            for order in orders {
+                let (result, asked) = ordered_refusal(hits, &order, outfmt, sort);
+                result.unwrap();
+                assert!(!asked, "{outfmt} {sort} {order:?}");
+            }
+        }
     }
-    // A hit list none of whose subjects has such an empty handle builds no order (review 4 N-4 of
-    // the item): the sorted join cannot answer there.
-    let full = [(0, &chain), (1, &record)];
-    assert_eq!(
-        refuse_joined_hits(
-            0,
-            0..full.len(),
-            |place| full.get(place).copied(),
-            || -> Result<Option<crate::report::db_subject::PairwiseReads>> {
-                panic!("an order built for a hit list without an empty handle")
-            },
-            crate::seqdb::OidMap::unrestricted(),
-            "BLASTP",
-        )
-        .map_err(|error| error.to_string()),
-        Ok(())
-    );
 }
 
 /// The residues between the two sentinel bytes.
@@ -2790,9 +3249,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let shown = ParsedShown {
         tabular: true,
         pairwise: true,
-        sorted_pairwise: true,
         structured: true,
-        joined: true,
+        joined: BY_FIRST,
         sam: true,
         taxonomy: true,
         words: printed,
@@ -2806,7 +3264,6 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     assert!(!seq_aligns.reads_bioseq());
     assert!(!seq_aligns.resolves_subject());
     assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
-    assert!(!seq_aligns.sorted_pairwise);
     assert_eq!(
         seq_aligns.words,
         crate::report::tabular::PrintedIds::default()
@@ -2814,7 +3271,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let loaded = Loaded.shown(shown).unwrap();
     assert_eq!(loaded.titles, TitleReads::Reports);
     assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
-    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined.any());
     assert_eq!(loaded.words, printed);
 }
 

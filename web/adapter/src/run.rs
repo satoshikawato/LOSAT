@@ -2127,11 +2127,11 @@ fn search(
     set_id_scope(&mut command, id_scope);
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
-    // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
-    // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
-    // `api::run` reads for its joined archives): the engine stops it where its own run may differ
-    // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`api::alone`). Its position in `formats`; the
+    // The archive that the argv does not ask for, where it shares a psiblast search that makes a
+    // PSSM of its subjects with the formats before it (`joined_archives_of`, the engine's one owner
+    // of that fact, which `api::run` reads for its joined archives): the engine stops it where its
+    // own run may differ from the shared search (`ArchiveDiverged`, or before the search where the
+    // rule refuses), and its run alone writes it whole after the search (`api::alone`). Its position in `formats`; the
     // command of that run is made only where it stopped (`again`, below).
     let joined = match &command {
         Commands::Blastp(args) => {
@@ -3594,6 +3594,9 @@ mod subject_scores_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    // The record columns of an answer (stream 16), and `register` and `register_inputs` with their
+    // records as version 20 gave them on stream 2.
+    use crate::columns::captured;
 
     /// NCBI's text in LOSAT's words (`losat::web_adapter::losat_text`): the tests state what NCBI
     /// writes and compare it with what LOSAT writes.
@@ -4215,7 +4218,7 @@ pub(crate) mod tests {
                 continue;
             }
             let (query_handle, subject_handle, response) =
-                crate::store::register_inputs(&words, &query, &subject).unwrap();
+                captured::register_inputs(&words, &query, &subject).unwrap();
             crate::store::release(query_handle).unwrap();
             crate::store::release(subject_handle).unwrap();
             let split = response.find(",\"subject\":").unwrap();
@@ -4330,7 +4333,7 @@ pub(crate) mod tests {
                 words.extend(["-outfmt", "6"]);
                 let (query, subject) = (read(query), read(subject));
                 let (query_handle, subject_handle, inputs) =
-                    crate::store::register_inputs(&words, &query, &subject).unwrap();
+                    captured::register_inputs(&words, &query, &subject).unwrap();
                 crate::store::release(query_handle).unwrap();
                 crate::store::release(subject_handle).unwrap();
                 let split = inputs.find(",\"subject\":").unwrap();
@@ -4514,7 +4517,7 @@ pub(crate) mod tests {
         let streams = registered_streams(&words("6"), good, ranged);
         assert!(text(&streams[&6]).starts_with("s1\tranged\t100.000\t48\t"));
         let (query, subject, response) =
-            crate::store::register_inputs(&words("6"), good, ranged).unwrap();
+            captured::register_inputs(&words("6"), good, ranged).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();
         assert_eq!(shown_ids(&response), ["s1", "ranged"]);
@@ -4558,7 +4561,7 @@ pub(crate) mod tests {
         bad.extend_from_slice(b">bad\nMKVL%%%%\n");
         let line = bad.iter().filter(|&&b| b == b'\n').count();
         let cli = ncbi_in_losat_words(&format!("BLAST query error: CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."));
-        let (handle, response) = crate::store::register("blastp", 0, true, false, &bad).unwrap();
+        let (handle, response) = captured::register("blastp", 0, true, false, &bad).unwrap();
         crate::store::release(handle).unwrap();
         assert!(
             response.contains(r#"{"index":10,"id":"q11","length":1100}],"reader_error":""#),
@@ -4575,10 +4578,18 @@ pub(crate) mod tests {
         let (result, _) = registered_run(&parse, &other, &subject).unwrap();
         let error = result.unwrap_err();
         assert!(error.contains("names a database ordinal"), "{error}");
-        let (query, subject_handle, response) =
+        captured::take_frames();
+        let (query, subject_handle, answer) =
             crate::store::register_inputs(&parse, &other, &subject).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject_handle).unwrap();
+        // The answer gives a shown ID for each of the 11 records that the reader read, of the
+        // scan's 13 (column 8 of input 0).
+        let columns = captured::take();
+        assert_eq!(columns.ids(0, crate::columns::IDS).len(), 13);
+        let shown = columns.ids(0, crate::columns::SHOWN_IDS);
+        assert_eq!(shown, names);
+        let response = columns.inputs_json(&answer);
         let split = response.find(",\"subject\":").unwrap();
         let listed = &response[..split];
         assert!(
@@ -4781,7 +4792,7 @@ pub(crate) mod tests {
         let parsed = ["blastp", "-db", "d", "-query", "q", "-parse_deflines"];
         assert!(inputs_together(&parsed));
         let (query, subject, response) =
-            crate::store::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
+            captured::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
         assert_eq!(subject, 0);
         assert!(response.ends_with(",\"subject\":null}"), "{response}");
         crate::store::with_inputs(
@@ -4821,7 +4832,7 @@ pub(crate) mod tests {
         assert_eq!(data_loaders(&on), Ok(true));
         let seq_id = b"2HHB\nMKTAYIAKQR\n";
         // The host registers the query with the data loaders of each argv's `validate`.
-        let (query, response) = crate::store::register("blastp", 0, false, false, seq_id).unwrap();
+        let (query, response) = captured::register("blastp", 0, false, false, seq_id).unwrap();
         assert!(response.contains(r#""length":13"#), "{response}");
         let error = crate::store::register("blastp", 0, true, false, seq_id).unwrap_err();
         assert!(
@@ -4864,8 +4875,7 @@ pub(crate) mod tests {
             .map(|&word| if word == "d" { paja.as_str() } else { word })
             .collect();
         for words in [&parsed[..], &in_paja[..]] {
-            let (query, subject, response) =
-                crate::store::register_inputs(words, seq_id, b"").unwrap();
+            let (query, subject, response) = captured::register_inputs(words, seq_id, b"").unwrap();
             assert_eq!(subject, 0);
             assert!(
                 response.ends_with(&format!(r#","reader_error":"{cli}"}},"subject":null}}"#)),

@@ -678,8 +678,8 @@ impl PreparedXml {
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
-                    |previous, rank| {
-                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
+                    |first, rank| {
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, first, rank)
                     },
                 );
                 for range in hits {

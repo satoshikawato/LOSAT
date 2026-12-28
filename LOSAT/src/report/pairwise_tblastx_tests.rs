@@ -1791,11 +1791,11 @@ fn a_subject_found_as_its_reports_query_is_described_where_another_reports_load_
     let first = tblastx_hit(1);
     let mut second = tblastx_hit(1);
     second.hit.s_idx = 1;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first]), (1, vec![&second])]
             .into_iter()
             .collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
         [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
             .into_iter()
             .collect();

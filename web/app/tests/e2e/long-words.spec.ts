@@ -57,7 +57,9 @@ const DNA = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGA
  * or grid item, an inline block, a cell, a float or a placed box, which a word shrinks to and then breaks in).
  */
 async function wordsBrokenInside(page: Page, names: readonly string[] = []): Promise<string[]> {
-  return page.evaluate((given) => {
+  return page.evaluate(async (given) => {
+    // After a new width, the lists that read it from matchMedia (useNarrow) follow the style sheet in the next frame.
+    await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
     const broken: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();

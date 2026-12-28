@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:KCW91004.2	LN:240
+@SQ	SN:KCW91004.1	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/kb12c/kcn -query tests/db_search/ppn/qn_dustvers.fna -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+KCW91004.1	0	KCW91004.2	1	255	240M60H	*	0	0	*	*	AS:i:240	EV:f:3.72407e-128	NM:i:0	PI:f:100.00	BS:f:444.316
+KCW91004.1	0	KCW91004.1	1	255	100H260M	*	0	0	*	*	AS:i:260	EV:f:3.592e-139	NM:i:0	PI:f:100.00	BS:f:481.249

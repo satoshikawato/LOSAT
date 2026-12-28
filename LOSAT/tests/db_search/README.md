@@ -4350,8 +4350,8 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
 - The PSSM of the next round (line DBID item s7v fix 15, review 9 B1): a Seq-align whose id `Match`es the one before it
   joins its row of the multiple alignment, for `-subject` records too. `db.x7.s7.v.ps.{sp,v3,nv,s3}.it2.6` show it in the
   e-values and scores of round 2 (`v_sp.fa`, `s_v3.fa`, `s_nv.fa`, `s3.fa`), `db.x7.s7.v.ps.sp.save` in the ASCII PSSM of
-  round 1, and `db.x7.s7.v.dl.{sp,s3}.it3.6` in deltablast's third iteration (its second is the first that includes
-  subjects). In `s3.fa` `emb||LOCUS3` and `gb||LOCUS3` are two handles: a name alone is one only within its type.
+  round 1, and `db.x7.s7.v.dl.{sp,s3}.it3.6` in deltablast's third iteration (the second writes the
+  first's values). In `s3.fa` `emb||LOCUS3` and `gb||LOCUS3` are two handles: a name alone is one only within its type.
 
 ## `kb12ic/`: a `pir` accession alone of up to 4 letters then 2 to 12 digits and a line that holds that name alone (line RG-KB item 12i-c)
 

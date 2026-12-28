@@ -251,7 +251,7 @@ fn later_queries_are_read_as_ncbis_scope_reads_them_after_the_reports() {
         let refused = (found.refused.as_ref()).map(|(batch, _)| batch.clone());
         let as_told = match (refuses, &refused) {
             (None, None) => true,
-            (Some(at), Some(batch)) => batch.contains(&at),
+            (Some(at), Some(batch)) => batch.contains(&at) || !of_records && batch.start > at,
             (Some(_), None) => !of_records,
             _ => false,
         };

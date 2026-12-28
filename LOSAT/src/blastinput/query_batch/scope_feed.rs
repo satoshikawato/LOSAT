@@ -9,7 +9,8 @@
 //! decide a query's reading, once the reads of the queries and the `-subject` records met
 //! ([`QueryScopes::open_log`]):
 //! - a `-subject` record that the scope finds as a query with other contents (`IdScope::differs`);
-//! - one without a title of an accession that a query has alone (`IdScope::binds_query`);
+//! - one without a title of an accession that a query has without a version
+//!   (`IdScope::binds_query`);
 //! - two queries of a database search in outfmt 5 of one accession in two forms or versions
 //!   (`QueryScopes::with_whole_run_of`).
 //!

@@ -162,6 +162,10 @@ pub(crate) struct ScopeLog {
     /// The accessions whose every record is in the log, with their handles in order.
     covered: FxHashMap<AccessionKey, Vec<Held>>,
     resolved: FxHashMap<Vec<u8>, Resolved>,
+    /// The ids looked up whose handle no record of the log held then (a database sequence's that a
+    /// query was found for), in order, and the place of each by its handle.
+    strays: Vec<ParsedSeqId>,
+    stray_at: FxHashMap<Vec<u8>, usize>,
     /// The infos of the packed handles without a version that exist, by the batch that made them
     /// (0: a `-subject` record).
     made: FxHashMap<PackedInfo, Made>,
@@ -501,6 +505,10 @@ impl ScopeLog {
         let form = form_of(id)?;
         self.exists(&form);
         self.note_made(&form, self.batch);
+        if !self.holders.contains_key(&form) && !self.stray_at.contains_key(&form) {
+            self.stray_at.insert(form.clone(), self.strays.len());
+            self.strays.push(id.clone());
+        }
         let answer = self.peek(id)?;
         if let Answer::Of(taken) = answer {
             if let Some(&at) = self.at.get(&taken) {
@@ -867,6 +875,16 @@ impl ScopeLog {
             self.resolved.remove(form);
         }
         told
+    }
+
+    /// The ids looked up that no record held then, in order.
+    pub(crate) fn strays(&self) -> &[ParsedSeqId] {
+        &self.strays
+    }
+
+    /// The one of [`Self::strays`] with the handle `form`.
+    pub(crate) fn stray(&self, form: &[u8]) -> Option<&ParsedSeqId> {
+        self.stray_at.get(form).map(|&at| &self.strays[at])
     }
 
     /// The ids of the record `taken`, where they are at hand.

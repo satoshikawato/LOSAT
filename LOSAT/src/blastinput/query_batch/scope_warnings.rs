@@ -198,6 +198,7 @@ impl<'r> Texts<'r> {
         for ids in before {
             ids.ids.iter().for_each(|id| infos.note(id));
         }
+        self.log.strays().iter().for_each(|id| infos.note(id));
         for ids in self.batch.iter().filter_map(FastaRecord::believed) {
             ids.ids.iter().for_each(|id| infos.note(id));
         }
@@ -247,7 +248,11 @@ impl<'r> Texts<'r> {
         {
             return Some(infos.kept(id));
         }
-        // An id that no record holds: one of these without its name, or the accession alone.
+        // An id that no record holds: a sequence's that a query was found for.
+        if let Some(id) = self.log.stray(&bind.handle) {
+            return Some(infos.kept(id));
+        }
+        // Else one of these without its name, or the accession alone.
         (held.ids.iter().chain(&self.ids_of(bind.record)?.ids))
             .flat_map(|id| [without_name(id, false), without_name(id, true)])
             .flatten()

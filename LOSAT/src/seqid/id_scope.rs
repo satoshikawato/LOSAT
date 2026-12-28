@@ -197,19 +197,8 @@ struct RoleIds {
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
     weak: FxHashSet<u64>,
-    /// Of the queries' ids that are an accession alone, the key of that accession with a version
-    /// (`relation::version_key`): empty in an ordinary run ([`IdScope::binds_query`]).
-    alone: FxHashSet<u64>,
-}
-
-/// Whether `id` is an accession and nothing else.
-fn is_accession_alone(id: &ParsedSeqId) -> bool {
-    id.textseq().is_some_and(|text| {
-        text.version.is_none()
-            && text.accession.is_some()
-            && text.name.is_none()
-            && text.release.is_none()
-    })
+    /// Whether an id was added that has an accession without a version ([`IdScope::binds_query`]).
+    versionless: bool,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -313,16 +302,15 @@ impl IdScope {
                 own.own.entry(key).or_insert(mark);
             }
             own.weak.extend(weak.iter().copied());
-            if query && is_accession_alone(id) {
-                own.alone.extend(version_key(id, false));
-            }
+            own.versionless |= (id.textseq())
+                .is_some_and(|text| text.version.is_none() && text.accession.is_some());
         }
         collision
     }
 
     /// Whether one of the `-subject` records `records` (its ids, and whether it has a title of its
-    /// own) without a title has an accession with a version of which a query has the accession
-    /// alone: NCBI's scope takes that query for the record once a report has made the record's
+    /// own) without a title has an accession with a version that a query has without one, whatever
+    /// its name: NCBI's scope takes that query for the record once a report has made the record's
     /// title (`seqid::scope_log::ScopeLog::title`), which no lookup of the record's own ids shows
     /// ([`Self::differs`]). Known once the queries are read.
     pub(crate) fn binds_query<'r>(
@@ -330,13 +318,13 @@ impl IdScope {
         records: impl IntoIterator<Item = (&'r [ParsedSeqId], bool)>,
     ) -> bool {
         let scope = self.lock();
-        let alone = &scope.roles[0].alone;
-        !alone.is_empty()
+        let queries = &scope.roles[0];
+        queries.versionless
             && (records.into_iter()).any(|(ids, titled)| {
                 !titled
                     && (ids.iter()).any(|id| {
                         id.textseq().is_some_and(|text| text.version.is_some())
-                            && version_key(id, true).is_some_and(|key| alone.contains(&key))
+                            && version_key(id, false).is_some_and(|key| queries.weak.contains(&key))
                     })
             })
     }

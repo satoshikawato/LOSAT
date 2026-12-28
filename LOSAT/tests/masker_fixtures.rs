@@ -2645,8 +2645,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
     },
     // One hit of `AAA00001.1`, `AAA00001` and `AAA00001.2` after the sort, of which the display
-    // skips `AAA00001`: NCBI writes a second heading inside the hit, for `AAA00001.2`, whose id does
-    // not match `AAA00001.1` (#2271; line WQA item D63-mid writes it).
+    // skips `AAA00001`: NCBI writes a second heading inside the hit, for `AAA00001.2`, whose id
+    // does not match `AAA00001.1` (#2271; line WQA item D63-mid writes it).
     RefusedRow {
         program: "blast_formatter",
         name: "sh1_ids_cut_far_sh1na1",

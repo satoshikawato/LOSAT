@@ -1364,7 +1364,8 @@ fn self_section(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i
 }
 
 /// The section of `self_section` on which NCBI's merge throws: its exception. Not
-/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
+/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's
+/// exception.
 fn thrown(
     probe: &Probe,
     own: u32,
@@ -1503,8 +1504,8 @@ fn tblastx_self_record_build_throws() {
     );
 }
 
-/// The refusal of `merge_stop` for a section with the query's own Bioseq, which the writer gives too,
-/// and where NCBI's merge ends (`UnreadableMergeRefusal::failure`).
+/// The refusal of `merge_stop` for a section with the query's own Bioseq, which the writer gives
+/// too, and where NCBI's merge ends (`UnreadableMergeRefusal::failure`).
 fn refused(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)]) -> String {
     let hsps = self_section(probe, own, rows);
     let early = merge_stop(&hsps).expect_err("a merge without a checkable result");
@@ -1529,11 +1530,11 @@ fn refused(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &s
 /// An HSP of `self_section` with its BTOP (a count of identical letters).
 type HspRow = (u32, u32, u32, u32, u32, i8, i8, String);
 
-/// `count` random sections of a TBLASTX query that is also a subject, each given to `check` with its
-/// HSPs: two to seven ungapped HSPs of the query with three subjects, one of them its own record, at
-/// close places, so that starts of the subject's side meet starts of the query's. Most HSPs of a
-/// section are of one query frame (any of the six; the merge has a mix for each), a subject's
-/// frames are any, on both strands.
+/// `count` random sections of a TBLASTX query that is also a subject, each given to `check` with
+/// its HSPs: two to seven ungapped HSPs of the query with three subjects, one of them its own
+/// record, at close places, so that starts of the subject's side meet starts of the query's. Most
+/// HSPs of a section are of one query frame (any of the six; the merge has a mix for each), a
+/// subject's frames are any, on both strands.
 pub(super) fn random_self_sections(count: u32, mut check: impl FnMut(&Hsps, &[HspRow])) {
     let letters = sequence("rep2/rep2");
     let length = letters.len() as u32;
@@ -1625,13 +1626,14 @@ fn tblastx_self_record_merge_never_ends_at_an_internal_error() {
     assert_eq!(met, ["None", "Some(Throws)", "Wraps"], "{ends:?}");
 }
 
-// The HSPs of the plus frame 1 of fixture row `db.sh1ids.tblastx.own.s4.f1.reject` (`tests/db_search/README.md`).
-// The first own HSP that the merge takes has the subject start 0, where the query's row has the start of
-// a segment of 22 letters (`P01001.1` and the query before `fill1`'s HSP). The second row's walk puts the
-// HSP's segment of 49 letters there in its place, so it reaches past the row's next start (66). The second
-// own HSP starts in that segment (27), and its walk, at the segment's end (147), finds the start 66, 81
-// positions (27 letters) behind. NCBI BLAST+ 2.17.0 does not end there (two runs of the row, each stopped after
-// 60 s of CPU with the 18 bytes of its first lines).
+// The HSPs of the plus frame 1 of fixture row `db.sh1ids.tblastx.own.s4.f1.reject`
+// (`tests/db_search/README.md`). The first own HSP that the merge takes has the subject start 0,
+// where the query's row has the start of a segment of 22 letters (`P01001.1` and the query before
+// `fill1`'s HSP). The second row's walk puts the HSP's segment of 49 letters there in its place, so
+// it reaches past the row's next start (66). The second own HSP starts in that segment (27), and
+// its walk, at the segment's end (147), finds the start 66, 81 positions (27 letters) behind. NCBI
+// BLAST+ 2.17.0 does not end there (two runs of the row, each stopped after 60 s of CPU with the 18
+// bytes of its first lines).
 #[test]
 fn tblastx_self_record_merge_that_never_ends_is_refused() {
     let letters = sequence("rep2/rep2");

@@ -3621,9 +3621,9 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
-    /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`). An id that
-    /// is not in the database is refused only where the scope holds no Bioseq for it either: NCBI
-    /// asks the scope first (`gb||NAMEA`, which no line has, finds a loaded `gb|A.2|NAMEA`).
+    /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`). An id
+    /// that is not in the database is refused only where the scope holds no Bioseq for it either:
+    /// NCBI asks the scope first (`gb||NAMEA`, which no line has, finds a loaded `gb|A.2|NAMEA`).
     fn loaded_source(
         &mut self,
         inputs: &ObjectInputs<'db>,

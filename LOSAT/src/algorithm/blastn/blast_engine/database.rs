@@ -2427,9 +2427,10 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
 /// before as NCBI joins it before the sort and in the reread after it,
 /// `db_subject::read_joins`). The rows that the writer reads are these HSPs
-/// (`pairwise::Rows::list`: shifted to the records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a
-/// negative Seq-align start is lifted by `-query_loc` or stays class N with an unsigned `TSeqPos`
-/// range; the rows name the subjects by rank, in the order of the ordinal ids).
+/// (`pairwise::Rows::list`: shifted to the records of a ranged query by `query_offset`, with the
+/// run's `ungapped` flag deciding whether a negative Seq-align start is lifted by `-query_loc` or
+/// stays class N with an unsigned `TSeqPos` range; the rows name the subjects by rank, in the order
+/// of the ordinal ids).
 pub(super) fn pairwise_read_order<'p>(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,

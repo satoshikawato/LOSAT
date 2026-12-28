@@ -6346,16 +6346,17 @@ impl ListedTitles<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
     /// `shared::check_joined_hits` of the hits of each query's report: of its list of `hit_lists`,
-    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result per
-    /// pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
-    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them, with
-    /// the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what such
-    /// a report reads of a query's result (`report_prep::pairwise_read_order`), asked only where a
-    /// subject has an empty handle. Each subject is asked with its own record, whose Seq-align id
-    /// NCBI compares, and with the record that the writer writes for it (`written_subject` of
-    /// `shown`, the records that `check_parsed_reports` returns, and the loads `loads` of its
-    /// reports): its own again in a call that holds its reports, whose walk joins their `Hit`s by it
-    /// (`db_subject::held_hits`), so a sequence written as the record before it is refused there.
+    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result
+    /// per pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
+    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them,
+    /// with the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what
+    /// such a report reads of a query's result (`report_prep::pairwise_read_order`), asked only
+    /// where a subject has an empty handle. Each subject is asked with its own record, whose
+    /// Seq-align id NCBI compares, and with the record that the writer writes for it
+    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
+    /// loads `loads` of its reports): its own again in a call that holds its reports, whose walk
+    /// joins their `Hit`s by it (`db_subject::held_hits`), so a sequence written as the record
+    /// before it is refused there.
     pub(super) fn check_joined_hits(
         &self,
         (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),

@@ -6139,9 +6139,14 @@ pub(crate) fn check_joined_hits<'a>(
             return Err(parsed_refusal(
                 oids.oid(empty.ordinal),
                 &format!(
-                    "has the Seq-align id {}, {}; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and the report shows the two as one hit",
+                    "has the Seq-align id {}, {}; the {} order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and the report shows the two as one hit",
                     String::from_utf8_lossy(&empty.own.alignment_fasta()),
                     empty.written.empty_handle_cause(),
+                    if joining.sort.sorts_hits() {
+                        "-sorthits"
+                    } else {
+                        "-sorthsps"
+                    },
                     oids.oid(other),
                     query + 1
                 ),
@@ -6642,8 +6647,8 @@ fn described_refusal(
 pub(crate) struct JoinedHits {
     /// The pairwise reports (outfmt 0 to 4): with the one before it.
     pub(crate) by_previous: bool,
-    /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or BLASTN's `qcovus`
-    /// (`TabularNeeds::joins_subjects`): with the hit's first.
+    /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or BLASTN's
+    /// `qcovus` (`TabularNeeds::joins_subjects`): with the hit's first.
     pub(crate) by_first: bool,
 }
 

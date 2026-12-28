@@ -1007,13 +1007,13 @@ const LISTS_DIFFER: &str = "a hit whose Seq-aligns carry different use_this_seqi
 ///
 /// The hits are those of `HitOrder` (`hit_reads`' where a query has a model there): a hit can show
 /// several subjects and a subject be in several hits, whose lists are joined
-/// (`PlannedQuery::join_list`). `table` and `display` are `HitReads::of`'s: only the lists of the lines that they print are
-/// read, those of the first `-num_descriptions` hits where the description table runs and of the
-/// first `-num_alignments`; every hit of a PSI-BLAST report (`every_hit`) may be shown. Where
-/// LOSAT does not know the sort's order here (`HitOrder::Every`), every hit may be shown and every
-/// Seq-align be its hit's first. `describe` finds the title of a description line whose display
-/// id is another one under the list (the source, its view under the lists) and refuses a line
-/// that LOSAT does not write, as those without a list are.
+/// (`PlannedQuery::join_list`). `table` and `display` are `HitReads::of`'s: only the lists of the
+/// lines that they print are read, those of the first `-num_descriptions` hits where the
+/// description table runs and of the first `-num_alignments`; every hit of a PSI-BLAST report
+/// (`every_hit`) may be shown. Where LOSAT does not know the sort's order here (`HitOrder::Every`),
+/// every hit may be shown and every Seq-align be its hit's first. `describe` finds the title of a
+/// description line whose display id is another one under the list (the source, its view under the
+/// lists) and refuses a line that LOSAT does not write, as those without a list are.
 fn plan_hit_lists(
     planned: &[PlannedQuery<'_>],
     (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &[OwnLines]),
@@ -1240,8 +1240,8 @@ impl PlannedQuery<'_> {
     }
 
     /// Whether the lists `found` of a subject (its record as its hit's description line shows it:
-    /// `described`) can change what the report writes, with the title of its description line (`describe`, of `plan_hit_lists`): refused
-    /// where LOSAT does not write it.
+    /// `described`) can change what the report writes, with the title of its description line
+    /// (`describe`, of `plan_hit_lists`): refused where LOSAT does not write it.
     fn lists_choose_lines(
         &self,
         found: &mut HitLists,
@@ -3445,7 +3445,8 @@ enum HitOrder {
     Runs,
     /// Under `-sorthits` or `-sorthsps`: the hits after the sort (`sorted_hits`), one of which can
     /// hold the Seq-aligns of two runs, and a run's Seq-aligns can be two hits; with the Seq-align
-    /// ids by which the sort's hits were read (`IdMatches::sorted_ids`), which the display compares.
+    /// ids by which the sort's hits were read (`IdMatches::sorted_ids`), which the display
+    /// compares.
     Sorted(Vec<Vec<usize>>, Vec<(u32, ParsedSeqId)>),
     /// Under a sort that does not reach its end here: every run, whatever the count, as `Runs`.
     Every,
@@ -3495,8 +3496,8 @@ impl HitOrder {
 /// `PruneSeqalign` read the sorted set (`IdMatches::reread`, `x_pairwise_par::hit_continues`:
 /// the Seq-aligns of two runs whose ids match that the sort puts next to each other are one hit,
 /// and a run whose Seq-aligns the sort parts by another id's is two); `None` where the sort sorts
-/// nothing or reads what does not read (the order of `sorted_unread_refusal`); with the ids by which
-/// it read them.
+/// nothing or reads what does not read (the order of `sorted_unread_refusal`); with the ids by
+/// which it read them.
 fn sorted_hits(
     pq: &PlannedQuery<'_>,
     (sort, tblastx): (ReportSort, bool),
@@ -4472,8 +4473,8 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
-/// Refuses the reports in which one Bioseq in two of a query's displayed hits (ids of it that do not match,
-/// other hits between them, or a Bioseq shown in the hit of another whose ids match and
+/// Refuses the reports in which one Bioseq in two of a query's displayed hits (ids of it that do
+/// not match, other hits between them, or a Bioseq shown in the hit of another whose ids match and
 /// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
 /// that LOSAT shows: the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows
 /// NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits,
@@ -4925,7 +4926,8 @@ impl SubjectBits {
     }
 }
 
-/// The entry of the query `q` in `by_query` (`OtherRows`, `DisplayEnds`, `DisplaySkips`; none where it has none).
+/// The entry of the query `q` in `by_query` (`OtherRows`, `DisplayEnds`, `DisplaySkips`; none where
+/// it has none).
 fn of_query<T>(by_query: &[(usize, T)], q: usize) -> Option<&T> {
     by_query
         .binary_search_by_key(&q, |&(at, _)| at)
@@ -8670,8 +8672,8 @@ struct ReadHits<'a> {
     /// that starts each hit (ascending).
     titles: Vec<(usize, HitTitle)>,
     /// What the reads of `load_in_order` found for each subject id whose lookup in the database
-    /// throws, by the Seq-align read (ascending): the throw, or the sequence that a load before that
-    /// read registered the id for (`Subjects::read_of_throw`).
+    /// throws, by the Seq-align read (ascending): the throw, or the sequence that a load before
+    /// that read registered the id for (`Subjects::read_of_throw`).
     thrown: FxHashMap<&'a ParsedSeqId, Vec<(usize, usize)>>,
 }
 
@@ -8858,9 +8860,9 @@ impl<'a> ReadHits<'a> {
         Ok(())
     }
 
-    /// The subject index that NCBI's read of the Seq-align `at` found for its subject id `id`, whose
-    /// lookup throws (`thrown`); of a Seq-align that no read of the order asked, that of the read of
-    /// the id before it (else after it). `None` for the other ids.
+    /// The subject index that NCBI's read of the Seq-align `at` found for its subject id `id`,
+    /// whose lookup throws (`thrown`); of a Seq-align that no read of the order asked, that of the
+    /// read of the id before it (else after it). `None` for the other ids.
     fn thrown_read(&self, at: usize, id: &ParsedSeqId) -> Option<usize> {
         let reads = self.thrown.get(id)?;
         let next = reads.partition_point(|&(read, _)| read <= at);

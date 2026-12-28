@@ -4467,8 +4467,8 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
-    // The hits that the reports join in the search's order, and the empty handles that the sort of a
-    // pairwise report (each format's, `PairwiseReading::with_later`) joins in a hit, of the hits
+    // The hits that the reports join in the search's order, and the empty handles that the sort of
+    // a pairwise report (each format's, `PairwiseReading::with_later`) joins in a hit, of the hits
     // that NCBI's run writes (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's
     // result. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
     let joined = JoinedHits {
@@ -5797,8 +5797,8 @@ impl HeldLetters {
     /// formatter empties its scope after each query batch, so the batches that load the holder
     /// for the subject's Seq-align id write its Bioseq (line DBID hlb). The letters are read by
     /// `read` (the rank, the holder's ordinal and the end of the positions that the query's rows
-    /// read of the holder, `BioseqReads::ends`), as `holders` reads them; the record is the one that
-    /// `ListedTitles::show_holders` puts in a subject's place for every batch.
+    /// read of the holder, `BioseqReads::ends`), as `holders` reads them; the record is the one
+    /// that `ListedTitles::show_holders` puts in a subject's place for every batch.
     #[allow(clippy::type_complexity)]
     pub(super) fn batch_pairs(
         hit_lists: &[Option<BlastpHitList>],

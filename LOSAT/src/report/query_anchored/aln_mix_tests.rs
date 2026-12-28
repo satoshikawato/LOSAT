@@ -30,7 +30,8 @@ fn ix_refuses_an_index_beyond_32_bits() {
     let _ = Ix::new(u32::MAX as usize);
 }
 
-/// The rows of the merge of the HSPs `group` of a TBLASTX section where `x_Merge` ends, and its end.
+/// The rows of the merge of the HSPs `group` of a TBLASTX section where `x_Merge` ends, and its
+/// end.
 fn merged_rows(hsps: &Hsps, group: &[usize]) -> (Vec<MixSeq>, Result<(), MixError>) {
     let mut mix = Mix {
         seqs: Vec::new(),

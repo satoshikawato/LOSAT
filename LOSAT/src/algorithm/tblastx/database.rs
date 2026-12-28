@@ -728,11 +728,11 @@ pub(crate) fn read_ordinals(
 /// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
 /// of the rows' hits as the writer reads them, `reading`; a subject with parsed Seq-ids, `parsed`
 /// of its key, joins the hit before as NCBI joins it before the sort and in the reread after
-/// it, `db_subject::read_joins`; the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
-/// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
-/// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
-/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`
-/// and `hit_loads`, and of a `-subject` record by its index
+/// it, `db_subject::read_joins`; the rows' hits are `report::PairwiseRows::hit`: the HSP's hit,
+/// whose `num_ident` is the engine's that the rows' Seq-align identities copy,
+/// `report::seqalign_identities`; the rows' shift to the records of a ranged query moves every HSP
+/// of the query alike, which no sort reads, and the rows name the subjects by rank, in the order of
+/// the ordinal ids), for `read_ordinals` and `hit_loads`, and of a `-subject` record by its index
 /// (`blast_engine::run_impl::write_tblastx_outputs`'s reads of the records).
 pub(crate) fn pairwise_read_order<'h, 'p>(
     ordered: impl IntoIterator<Item = &'h TblastxHsp>,

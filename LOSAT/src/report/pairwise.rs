@@ -1731,9 +1731,9 @@ impl SubjectHeading<'_> {
 
 /// The heading of subject `s_idx` in hit `key` of `group` (that of the subject of its first shown
 /// HSP, `QueryGroup::heading_subject`, or of another subject the hit shows whose HSP tries its own
-/// heading, `x_pairwise_par::heading_state`; its title, `QueryGroup::subject_title`) in a report whose
-/// subjects' parsed Seq-ids are `parsed` (by subject index): the definition lines of one with them
-/// (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown` of the
+/// heading, `x_pairwise_par::heading_state`; its title, `QueryGroup::subject_title`) in a report
+/// whose subjects' parsed Seq-ids are `parsed` (by subject index): the definition lines of one with
+/// them (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown` of the
 /// subject, `QuerySections::thrown`), else a database sequence's stored title (`database`, the
 /// sources `sources`) or a `-subject` record's title; a record shown as one (`titled_record`: a
 /// found query's, under `-subject` or `-db`) by its own title. The found queries' records are
@@ -1811,12 +1811,12 @@ pub(crate) fn parsed_heading_starts(
 /// `heading_of(key, s_idx)` of that subject `s_idx` (a database heading or a `-subject` record's,
 /// `write_database_subject_heading`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), or of another subject the hit shows whose HSP tries its
-/// own heading after one that throws (`x_pairwise_par::heading_state`), each HSP by `write_hsp`. With `-html` (`config.html`, the
-/// report's links) the heading's rank counts the headings of the subjects before it
-/// (`QueryGroup::heading` with `heading_of`), made only then. A subject whose first shown HSP's
-/// Seq-align id `Match`es that of the alignment the display showed last (`config.seq_align_ids`,
-/// `QueryGroup::heading`) has no heading: its HSPs are written as those after a heading
-/// (`write_continued_subject_part`).
+/// own heading after one that throws (`x_pairwise_par::heading_state`), each HSP by `write_hsp`.
+/// With `-html` (`config.html`, the report's links) the heading's rank counts the headings of the
+/// subjects before it (`QueryGroup::heading` with `heading_of`), made only then. A subject whose
+/// first shown HSP's Seq-align id `Match`es that of the alignment the display showed last
+/// (`config.seq_align_ids`, `QueryGroup::heading`) has no heading: its HSPs are written as those
+/// after a heading (`write_continued_subject_part`).
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -5247,8 +5247,8 @@ pub(crate) fn section_group_ends<E>(
 }
 
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`):
-/// `None` without a merge where its hits show no subject that `merged` names (the query's own Bioseq,
-/// or one found of the other molecule, `anchored_section_stop`).
+/// `None` without a merge where its hits show no subject that `merged` names (the query's own
+/// Bioseq, or one found of the other molecule, `anchored_section_stop`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_merge_stop(
     view: PairwiseView,
@@ -5526,8 +5526,8 @@ fn blastp_report_group<'h>(
 /// search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
 /// the final order, in the order of the lines: `QueryGroup::described_subjects` of the report's
 /// group, grouped by `joins` (before the sort; the second, `QuerySections::rejoins`, in its
-/// reread and in the parts of the two-part table) and sorted by `sort` as the writer's (with `tblastx`, TBLASTX's: its alignment lengths
-/// in nucleotides; the first `num_descriptions`
+/// reread and in the parts of the two-part table) and sorted by `sort` as the writer's (with
+/// `tblastx`, TBLASTX's: its alignment lengths in nucleotides; the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
 /// `psiblast_round`, those of the lines of its two-part table), each line's subject the one that
 /// titles it (`QueryGroup::description_subject`: under a sort, the subject of the hit's first HSP,

@@ -7949,8 +7949,8 @@ fn a_holder_that_no_report_names_describes_the_line_of_its_display_lookup() {
 // Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
 // joins the row of the subject that loads the same holder by the same line as its own record's;
 // two held subjects of one Bioseq that no subject has as its own, or a holder loaded by another
-// line than its record's, are refused; a key whose load in
-// another query gives another Bioseq has no written holder.
+// line than its record's, are refused; a key whose load in another query gives another Bioseq has
+// no written holder.
 #[test]
 fn held_rows_join_the_row_of_their_holders_own_bioseq() {
     let a = DbSequence::of_unrestricted(1);
@@ -8163,9 +8163,9 @@ fn a_subject_joins_a_row_only_in_the_batches_whose_loads_give_that_bioseq() {
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
 // in each query; where two queries or batches give it two rows (another first copy in each),
 // both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT
-// does not name (`HitLoads::join_copies`). A held subject's too (`HitLoads::note_row`, line WQA item
-// D63-sh1: a query that shows the holder names the row by it, one that does not by its first held
-// subject), but for a row that LOSAT does not name, which stays so.
+// does not name (`HitLoads::join_copies`). A held subject's too (`HitLoads::note_row`, line WQA
+// item D63-sh1: a query that shows the holder names the row by it, one that does not by its first
+// held subject), but for a row that LOSAT does not name, which stays so.
 #[test]
 fn a_copy_s_rows_of_two_queries_join() {
     let a = DbSequence::of_unrestricted(1);
@@ -9403,8 +9403,8 @@ fn a_prefetch_of_more_than_200_ids_resolves_pieces_in_sortable_order() {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // Line WQA item D63-sh1, review r7 H1 (rows `sh1_ids_weak_np*`, `sh1_ids_weak3_np`): of the Bioseqs
-// that the scope holds by several handles which `gb|AAA00001|` matches weakly, NCBI's walk takes the
-// one of the highest version, whichever was loaded first or last; load order decides among the
+// that the scope holds by several handles which `gb|AAA00001|` matches weakly, NCBI's walk takes
+// the one of the highest version, whichever was loaded first or last; load order decides among the
 // holders of that one handle alone. The loads of the run's record take part in the same walk.
 #[test]
 fn a_weak_find_takes_the_highest_version_of_the_held_not_the_first_loaded() {
@@ -13783,10 +13783,11 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             "-sorthits {hits}"
         );
         // The two hits' lines read the first Seq-align's id of each, then the alignments the
-        // joined hit's other record. NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1549-1556
-        // `-sorthits 3` sorts the HSPs inside the hits that it compares too, by percent
-        // identity: 1 (100 %) stands before 0 (50 %), whose hit's percent identity, that of its
-        // best-scoring HSP, puts it after 2 (80 %).
+        // joined hit's other record.
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1549-1556
+        // `-sorthits 3` sorts the HSPs inside the hits that it compares too, by percent identity: 1
+        // (100 %) stands before 0 (50 %), whose hit's percent identity, that of its best-scoring
+        // HSP, puts it after 2 (80 %).
         let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
         assert_eq!(reads, expected, "-sorthits {hits}");
         if hits == 3 {

@@ -306,9 +306,10 @@ impl std::fmt::Display for HitKey {
 
 /// One query's hits, as the serial writers group them: the hits (`HitKey`) in the order of their
 /// first HSP, each hit's HSPs and their indices in the report's hit list, and the hits' title
-/// bytes (those of their description lines' subjects, `description_subject`). The hits of a subject that the report shows in the hit of the subject
-/// before it (`QuerySections::joins`) are that subject's hit's. Without a sort that reads them
-/// again (`sorted`), each hit is one subject's and its key the subject's index.
+/// bytes (those of their description lines' subjects, `description_subject`). The hits of a subject
+/// that the report shows in the hit of the subject before it (`QuerySections::joins`) are that
+/// subject's hit's. Without a sort that reads them again (`sorted`), each hit is one subject's and
+/// its key the subject's index.
 ///
 /// Its maps, and those of this module's other reads of its grouping (`shown_subjects`,
 /// `read_order`, `sorted_reads`), are `FxHashMap`s: their keys are subject
@@ -449,9 +450,9 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// The title of subject `s_idx`, one whose HSPs hit `key` shows (the subject of the hit's
-    /// alignment heading, `heading_subject`, or of an HSP that tries its own subject's heading after
-    /// one that throws, `heading_state`): that of the hit's description line (`subject_titles`), or
-    /// that of another subject the hit shows (`other_titles`).
+    /// alignment heading, `heading_subject`, or of an HSP that tries its own subject's heading
+    /// after one that throws, `heading_state`): that of the hit's description line
+    /// (`subject_titles`), or that of another subject the hit shows (`other_titles`).
     pub(crate) fn subject_title(&self, key: HitKey, s_idx: u32) -> &[u8] {
         if s_idx == self.description_subject(key) {
             return &self.subject_titles[&key];
@@ -1129,9 +1130,10 @@ pub(crate) fn shown_subjects(
 pub(crate) type SortedHit<K> = Vec<(K, std::ops::Range<usize>)>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1768-1781
-// `HitListToHspList` flattens the sorted hits into one Seq-align set (`SortSeqalignForSortableFormat`,
-// align_format_util.cpp:3064-3099, which blast_format.cpp:1523-1530 asks before the table and the
-// alignments). Its readers form the hits again from the Seq-aligns next to each other:
+// `HitListToHspList` flattens the sorted hits into one Seq-align set
+// (`SortSeqalignForSortableFormat`, align_format_util.cpp:3064-3099, which
+// blast_format.cpp:1523-1530 asks before the table and the alignments). Its readers form the hits
+// again from the Seq-aligns next to each other:
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
 // the description table makes one line of the Seq-aligns whose subject id `Match`es the one
@@ -1350,8 +1352,8 @@ pub(crate) trait QuerySections: Sync {
 
     /// The alignments of the HSPs `part` of hit `key` of the query (`group`), the heading of the
     /// hit's subject (`QueryGroup::subject`) with its first HSP: the parts of `0..` its HSPs in
-    /// order write the hit's alignments; `place` at the `-html` reads of NCBI's formatter registries that the
-    /// heading's links make (`ReportPlace::Html`, before the heading's bytes).
+    /// order write the hit's alignments; `place` at the `-html` reads of NCBI's formatter
+    /// registries that the heading's links make (`ReportPlace::Html`, before the heading's bytes).
     fn subject<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,

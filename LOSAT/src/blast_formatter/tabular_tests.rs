@@ -1465,8 +1465,8 @@ fn sh1_id(text: &str) -> ParsedSeqId {
 /// `L2`, whose display id is the first again: NCBI BLAST+ 2.17.0 writes `line L1` for the hit
 /// `gb|AAA00005.1|` (row `sh1_ids_namel_sh1`), and `line L2` where no load came before that hit's
 /// (`sh1_ids_namel_nphs3`). The other id loads the sequence out of the loader's ids, which the
-/// first load registered: its Bioseq is that of the first line that its id matches (`gb||NAMEA`, `L1`),
-/// not of the line that holds the id (`ParsedSubject::bioseq_line`). So it is for the hit
+/// first load registered: its Bioseq is that of the first line that its id matches (`gb||NAMEA`,
+/// `L1`), not of the line that holds the id (`ParsedSubject::bioseq_line`). So it is for the hit
 /// `gb|AAA00005|`, whose display id is the same (rows `sh1_ids_mix_*`).
 #[test]
 fn a_hits_title_is_that_of_the_second_lookup() {

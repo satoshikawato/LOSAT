@@ -1512,8 +1512,8 @@ fn a_hit_is_described_by_its_own_id_on_its_subjects_record() {
 // every Seq-align of the display's hits, both in the sorted order (rows i_far .0hs2npnd1 and
 // .0sh1hs2npnd2): `-sorthsps 3` puts `X` before `X.1`. A sort gives the order also where
 // no two ids differ and `Match`: `gi|11|`, the GI of `X.1`'s line, loads the sequence that `X` then
-// finds, so `-sorthits 3`, which puts `X` first, decides which `X` finds (row `sh1_ids_order_npsh1`).
-// Without a sort it is then that of the Seq-aligns (none).
+// finds, so `-sorthits 3`, which puts `X` first, decides which `X` finds (row
+// `sh1_ids_order_npsh1`). Without a sort it is then that of the Seq-aligns (none).
 #[test]
 fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
     use crate::report::serial::asn_types::{table::named, view::V};
@@ -2972,10 +2972,10 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
 
 // Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was
 // `rows_unread`) ends the display before it writes anything (`GroupEnd::Prepare`, with the row)
-// where a row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the exception
-// of NCBI's sequence vector, which the display's `catch` takes) and gives `None` where every row
-// reads, whose letters the writer then reads (`SeqMap::letters`); a row of no Bioseq of the
-// request is not read.
+// where a row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219:
+// the exception of NCBI's sequence vector, which the display's `catch` takes) and gives `None`
+// where every row reads, whose letters the writer then reads (`SeqMap::letters`); a row of no
+// Bioseq of the request is not read.
 #[test]
 fn display_end_is_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;

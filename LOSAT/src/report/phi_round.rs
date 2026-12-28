@@ -64,9 +64,9 @@ pub(crate) enum PhiFooter {
 pub(crate) struct PatternRow<'a> {
     pub(crate) from: u32,
     pub(crate) to: u32,
-    /// Whether subject `s_idx`'s Seq-id matches the query's (`query_anchored::Sequences::rows_match`
-    /// of the query and the subject), which each HSP's outfmt 0 rows ask for the HSP's own subject
-    /// (`RowDecoration::subject_feature`).
+    /// Whether subject `s_idx`'s Seq-id matches the query's
+    /// (`query_anchored::Sequences::rows_match` of the query and the subject), which each HSP's
+    /// outfmt 0 rows ask for the HSP's own subject (`RowDecoration::subject_feature`).
     pub(crate) subject_matches: &'a dyn Fn(u32) -> bool,
 }
 

@@ -304,7 +304,8 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     "{reading:?}"
                 );
                 // One hit, its subjects in the order of its HSPs, in which the alignments load
-                // their ids. NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+                // their ids.
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
                 // 1's HSP has the best score and the best E-value: it is first by score
                 // (`-sorthsps 1`, and `-sorthits 1`, whose comparison sorts the HSPs too, :1303)
                 // and, of the HSPs of one query and subject start, by those starts (2 and 4,

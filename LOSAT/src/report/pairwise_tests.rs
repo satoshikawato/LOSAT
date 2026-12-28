@@ -2536,8 +2536,8 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
 
 // Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): a heading that throws sets no
 // `previousId`, so the next HSP of the hit tries its own subject's heading. In a hit of two
-// `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode, write
-// NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
+// `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode,
+// write NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
 // under which its HSPs follow (the line with the first's id for every HSP before the fix). Every
 // split of the hit's HSPs into parts writes the same bytes (`heading_state` of each part's start).
 #[test]

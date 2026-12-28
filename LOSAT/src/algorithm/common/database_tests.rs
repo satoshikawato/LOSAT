@@ -854,8 +854,8 @@ fn with_empty_handle(
 }
 
 /// `[pdb|1ABC|A, gb|JHT00002.1|, pdb|1ABC|]` of tests/db_search/kb12i/pv4, the last with the empty
-/// handle that NCBI gives it (its lookup gives pdb|1ABC|A, here sequence `chain`, first). The ids of
-/// the first and the last match.
+/// handle that NCBI gives it (its lookup gives pdb|1ABC|A, here sequence `chain`, first). The ids
+/// of the first and the last match.
 fn blank_chain_subjects(chain: u32) -> [crate::report::db_subject::ParsedSubject; 3] {
     let mut subjects = parsed_subjects("../kb12i/pv4").into_iter();
     let mut next = || subjects.next().unwrap();
@@ -863,8 +863,18 @@ fn blank_chain_subjects(chain: u32) -> [crate::report::db_subject::ParsedSubject
 }
 
 /// The check's refusal of `subject`, whose handle is empty (`with_empty_handle` of `first`), next
-/// to sequence `other` in the hits of query 2.
+/// to sequence `other` in the hits of query 2 as `-sorthits` orders them.
 fn empty_handle_refusal(
+    subject: (u32, &crate::report::db_subject::ParsedSubject),
+    first: u32,
+    other: u32,
+) -> String {
+    sorted_handle_refusal("-sorthits", subject, first, other)
+}
+
+/// `empty_handle_refusal` in the order of `sort`: `-sorthits`, or `-sorthsps` where it alone sorts.
+fn sorted_handle_refusal(
+    sort: &str,
     (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
     first: u32,
     other: u32,
@@ -873,7 +883,7 @@ fn empty_handle_refusal(
     format!(
         "database sequence {ordinal} has the Seq-align id {}, by which NCBI BLAST+'s lookup gives \
          database sequence {first} first, whose Bioseq NCBI BLAST+'s scope does not get for that \
-         id; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database \
+         id; the {sort} order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database \
          sequence {other}, another hit of query 2 whose Seq-align id matches it, and the report \
          shows the two as one hit; this is not supported by LOSAT's BLASTP",
         String::from_utf8_lossy(&id)
@@ -977,7 +987,8 @@ fn scored_refusal(
         Some(subjects.find(|&&(own, _)| own == ordinal)?.1)
     };
     let asked = std::cell::Cell::new(false);
-    // The query's reads in the order of a sort, as every program's `pairwise_read_order` makes them.
+    // The query's reads in the order of a sort, as every program's `pairwise_read_order` makes
+    // them.
     let reads = |reading: PairwiseReading| {
         asked.set(true);
         Ok(QueryGroup::read_order(
@@ -1161,7 +1172,8 @@ fn genbank_subject(
 // NCBI BLAST+ 2.17.0 (`-parse_seqids` database of gb|AAA11111|, .1 and .2): the ID of the first
 // finds the second, so the two are one hit, and .1 does not match .2. `-sorthsps 2` puts the HSP
 // of the ID without a version last in that hit; it matches .2, which NCBI then shows in the hit, as
-// LOSAT does. Only where .2's handle is empty is it refused there, so `-sorthsps` alone is asked too.
+// LOSAT does. Only where .2's handle is empty is it refused there, so `-sorthsps` alone is asked
+// too.
 #[test]
 fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit() {
     use crate::report::db_subject::ParsedSubject;
@@ -1189,7 +1201,8 @@ fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit()
     assert!(asked);
     for sort in [(None, Some(2)), (Some(0), Some(2))] {
         let error = sorted_refusal(&hits, sort).0.unwrap_err().to_string();
-        assert_eq!(error, empty_handle_refusal((2, &empty), 1, 0), "{sort:?}");
+        let refusal = sorted_handle_refusal("-sorthsps", (2, &empty), 1, 0);
+        assert_eq!(error, refusal, "{sort:?}");
     }
 }
 
@@ -1207,16 +1220,16 @@ fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
     // `-sorthits 2` puts .2 right after the joined hit, which ends on the ID without a version in
     // outfmt 1 and, by `-sorthsps 1`, on .1 in outfmt 0.
     let outfmt_1 = [(1u32, &first), (0, &found), (3, &apart), (2, &second)];
-    for (hits, sort, joins, other) in [
-        (&outfmt_0[..], (None, Some(2)), 0, 1),
-        (&outfmt_1[..], (Some(2), Some(1)), 1, 0),
+    for (hits, sort, by, joins, other) in [
+        (&outfmt_0[..], (None, Some(2)), "-sorthsps", 0, 1),
+        (&outfmt_1[..], (Some(2), Some(1)), "-sorthits", 1, 0),
     ] {
         formats_refusal(hits, &[other], sort, 500).0.unwrap();
         for outfmts in [&[joins][..], &[joins, other], &[other, joins]] {
             let error = formats_refusal(hits, outfmts, sort, 500).0.unwrap_err();
             assert_eq!(
                 error.to_string(),
-                empty_handle_refusal((2, &second), 1, 0),
+                sorted_handle_refusal(by, (2, &second), 1, 0),
                 "{outfmts:?}"
             );
         }
@@ -1224,8 +1237,9 @@ fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
 }
 
 // NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd0.1): outfmt 1 to 4 show which hits are joined
-// in the description table alone, so without descriptions the sort's join of an empty handle's hit is
-// not refused; outfmt 0 shows it in the headings of the alignments too, whichever format is first.
+// in the description table alone, so without descriptions the sort's join of an empty handle's hit
+// is not refused; outfmt 0 shows it in the headings of the alignments too, whichever format is
+// first.
 #[test]
 fn the_sort_of_a_query_anchored_report_without_descriptions_is_not_checked() {
     let [chain, record, blank] = blank_chain_subjects(6);
@@ -1405,7 +1419,8 @@ fn a_hit_after_the_written_lines_that_begins_with_its_other_subject_is_checked()
     let hits = [(2u32, &empty), (1, &first), (0, &found)];
     let refused = |sort, lines| loads_refusal(&hits, &[0], sort, lines, &run_ended_in(1, lines)).0;
     let error = refused((None, Some(1)), 1).unwrap_err().to_string();
-    assert_eq!(error, empty_handle_refusal((2, &empty), 1, 0));
+    let refusal = sorted_handle_refusal("-sorthsps", (2, &empty), 1, 0);
+    assert_eq!(error, refusal);
     refused((None, Some(1)), 0).unwrap();
     // In the search's order the hit begins with .1.
     refused((None, None), 1).unwrap();
@@ -1421,8 +1436,8 @@ fn a_hit_after_the_written_lines_that_begins_with_its_other_subject_is_checked()
     );
 }
 
-// One subject of each pair, and both of one: LOSAT joins them in the sort's order as NCBI does where
-// they have their Bioseqs, so no order is built for the check.
+// One subject of each pair, and both of one: LOSAT joins them in the sort's order as NCBI does
+// where they have their Bioseqs, so no order is built for the check.
 #[test]
 fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
     let f = parsed_subjects("pfound_v5");
@@ -1440,10 +1455,10 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
 // Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
 // db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
 // written as any subject, and with -sorthits 1 to 4 refused where the sort puts it next to a hit
-// whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort keeps
-// the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no hit's
-// id matches (`lcl|300` beside `bbs|300`), it is written, and so are two subjects that have their
-// Bioseqs, which LOSAT joins as NCBI does (line WQA D63-sh1).
+// whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort
+// keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no
+// hit's id matches (`lcl|300` beside `bbs|300`), it is written, and so are two subjects that have
+// their Bioseqs, which LOSAT joins as NCBI does (line WQA D63-sh1).
 #[test]
 fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id() {
     // pv4 holds pdb|1ABC|A (0), gb|JHT00002.1| (1) and pdb|1ABC| (2).

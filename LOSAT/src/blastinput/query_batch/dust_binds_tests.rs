@@ -214,11 +214,13 @@ fn a_query_that_dust_bound_an_id_to_goes_by_its_number_among_the_searched_ones()
         let bound = Some(HolderRecord::Searched(2));
         for query in 1..4 {
             assert_eq!(scopes.dust_bound((query, query), &bare), bound, "{span:?}");
+            assert_eq!(scopes.dust_bound_in_batch(query, &bare), bound, "{span:?}");
         }
         assert_eq!(scopes.dust_bound((0, 0), &bare), None, "{span:?}");
         // By the run's scope alone, for the later batch's report.
         let later = bound.filter(|_| span == QueryScopeSpan::Run);
         assert_eq!(scopes.dust_bound((4, 4), &bare), later, "{span:?}");
+        assert_eq!(scopes.dust_bound_in_batch(4, &bare), None, "{span:?}");
     }
 }
 

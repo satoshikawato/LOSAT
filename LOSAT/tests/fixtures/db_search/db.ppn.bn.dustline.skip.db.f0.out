@@ -1,0 +1,107 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: dust_gbgi.fa
+           1 sequences; 830 total letters
+
+
+
+Query= AB123456.1 ppn dustline 1
+
+Length=260
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB123456.1 ppn dustline 1                                             344     4e-99
+
+
+>AB123456.1 subj
+Length=830
+
+ Score = 344 bits (186),  Expect = 4e-99
+ Identities = 186/186 (100%), Gaps = 0/186 (0%)
+ Strand=Plus/Plus
+
+Query  15   CATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTATATCCTGTCAACCT  74
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  195  CATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTATATCCTGTCAACCT  254
+
+Query  75   TCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTACGACGTCTCTCATTT  134
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  255  TCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTACGACGTCTCTCATTT  314
+
+Query  135  TTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAACTACGGCCTTCGTAT  194
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  315  TTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAACTACGGCCTTCGTAT  374
+
+Query  195  AGCTCG  200
+            ||||||
+Sbjct  375  AGCTCG  380
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 192465
+
+
+Query= rep ppn dustline 3
+
+Length=180
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB123456.1 ppn dustline 1                                             307     3e-88
+
+
+>AB123456.1 subj
+Length=830
+
+ Score = 307 bits (166),  Expect = 3e-88
+ Identities = 166/166 (100%), Gaps = 0/166 (0%)
+ Strand=Plus/Plus
+
+Query  15   AACGGGTGAACTCTGACGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGAT  74
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  495  AACGGGTGAACTCTGACGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGAT  554
+
+Query  75   AAGTTTTGGCTTCTGATACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCG  134
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  555  AAGTTTTGGCTTCTGATACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCG  614
+
+Query  135  TGTAAGTTTGAGGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  180
+            ||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  615  TGTAAGTTTGAGGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  660
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 127920
+
+
+  Database: dust_gbgi.fa
+    Posted date:  Dec 1, 2026  3:13 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

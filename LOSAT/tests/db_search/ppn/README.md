@@ -151,3 +151,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-28 (#2186 joined with #2244): `dustskip` (`qn_dustskip.fna`) `gb|KCW91010.1|KCNZ`, 40 random bases, which
   `-query_loc 60-900` skips, then the records of `dust`: DUST binds the sequence's id to the first searched query, the scope's
   second record.
+- Added 2026-12-28 (fuzz case dust1 223), for the sequence of `kb12e/dust_gbgi`: `dustline` (`qn_dustline.fna`)
+  `gb|AB123456.1|NMX`, its bases 181-380 and thirty `AT`, and `gb|AB123456.1|`, its bases 421-620; `dustline.skip`
+  (`qn_dustline_skip.fna`) `gb|AB123456.1|`, 10 bases, which `-query_loc 15-500` skips, the first of `dustline`, and
+  `lcl|rep`, the sequence's bases 481-660.

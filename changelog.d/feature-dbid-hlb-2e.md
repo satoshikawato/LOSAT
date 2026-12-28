@@ -17,6 +17,7 @@
   over two or more query batches: where the run's scope of outfmt 5 and the batch's scope of the
   other format give a subject different records, each format now ends as its own run does: with its
   run's output, or with the refusal of outfmt 18, outfmt 20 and tables with taxonomy fields, whose
-  own runs LOSAT refuses there (the library call then fails; in LOSAT Web that format alone does).
+  own runs LOSAT refuses there (the library call then fails; in LOSAT Web that format alone does,
+  unless it is the command's own format).
   Before, the other format could be written with the record of outfmt 5's scope without a message.
   Command lines, which have one output format, are not affected (line DBID hlb).

@@ -496,14 +496,20 @@ def posts_before_error(lead: Result) -> bytes:
 def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
     """Whether the standard error `multi` of a failed library call is that of its first refused format's run alone,
     `alone`. `lead`: the posts of the call's first format (`posts_before_error`), where that one is not the refused
-    format: they are the call's, and the refused format's own warnings (`OWN_WARNINGS`) before its error go to no one
-    (`-sorthits` beside a format above 4); None where it is the refused format."""
+    format: they are the call's, and what the refused format alone posts before its error goes to no one: its own
+    warnings (`OWN_WARNINGS`; `-sorthits` beside a format above 4) and lines that `lead` has, which the call posts
+    once; None where it is the refused format."""
     if lead is None:
         return multi == alone
     if not multi.startswith(lead):
         return False
     error = multi[len(lead):]
-    return alone == error or bool(error) and alone.endswith(error) and bool(OWN_WARNINGS.fullmatch(alone[:-len(error)]))
+    if alone == error:
+        return True
+    if not error or not alone.endswith(error):
+        return False
+    lost = alone[:-len(error)].splitlines(keepends=True)
+    return all(OWN_WARNINGS.fullmatch(line) or line in lead.splitlines(keepends=True) for line in lost)
 
 
 def first_line(data: bytes) -> str:

@@ -3372,7 +3372,7 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
 }
 
 // Review r1 of line WQA item D63-mid, L1: one query's report reads its subjects in one view
-// (`QueryRecords`, `FoundRecords::of_query`), the same for every hit that asks, so the display's
+// (`QueryRecords`, `FoundRecords::query_view`), the same for every hit that asks, so the display's
 // walk of the query's hits (`QueryGroup::heading`, made at the first hit's call) reads each
 // subject alike whichever hit asks first: a subject the query's scope finds reads the found
 // query's record in its place, the others their own, in either order of the reads; the walk's
@@ -3409,7 +3409,7 @@ fn a_query_s_hits_read_each_subject_alike_in_either_order() {
             .collect()
     };
     let read = |order: [u32; 2]| {
-        let records = FoundRecords::new(&found).of_query(&parsed, || 0);
+        let records = FoundRecords::new(&found).query_view(&parsed, || 0);
         let mut views = [Vec::new(), Vec::new()];
         for s_idx in order {
             views[s_idx as usize] = slots(records.at(s_idx));
@@ -3423,6 +3423,6 @@ fn a_query_s_hits_read_each_subject_alike_in_either_order() {
     assert_eq!(first[0], own);
     assert_eq!(first[1], [own[0], Arc::as_ptr(&found[0].1)]);
     // Another query's report: no subject is found, each reads its own record.
-    let other = FoundRecords::new(&found).of_query(&parsed, || 1);
+    let other = FoundRecords::new(&found).query_view(&parsed, || 1);
     assert_eq!(slots(other.at(1)), own);
 }

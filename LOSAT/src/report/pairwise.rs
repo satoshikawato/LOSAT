@@ -5108,7 +5108,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     ) -> io::Result<()> {
         let records = self
             .found
-            .of_query(self.parsed_subjects, || group_query(group));
+            .query_view(self.parsed_subjects, || group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
@@ -5829,7 +5829,7 @@ pub(crate) fn described_record(
 pub(crate) struct FoundRecords<'a>(&'a [FoundRecord]);
 
 /// The parsed subjects (`own`, by subject index) as the report of one query reads them
-/// (`FoundRecords::of_query`): each subject that the query's scope finds as a query (line RG item
+/// (`FoundRecords::query_view`): each subject that the query's scope finds as a query (line RG item
 /// X7-3) reads that query's record in its place (`at`), the others their own. One view for every
 /// hit of the query, so the display's walk of its hits (`QueryGroup::heading`) reads each
 /// subject alike whichever hit asks first.
@@ -5939,7 +5939,7 @@ impl<'a> FoundRecords<'a> {
 
     /// The records of the report of the call's query `q_idx()` (asked only where some subject is
     /// found) as its headings read each subject (`QueryRecords::at`).
-    pub(crate) fn of_query<'p>(
+    pub(crate) fn query_view<'p>(
         self,
         parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
         q_idx: impl FnOnce() -> usize,
@@ -6887,7 +6887,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
         let records = self
             .found
-            .of_query(&report.parsed_subjects, || group_query(group));
+            .query_view(&report.parsed_subjects, || group_query(group));
         let sources = &report.subject_sources[..];
         let (database, gapped) = (report.database.is_some(), report.gapped);
         write_subject_part(

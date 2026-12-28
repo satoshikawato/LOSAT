@@ -3,13 +3,14 @@
 //! `crate::fuzz_entry`) share. Compiled for tests and under `cfg(losat_fuzz)`, never in a build of
 //! the product. No NCBI counterpart: test plumbing.
 
-use super::read::{Built, Classes, Input, ObjectStream, Post};
+use super::read::{Built, Classes, ObjectStream, Post};
 use super::read_xml::XmlStyle;
 use super::table::named;
 use super::write::write_document;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
-use crate::report::serial::asn_input::{Names, SliceSource};
+use crate::report::serial::asn_input::{Input, Names};
 use crate::report::serial::asn_text::AsnTextEncoder;
+use crate::report::serial::asn_text_reader::SliceSource;
 use crate::seqdb::exercise_tests::Trace;
 
 /// The forms of a document, by number.

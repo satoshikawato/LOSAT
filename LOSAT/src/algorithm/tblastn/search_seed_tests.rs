@@ -2230,9 +2230,15 @@ fn c5_a_page_takes_over_the_buffers_of_the_page_it_replaces() {
                     let kept = if pinned { 0 } else { large };
                     assert_eq!(waiting(&page), mapped.then_some(kept), "{what}");
                     drop(page);
-                    x_leave_page();
+                    if pages == 1 {
+                        x_leave_page();
+                    } else {
+                        // The reader goes on to another page, as a search does.
+                        drop(ring.read(PAGE_SUBJECTS).unwrap());
+                    }
                     let page = ring.acquire(next).unwrap();
                     assert_eq!(waiting(&page), empty, "{what}: left");
+                    x_leave_page();
                 });
             });
             x_leave_page();

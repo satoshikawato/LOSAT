@@ -1517,7 +1517,7 @@ Rebuilding less:
   to the plans of the page that took its cell (`XPageSpares`), each of which grows or shrinks the one
   nearest in size in place (`mremap`). The waiting buffers and the new page's plans are together never
   more bytes than the replaced page's plans or the new page's own, and what still waits when a reader
-  leaves the new page is freed. A packed subject's frame of 1 MiB or more never waits (lib tests
+  leaves the new page is freed. A frame of 1 MiB or more never waits (lib tests
   `c5_large_buffers_of_page_plans_are_mapped`, `c5_a_plan_takes_the_waiting_buffer_nearest_in_size`,
   `c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page`,
   `c5_a_page_takes_over_the_buffers_of_the_page_it_replaces`).

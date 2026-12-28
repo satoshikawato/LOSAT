@@ -1057,6 +1057,13 @@ fn c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page() {
         &[500, 3_300_000],
     );
     assert_eq!(waited, [bytes(&[400_000]), bytes(&[400_000]), 0]);
+    // Another reader made plans in the new page before it got the buffers of the replaced one.
+    for (made, waiting) in [(0, bytes(&[70_000])), (1, 0)] {
+        let spares = XPageSpares::default();
+        assert!(spares.count(made, false).is_none());
+        spares.fill(page(Vec::new(), &[70_000]).0.into_iter());
+        assert_eq!(spares.waiting(), waiting);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see

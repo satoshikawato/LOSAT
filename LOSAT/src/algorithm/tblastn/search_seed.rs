@@ -500,7 +500,8 @@ pub(super) struct XSubjectPlan {
 pub(super) enum XPlanHome {
     /// Made for one use (`x_scan_plan`): the buffers its thread keeps for that.
     Once,
-    /// Kept by a store that replaces no page: buffers of its own.
+    /// Kept by a store that replaces no page, or whose large buffers are not mapped
+    /// (`X_MAPPED_ALLOCATOR`): buffers of its own.
     Search,
     /// Kept by a page of a ring that replaces its pages: large buffers from those of the page it
     /// replaced, others of its own.
@@ -1081,8 +1082,8 @@ impl XSubjectSide {
         }
     }
 
-    /// A reader leaves this page: it has come to every subject, so the plans are made, and the
-    /// buffers that wait for more are freed.
+    /// A reader leaves this page: the buffers that still wait are freed. The first of several
+    /// readers that make its plans together can leave before the others: theirs are then new ones.
     fn left(&self) {
         if let XPlanHome::Page(spares) = &self.home {
             spares.free();

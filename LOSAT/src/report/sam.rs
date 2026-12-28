@@ -311,7 +311,7 @@ pub struct EmptyHandle<'a> {
 }
 
 impl EmptyHandle<'_> {
-    /// LOSAT's refusal where the records name this subject as a reference (`SR`) of `program`.
+    /// LOSAT's refusal where the records name this subject as a reference (`SR`), from `program`.
     fn reference_refusal(self, program: &str) -> anyhow::Error {
         let describe = match self.oid {
             Some(oid) => crate::report::tabular::failed_database_subject(
@@ -674,6 +674,8 @@ pub struct SamDocument {
     /// The `PN` tag of the `@PG` line: the options' program (`blastn`, or `tblastx` for a TBLASTX
     /// strategy that BLASTN's application runs).
     program_name: &'static str,
+    /// The application that LOSAT's refusals name; `None`: `program_name`.
+    application: Option<&'static str>,
     /// The raw command line: every argument followed by one space; `None`: no CL tag.
     command_line: Option<Vec<u8>>,
     /// The `@SQ` lines, one per reference in order of first appearance.
@@ -694,6 +696,7 @@ impl SamDocument {
             spec,
             program: format!("@PG\tID:0\tVN:{version}").into_bytes(),
             program_name: "blastn",
+            application: None,
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
             listed: Listed::default(),
@@ -708,6 +711,12 @@ impl SamDocument {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2460-2466
     pub fn for_program(mut self, program: crate::blastinput::app::Program) -> Self {
         self.program_name = program.ncbi_name();
+        self
+    }
+
+    /// The document that the application `application` writes, by its name in LOSAT's refusals.
+    pub fn of_application(mut self, application: &'static str) -> Self {
+        self.application = Some(application);
         self
     }
 
@@ -938,7 +947,10 @@ impl SamDocument {
         match self.listed.first(reference, self.spec.subject_as_reference) {
             Ok(true) => {}
             Ok(false) => return Ok(()),
-            Err(empty) => return Err(empty.reference_refusal(self.program_name)),
+            Err(empty) => {
+                let application = self.application.unwrap_or(self.program_name);
+                return Err(empty.reference_refusal(application));
+            }
         }
         name.clear();
         reference.record.name(name);

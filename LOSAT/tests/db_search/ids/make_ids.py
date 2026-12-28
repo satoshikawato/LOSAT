@@ -577,6 +577,11 @@ def build_sortjoin(args: argparse.Namespace) -> None:
             + (["-taxid", "9606"] if name in ("psort_tx", "psort_v0", "psort_v1", "psort_w0") else [])
             + (["-taxid_map", str(HERE / "psort_4p.map")] if name == "psort_4p" else []),
             check=True, stdout=subprocess.DEVNULL)
+    # makeblastdb writes `#` for a title's byte outside ' ' to '~', so the byte is put into the headers after it.
+    headers = args.out / "psort_fl.phr"
+    raw = headers.read_bytes()
+    assert raw.count(b"record # one") == 1
+    headers.write_bytes(raw.replace(b"record # one", b"record \xe9 one"))
     for alias, names, extension in (("psort_ab", "psort_a psort_b", "pal"), ("nsort_ab", "nsort_a nsort_b", "nal")):
         (args.out / f"{alias}.{extension}").write_text(
             f"#\n# Alias file of line WPUB, SORT\n#\nTITLE {alias} (two databases, parsed Seq-ids)\n"

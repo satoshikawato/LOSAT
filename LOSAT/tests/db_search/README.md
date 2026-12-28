@@ -1284,12 +1284,17 @@ of `ids/make_sortjoin_fasta.py`):
   the hit. LOSAT loads neither, so it writes no message NCBI does not, and refuses the two.
 - Rows `db.sortjoin.blastp.found.three.*.reject` (`psort_sp`; `psort_qw.faa`; `-parse_deflines`): `gb|JHT00001|`, found as
   the query, matches `gb|JHT00001.1|` and `gb|JHT00001.2|`, which do not match each other. LOSAT joins by the ids alone
-  only where all ids of the hit match one another, here by the record that the lookup of `gb|JHT00001|` gives, that of
-  `gb|JHT00001.1|`. `gb|JHT00001.2|`, which follows it, is no copy of that record, so LOSAT refuses these reports after
-  the prolog.
+  only where all ids of the hit match one another, so it refuses these reports after the prolog.
 - Rows `db.sortjoin.<program>.found.hs.*` (`psort_hs`; `psort_ql.faa`, `psort_qo.faa`; `-parse_deflines`): the same
   three ids, where `gb|JHT00001.1|` follows `gb|JHT00001|` in the hits and `gb|JHT00001.2|` is a hit of its own. The
-  lookup's record of `gb|JHT00001|` is that of `gb|JHT00001.1|`, so the two are one hit, as in NCBI's report.
+  ids of each hit match one another, so LOSAT joins the first two by the ids alone, as NCBI does.
+- Row `db.sortjoin.blastp.found.hs.vol.na0.0` (`psort_w0 psort_w1`, the records of `psort_hs`, the first two with taxid
+  9606; `psort_qo.faa`; `-num_alignments 0`, the prefetch off, `BLASTDB` `seqdb/taxdb/bad_magic`): no line and no
+  alignment shows `gb|JHT00001.1|`. NCBI does not load it, so it writes no message.
+- Rows `db.sortjoin.blastp.found.fl.*` (`psort_fl`; `psort_ql.faa`, `psort_qo.faa`; `-parse_deflines`): `gb|JHT00001.2|`
+  is the hit before `gb|JHT00001|`, and the lookup of `gb|JHT00001|` gives `gb|JHT00001.1|`, which is no hit and whose
+  title holds a byte 0xE9. Neither program reads that sequence: `.b1.6` has a batch for each query with the prefetch off,
+  `.alone.5` has the query alone with the prefetch on.
 - Row `db.sortjoin.psiblast.found.parts.it2.0` (`psort_2p`; `psort_qo.faa`; two rounds): one hit has a line in both parts
   of the second round's description table, and each line has the name of its own first alignment's sequence.
 - Rows `db.sortjoin.psiblast.found.apart.it2.0` and `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; two rounds): a

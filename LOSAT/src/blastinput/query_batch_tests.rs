@@ -3650,8 +3650,9 @@ fn run_with_subject(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 // A run that reads its queries before it searches stops at the batch of the first query that a
-// `-subject` record is found as, where that query is of a later batch than the first and where a query of a later batch has the record's id itself, with the
-// record's contents or others: no batch from there on is reported.
+// `-subject` record is found as, where that query is of a later batch than the first and where a
+// query of a later batch has the record's id itself, with the record's contents or others: no
+// batch from there on is reported.
 #[test]
 fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as() {
     const SUBJECT: &str = ">gb|KCW91004| s\nMKVLA\n";

@@ -12807,6 +12807,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
 /// format of the call is judged as its command line alone (`query_bioseq::per_format`, line RG
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
+/// `described` gives the subjects whose description lines each pairwise format of the call writes
+/// for a query (`report_prep::described_subjects`), asked only for a query that reports one of the
+/// finds: `None` where that is not known before the reports.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -12819,6 +12822,7 @@ fn check_subject_finds(
     requested_formats: &[BlastpReport],
     refusals: &mut [crate::api::local_blast::FormatOutput<'_>],
     can_show: bool,
+    described: &dyn Fn(usize) -> Result<Option<Vec<Vec<u32>>>>,
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
     let reports = batch_scopes.reports;
     let Some(scopes) = reports.query_scopes else {
@@ -12890,7 +12894,7 @@ fn check_subject_finds(
                     continue;
                 };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                seen.lines_written(count <= args.num_descriptions);
+                let mut lines = None;
                 for hsp_list in &hit_list.hsplist_array[..count] {
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
@@ -12898,6 +12902,15 @@ fn check_subject_finds(
                     else {
                         continue;
                     };
+                    let lines = match &lines {
+                        Some(lines) => lines,
+                        None => lines.insert(described(query)?),
+                    };
+                    seen.line_written(lines.as_deref().and_then(|formats| {
+                        let written = |lines: &Vec<u32>| lines.contains(&index);
+                        let all = formats.iter().all(written);
+                        (all || !formats.iter().any(written)).then_some(all)
+                    }));
                     crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
@@ -14742,6 +14755,28 @@ fn prefetch_call<'a>(
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6, `ResolvedBlastpArgs::subject_finds`): the check of each reported pair
     // (`check_subject_finds`), whose finds the reports read as a database search's.
+    // Which of them have a description line, by format: PHI-BLAST's lists are of its pattern's
+    // occurrences, not of the queries, and are not told.
+    let described_lines = |query: usize| -> Result<Option<Vec<Vec<u32>>>> {
+        if args.phi.is_some() {
+            return Ok(None);
+        }
+        let views = format_plans.iter().filter_map(|report| match report {
+            BlastpReport::Pairwise(view) => Some(*view),
+            _ => None,
+        });
+        let lines = views.map(|view| {
+            report_prep::described_in(
+                view,
+                &args,
+                &pairwise_hits,
+                &rows_of,
+                &records_parsed,
+                &psi_found_before,
+            )(query)
+        });
+        lines.collect::<Result<_>>().map(Some)
+    };
     let subject_seen = match args.subject_finds.as_deref() {
         Some(finds) => check_subject_finds(
             finds,
@@ -14752,6 +14787,7 @@ fn prefetch_call<'a>(
             &requested_formats,
             &mut outputs.formats[..],
             ranges.query_input.range_length.is_none(),
+            &described_lines,
         )?,
         None => None,
     };

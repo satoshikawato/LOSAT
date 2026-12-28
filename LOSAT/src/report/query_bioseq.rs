@@ -307,9 +307,9 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
-    /// Whether NCBI surely writes the description line of each pair that the caller checks now
-    /// ([`FoundShown::lines_written`]).
-    lines_written: bool,
+    /// Whether NCBI writes the description line of the pair that the caller checks now
+    /// ([`FoundShown::line_written`]).
+    line_written: Option<bool>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -360,7 +360,7 @@ struct FirstDescribed {
     /// Whether the id finds the holder weakly.
     weak: bool,
     /// Whether NCBI surely wrote the line of a pair that found the holder
-    /// ([`FoundShown::lines_written`]): the line alone looks the id up.
+    /// ([`FoundShown::line_written`]): the line alone looks the id up.
     written: bool,
 }
 
@@ -846,7 +846,7 @@ impl FoundShown {
     /// record's (`several` [`OfSeveral::Refused`]) is not noted either where the scope found
     /// another query for the display id at an earlier pair of the run
     /// (`FirstReports::described`) whose line NCBI may not have written: where it wrote the line
-    /// ([`Self::lines_written`]), its scope keeps that query for the later pairs. Noted into the
+    /// ([`Self::line_written`]), its scope keeps that query for the later pairs. Noted into the
     /// notes that `to` names ([`NoteTo`]).
     pub(crate) fn note_described<'r>(
         &mut self,
@@ -872,7 +872,7 @@ impl FoundShown {
                 (holders.display_found(keys), display)
             })?;
         if let (OfSeveral::Refused, Some(&key)) = (several, keys.display.first()) {
-            let written = self.lines_written;
+            let written = self.line_written == Some(true);
             let kept = self.first_reports.described.entry(key);
             let kept = kept.or_insert(FirstDescribed {
                 holder,
@@ -1085,12 +1085,14 @@ impl FoundShown {
         &self.first_reports
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:688
-    /// Whether NCBI surely writes the description line of each pair checked from here on: the
-    /// query's hit list is final and no longer than `-num_descriptions`. `false` unless a caller
-    /// says so (BLASTN's lists are not finished at its check).
-    pub(crate) fn lines_written(&mut self, written: bool) {
-        self.lines_written = written;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498, 686-700, 853
+    /// Whether every report of the call that writes description lines writes that of the pair
+    /// checked next, or none does (`x_pairwise_par::described_subjects`): the line alone looks the
+    /// title up by the display id, so the scope of a `-subject` run keeps what the first written
+    /// line found, and a pair without a line looks nothing up. `None`, unless a caller says so,
+    /// where it is not known (BLASTN's lists are not finished at its check) or the reports differ.
+    pub(crate) fn line_written(&mut self, written: Option<bool>) {
+        self.line_written = written;
     }
 
     /// Takes the run's first reports noted by the calls before (`first_reports` of the last).
@@ -3600,9 +3602,10 @@ pub(crate) enum OfSeveral {
     FirstAdded,
     /// None (`NotNoted::NoHolder`) where several searched queries hold the id, and for a display
     /// id where an earlier pair of the run found another query (`FirstReports::described`) whose
-    /// line NCBI may not have written (`FoundShown::lines_written`), else the first added of the
+    /// line NCBI may not have written (`FoundShown::line_written`), else the first added of the
     /// records with those that `-query_loc` skips: a `-subject` record's find (`Named::Record`) by
-    /// its Seq-align id or its display id. LOSAT keeps the several searched queries refused, as line RG-XT item X7-6 does (rows
+    /// its Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
+    /// line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
     /// the records and keeps a sequence's first lookup for the run
@@ -3922,6 +3925,10 @@ pub(crate) fn check(
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
+            // NCBI writes no line of the pair, and nothing else reads the display id.
+            if seen.line_written == Some(false) {
+                return Ok(());
+            }
             if let Some(refusal) = several_later(display, false) {
                 return Err(refusal);
             }

@@ -356,7 +356,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
 /// skips: a skipped record with the id itself before a searched query with a version of it, the
 /// first of the input where both hold the id itself, and none where several searched queries hold
 /// it. Where a later batch of the run finds another record than an earlier one did, it names the
-/// earlier one's if NCBI surely wrote that line (`FoundShown::lines_written`), else none: NCBI
+/// earlier one's if NCBI surely wrote that line (`FoundShown::line_written`), else none: NCBI
 /// keeps what its first lookup found, and looks the id up only for the lines that it writes.
 #[test]
 fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_others() {
@@ -425,15 +425,15 @@ fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_
     // Where NCBI surely wrote the first batch's line, its scope keeps that find for the second
     // batch's; a line written for the same find later settles it too.
     let mut run = FoundShown::default();
-    run.lines_written(true);
+    run.line_written(Some(true));
     assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
-    run.lines_written(false);
+    run.line_written(None);
     assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
     let mut run = FoundShown::default();
     assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
-    run.lines_written(true);
+    run.line_written(Some(true));
     assert_eq!(line(&mut run, &batches, (1, 3, 2)), Ok(Some(300)));
-    run.lines_written(false);
+    run.line_written(None);
     assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
     // The later batches find the record of the first.
     let mut run = FoundShown::default();
@@ -7788,7 +7788,7 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
     let named = id("gb|KCW91004.1|");
     // The title of the pair's description line, or the refusal, of a run whose first batch holds
     // the first `first_batch` input records.
-    let checked = |first_batch: usize, ids: &str, writer: FoundWriter<'static>| {
+    let checked_line = |first_batch: usize, ids: &str, writer: FoundWriter<'static>, line| {
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
         let skips = [false, true, false];
         let (first, second) = input.split_at(first_batch);
@@ -7821,6 +7821,7 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
         let subject_ids = believed(ids);
         let reported = ParsedSubject::of_record(&subject_ids, b"subject");
         let mut seen = FoundShown::default();
+        seen.line_written(line);
         check(
             &mut seen,
             &reported,
@@ -7838,6 +7839,7 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
         .map(|()| seen.described_query(1, 4).is_some())
         .map_err(|error| error.to_string())
     };
+    let checked = |first_batch, ids: &str, writer| checked_line(first_batch, ids, writer, None);
     let refusal = crate::seqid::id_scope::subject_find_refusal(&named, "BLASTN").to_string();
     let with_gi = "gi|990001|gb|KCW91004|";
     let table = || FoundWriter::Table(None);
@@ -7846,7 +7848,14 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
         Err(refusal.clone())
     );
     assert_eq!(checked(1, with_gi, table()), Ok(false));
-    assert_eq!(checked(1, "gb|KCW91004|", table()), Err(refusal));
+    assert_eq!(checked(1, "gb|KCW91004|", table()), Err(refusal.clone()));
+    // A pair whose description line no report writes looks no display id up; its Seq-align id is
+    // looked up with or without a line.
+    let unwritten =
+        |first_batch, ids: &str| checked_line(first_batch, ids, FoundWriter::Pairwise, Some(false));
+    assert_eq!(unwritten(1, with_gi), Ok(false));
+    assert_eq!(unwritten(3, with_gi), Ok(false));
+    assert_eq!(unwritten(1, "gb|KCW91004|"), Err(refusal));
     // One batch.
     assert_eq!(checked(3, with_gi, FoundWriter::Pairwise), Ok(true));
 }

@@ -8,6 +8,7 @@ import {
   type FastaParserKind,
   type FastaReader,
   type IndexedRecord,
+  type InputRole,
   type RecordKey,
   type RecordKeys,
   type SequenceKind,
@@ -204,32 +205,40 @@ export function subjectLength(length: number, index: number, shown?: ShownIds): 
   return shown?.subjectLengths?.[index] ?? length;
 }
 
+/** What `foundQueries` made for a run, kept for the run's shown IDs. */
+const queryFinders = new WeakMap<ShownIds, (subject: number) => number | null | undefined>();
+
 /**
  * Tells, of each subject record of a run, the query record whose letters the results show for it: undefined where the
  * run did not find the subject as a query, null where it did and its queries do not tell which one (none, or several,
- * of the shown ID and length), so that the subject's letters cannot be extracted. The queries are looked through once.
+ * of the shown ID and length), so that the subject's letters cannot be extracted. A run's queries are looked through once.
  */
 export function foundQueries(queries: RecordKeys, shown: ShownIds | undefined): (subject: number) => number | null | undefined {
   const lengths = shown?.subjectLengths;
   if (shown === undefined || lengths === undefined) return () => undefined;
+  const known = queryFinders.get(shown);
+  if (known !== undefined) return known;
   const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
-  let found: Map<string, number | null> | undefined;
-  return (subject) => {
+  // The names of the found subjects alone, each with its query: undefined before one is met, null after a second.
+  let found: Map<string, number | null | undefined> | undefined;
+  const finder = (subject: number): number | null | undefined => {
     const length = lengths[subject];
     if (length === undefined) return undefined;
     if (found === undefined) {
-      found = new Map();
+      found = new Map(Object.entries(lengths).map(([s, l]) => [nameOf(shownId(shown, 'subject', Number(s)), l), undefined]));
       // The ID of a query of another length than the found subjects' is not decoded.
       const wanted = new Set(Object.values(lengths));
       for (let q = 0; q < shown.query.count; q++) {
         const length = queries.lengths[q];
         if (length === undefined || !wanted.has(length)) continue;
         const name = nameOf(recordId(shown.query, q), length);
-        found.set(name, found.has(name) ? null : q);
+        if (found.has(name)) found.set(name, found.get(name) === undefined ? q : null);
       }
     }
     return found.get(nameOf(shownId(shown, 'subject', subject), length)) ?? null;
   };
+  queryFinders.set(shown, finder);
+  return finder;
 }
 
 export function recordKey(record: RecordKey): RecordKey {
@@ -431,4 +440,15 @@ export function duplicateCount(table: RecordTable): number {
   let count = 0;
   for (const mark of duplicateMarks(table)) count += mark;
   return count;
+}
+
+/**
+ * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
+ * Here and not in extraction.ts, which loads with the first file only: the Candidates tab shows it.
+ */
+export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
+  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
+  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
+  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }

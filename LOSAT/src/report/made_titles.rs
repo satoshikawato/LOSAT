@@ -10,11 +10,13 @@
 //! writes a warning. With `-subject` the scope is never emptied (blast_format.cpp:2295-2301).
 
 use super::db_subject::PairwiseReads;
+use super::defline::{bioseq_facts, bioseq_title_from_source, generate_bioseq_defline};
 use crate::blastinput::fasta_reader::{believed::BelievedIds, FastaRecord};
 use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
 };
 use crate::seqid::model::{ParsedSeqId, TextseqId};
+use crate::seqid::rank::{find_best, text_score};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Bioseq of the run's scope: a `-subject` record or a query, each by its index in the run.
@@ -35,12 +37,24 @@ pub struct SynonymWarning {
 }
 
 /// A `-subject` record looked up by a batch's report, or a query by its search's set-up, and the
-/// record that the scope finds for its id, by the title of `found` made in an earlier batch
+/// Bioseq that the scope finds for its id, whose title was made before
 /// ([`MadeTitles::batch_finds`]); all by their indices in the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordFind {
     pub looked_up: Holder,
-    pub found: usize,
+    pub found: Holder,
+    pub read_by: ReadBy,
+}
+
+/// What reads a [`RecordFind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadBy {
+    /// The batch's reports, each in the record's place.
+    Reports,
+    /// The title alone of the record's description line ([`Titled::Line`]), of the batch's query
+    /// of this number; `None` where the line is an earlier call's, or that of a record shown in this
+    /// one's place, which LOSAT does not write.
+    Line(Option<usize>),
 }
 
 /// The finds of one format of a call, each with the queries (the call's numbers) of the batch that
@@ -59,31 +73,46 @@ struct Bioseq {
     best: ParsedSeqId,
     /// The handle of its Seq-align id (`None`: a handle that no other id shares).
     alignment: Option<Vec<u8>>,
+    /// The handle of the id that a description line shows (`FindBestChoice` by `WorstRank`: an
+    /// accession before a gi), by which the line looks its title up.
+    line: Option<Vec<u8>>,
+    /// Its title in the FASTA file.
+    title: Vec<u8>,
     makes_title: bool,
 }
 
 impl Bioseq {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3994-4013
-    /// Of the ids `ids` and whether the record has a title (`titled`). A pdb id with a chain and a
-    /// patent get a title before NCBI reads the source.
-    fn of(ids: &BelievedIds, titled: bool) -> Self {
-        let titled_by_id = |id: &ParsedSeqId| match id {
-            ParsedSeqId::Pdb(pdb) => pdb.chain_id.is_some() || pdb.chain.is_some(),
-            ParsedSeqId::Patent(_) => true,
-            _ => false,
-        };
+    /// Of the ids `ids` and the FASTA title `title`. A pdb id with a chain and a patent get a title
+    /// before NCBI reads the source.
+    fn of(ids: &BelievedIds, title: &[u8]) -> Self {
         Bioseq {
             alignment: mask_handle_key(&ids.best).ok().flatten(),
-            makes_title: !titled && !ids.ids.iter().any(titled_by_id),
+            line: find_best(&ids.ids, text_score).and_then(|id| mask_handle_key(id).ok().flatten()),
+            title: title.to_vec(),
+            makes_title: bioseq_title_from_source(title, || bioseq_facts(&ids.ids)),
             ids: ids.ids.clone(),
             best: ids.best.clone(),
         }
     }
+
+    /// The title that a description line shows of this subject (`protein`: its molecule).
+    fn line_title(&self, protein: bool) -> Option<Vec<u8>> {
+        let facts = bioseq_facts(&self.ids);
+        let defline = generate_bioseq_defline(&self.title, protein, true, &facts);
+        defline.ok().map(|defline| defline.text)
+    }
+
+    /// Whether `key` is the handle of one of its ids.
+    fn has(&self, key: &[u8]) -> bool {
+        let mut keys = self.ids.iter().map(mask_handle_key);
+        keys.any(|held| matches!(held, Ok(Some(held)) if held == key))
+    }
 }
 
-/// A record's ids and whether it has a title, as [`MadeTitles`] takes them.
-pub fn ids_and_title(record: &FastaRecord) -> (Option<&BelievedIds>, bool) {
-    (record.believed(), !record.title.is_empty())
+/// A record's ids and its title, as [`MadeTitles`] takes them.
+pub fn ids_and_title(record: &FastaRecord) -> (Option<&BelievedIds>, &[u8]) {
+    (record.believed(), &record.title)
 }
 
 /// The text Seq-id handles that the process holds (`CSeq_id_Textseq_Tree`), as far as a reverse
@@ -176,6 +205,8 @@ impl Handles {
 /// The scope of one run and one format, as far as made titles change what a later lookup finds.
 #[derive(Clone, Debug)]
 pub struct MadeTitles {
+    /// Whether the subjects are proteins.
+    protein: bool,
     subjects: Vec<Option<Bioseq>>,
     queries: Vec<Bioseq>,
     handles: Handles,
@@ -184,8 +215,8 @@ pub struct MadeTitles {
     found: FxHashMap<Vec<u8>, Holder>,
     /// The Bioseqs whose synonyms are made (`m_SynCache`): once in a run.
     synonyms: FxHashSet<Holder>,
-    /// The records whose titles the batch's report writes after its last lookup.
-    pending: Vec<usize>,
+    /// The reports whose titles are made after the lookups of a later result, in order.
+    pending: Vec<QueryReport>,
 }
 
 /// The scopes of a run's formats (`MadeTitles`), each its command line's; nothing where no made
@@ -218,78 +249,111 @@ impl RunTitles {
     }
 }
 
-/// Which records a report titles, in its order, where it titles them batch by batch.
+/// A record that a query's report titles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Titled {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:463-498
+    /// A description line: the Bioseq found by the hit's Seq-align id gives the line's id, and the
+    /// line's title is that of the Bioseq found by this id (`sdl->id`, a second lookup).
+    Line(usize),
+    /// A heading of the alignments or a `Hit`: the title of the Bioseq found by the Seq-align id.
+    Hit(usize),
+}
+
+/// The report of one query (`None`: a query without parsed ids) and the records it titles.
+#[derive(Clone, Debug)]
+struct QueryReport {
+    query: Option<Holder>,
+    titled: Vec<Titled>,
+}
+
+/// Which records a report titles, in its order, and when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitledBy {
     /// outfmt 0: the first of each hit of the description lines, then those of the alignments.
     LinesAndAlignments,
     /// outfmt 1 to 4: the description lines alone; the anchored rows show no title.
     Lines,
-    /// outfmt 5: each `Hit`.
+    /// outfmt 5: the query and each `Hit`.
     Hits,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2416
+    /// outfmt 13 to 16: as outfmt 5, but with `-subject` a query's report is made where the result
+    /// of the next query arrives (`x_PrintXML2Report`), after the lookups of that query's batch.
+    HeldHits,
 }
 
 impl TitledBy {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
-    /// Of the format number `number`; `None` for the tables and Seq-aligns, which make no title,
-    /// and for outfmt 15 and 16, written at the run's end after the lookups of every batch (their
-    /// titles map no id before a lookup). outfmt 18 makes titles, but its report shows the taxids
-    /// alone, which a `-subject` record has none of.
+    /// Of the format number `number`; `None` for the tables and Seq-aligns, which make no title.
+    /// outfmt 18 makes titles, but its report shows the taxids alone, which a `-subject` record has
+    /// none of.
     pub fn of(number: i32) -> Option<Self> {
         match number {
             0 => Some(TitledBy::LinesAndAlignments),
             1..=4 => Some(TitledBy::Lines),
             5 => Some(TitledBy::Hits),
+            13..=16 => Some(TitledBy::HeldHits),
             _ => None,
         }
     }
 
-    /// The records titled, in order, of the queries `queries` whose Seq-aligns' records are `hits`
-    /// and whose pairwise reports read them as `read` (each program's model of what its writer
-    /// reads within -num_descriptions and -num_alignments).
-    pub fn records(
+    /// The records titled, in order, by the report of each of the queries `queries`, whose
+    /// Seq-aligns' records are `hits` and whose pairwise reports read them as `read` (each
+    /// program's model of what its writer reads within -num_descriptions and -num_alignments).
+    pub fn records<H: IntoIterator<Item = usize>>(
         self,
         queries: std::ops::Range<usize>,
-        hits: impl IntoIterator<Item = usize>,
+        mut hits: impl FnMut(std::ops::Range<usize>) -> H,
         mut read: impl FnMut(usize) -> anyhow::Result<PairwiseReads>,
-    ) -> anyhow::Result<Vec<usize>> {
-        if self == TitledBy::Hits {
-            return Ok(hits.into_iter().collect());
-        }
-        let mut titled = Vec::new();
-        for query in queries {
-            let reads = read(query)?;
-            if self == TitledBy::LinesAndAlignments {
-                titled.extend(reads.subjects());
-            } else {
+    ) -> anyhow::Result<Vec<Vec<Titled>>> {
+        queries
+            .map(|query| {
+                if matches!(self, TitledBy::Hits | TitledBy::HeldHits) {
+                    let hits = hits(query..query + 1).into_iter();
+                    return Ok(hits.map(Titled::Hit).collect());
+                }
+                let reads = read(query)?;
                 let lines = reads.described.iter();
-                titled.extend(lines.filter_map(|&hit| reads.hits[hit].first()));
-            }
-        }
-        Ok(titled)
+                let mut titled: Vec<Titled> = lines
+                    .filter_map(|&hit| reads.hits[hit].first().copied().map(Titled::Line))
+                    .collect();
+                if self == TitledBy::LinesAndAlignments {
+                    let aligned = reads.hits.iter().take(reads.aligned).flatten();
+                    titled.extend(aligned.copied().map(Titled::Hit));
+                }
+                Ok(titled)
+            })
+            .collect()
     }
 }
 
 impl MadeTitles {
-    /// The scope of a run of the `-subject` records `subjects`, each with its ids and whether it
-    /// has a title; `None` where no title made of one looks up another handle than its own, so
+    /// The scope of a run of the `-subject` records `subjects` (`protein`: their molecule), each with
+    /// its ids and its title; `None` where no title made of one looks up another handle than its own, so
     /// that nothing is kept for the run.
     pub fn of<'r>(
-        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, bool)> + Clone,
+        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+        protein: bool,
     ) -> Option<Self> {
         // Most sets have titles or no text ids: no handle is made for them.
         let may_match =
             |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
         subjects
             .clone()
-            .any(|(ids, titled)| !titled && ids.is_some_and(|ids| ids.ids.iter().any(may_match)))
+            .any(|(ids, title)| {
+                let made = |ids: &BelievedIds| {
+                    bioseq_title_from_source(title, || bioseq_facts(&ids.ids))
+                        && ids.ids.iter().any(may_match)
+                };
+                ids.is_some_and(made)
+            })
             .then_some(())?;
         let mut handles = Handles::default();
         let subjects: Vec<Option<Bioseq>> = subjects
-            .map(|(ids, titled)| {
+            .map(|(ids, title)| {
                 let ids = ids?;
                 ids.ids.iter().for_each(|id| handles.add(id));
-                Some(Bioseq::of(ids, titled))
+                Some(Bioseq::of(ids, title))
             })
             .collect();
         subjects
@@ -299,6 +363,7 @@ impl MadeTitles {
             .flat_map(|bioseq| &bioseq.ids)
             .any(|id| handles.reverse_matches(id).len() > 1)
             .then(|| MadeTitles {
+                protein,
                 subjects,
                 queries: Vec::new(),
                 pending: Vec::new(),
@@ -309,15 +374,15 @@ impl MadeTitles {
     }
 
     /// `MadeTitles::of` the records `subjects`, read with `-parse_deflines`.
-    pub fn of_records(subjects: &[FastaRecord]) -> Option<Self> {
-        MadeTitles::of(subjects.iter().map(ids_and_title))
+    pub fn of_records(subjects: &[FastaRecord], protein: bool) -> Option<Self> {
+        MadeTitles::of(subjects.iter().map(ids_and_title), protein)
     }
 
     /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
-    pub fn add_query(&mut self, ids: &BelievedIds, titled: bool) -> Holder {
+    pub fn add_query(&mut self, ids: &BelievedIds, title: &[u8]) -> Holder {
         ids.ids.iter().for_each(|id| self.handles.add(id));
         let query = Holder::Query(self.queries.len());
-        self.queries.push(Bioseq::of(ids, titled));
+        self.queries.push(Bioseq::of(ids, title));
         self.load(query)
     }
 
@@ -325,101 +390,194 @@ impl MadeTitles {
     /// refusal of the first record that another one is found for.
     pub fn refuse_batch<'r>(
         &mut self,
-        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
+        by: TitledBy,
+        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, &'r [u8])>,
         loads: impl IntoIterator<Item = usize>,
-        titled: impl IntoIterator<Item = usize>,
+        titled: Vec<Vec<Titled>>,
         last: bool,
         program: &str,
     ) -> anyhow::Result<()> {
-        match self.batch_finds(queries, loads, titled, last).first() {
+        let finds = self.batch_finds(by, queries, loads, titled, last);
+        match finds.first() {
             Some(&find) => Err(self.refusal(find, program)),
             None => Ok(()),
         }
     }
 
-    /// One query batch of the run's report, or one of the calls that write it (`last`: its last):
-    /// its queries `queries` (ids and whether each has a title), then the lookups of the records
-    /// `loads` of its Seq-aligns, all before the batch's first title, then the titles of the records
-    /// `titled` in the report's order. The records looked up where the title of another one, made
-    /// in an earlier batch, holds their id, each once with that record: the batch's report shows
-    /// it in their place, and titles it. A query whose id such a title holds comes first: NCBI's
+    /// One query batch of the run's report by `by`, or one of the calls that write it (`last`: its
+    /// last): its queries `queries` (the ids and the title of each), then the lookups of the
+    /// records `loads` of its Seq-aligns, all before the batch's first title, then the titles
+    /// `titled` of each query's report. What the batch finds in the place of a record or a query
+    /// where a title made before holds its id, each find once: the batch's report shows that one in
+    /// the record's place, and titles it. A query whose id such a title holds comes first: NCBI's
     /// set-up reads the record found as that query, which no report of LOSAT's can show.
     pub fn batch_finds<'r>(
         &mut self,
-        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
+        by: TitledBy,
+        queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, &'r [u8])>,
         loads: impl IntoIterator<Item = usize>,
-        titled: impl IntoIterator<Item = usize>,
+        titled: Vec<Vec<Titled>>,
         last: bool,
     ) -> Vec<RecordFind> {
         let mut finds: Vec<RecordFind> = Vec::new();
-        let mut note = |looked_up: Holder, found: Holder| match found {
-            Holder::Subject(found) if looked_up != Holder::Subject(found) => {
-                let find = RecordFind { looked_up, found };
-                if !finds.contains(&find) {
-                    finds.push(find);
-                }
+        let mut note = |looked_up: Holder, found: Holder| {
+            let find = RecordFind {
+                looked_up,
+                found,
+                read_by: ReadBy::Reports,
+            };
+            if !finds.contains(&find) {
+                finds.push(find);
             }
-            _ => {}
         };
-        for (ids, titled) in queries {
-            if let Some(ids) = ids {
+        // Every query of the batch is read before its first lookup.
+        let mut batch: Vec<Option<Holder>> = Vec::new();
+        for (ids, title) in queries {
+            batch.push(ids.map(|ids| {
                 let query = Holder::Query(self.queries.len());
-                note(query, self.add_query(ids, titled));
-            }
+                let found = self.add_query(ids, title);
+                if matches!(found, Holder::Subject(_)) {
+                    note(query, found);
+                }
+                query
+            }));
         }
         for subject in loads {
             let subject = Holder::Subject(subject);
-            note(subject, self.load(subject));
-        }
-        self.pending.extend(titled.into_iter().map(|subject| {
-            let looked_up = Holder::Subject(subject);
-            let find = finds.iter().find(|find| find.looked_up == looked_up);
-            find.map_or(subject, |find| find.found)
-        }));
-        if last {
-            for subject in std::mem::take(&mut self.pending) {
-                self.title(Holder::Subject(subject));
+            let found = self.load(subject);
+            let key = self
+                .bioseq(subject)
+                .and_then(|record| record.alignment.as_deref());
+            if found != subject && !self.is_query_of(found, key) {
+                note(subject, found);
             }
+        }
+        let earlier = self.pending.len();
+        for (at, titled) in titled.into_iter().enumerate() {
+            let query = batch.get(at).copied().flatten();
+            match self.pending.last_mut() {
+                // A result of the held report's query joins it (psiblast's rounds).
+                Some(held)
+                    if by == TitledBy::HeldHits && query.is_some() && held.query == query =>
+                {
+                    held.titled.extend(titled);
+                }
+                _ => self.pending.push(QueryReport { query, titled }),
+            }
+        }
+        let made = match by {
+            _ if !last => 0,
+            TitledBy::HeldHits => self.pending.len().saturating_sub(1),
+            _ => self.pending.len(),
+        };
+        let reports: Vec<_> = self.pending.drain(..made).collect();
+        for (at, report) in reports.into_iter().enumerate() {
+            self.make_report(by, report, at.checked_sub(earlier), &mut finds);
         }
         finds
     }
 
-    /// The refusal of the record or query `looked_up`, in whose place NCBI finds the record `found`
-    /// (`db_subject::weak_refusal`'s words).
-    pub(crate) fn refusal(
-        &self,
-        RecordFind { looked_up, found }: RecordFind,
-        program: &str,
-    ) -> anyhow::Error {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-559
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-590
+    /// The titles of one query's report, in its order; the finds of its description lines go to
+    /// `finds` (`at`: the query's number in the batch, `None` in an earlier call's). Only the XML and
+    /// JSON reports make the query's own title (`AcknowledgeBlastQuery` of the others reads its
+    /// descriptors alone).
+    fn make_report(
+        &mut self,
+        by: TitledBy,
+        report: QueryReport,
+        at: Option<usize>,
+        finds: &mut Vec<RecordFind>,
+    ) {
+        if matches!(by, TitledBy::Hits | TitledBy::HeldHits) {
+            if let Some(query) = report.query {
+                self.title(query);
+            }
+        }
+        for titled in report.titled {
+            let found = match titled {
+                Titled::Hit(subject) => self.load(Holder::Subject(subject)),
+                Titled::Line(subject) => {
+                    let subject = Holder::Subject(subject);
+                    let shown = self.load(subject);
+                    let line = self.bioseq(shown).and_then(|bioseq| bioseq.line.clone());
+                    let found = line
+                        .as_ref()
+                        .map_or(shown, |key| *self.found.entry(key.clone()).or_insert(shown));
+                    if found != shown
+                        && !self.is_query_of(found, line.as_deref())
+                        && !self.same_line(shown, found)
+                    {
+                        let find = RecordFind {
+                            looked_up: subject,
+                            found,
+                            read_by: ReadBy::Line(at.filter(|_| shown == subject)),
+                        };
+                        if !finds.contains(&find) {
+                            finds.push(find);
+                        }
+                    }
+                    found
+                }
+            };
+            self.title(found);
+        }
+    }
+
+    /// Whether `found` is a query with the id of the handle `key` itself, which the reports find on
+    /// their own (`report::query_bioseq`), not one whose made title holds the id.
+    fn is_query_of(&self, found: Holder, key: Option<&[u8]>) -> bool {
+        let query = match found {
+            Holder::Query(_) => self.bioseq(found),
+            Holder::Subject(_) => None,
+        };
+        query.zip(key).is_some_and(|(query, key)| query.has(key))
+    }
+
+    /// Whether a description line of `shown` with the title of `found` is NCBI's line of `shown`
+    /// alone: two subjects with one title, as two records whose titles are both made have.
+    fn same_line(&self, shown: Holder, found: Holder) -> bool {
+        let title = |holder| match holder {
+            Holder::Subject(_) => self.bioseq(holder)?.line_title(self.protein),
+            Holder::Query(_) => None,
+        };
+        title(shown).is_some_and(|line| Some(line) == title(found))
+    }
+
+    /// The refusal of the find `find`, which the call does not show (`db_subject::weak_refusal`'s
+    /// words).
+    pub(crate) fn refusal(&self, find: RecordFind, program: &str) -> anyhow::Error {
         let name = |holder: Holder| {
-            let bioseq = self.bioseq(holder);
             let mut fasta = Vec::new();
-            crate::seqid::label::fasta(
-                &bioseq.expect("a Bioseq looked up has ids").best,
-                &mut fasta,
-            );
+            let bioseq = self.bioseq(holder).expect("a Bioseq looked up has ids");
+            crate::seqid::label::fasta(&bioseq.best, &mut fasta);
             String::from_utf8_lossy(&fasta).into_owned()
         };
-        let titled = name(Holder::Subject(found));
-        let (pair, shown) = match looked_up {
-            Holder::Subject(subject) => (
-                format!(
-                    "the subject records {} and {}",
-                    name(Holder::Subject(subject.min(found))),
-                    name(Holder::Subject(subject.max(found))),
-                ),
-                "a later batch's report shows the record found in the other's place",
+        let (looked_up, found) = (name(find.looked_up), name(find.found));
+        let (pair, shown) = match (find.looked_up, find.found) {
+            (Holder::Subject(subject), Holder::Subject(other)) => {
+                let (first, second) = if subject < other {
+                    (&looked_up, &found)
+                } else {
+                    (&found, &looked_up)
+                };
+                (
+                    format!("the subject records {first} and {second}"),
+                    "a later line or query batch shows the record found in the other's place",
+                )
+            }
+            (Holder::Subject(_), Holder::Query(_)) => (
+                format!("the query record {found} and the subject record {looked_up}"),
+                "a later line or query batch shows the record found in the other's place",
             ),
-            Holder::Query(_) => (
-                format!(
-                    "the query {} and the subject record {titled}",
-                    name(looked_up)
-                ),
-                "a later batch searches the record found in the query's place",
+            (Holder::Query(_), _) => (
+                format!("the query {looked_up} and the subject record {found}"),
+                "a later query batch searches the record found in the query's place",
             ),
         };
         crate::algorithm::common::database::parsed_records_refusal(format!(
-            "{pair} have Seq-ids by which NCBI BLAST+ finds one for the other (where the report of an earlier query batch made a title for {titled}, which has none, {shown}); this is not supported by LOSAT's {program}",
+            "{pair} have Seq-ids by which NCBI BLAST+ finds one for the other (once a report made a title for {found}, which has none, {shown}); this is not supported by LOSAT's {program}",
         ))
     }
 

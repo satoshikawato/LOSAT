@@ -640,8 +640,9 @@ impl FoundShown {
     /// record found itself, too, has its pair as well: the query-anchored sections tell Bioseqs
     /// apart by the records found (`pairwise::section_hsps_of`), and both are one. Every report of
     /// the call reads these notes: where its formats find different records (a table makes no title), a
-    /// record is found for a query, or LOSAT does not make the record found, each format with a
-    /// find is refused.
+    /// record is found for a query or a query for a record, or LOSAT does not make the record found,
+    /// each format with a find is refused. A find of a description line's title alone
+    /// (`made_titles::ReadBy::Line`) is one of [`FoundFrom::described_query`]'s.
     #[cold]
     pub(crate) fn note_made_titles<'r>(
         &mut self,
@@ -651,20 +652,25 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> anyhow::Result<()> {
-        use super::made_titles::Holder;
+        use super::made_titles::{Holder, ReadBy};
         let live = |format: &usize| !refusals.refused(*format);
         let mut read = (0..formats.len()).filter(live).map(|at| &formats[at].finds);
         let one = read
             .next()
             .is_some_and(|first| read.all(|finds| finds == first));
-        let mut made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>> = Default::default();
+        let mut made: rustc_hash::FxHashMap<Holder, Option<Arc<FoundBioseq>>> = Default::default();
         for (_, find) in formats.iter().flat_map(|format| &format.finds) {
             made.entry(find.found).or_insert_with(|| {
-                FoundBioseq::of_query(record(find.found)?, protein).map(Arc::new)
+                let Holder::Subject(found) = find.found else {
+                    return None;
+                };
+                FoundBioseq::of_query(record(found)?, protein).map(Arc::new)
             });
         }
         let mut finds = formats.iter().flat_map(|format| &format.finds);
-        let for_records = finds.all(|(_, find)| matches!(find.looked_up, Holder::Subject(_)));
+        let for_records = finds.all(|(_, find)| {
+            matches!(find.looked_up, Holder::Subject(_)) && find.read_by != ReadBy::Line(None)
+        });
         let shown = one && for_records && made.values().all(Option::is_some);
         for (at, format) in formats.into_iter().enumerate() {
             if refusals.refused(at) {
@@ -675,15 +681,22 @@ impl FoundShown {
                 continue;
             }
             for (queries, find) in format.finds {
-                let (Holder::Subject(subject), Some(Some(found))) =
-                    (find.looked_up, made.get(&find.found))
+                let (Holder::Subject(subject), Holder::Subject(other), Some(Some(found))) =
+                    (find.looked_up, find.found, made.get(&find.found))
                 else {
                     continue;
                 };
+                if let ReadBy::Line(at) = find.read_by {
+                    let query = queries.start + at.unwrap_or_default();
+                    for pair in reported(query..query + 1, subject) {
+                        self.notes.described.insert(pair, Arc::clone(found));
+                    }
+                    continue;
+                }
                 for (query, ordinal) in reported(queries.clone(), subject) {
                     self.add_pair(query, ordinal, Arc::clone(found));
                 }
-                for (query, ordinal) in reported(queries, find.found) {
+                for (query, ordinal) in reported(queries, other) {
                     if self.notes.of(query, ordinal).is_none() {
                         self.add_pair(query, ordinal, Arc::clone(found));
                     }

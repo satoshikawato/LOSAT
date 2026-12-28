@@ -2557,10 +2557,10 @@ fn refuse_parsed_records(
             // The records found in another's place by the titles of the earlier batches.
             if let (Some(by), Some(mut titles)) = (
                 crate::report::made_titles::TitledBy::of(number),
-                crate::report::made_titles::MadeTitles::of_records(subjects),
+                crate::report::made_titles::MadeTitles::of_records(subjects, false),
             ) {
                 for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
-                    let titled = by.records(batch.clone(), loads(batch.clone()), |query| {
+                    let titled = by.records(batch.clone(), &loads, |query| {
                         read_order(query, reading.expect("a pairwise report has its reading"))
                     });
                     let Some(queries) = queries.get(batch.clone()) else {
@@ -2568,6 +2568,7 @@ fn refuse_parsed_records(
                     };
                     format.refusal.check(titled.and_then(|titled| {
                         titles.refuse_batch(
+                            by,
                             queries
                                 .iter()
                                 .map(crate::report::made_titles::ids_and_title),

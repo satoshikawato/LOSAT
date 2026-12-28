@@ -12618,27 +12618,28 @@ fn write_reports_untimed(
                     earlier.titles.format(index, || {
                         crate::report::made_titles::MadeTitles::of_records(
                             subject_letters.records(),
+                            false,
                         )
                     }),
                 ) {
                     for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
-                        let titled =
-                            by.records(batch.clone(), batch_records(batch.clone()), |query| {
-                                Ok(database::pairwise_read_order(
-                                    std::slice::from_ref(&hit_lists[query]),
-                                    |_| ranges.queries.placements.offset(query),
-                                    args.ungapped,
-                                    reading.expect("a pairwise report has its reading"),
-                                    |subject| {
-                                        records_parsed
-                                            .get(subject as usize)
-                                            .and_then(Option::as_deref)
-                                    },
-                                ))
-                            });
+                        let titled = by.records(batch.clone(), &batch_records, |query| {
+                            Ok(database::pairwise_read_order(
+                                std::slice::from_ref(&hit_lists[query]),
+                                |_| ranges.queries.placements.offset(query),
+                                args.ungapped,
+                                reading.expect("a pairwise report has its reading"),
+                                |subject| {
+                                    records_parsed
+                                        .get(subject as usize)
+                                        .and_then(Option::as_deref)
+                                },
+                            ))
+                        });
                         let queries = &query_records[batch.clone()];
                         format.refusal.check(titled.and_then(|titled| {
                             titles.refuse_batch(
+                                by,
                                 queries
                                     .iter()
                                     .map(crate::report::made_titles::ids_and_title),

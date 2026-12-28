@@ -194,6 +194,49 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     ));
 }
 
+/// Probe set `c2`: a made title holds the id that a description line shows (`ReadBy::Line`): the line
+/// alone writes the title of the record found, and only in the query of the find; a line that LOSAT
+/// does not write is refused by name.
+#[test]
+fn a_line_that_reads_a_made_title_is_a_description_alone() {
+    use crate::report::made_titles::{FormatFinds, Holder::Subject, ReadBy, RecordFind};
+    let queries = [
+        (believed("gb|AAA00001|"), &b"part A"[..], 300),
+        (believed("gb|AAA00001.1|"), &b""[..], 400),
+    ];
+    let format = |at| FormatFinds {
+        finds: vec![(
+            4..7,
+            RecordFind {
+                looked_up: Subject(0),
+                found: Subject(1),
+                read_by: ReadBy::Line(at),
+            },
+        )],
+        refusal: Some(anyhow::anyhow!("by name")),
+    };
+    let reported = |queries: std::ops::Range<usize>, subject: usize| {
+        queries.map(|query| (query, subject as u32)).collect()
+    };
+    let note = |at| {
+        let mut seen = FoundShown::default();
+        let mut refusals = [crate::api::local_blast::FormatRefusal::FailsCall];
+        seen.note_made_titles(
+            vec![format(at)],
+            &mut refusals[..],
+            reported,
+            records(&queries),
+            true,
+        )
+        .map(|()| seen)
+    };
+    let seen = note(Some(2)).unwrap();
+    let length = |query| seen.described_query(query, 0).map(FoundBioseq::length);
+    assert_eq!([4, 5, 6].map(length), [None, None, Some(400)]);
+    assert!(seen.of(6, 0).is_none() && seen.of(6, 1).is_none());
+    assert_eq!(note(None).err().unwrap().to_string(), "by name");
+}
+
 /// Line RG item X7-3 b-6b (probe `b6b/pr`): a display id that names a record of the span's scope
 /// that a `-query_loc` range skips (`SeenRun::skipped`) is noted with that record's Bioseq, made
 /// once; without the span's skipped records (`no_skipped`, or those of another span) no query

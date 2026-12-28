@@ -11371,7 +11371,7 @@ impl RunRecords {
             outputs.writes_archive(),
             queries,
         );
-        let titles = crate::report::made_titles::MadeTitles::of_records(subjects);
+        let titles = crate::report::made_titles::MadeTitles::of_records(subjects, true);
         RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: titles.is_some()
@@ -13056,8 +13056,8 @@ fn made_title_finds(
             });
             let reading = report_prep::pairwise_reading(args, *outfmt);
             for (batch, _) in batches.report_batches() {
-                let loads = || reads.format_loads(batch.clone(), rows);
-                let titled = by.records(batch.clone(), loads(), |query| {
+                let own_loads = |queries| reads.format_loads(queries, rows);
+                let titled = by.records(batch.clone(), own_loads, |query| {
                     let mut order = report_prep::pairwise_read_order(
                         records_parsed,
                         std::slice::from_ref(&hit_lists[query]),
@@ -13076,7 +13076,8 @@ fn made_title_finds(
                 let queries = query_records[batch.clone()].iter().map(ids_and_title);
                 // deltablast's prefetch loads the records of all of its batch's results, each a
                 // call, before the first one's report.
-                for find in titles.batch_finds(queries, loads(), titled, last) {
+                for find in titles.batch_finds(by, queries, own_loads(batch.clone()), titled, last)
+                {
                     own.refusal
                         .get_or_insert_with(|| titles.refusal(find, args.app.name()));
                     own.finds.push((batch.clone(), find));

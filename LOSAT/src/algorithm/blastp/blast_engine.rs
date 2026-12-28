@@ -13470,12 +13470,10 @@ fn check_subject_finds(
                     );
                     match used {
                         PairUse::Reported | PairUse::PssmReads => checked?,
-                        // A find that is not noted then tells nothing (`record_find_untold`), but
-                        // the refusal of Seq-ids that LOSAT does not follow is the run's: its
-                        // reports write one, of whatever record or query.
-                        PairUse::LookedUp if checked.is_err() => {
-                            scopes.run().refuse_unfollowed_ids()?;
-                        }
+                        // Seq-ids that LOSAT does not follow (`has_unfollowed_ids`) refuse the run:
+                        // its reports write one, of whatever record or query.
+                        PairUse::LookedUp if types_apart => checked?,
+                        // Else a find that is not noted tells nothing (`record_find_untold`).
                         PairUse::LookedUp => {}
                     }
                 }

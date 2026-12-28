@@ -2,8 +2,11 @@
 //! The records themselves are `report::sam`'s (`SamDocument::query_aligns`, its tests), and
 //! the archives' rows of `tests/blast_formatter` (`of17_*`) run the whole object.
 
+use std::sync::Arc;
+
 use super::*;
 use crate::algorithm::common::database::StoredTitle;
+use crate::report::db_subject::ParsedSubject;
 use crate::report::serial::seqalign::Strand;
 use crate::seqid::model::ObjectId;
 
@@ -92,7 +95,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         let spec = SamSpec::parse(spec);
         let mut slots = Slots::default();
         let slot = slots.add(&id, (id.clone(), 0), &subjects, spec).unwrap();
-        let subject = slots.reference(slot);
+        let subject = slots.reference(slot, &subjects.sources);
         assert_eq!(subject.length, 4294967301);
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
@@ -135,6 +138,115 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         text_default.contains("\nbig\t0\tQuery_1\t1\t255\t100H120M4294967081H\t"),
         "{text_default}"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, 206-232
+/// A subject that no Bioseq holds (`SubjectSource::NoBioseq`), between two of a Bioseq: with `SQ`
+/// its letters are one `N` for each letter of its range on both strands, with no clip after the
+/// range; as the reference (`SR`) it ends the query with LOSAT's refusal after the record before
+/// it, and is not in `@SQ`. Rows `wkfl3_Vk_17`, `wkfl3_Vl_17`.
+#[test]
+fn a_subject_that_no_bioseq_holds_has_n_letters_and_ends_the_query_as_a_reference() {
+    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+    let ids = [local("held"), local("none"), local("Query_1")];
+    let mut subjects = Subjects::default();
+    let none = Arc::new(ParsedSubject::no_bioseq(ids[1].clone()));
+    subjects.sources = vec![SubjectSource::Bioseq(0), SubjectSource::NoBioseq(none)];
+    subjects.facts = vec![(true, 50), (true, 0)];
+    let at = |start, strand| PairDenseg::new(&[start, 5], [4], [Strand::Plus, strand], [1, 1]);
+    let dense_segs = [
+        (0, at(0, Strand::Plus)),
+        (1, at(10, Strand::Plus)),
+        (1, at(20, Strand::Minus)),
+        (0, at(30, Strand::Plus)),
+    ];
+    let run = |spec: &[u8]| {
+        let spec = SamSpec::parse(spec);
+        let mut slots = Slots::default();
+        for (at, id) in ids[..2].iter().enumerate() {
+            slots.add(id, (id.clone(), at), &subjects, spec).unwrap();
+        }
+        let references = [0, 1].map(|slot| slots.reference(slot, &subjects.sources));
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(&ids[2]),
+                searched_length: 60,
+                offset: 0,
+            }),
+            key: SamKey::Own(0),
+            index: 0,
+            length: 60,
+        };
+        let aligns = dense_segs.each_ref().map(|(subject, dense_seg)| SamAlign {
+            subject: *subject,
+            dense_seg,
+            scores: SamScores::default(),
+            sort_evalue: None,
+        });
+        let mut document = SamDocument::new(spec, "2.17.0+", None);
+        let added = document.query_aligns(&query, &references, &aligns, &mut OfHeld);
+        let mut out = Vec::new();
+        document.finish(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines = text
+            .lines()
+            .filter(|line| !line.starts_with("@HD") && !line.starts_with("@PG"));
+        let shown = |line: &str| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["@SQ", name, length] => format!("{name} {length}"),
+                _ => [0, 1, 2, 3, 5, 9].map(|at| fields[at]).join(" "),
+            }
+        };
+        let end = added.map_err(|error| error.to_string());
+        (lines.map(shown).collect::<Vec<_>>(), end)
+    };
+    assert_eq!(
+        run(b"SQ"),
+        (
+            [
+                "SN:Query_1 LN:60",
+                "held 0 Query_1 1 5H4M41H ACGT",
+                "none 0 Query_1 11 5H4M NNNN",
+                "none 16 Query_1 21 4M5H NNNN",
+                "held 0 Query_1 31 5H4M41H ACGT",
+            ]
+            .map(String::from)
+            .to_vec(),
+            Ok(true)
+        )
+    );
+    let (lines, end) = run(b"SR");
+    assert_eq!(
+        lines,
+        ["SN:held LN:50", "Query_1 0 held 6 4M56H *"].map(String::from)
+    );
+    let end = end.unwrap_err();
+    assert!(
+        end.starts_with(
+            "subject Seq-id lcl|none, by which NCBI BLAST+'s scope gets no Bioseq; NCBI BLAST+ \
+             stops with a null pointer exception (exit 255) at the @SQ line"
+        ),
+        "{end}"
+    );
+}
+
+/// Letters of subject 0 alone.
+struct OfHeld;
+
+impl SamLetters for OfHeld {
+    fn letters(
+        &mut self,
+        row: SamRow,
+        index: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        assert_eq!((row, index, from, to), (SamRow::Subject, 0, 5, 9));
+        out.extend_from_slice(b"ACGT");
+        Ok(())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430

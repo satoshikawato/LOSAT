@@ -379,7 +379,7 @@ fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_refe
     let (_, key) = database_reference(Some(&blank), None, oids, 4);
     assert!(
         matches!(key, SamKey::Empty(EmptyHandle { subject, oid })
-            if std::ptr::eq(subject, &blank) && oid == oids.oid(4)),
+            if std::ptr::eq(subject, &blank) && oid == Some(oids.oid(4))),
         "{key:?}"
     );
     let empty = SamSequence {

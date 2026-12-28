@@ -145,7 +145,7 @@ pub fn database_reference<'a>(
             let key = if subject.empty_handle() {
                 SamKey::Empty(EmptyHandle {
                     subject,
-                    oid: oids.oid(ordinal),
+                    oid: Some(oids.oid(ordinal)),
                 })
             } else {
                 SamKey::Own(number)
@@ -178,8 +178,8 @@ pub enum SamKey<'a> {
         bioseq: usize,
         own_number: Option<u64>,
     },
-    /// A database sequence whose Bioseq handle NCBI's formatter gets empty for its Seq-align id
-    /// ([`EmptyHandle`]): no Bioseq of its own, so never listed in `@SQ`. The variant fits beside
+    /// A database sequence, or an archive's Seq-align id that no Bioseq holds, whose Bioseq
+    /// handle NCBI's formatter gets empty for its Seq-align id ([`EmptyHandle`]): no Bioseq of its own, so never listed in `@SQ`. The variant fits beside
     /// `Found`'s niche: a key keeps dev's 24 bytes and a [`SamSequence`] dev's size (88 on 64-bit
     /// targets).
     Empty(EmptyHandle<'a>),
@@ -294,22 +294,35 @@ pub struct SamSequence<'a> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
 /// A subject whose Bioseq handle is empty (`ParsedSubject::empty_handle`, line DBID item
-/// pdbblank), the key of its reference (`SamKey::Empty`, made by [`database_reference`]): as the
-/// target, `AddRow` writes no clip after its range (it reads no `GetBioseqLength`) and, with `SQ`,
+/// pdbblank; `blast_formatter`'s `SubjectSource::NoBioseq`), the key of its reference
+/// (`SamKey::Empty`, made by [`database_reference`] and by `sam_archive`'s `Slots`): as the target, `AddRow` writes no clip after its range (it reads no `GetBioseqLength`) and, with `SQ`,
 /// an `N` for each letter of its range; as the reference (`SR`), NCBI stops with a null pointer
 /// exception where `AddRow` lists it in `@SQ` (`refseq.GetBioseqLength()` of the empty handle),
-/// which LOSAT refuses after the records before it ([`SamDocument::query`]).
+/// which LOSAT refuses after the records before it ([`SamDocument::query`],
+/// [`SamDocument::query_aligns`]).
 #[derive(Clone, Copy, Debug)]
 pub struct EmptyHandle<'a> {
     /// The subject's parsed Seq-ids.
     pub subject: &'a crate::report::db_subject::ParsedSubject,
-    /// Its OID, for LOSAT's refusal.
-    pub oid: crate::seqdb::Oid,
+    /// Its OID, for LOSAT's refusal; `None`: no database sequence.
+    pub oid: Option<crate::seqdb::Oid>,
 }
 
 impl EmptyHandle<'_> {
     /// LOSAT's refusal where the records name this subject as a reference (`SR`) of `program`.
     fn reference_refusal(self, program: &str) -> anyhow::Error {
+        let describe = match self.oid {
+            Some(oid) => crate::report::tabular::failed_database_subject(
+                oid,
+                None,
+                Some(self.subject),
+                false,
+            ),
+            None => format!(
+                "subject Seq-id {}, by which NCBI BLAST+'s scope gets no Bioseq",
+                String::from_utf8_lossy(&self.subject.alignment_fasta())
+            ),
+        };
         crate::report::tabular::row_stop_refusal(
             crate::report::tabular::RowStop {
                 subject: 0,
@@ -318,12 +331,7 @@ impl EmptyHandle<'_> {
                 ),
                 lineless: false,
             },
-            crate::report::tabular::failed_database_subject(
-                self.oid,
-                None,
-                Some(self.subject),
-                false,
-            ),
+            describe,
             program,
         )
     }

@@ -23,8 +23,8 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    in_start_order, MasterStart, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow,
-    SamScores, SamSequence, SamSpec,
+    in_start_order, EmptyHandle, MasterStart, SamAlign, SamDocument, SamId, SamKey, SamLetters,
+    SamRow, SamScores, SamSequence, SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
@@ -408,7 +408,7 @@ pub(super) fn print_object(
         }
         let local: Vec<SamSequence<'_>> = local_slots
             .iter()
-            .map(|&slot| slots.reference(slot))
+            .map(|&slot| slots.reference(slot, &subjects.sources))
             .collect();
         let aligns: Vec<SamAlign<'_>> = records
             .iter()
@@ -533,8 +533,7 @@ fn bioseq_name(
             }
             ReportedHeader::Stored(_) => id.clone(),
         },
-        // No Bioseq (length 0: the record has no clip after its alignment; no record at all
-        // where its handle throws, `HandleThrows`).
+        // No Bioseq (`SamKey::Empty`; no record at all where its handle throws, `HandleThrows`).
         SubjectSource::NoBioseq(_) => id.clone(),
         SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
         SubjectSource::Query(at) => {
@@ -617,10 +616,16 @@ impl<'a> Slots<'a> {
         Ok(slot)
     }
 
-    /// The reference of the slot `slot` as the records read it: its name, its subject index and
-    /// its length (`subject_reference_length`).
-    fn reference(&self, slot: usize) -> SamSequence<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, 206-232
+    /// The reference of the slot `slot` as the records read it: its name, its subject index (of
+    /// `sources`) and its length (`subject_reference_length`). A subject that no Bioseq holds is
+    /// an empty handle: `N` letters, and no `@SQ` line where it is the reference.
+    fn reference<'s>(&'s self, slot: usize, sources: &'s [SubjectSource]) -> SamSequence<'s> {
         let length = self.lengths.get(slot);
+        let key = match &sources[self.sources[slot]] {
+            SubjectSource::NoBioseq(subject) => SamKey::Empty(EmptyHandle { subject, oid: None }),
+            _ => SamKey::Own(slot as u64),
+        };
         SamSequence {
             record: SamId::Subject(SubjectRecord {
                 id: SeqId::Db(&self.names[slot]),
@@ -629,7 +634,7 @@ impl<'a> Slots<'a> {
                 offset: 0,
                 use_this_seqid: &NO_USE_THIS_SEQID,
             }),
-            key: SamKey::Own(slot as u64),
+            key,
             index: self.sources[slot],
             length,
         }
@@ -754,8 +759,9 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::Database { ordinal, .. } => {
                     self.database_letters(ordinal, from, to, out)
                 }
-                // Length 0: no range of it is read (`report::sam`).
-                SubjectSource::NoBioseq(_) => Ok(()),
+                SubjectSource::NoBioseq(_) => {
+                    unreachable!("an empty handle, which has no letters (`SamKey::Empty`)")
+                }
             },
         }
     }

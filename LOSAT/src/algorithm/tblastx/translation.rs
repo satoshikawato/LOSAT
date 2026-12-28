@@ -457,7 +457,7 @@ pub(crate) fn x_frames_on_pool(
         let left = std::sync::Mutex::new(XCodonsLeft { from: 0, residues });
         let of_code = x_codon_residues(table);
         let of_code: &[u8; 4096] = &of_code;
-        let masks = x_letter_masks();
+        let words = x_codon_words();
         // Every item takes the next window, whatever its own number.
         let run = |_: usize| {
             let (from, to, mut out) = {
@@ -476,7 +476,7 @@ pub(crate) fn x_frames_on_pool(
                     let q0 = from + (f + 3 - from % 3) % 3;
                     if !forward.is_empty() {
                         let codons = &letters[q0 - from..];
-                        x_translate_codons(codons, forward, reverse, of_code, masks);
+                        x_translate_codons(codons, forward, reverse, of_code, words);
                     }
                 }
                 kept.set(letters);
@@ -499,25 +499,24 @@ pub(crate) fn x_frames_on_pool(
 // that write one counter for all threads.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1299-1308
 /// Translates the codons `letters[0..3]`, `letters[3..6]`, ... into `forward`, ascending, and
-/// their reverse complements into `reverse`, descending (as `x_frames_in_windows` does).
+/// their reverse complements into `reverse`, descending (as `x_frames_in_windows` does), with one
+/// read of `words` per letter for the two residues.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn x_translate_codons(
     letters: &[u8],
     forward: &mut [u8],
     reverse: &mut [u8],
     residues: &[u8; 4096],
-    masks: &XLetterMasks,
+    words: &XCodonWords,
 ) {
     let codons = letters.chunks_exact(3);
     debug_assert_eq!(codons.len(), forward.len());
     for ((codon, out_f), out_r) in codons.zip(forward.iter_mut()).zip(reverse.iter_mut().rev()) {
-        let (b0, b1, b2) = (codon[0] as usize, codon[1] as usize, codon[2] as usize);
-        *out_f = residues[usize::from(masks.forward[b0]) << 8
-            | usize::from(masks.forward[b1]) << 4
-            | usize::from(masks.forward[b2])];
-        *out_r = residues[usize::from(masks.reverse[b2]) << 8
-            | usize::from(masks.reverse[b1]) << 4
-            | usize::from(masks.reverse[b0])];
+        let word = words[0][usize::from(codon[0])]
+            | words[1][usize::from(codon[1])]
+            | words[2][usize::from(codon[2])];
+        *out_f = residues[(word & 0xfff) as usize];
+        *out_r = residues[(word >> 16 & 0xfff) as usize];
     }
 }
 
@@ -557,6 +556,27 @@ fn x_letter_masks() -> &'static XLetterMasks {
         reverse: std::array::from_fn(|byte| {
             crate::utils::genetic_code::base_mask(complement(byte as u8))
         }),
+    })
+}
+
+/// What letter `b` at place `i` of a codon adds (`words[i][b]`) to the two indices of
+/// `x_codon_residues`: to the codon's in bits 0 to 11 (its mask at `8 - 4 * i`), and to its
+/// reverse complement's in bits 16 to 27 (its complement's mask at `4 * i`, the last letter being
+/// the first there).
+type XCodonWords = [[u32; 256]; 3];
+
+// The masks of a letter and of its complement come from `XLetterMasks` as they are: the second is
+// not a function of the first (`complement` leaves `U` as it is).
+fn x_codon_words() -> &'static XCodonWords {
+    static WORDS: std::sync::OnceLock<XCodonWords> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        let masks = x_letter_masks();
+        std::array::from_fn(|i| {
+            std::array::from_fn(|b| {
+                u32::from(masks.forward[b]) << (8 - 4 * i)
+                    | u32::from(masks.reverse[b]) << (16 + 4 * i)
+            })
+        })
     })
 }
 

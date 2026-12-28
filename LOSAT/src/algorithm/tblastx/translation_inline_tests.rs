@@ -229,6 +229,49 @@ fn assert_pool_frames(seq: &[u8], window: usize, id: u8, pool: &SearchPool<'_>) 
     assert_eq!(fills, want, "{what}");
 }
 
+/// LOSAT_X_TBXFRAMEPAR: `x_translate_codons`, which reads the two residues of a codon from one
+/// table read per letter (`x_codon_words`), gives the residues of `codon_to_aa_ncbistdaa` for the
+/// codon and for its reverse complement (`complement`), for every byte at each of the three places
+/// of a codon with a letter of every mask at the other two, in genetic codes 1, 2, 4 and 11.
+#[test]
+fn codon_words_give_the_residues_of_every_byte() {
+    let mut letters = Vec::new();
+    for place in 0..3 {
+        for byte in 0..=255u8 {
+            for &a in &X_MASK_LETTERS {
+                for &b in &X_MASK_LETTERS {
+                    let mut codon = [a, b, b];
+                    codon[2] = codon[place];
+                    codon[place] = byte;
+                    letters.extend(codon);
+                }
+            }
+        }
+    }
+    let count = letters.len() / 3;
+    for id in [1, 2, 4, 11] {
+        let code = GeneticCode::from_id(id);
+        let (mut forward, mut reverse) = (vec![0u8; count], vec![0u8; count]);
+        x_translate_codons(
+            &letters,
+            &mut forward,
+            &mut reverse,
+            &x_codon_residues(&code),
+            x_codon_words(),
+        );
+        for (k, codon) in letters.chunks_exact(3).enumerate() {
+            let what = format!("codon {codon:?} code {id}");
+            assert_eq!(forward[k], codon_to_aa_ncbistdaa(codon, &code), "{what}");
+            let complements = [codon[2], codon[1], codon[0]].map(complement);
+            assert_eq!(
+                reverse[count - 1 - k],
+                codon_to_aa_ncbistdaa(&complements, &code),
+                "reverse of {what}"
+            );
+        }
+    }
+}
+
 /// Letters of both cases, every IUPAC code, `U`, a gap, bytes that are not letters, and runs of
 /// `N` (1 to 40 letters) among mostly unambiguous bases.
 fn letters_with_runs(state: &mut u64, len: usize) -> Vec<u8> {

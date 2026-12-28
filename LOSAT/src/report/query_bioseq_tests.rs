@@ -355,8 +355,9 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
 /// scope finds by the record's display id among the searched queries and those that `-query_loc`
 /// skips: a skipped record with the id itself before a searched query with a version of it, the
 /// first of the input where both hold the id itself, and none where several searched queries hold
-/// it. Where a later batch of the run finds another record than an earlier one did, it names none:
-/// NCBI keeps what its first lookup found, and looks the id up only for the lines that it writes.
+/// it. Where a later batch of the run finds another record than an earlier one did, it names the
+/// earlier one's if NCBI surely wrote that line (`FoundShown::lines_written`), else none: NCBI
+/// keeps what its first lookup found, and looks the id up only for the lines that it writes.
 #[test]
 fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_others() {
     let versioned = || (believed("gb|KCW91004.1|"), &b"searched_1"[..], 300);
@@ -421,6 +422,19 @@ fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_
     let mut run = FoundShown::default();
     assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
     assert_eq!(line(&mut run, &batches, (2, 2, 3)), Err(NotNoted::NoHolder));
+    // Where NCBI surely wrote the first batch's line, its scope keeps that find for the second
+    // batch's; a line written for the same find later settles it too.
+    let mut run = FoundShown::default();
+    run.lines_written(true);
+    assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
+    run.lines_written(false);
+    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
+    let mut run = FoundShown::default();
+    assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
+    run.lines_written(true);
+    assert_eq!(line(&mut run, &batches, (1, 3, 2)), Ok(Some(300)));
+    run.lines_written(false);
+    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
     // The later batches find the record of the first.
     let mut run = FoundShown::default();
     assert_eq!(line(&mut run, &batches, (0, 3, 1)), Ok(Some(300)));

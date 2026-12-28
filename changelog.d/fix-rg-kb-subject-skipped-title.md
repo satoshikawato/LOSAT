@@ -5,7 +5,9 @@
     accession of a subject sequence that is given with a GI number, such as `gi|990001|gb|KCW91004|`, and is read in the
     same batch as the first searched query. LOSAT wrote the title of a searched query there, where that query has the
     accession too, for example with a version (`gb|KCW91004.1|`), or stopped with an error. It still stops where several
-    searched queries have the accession, and where a later batch would give another record than an earlier one.
+    searched queries have the accession, and in `blastn` where a later batch would give another record than an earlier
+    one. `blastp` and `psiblast` keep the earlier batch's record there, as NCBI BLAST+ does, and stop only where the
+    earlier query has more matches than `-num_descriptions` lists.
   - Queries that fill more than one query batch: where a subject record has the id of a query without its version
     (subject `gb|KCW91004|`, query `gb|KCW91004.1|`) and a query of a later batch has the subject's own id, NCBI BLAST+
     shows the first of the two queries in the subject's place. LOSAT showed the subject itself there; it now refuses the

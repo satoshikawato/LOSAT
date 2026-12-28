@@ -12890,6 +12890,7 @@ fn check_subject_finds(
                     continue;
                 };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                seen.lines_written(count <= args.num_descriptions);
                 for hsp_list in &hit_list.hsplist_array[..count] {
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =

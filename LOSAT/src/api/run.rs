@@ -1906,7 +1906,17 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
     ids[index].get_or_insert_with(|| Id::new(&read())).clone()
 }
 
-/// The HSP records of the final hit list of a search of `inputs`. `qlen` is the record's length
+/// A row of a hit that its record takes, without the room that the row's builder left.
+fn taken_row(row: Option<String>) -> Option<String> {
+    row.map(|mut row| {
+        row.shrink_to_fit();
+        row
+    })
+}
+
+/// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
+/// rows: at two rows of the alignment's length per HSP they are most of a list's memory, and a
+/// copy would hold them twice at the end of the call. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
 /// reports write the subject with another sequence's record (`found_subjects`: a query that the
@@ -1921,7 +1931,7 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
-    hits: &[PairwiseHit],
+    hits: Vec<PairwiseHit>,
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
@@ -1934,7 +1944,7 @@ pub(super) fn records(
     let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut query_ids = vec![None; inputs.query.len()];
     let mut subject_ids = vec![None; inputs.subject.len()];
-    hits.iter()
+    hits.into_iter()
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
@@ -2016,8 +2026,8 @@ pub(super) fn records(
                 gaps: counts.gaps,
                 sum_n: record.sum_n.map(SumN::value),
                 comp_adjust_method: record.comp_adjust_method,
-                query_aligned: record.query_seq.clone(),
-                subject_aligned: record.subject_seq.clone(),
+                query_aligned: taken_row(record.query_seq),
+                subject_aligned: taken_row(record.subject_seq),
             }
         })
         .collect()
@@ -2333,7 +2343,7 @@ fn collect(
             .finish_with_rows(
                 search.program(),
                 inputs,
-                &first.hits,
+                std::mem::take(&mut first.hits),
                 first.query_range,
                 first.ordinals.as_deref(),
                 0,
@@ -2342,7 +2352,7 @@ fn collect(
                 Error::Search(format!("internal error in the search's parts: {fault}").into())
             })?,
         None => Parts::new(false)
-            .finish_with_rows(search.program(), inputs, &[], None, None, 0)
+            .finish_with_rows(search.program(), inputs, Vec::new(), None, None, 0)
             .expect("no hit list"),
     };
     // The end of the run's posts to the file of `-logfile` before the reports take the writers'

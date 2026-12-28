@@ -3,20 +3,18 @@
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
-use super::stop::{
-    part, stop_everywhere, stop_in_a_report, stop_in_the_second_batch, watched, Case,
+use super::stop_support::{
+    part, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched, Case,
 };
 use super::support::{fixture_sequence, temp_path};
-use crate::api::{validate, Program, Search};
+use crate::api::{Program, Search};
 
 fn search(threads: usize, options: &[&str]) -> Search {
-    let threads = threads.to_string();
-    let argv = [&["-num_threads", &threads], options].concat();
-    validate(Program::Blastn, &argv).expect("argv")
+    super::stop_support::search(Program::Blastn, options, threads)
 }
 
 fn case(queries: &[&[u8]], subjects: &[&[u8]]) -> Case {
-    Case::of(Program::Blastn, queries, subjects)
+    Case::new(Program::Blastn, queries, subjects)
 }
 
 /// `sequence` with every 23rd letter changed (seeds of 11 letters stay, few of 28 do).
@@ -176,7 +174,7 @@ fn a_stop_in_a_search_with_a_megablast_index_leaves_no_trace() {
     watched("blastn a_stop_in_a_search_with_an_index", || {
         let folder = temp_path("blastn_stop_index");
         let subjects = many_subjects().of_database(&folder);
-        let database = subjects.database.clone().expect("the database");
+        let database = folder.join("db").display().to_string();
         crate::api::run_makembindex(
             &[
                 "-iformat",
@@ -223,7 +221,7 @@ fn a_stopped_batch_gives_no_part_of_its_result() {
         for task in ["blastn", "dc-megablast"] {
             for threads in [1, 2] {
                 let search = &search(threads, &["-task", task]);
-                stop_in_the_second_batch(search, threads, &case, 2);
+                stop_in_the_second_batch(search, &case, threads, 2);
             }
         }
     });
@@ -233,9 +231,12 @@ fn a_stopped_batch_gives_no_part_of_its_result() {
 fn a_stopped_report_is_a_prefix_of_the_whole_one() {
     watched("blastn a_stopped_report", || {
         let case = two_batches();
+        let path = temp_path("blastn_stop.out");
         for threads in [1, 2] {
-            stop_in_a_report(&search(threads, &["-task", "blastn"]), &case);
+            let search = &search(threads, &["-task", "blastn"]);
+            stop_while_written(search, &case, &["0", "6"], &path);
         }
+        let _ = std::fs::remove_file(&path);
     });
 }
 

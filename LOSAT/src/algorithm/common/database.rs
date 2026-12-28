@@ -7183,28 +7183,6 @@ impl<'d> ShownHolders<'d> {
         Ok(Some(bioseq))
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-    // (cited at `report::db_subject::joined_in_reports`)
-    /// The record by which the reports join the subject `ordinal` (with the record `subject`) that
-    /// the scope of every one of them finds as a query: that of the holder that the lookup of its
-    /// Seq-align id gives (`ParsedSubject::lookup_holder`), as [`ShownHolders::shown`] gives it
-    /// where a report loads the subject. NCBI joins by the ids alone and reads nothing of either
-    /// sequence there, so the join must not depend on whether another query batch of the call
-    /// loads the subject. `None`: the subject's own.
-    pub(crate) fn joined_as(
-        &self,
-        ordinal: u32,
-        subject: &crate::report::db_subject::ParsedSubject,
-    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
-        let Some((holder, line)) = subject.lookup_holder() else {
-            return Ok(None);
-        };
-        let record = self.holder_record(holder)?;
-        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
-            .map(Some)
-            .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))
-    }
-
     /// Whether a report of the run writes a value that differs between the holder's record
     /// `bioseq` and the subject's own `subject` (`ordinal`): `FoundWriters::held_effect`, with how
     /// the holder's letters compare with the subject's (its length; its letters, read where they

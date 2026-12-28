@@ -4144,13 +4144,10 @@ fn check_answer_reports(
             _ => false,
         }),
     };
-    let shown_records = titles.check_parsed_reports(
+    let mut shown_records = titles.check_parsed_reports(
         (database, prep.reports.x_run_queries.is_some()),
         reported_lists,
-        (
-            format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-            joined.any(),
-        ),
+        format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),
@@ -4160,24 +4157,32 @@ fn check_answer_reports(
             .filter_map(|&plan| pairwise_reading(args, plan))
             .reduce(crate::report::pairwise::PairwiseReading::with_later)
             .map_or([None; 2], |reading| reading.sorts());
-        for (query, hit_list) in reported_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
-                continue;
-            };
-            titles.check_joined_hits(
-                prep.ranges.searched_base,
-                (query, hit_list),
-                (joined, sorts),
-                || {
-                    pairwise_hits(
-                        std::slice::from_ref(&reported_lists[query]),
-                        query,
-                        prep.engine_counts,
-                    )
-                },
-                pairwise_scores,
-                (&shown_records, hit_loads),
-            )?;
+        let check = |shown: &database::ShownRecords| {
+            let mut lists = (reported_lists.iter().enumerate())
+                .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)));
+            lists.try_for_each(|(query, hit_list)| {
+                titles.check_joined_hits(
+                    prep.ranges.searched_base,
+                    (query, hit_list),
+                    (joined, sorts),
+                    || {
+                        pairwise_hits(
+                            std::slice::from_ref(&reported_lists[query]),
+                            query,
+                            prep.engine_counts,
+                        )
+                    },
+                    pairwise_scores,
+                    (shown, hit_loads),
+                )
+            })
+        };
+        // A subject that every report finds as a query joins by its id alone, whatever its record.
+        if let Err(refusal) = check(&shown_records) {
+            if !titles.join_found(&mut shown_records, reported_lists) {
+                return Err(refusal);
+            }
+            check(&shown_records)?;
         }
     }
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain

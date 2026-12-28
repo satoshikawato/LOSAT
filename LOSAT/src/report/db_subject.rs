@@ -103,6 +103,9 @@ pub struct ParsedSubject {
     /// Whether it is a record that the reports show as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     local_record: bool,
+    /// Whether the reports join this subject with the hits beside it by the Seq-align ids alone
+    /// ([`ParsedSubject::joined_by_id`]).
+    joined_by_id: bool,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
     /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -5426,6 +5429,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            joined_by_id: false,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5475,6 +5479,7 @@ impl ParsedSubject {
             source: holder.source.clone(),
             record: false,
             local_record: false,
+            joined_by_id: false,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
@@ -5510,6 +5515,14 @@ impl ParsedSubject {
     /// whose rules `GenerateDefline` applies to its title ([`ParsedSubject::description_protein`]).
     pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>) {
         self.described_other = Some(record);
+    }
+
+    /// This record for a subject in whose place every report writes the query that its scope finds
+    /// (`-parse_deflines`): [`joins_as_copy`] asks the Seq-align ids alone, as NCBI, and not the
+    /// record, which no report writes.
+    pub fn joined_by_id(mut self) -> Self {
+        self.joined_by_id = true;
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
@@ -5621,6 +5634,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: true,
             local_record: ids.subject_local(),
+            joined_by_id: false,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5675,6 +5689,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            joined_by_id: false,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5795,16 +5810,6 @@ impl ParsedSubject {
         self.resolution.gives == Some(sequence)
             && matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
             && self.resolution.gives_build == GivenBuild::Bioseq
-    }
-
-    /// The holder that the lookup of the Seq-align id gives ([`ParsedSubject::lookup_gives_holder`])
-    /// and the line by which that load makes its Bioseq: what a load of this subject gives where no
-    /// place of NCBI's answers before the lookup.
-    pub fn lookup_holder(&self) -> Option<(DbSequence, usize)> {
-        let holder = self.resolution.gives?;
-        let keys = self.resolution.gives_keys.as_ref()?;
-        self.lookup_gives_holder(holder)
-            .then_some((holder, keys.target))
     }
 
     /// The other sequence that the lookup of the Seq-align id gives first, whose header NCBI's
@@ -8369,19 +8374,20 @@ pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
 /// copy its scope holds for the Seq-align id; the reports that read the Bioseq refuse either
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
+/// A subject in whose place the reports write a query needs no copy
+/// ([`ParsedSubject::joined_by_id`]).
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
     joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && earlier.set.deflines.len() == later.set.deflines.len()
-        && earlier
-            .set
-            .deflines
-            .iter()
-            .zip(&later.set.deflines)
-            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+        && (earlier.joined_by_id
+            || later.joined_by_id
+            || (earlier.set.deflines.len() == later.set.deflines.len()
+                && (earlier.set.deflines.iter())
+                    .zip(&later.set.deflines)
+                    .all(|(a, b)| without_taxid(a) == without_taxid(b))))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at

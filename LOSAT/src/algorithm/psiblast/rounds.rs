@@ -317,12 +317,11 @@ pub(crate) struct PsiRoundIo {
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.
     pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
-    /// psiblast's call whose archive shares the search of the formats before it at rounds and
-    /// fails alone (`LOSAT_X_PSIARCH`, `api::alone::joined_archives`): each PSSM that the call makes
-    /// keeps the reads of the subjects that make it (`RoundOutcome::archive_keys`,
-    /// `ApartPssm::archive_keys`), with which the round driver tells, by line of the query's
-    /// rounds, whether the archives that the line holds would make the same PSSM in their own run
-    /// (`blastp::blast_engine::psi_round::ArchiveLines`); `false` for every other call.
+    /// psiblast's call whose archive shares the search of the formats before it at rounds
+    /// (`LOSAT_X_PSIARCH`, `ArchiveShare::Checked`), in a query's first line of rounds: the next
+    /// PSSM keeps the reads of the subjects that make it (`RoundOutcome::archive_keys`), with which
+    /// the round driver tells whether the archive's own run would make the same
+    /// (`blastp::blast_engine::psi_round::archives_at_boundary`); `false` for every other call.
     pub(crate) archive_keys: bool,
 }
 
@@ -364,10 +363,13 @@ pub(crate) struct RoundOutcome {
     pub(crate) has_alignments: bool,
     pub(crate) set: InclusionSet,
     pub(crate) next: Option<Result<super::pssm::QueryPssm>>,
-    /// NCBI's messages of the next PSSM's reads (`pssm::PssmReadMessages`: `Failed to retrieve
-    /// sequence` for each Seq-align whose read fails, the taxonomy texts of its loads), which
-    /// come after the round's report, before the PSSM's error.
+    /// NCBI's warnings of the next PSSM's reads (`Failed to retrieve sequence` for each Seq-align
+    /// whose read fails), which come after the round's report, before the PSSM's error, with the
+    /// texts of its loads (`read_messages`).
     pub(crate) next_warnings: super::pssm::PssmReadMessages,
+    /// The taxonomy texts of the next PSSM's loads in the run of some formats of the call (their
+    /// positions), by read (`report_prep::give_round_texts`; none for the other formats).
+    pub(crate) load_texts: Vec<(Vec<usize>, Vec<(u32, Vec<u8>)>)>,
     pub(crate) searched: Option<(crate::core::psi::KarlinBlk, crate::core::psi::KarlinBlk)>,
     /// The result sets of the round (BLAST XML's `Iteration`s): 1, or PHI-BLAST's results (item
     /// PS8b, `PhiCall::results`: its pattern occurrences, one for a query that is not searched).
@@ -394,18 +396,43 @@ pub(crate) struct RoundOutcome {
     pub(crate) apart: Vec<ApartPssm>,
     /// A call whose archive shares the search (`PsiRoundIo::archive_keys`): the reads of the
     /// subjects that make the PSSM made after this round (`next`; set where it is made,
-    /// `PssmMaking::make`), with which the round driver tells whether the archives of the line
-    /// that searches that PSSM would make the same in their own run, and stops them after this
-    /// round where they may not (`api::alone::ArchiveDiverged`); `None` where the round
-    /// makes no PSSM or the call keeps no reads.
+    /// `PssmMaking::make`), with which the round driver tells whether the archives' own run would
+    /// make the same, and stops them after this round where it may not
+    /// (`api::alone::ArchiveDiverged`), as it stops those of `apart`; `None` where the round makes
+    /// no PSSM or the call keeps no reads.
     pub(crate) archive_keys:
         Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
 }
 
+impl RoundOutcome {
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+    /// What the run alone of each of the call's `formats` formats writes while it makes its next
+    /// PSSM (a call of no format: one entry, the call's): the warnings of the reads of that
+    /// format's PSSM (`next_warnings`, or an apart one's) with the texts of its loads in that
+    /// format's run (`load_texts`). The one place that tells whose lines they are.
+    pub(crate) fn read_messages(&self, formats: usize) -> Vec<Vec<u8>> {
+        (0..formats.max(1))
+            .map(|format| {
+                let apart = (self.apart.iter()).find(|apart| apart.formats.contains(&format));
+                let warnings = apart.map_or(&self.next_warnings, |apart| &apart.next_warnings);
+                let texts = (self.load_texts.iter()).find(|(of, _)| of.contains(&format));
+                match texts {
+                    Some((_, texts)) => {
+                        let mut messages = warnings.clone();
+                        messages.add_load_texts(texts.iter().cloned());
+                        messages.bytes()
+                    }
+                    None => warnings.bytes(),
+                }
+            })
+            .collect()
+    }
+}
+
 /// A next PSSM of some formats of a round's call (`RoundOutcome::apart`): their positions in the
-/// call (`formats`), the PSSM with its read messages, deltablast's last PSSM and the reads that
-/// make it for the archives of the formats' line, as `RoundOutcome::next`, `next_warnings`,
-/// `last` and `archive_keys` are of the call's other formats.
+/// call (`formats`), the PSSM with its read messages and deltablast's last PSSM, as
+/// `RoundOutcome::next`, `next_warnings` and `last` are of the call's other formats.
 pub(crate) struct ApartPssm {
     pub(crate) formats: Vec<usize>,
     pub(crate) next: Result<super::pssm::QueryPssm>,
@@ -414,8 +441,6 @@ pub(crate) struct ApartPssm {
         Result<super::pssm::QueryPssm>,
         super::pssm::PssmReadMessages,
     )>,
-    pub(crate) archive_keys:
-        Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
 }
 
 /// The PSSM files of a run (`SavePssmToFile`), written between the rounds: each option's

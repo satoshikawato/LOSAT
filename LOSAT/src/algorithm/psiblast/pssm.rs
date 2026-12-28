@@ -468,6 +468,24 @@ impl PssmSeqAligns {
             .collect()
     }
 
+    /// The subject of each Seq-align whose letters the PSSM cannot read by `subject`, in their
+    /// order: `query_pssm`'s `unread`, without the PSSM.
+    pub(crate) fn unread<'s>(
+        &self,
+        inclusion_ethresh: f64,
+        subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    ) -> Result<Vec<u32>> {
+        let mut unread = Vec::new();
+        for alignment in self.alignments() {
+            if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
+                && read_letters(subject, &alignment)?.is_none()
+            {
+                unread.push(alignment.subject);
+            }
+        }
+        Ok(unread)
+    }
+
     /// The Seq-aligns, in their order.
     pub(crate) fn alignments(&self) -> Vec<PssmAlignment<'_>> {
         self.kept
@@ -978,9 +996,7 @@ fn input_msa<'s>(
                     app.name()
                 );
             };
-            match subject(alignment.subject)?
-                .filter(|letters| letters.len() >= alignment.subject_end())
-            {
+            match read_letters(subject, alignment)? {
                 Some(letters) => process_denseg(row, alignment, &letters),
                 None => {
                     for (cell, &letter) in row.iter_mut().zip(query) {
@@ -996,6 +1012,18 @@ fn input_msa<'s>(
         last_sid = Some(current_sid);
     }
     Ok(msa)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+/// The letters that the PSSM reads for the included Seq-align `alignment` (`subject`, as
+/// `input_msa`'s); `None` where the scope gives no sequence or one that ends before the range
+/// does: the read throws, and NCBI warns of it (`unread`).
+fn read_letters<'s>(
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    alignment: &PssmAlignment<'_>,
+) -> Result<Option<Cow<'s, [u8]>>> {
+    let letters = subject(alignment.subject)?;
+    Ok(letters.filter(|letters| letters.len() >= alignment.subject_end()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:363-408
@@ -1609,7 +1637,7 @@ impl std::fmt::Debug for PssmFiles {
 /// the volume looks up then (`add_load_texts`). The scope loads a subject's sequence at the
 /// subject's first Seq-align (`CSeqVector`) before the letters are read, so the subject's texts
 /// come before its warnings and after those of the subjects read before it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PssmReadMessages {
     lines: Vec<(u32, Vec<u8>)>,
 }
@@ -1709,6 +1737,12 @@ impl PssmFiles {
         if !warnings.is_empty() {
             self.read_warnings.push((query, warnings));
         }
+    }
+
+    /// Puts `messages` (by searched query, in the order of the queries) in the place of the
+    /// messages of the PSSMs' reads: those of the format that writes the diagnostics.
+    pub(crate) fn set_read_messages(&mut self, messages: Vec<(usize, PssmReadMessages)>) {
+        self.read_warnings = messages;
     }
 
     /// The messages of the reads of the searched query `query`'s PSSM, to add the taxonomy

@@ -5438,6 +5438,9 @@ fn build_subject_names(
     is_xml2: bool,
     settings: &ApplicationSettings,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
+    if let Some(what) = scope.refused_binds() {
+        return Err(refused(what));
+    }
     let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
@@ -5636,7 +5639,8 @@ fn bioseq_subject_names<'s>(
     let shown = |id: &ParsedSeqId| {
         let mut fasta = Vec::new();
         crate::seqid::label::fasta(id, &mut fasta);
-        fasta == names.id
+        // After its GI, where it has one (cell `c2t_l1_80`).
+        names.id.ends_with(&fasta)
     };
     if (bioseq.ids()).any(|id| scope.first_of_another_type(id) && shown(id)) {
         return Err(refused(

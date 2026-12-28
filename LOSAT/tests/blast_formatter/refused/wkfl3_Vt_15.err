@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a Bioseq without a title of its own, a Seq-id of which is or matches one that names another Bioseq of the request, where NCBI BLAST+ 2.17.0 takes the Bioseq without a title for that Seq-id once it has made its title are not supported by LOSAT's BLAST_FORMATTER

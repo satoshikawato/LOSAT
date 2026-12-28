@@ -83,14 +83,14 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
-    PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
+    mask_handle_key, mask_handle_key_into, packed_genbank_family, reverse_matches_text,
+    text_handle_of_key, unpacked_accession, PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_handle_alone, found_by_name_alone, index_keys, loaded_find,
-    weak_keys, weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
-    PICKED_BY_ADDRESS, UNSURE_FIND,
+    matching_ids, weak_keys, weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind,
+    NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1436,6 +1436,21 @@ fn subject_untitled_tie() -> Cow<'static, str> {
 const UNTITLED_TIE_TITLE: &str = "without a title of its own, a Seq-id of which names an earlier \
     -subject Bioseq of the request that is not equal to it, whose title NCBI BLAST+ 2.17.0 makes \
     with a warning about that Seq-id, which LOSAT does not write";
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+/// LOSAT's words for a title that NCBI makes with `GetSynonyms`, which binds a Seq-id that a later
+/// lookup of the report reads ([`SubjectScope::titles_bind`]).
+const UNTITLED_BINDS: &str =
+    "a Bioseq without a title of its own, a Seq-id of which is or matches \
+    one that names another Bioseq of the request, where NCBI BLAST+ 2.17.0 takes the Bioseq \
+    without a title for that Seq-id once it has made its title";
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
+/// LOSAT's words for a lookup of a PDB id without a release date that NCBI answers with the Bioseq
+/// of the same chain with one ([`SubjectScope::dates_mix`]).
+const PDB_DATED: &str = "a PDB Seq-id without a release date whose chain another Bioseq of the \
+    request holds with a release date, where NCBI BLAST+ 2.17.0 takes the Bioseq with the release \
+    date for that Seq-id";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 202-219
 /// The unpacked accessions of the handles that NCBI's process holds before the object's lookups
@@ -2924,6 +2939,127 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return Err(UNTITLED_TIE_TITLE);
         }
         bioseq_titles(bioseq, ids)
+    }
+
+    /// Refuses the object (LOSAT's words) where the titles that its report makes can change what
+    /// NCBI's lookups find ([`SubjectScope::note_risk`]) and its input alone, without the order of
+    /// those lookups, does not tell which Bioseq each Seq-id names ([`Self::finds_alike`]). Line
+    /// RG-F3 item WKF-L3, review 18 H-2.
+    pub(super) fn refused_binds(&self) -> Option<&'static str> {
+        let risk = self.subject_scope()?.risk.as_ref()?;
+        self.finds_alike(risk).then_some(risk.why)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+    /// Whether a query location or a subject id of the object names several Bioseqs of the request
+    /// alike ([`Self::holders_alike`]), or a hit list of `risk` joins Seq-aligns by their ids
+    /// otherwise than by the best ids of the Bioseqs found: in a pairwise report two hits that
+    /// follow each other, of a query none of whose hits shares a Bioseq with another; in the
+    /// organism report any two, also those of one Bioseq under ids that do not match.
+    fn finds_alike(&self, risk: &TitleRisk) -> bool {
+        let several = Some(Finds::Several);
+        let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
+        if locations.any(|id| self.subjects_alike(id) == several) {
+            return true;
+        }
+        let best = |place: usize| match place.checked_sub(self.subjects.len()) {
+            None => self.subjects[place].best_id(),
+            Some(query) => self.queries[query].bioseq().and_then(Bioseq::best_id),
+        };
+        let matches = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
+        let best_match = |a, b| matches!((best(a), best(b)), (Some(a), Some(b)) if matches(a, b));
+        for ids in &risk.hits {
+            let mut found = Vec::with_capacity(ids.len());
+            for id in ids {
+                match self.holders_alike(id) {
+                    Some(Finds::Several) => return true,
+                    Some(Finds::One(place)) => found.push((id, place)),
+                    None => {}
+                }
+            }
+            let differs = match risk.joins {
+                HitJoins::None => false,
+                HitJoins::Following => {
+                    let mut hit = 0;
+                    let mut hits: Vec<(usize, usize)> = Vec::with_capacity(found.len());
+                    for (at, &(id, place)) in found.iter().enumerate() {
+                        hit += usize::from(at > 0 && !matches(found[at - 1].0, id));
+                        hits.push((place, hit));
+                    }
+                    let next_joins = hits
+                        .windows(2)
+                        .any(|two| two[0].1 != two[1].1 && best_match(two[0].0, two[1].0));
+                    hits.sort_unstable();
+                    hits.dedup();
+                    let shared = hits.windows(2).any(|two| two[0].0 == two[1].0);
+                    // One Bioseq a hit, else the hits are the runs of ids.
+                    next_joins && !shared && hits.len() == hit + 1
+                }
+                HitJoins::Any => found.iter().enumerate().any(|(at, &(a, of_a))| {
+                    found[at + 1..]
+                        .iter()
+                        .any(|&(b, of_b)| matches(a, b) != (of_a == of_b || best_match(of_a, of_b)))
+                }),
+            };
+            if differs {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The Bioseq of the request that the Seq-id `id` names by the data sources alone, as if no
+    /// lookup had been made before, the queries' first: its place (a `-subject` Bioseq's, then
+    /// the queries' after them); several where two that are not equal hold it, or where the walk
+    /// of its weak matches ends at two.
+    fn holders_alike(&self, id: &ParsedSeqId) -> Option<Finds> {
+        let own = self.own_keys(id);
+        let unranked = HandleRanks::default();
+        let queries = [
+            (QueryDataSource::Queries, &self.query_ids),
+            (QueryDataSource::Locations, &self.location_ids),
+        ];
+        let query = self.with_blockers(|blockers| {
+            queries.into_iter().find_map(|(source, index)| {
+                index.finds_added(
+                    (&own, id),
+                    blockers,
+                    &self.added_handles[source as usize],
+                    || &unranked,
+                    || self.query_bioseq_ids(source),
+                    |at| self.query_ids_of(at),
+                )
+            })
+        });
+        match query {
+            Some(Finds::One(at)) => Some(Finds::One(self.subjects.len() + at)),
+            Some(Finds::Several) => Some(Finds::Several),
+            None => self.subjects_alike(id),
+        }
+    }
+
+    /// [`Self::holders_alike`] among the `-subject` Bioseqs.
+    fn subjects_alike(&self, id: &ParsedSeqId) -> Option<Finds> {
+        let index = &self.subject_scope()?.index;
+        if let Some(found) = index.finds_itself(&self.own_keys(id)) {
+            return Some(found);
+        }
+        self.with_blockers(|blockers| {
+            if let Finds::One(at) = index.found_weakly(id, blockers)? {
+                return Some(Finds::One(at));
+            }
+            let (held, later) = walk_holders(self.subjects, |_| false, id, blockers).ok()?;
+            let value = |at: usize| self.subjects[at].value().value;
+            if held.is_empty() {
+                return None;
+            }
+            if later.iter().any(|&(first, at)| value(first) != value(at)) {
+                return Some(Finds::Several);
+            }
+            Some(weak_match_choice(&held).map_or(Finds::Several, Finds::One))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
@@ -7024,6 +7160,16 @@ pub(crate) fn bioseq_titles(
         .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1815-1859, 3994-4008
+/// Whether `GenerateDefline` makes the title of `bioseq` of its annotations: it has no title
+/// descriptor, or one of no more than the marks that NCBI strips from its end, and no PDB or
+/// patent id, which gives the title without them.
+fn untitled(bioseq: Bioseq<'_>) -> bool {
+    (bioseq.title()).is_none_or(|title| title.iter().all(|byte| b".,;~ ".contains(byte)))
+        && !(bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Patent(_)))
+}
+
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
 /// whose taxid `sequence::GetTaxId` reads: each descriptor told by its variant's index
 /// (`V::variant`), not its name.
@@ -7091,6 +7237,9 @@ impl BioseqRecords {
         read: TitlesRead<'_>,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
+        if let Some(what) = scope.refused_binds() {
+            return Err(refused(what));
+        }
         // One entry of each list per source.
         let count = sources.len();
         let mut records = BioseqRecords {
@@ -8688,6 +8837,27 @@ fn first_local_lookups<'i>(
     firsts
 }
 
+/// Where a result set's Seq-aligns start a hit, at which its report makes the title of the
+/// subject: with `headings` (`-outfmt 0`) each whose subject id does not match the previous one's,
+/// else (`5`, `13` to `16`) each whose subject id does not match that of the hit's first.
+#[derive(Default)]
+struct HitTitles<'a> {
+    headings: bool,
+    last: Option<&'a ParsedSeqId>,
+}
+
+impl<'a> HitTitles<'a> {
+    /// Whether the Seq-align of the subject id `id`, the next of the set, starts a hit.
+    fn starts(&mut self, id: &&'a ParsedSeqId) -> bool {
+        let starts = (self.last)
+            .is_none_or(|last| !std::ptr::eq(last, *id) && compare(id, last) != Sic::Yes);
+        if starts || self.headings {
+            self.last = Some(id);
+        }
+        starts
+    }
+}
+
 /// What a lookup of [`SubjectScope`] gives: the `-subject` Bioseq or Bioseqs found, or its miss.
 pub(super) type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
 
@@ -8858,6 +9028,11 @@ pub(super) struct SubjectScope {
     /// Which of tied `-subject` Bioseqs a lookup finds, in the replay and after it.
     tied: TiedSubjects,
     turn: u32,
+    /// Whether the report makes the title of each Bioseq, by [`place_of`]
+    /// ([`Self::made_title`]).
+    titled: Vec<bool>,
+    /// What those titles can change ([`Self::note_risk`]).
+    risk: Option<TitleRisk>,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
@@ -8892,6 +9067,39 @@ impl HandleState {
             Some((answer, _)) => Some(Ok(answer.clone())),
             None => self.queries.map(Err),
         }
+    }
+}
+
+/// How a report joins a query's Seq-aligns into hits by their subject ids
+/// ([`ScopeBioseqs::finds_alike`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HitJoins {
+    /// By each Seq-align's own lookup.
+    None,
+    /// Those that follow each other (the pairwise and query-anchored reports).
+    Following,
+    /// Each with the last one taken (the organism report).
+    Any,
+}
+
+/// Titles of an object that can change what NCBI's lookups find ([`SubjectScope::note_risk`]).
+struct TitleRisk {
+    /// LOSAT's words for them.
+    why: &'static str,
+    /// The subject ids of each result set's Seq-aligns that the report looks up, in the archive's
+    /// order, equal ones that follow each other once; a list ends at one not looked up.
+    hits: Vec<Vec<ParsedSeqId>>,
+    joins: HitJoins,
+}
+
+/// The place of the one Bioseq of the request that the lookup `answer`
+/// ([`SubjectScope::find_after_queries`]) gives, in one row of the `count` `-subject` Bioseqs, then
+/// the queries.
+fn place_of(answer: &std::result::Result<ScopeAnswer, Finds>, count: usize) -> Option<usize> {
+    match answer {
+        Ok(Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. })) => Some(*at),
+        Err(Finds::One(query)) => Some(count + query),
+        _ => None,
     }
 }
 
@@ -8954,6 +9162,15 @@ pub(super) enum RowIds<'s> {
 }
 
 impl RowIds<'_> {
+    /// How the report of these rows joins Seq-aligns into hits.
+    fn hit_joins(self) -> HitJoins {
+        match self {
+            RowIds::Pairwise { .. } => HitJoins::Following,
+            RowIds::TaxSubjects(_) => HitJoins::Any,
+            _ => HitJoins::None,
+        }
+    }
+
     /// Whether the rows are the segments of each Seq-align: the tabular rows of an ungapped search
     /// ([`RowLookups`]). The other formats' lookups of a Seq-align's segments would look its own
     /// Seq-ids up again, which changes nothing.
@@ -9298,6 +9515,8 @@ impl SubjectScope {
             readded: false,
             tied: TiedSubjects::default(),
             turn: 0,
+            titled: Vec::new(),
+            risk: None,
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
@@ -9417,6 +9636,173 @@ impl SubjectScope {
         if let Some(at) = handle {
             self.state_mut(at).resolved = Some((answer.clone(), self.turn));
         }
+    }
+
+    /// Notes that the report makes the title of the Bioseq `source` of the request; of an
+    /// [`untitled`] one with definition lines of its own only where it does so for each (`lines`).
+    fn made_title(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        (bioseq, source): (Bioseq<'_>, &SubjectSource),
+        lines: bool,
+    ) {
+        let place = match *source {
+            SubjectSource::Bioseq(at) => at,
+            SubjectSource::Query(at) => held.subjects.len() + at,
+            _ => return,
+        };
+        if self.titled.len() <= place {
+            self.titled.resize(place + 1, false);
+        }
+        if !self.titled[place] {
+            self.titled[place] =
+                lines || !untitled(bioseq) || held.deflines_field(source).is_none();
+        }
+    }
+
+    /// Notes, after the lookups of the plan `plan`, whether the titles that the report makes can
+    /// change what they find in NCBI's scope ([`Self::titles_bind`], [`Self::dates_mix`]), with
+    /// the subject ids looked up, of which [`ScopeBioseqs::refused_binds`] then judges.
+    fn note_risk(&mut self, held: ScopeHeld<'_, '_>, plan: &PrefetchAligns<'_, '_>) {
+        let Some(why) = self.risk_of((held.subjects, held.queries)) else {
+            return;
+        };
+        let mut hits = Vec::with_capacity(plan.sets.len());
+        for set in plan.sets {
+            let mut ids: Vec<ParsedSeqId> = Vec::new();
+            for align in iter_set(&plan.alignments[set.clone()], false) {
+                let Ok(id) = align.seq_id(1) else {
+                    break;
+                };
+                if !(self.state(self.ids.read(id).handle)).is_some_and(HandleState::is_bound) {
+                    hits.push(std::mem::take(&mut ids));
+                } else if ids.last() != Some(id) {
+                    ids.push(id.clone());
+                }
+            }
+            hits.push(ids);
+        }
+        self.risk = Some(TitleRisk {
+            why,
+            hits,
+            joins: plan.rows.hit_joins(),
+        });
+    }
+
+    /// LOSAT's words for what the titles made can change; `None` where they change nothing.
+    fn risk_of(&self, bioseqs: (&[Bioseq<'_>], &[QueryEntry<'_>])) -> Option<&'static str> {
+        if self.titles_bind(bioseqs) {
+            return Some(UNTITLED_BINDS);
+        }
+        self.dates_mix(bioseqs).then_some(PDB_DATED)
+    }
+
+    /// Each handle that the object looks up, with the place of the Bioseq that it gives: those
+    /// bound, and the query Bioseqs' own ids (a report's header looks them up).
+    fn asked<'s>(
+        &'s self,
+        (subjects, queries): (&'s [Bioseq<'_>], &'s [QueryEntry<'_>]),
+    ) -> impl Iterator<Item = (Cow<'s, [u8]>, usize)> + 's {
+        let bound = (0u32..)
+            .zip(&self.states)
+            .filter_map(move |(handle, state)| {
+                let place = place_of(&state.answer()?, subjects.len())?;
+                Some((Cow::Borrowed(self.ids.handle_key(handle)), place))
+            });
+        let heads = queries.iter().enumerate().flat_map(move |(at, query)| {
+            (query.seq_ids().into_iter().flatten())
+                .filter(|_| query.request_bioseq)
+                .filter_map(ScopeHandle::of)
+                .map(move |key| (Cow::Owned(key.0), subjects.len() + at))
+        });
+        bound.chain(heads)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
+    /// Whether a title that the report makes of a Bioseq of the request without one ([`untitled`])
+    /// can change what a lookup of the object finds: NCBI makes it through `GetSynonyms`, which
+    /// binds to that Bioseq every handle not bound before that is one of its ids' or that one of
+    /// them matches in reverse (`reverse_matches_text`). In any order: a handle that the object
+    /// looks up and that gives another Bioseq. Line RG-F3 item WKF-L3, review 18 H-2: cells
+    /// `r18_z2` and `r18_z5` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    fn titles_bind(&self, (subjects, queries): (&[Bioseq<'_>], &[QueryEntry<'_>])) -> bool {
+        let mut own: FxHashMap<ScopeHandle, Vec<usize>> = FxHashMap::default();
+        let mut by_accession: FxHashMap<Vec<u8>, Vec<_>> = FxHashMap::default();
+        for place in (0..self.titled.len()).filter(|&place| self.titled[place]) {
+            let bioseq = match subjects.get(place) {
+                Some(subject) => Some(*subject),
+                None => queries[place - subjects.len()].bioseq(),
+            };
+            for id in (bioseq.filter(|&bioseq| untitled(bioseq)).iter()).flat_map(|b| b.ids()) {
+                if let Some(handle) = ScopeHandle::of(id) {
+                    own.entry(handle).or_default().push(place);
+                }
+                if let Some(accession) = id.textseq().and_then(|text| text.accession.as_ref()) {
+                    (by_accession.entry(accession.to_ascii_lowercase()))
+                        .or_default()
+                        .push((id, place));
+                }
+            }
+        }
+        if own.is_empty() {
+            return false;
+        }
+        self.asked((subjects, queries)).any(|(key, given)| {
+            // The key of another id than a local one: `1`, then `mask_handle_key_into`'s.
+            let text = key.strip_prefix(&[1]).and_then(text_handle_of_key);
+            let matched = text.iter().flat_map(|text| {
+                (by_accession.get(text.accession).into_iter().flatten())
+                    .filter(|(id, _)| reverse_matches_text(id, text))
+                    .map(|&(_, place)| place)
+            });
+            let held = own.get(&*key).into_iter().flatten().copied();
+            matched.chain(held).any(|place| place != given)
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Whether, in a report that makes titles, the object looks up a PDB id without a release date
+    /// that a Bioseq of the request holds and another one holds with a date: `FindMatch` leaves the
+    /// date out, so NCBI's scope can give either. Line RG-F3 item WKF-L3: cells `c2t_21_41`,
+    /// `c2t_1_47` and `c2t_21_37` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    fn dates_mix(&self, (subjects, queries): (&[Bioseq<'_>], &[QueryEntry<'_>])) -> bool {
+        if !self.titled.contains(&true) {
+            return false;
+        }
+        // The handles without the date, each with the place of a Bioseq that holds one with it
+        // (`true`) or without (LOSAT's handle of a date that packs is that of the id without it,
+        // `pdb_normalized`).
+        let mut held: FxHashMap<ScopeHandle, Vec<(usize, bool)>> = FxHashMap::default();
+        let bioseqs = (subjects.iter().map(|&bioseq| Some(bioseq)))
+            .chain((queries.iter()).map(|query| query.bioseq().filter(|_| query.request_bioseq)));
+        for (place, bioseq) in bioseqs.enumerate() {
+            for id in bioseq.iter().flat_map(|bioseq| bioseq.ids()) {
+                let ParsedSeqId::Pdb(pdb) = id else {
+                    continue;
+                };
+                let mut note = |id: &ParsedSeqId, dated: bool| {
+                    if let Some(handle) = ScopeHandle::of(id) {
+                        held.entry(handle).or_default().push((place, dated));
+                    }
+                };
+                if pdb.rel.is_none() {
+                    note(id, false);
+                } else {
+                    matching_ids(id).iter().for_each(|id| note(id, true));
+                }
+            }
+        }
+        if !held.values().flatten().any(|&(_, dated)| dated) {
+            return false;
+        }
+        self.asked((subjects, queries)).any(|(key, _)| {
+            let holders = || held.get(&*key).into_iter().flatten();
+            holders().any(|&(with, dated)| {
+                dated && holders().any(|&(place, dated)| !dated && place != with)
+            })
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
@@ -9713,6 +10099,9 @@ impl SubjectScope {
             if let Some(location) = locations.get(at).filter(|_| plan.locations) {
                 answers.push(self.find(held, location));
             }
+            if matches!(plan.rows, RowIds::QuerySubject) {
+                self.query_title(held, locations.get(at).copied(), at);
+            }
             if let Some(index) = header.as_mut().filter(|_| at < plan.sets.len()) {
                 // The header's lookups stop where its text stops (`subject_header_texts`).
                 let subjects = held.subjects;
@@ -9747,6 +10136,7 @@ impl SubjectScope {
             };
             stopped = !read;
         }
+        self.note_risk(held, plan);
         if !plan.locations {
             answers = (locations.iter())
                 .map(|id| self.lookup(held, &self.id_entry(id), id, self.blockers()))
@@ -9785,8 +10175,8 @@ impl SubjectScope {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:131-164, 372-375, 480-497
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 357-360
     /// The lookups of the XML, XML2 and JSON reports ([`RowIds::QuerySubject`]) of the Seq-aligns
-    /// whose query and subject ids are `rows`: the first subject id of each hit (the Seq-aligns
-    /// that follow each other whose subject ids match the hit's first), then for each Seq-align
+    /// whose query and subject ids are `rows`: the first subject id of each hit ([`HitTitles`]),
+    /// whose Bioseq's title the report makes ([`Self::hit_title`]), then for each Seq-align
     /// the query's and, where that finds a Bioseq, the subject's (`IsNa` of the null handle throws
     /// before it). `false` where a read throws (`None`: the lookups end there). Line RG-F3, review
     /// 19 H-2 (cell `r19_x5_c`, NCBI BLAST+ 2.17.0 rc 0).
@@ -9795,23 +10185,43 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         rows: impl Iterator<Item = Option<[Asked<'i>; 2]>>,
     ) -> bool {
-        let mut hit: Option<Asked<'i>> = None;
+        let (mut hits, mut hit_number) = (HitTitles::default(), None);
         for row in rows {
             let Some([query, subject]) = row else {
                 return false;
             };
-            let same = hit.is_some_and(|(number, first)| {
-                (number.is_some() && number == subject.0) || compare(first, subject.1) == Sic::Yes
-            });
-            if !same {
+            let same = subject.0.is_some() && subject.0 == hit_number;
+            if !same && hits.starts(&subject.1) {
                 self.found_by(held, subject);
-                hit = Some(subject);
+                self.hit_title(held, subject.1);
+                hit_number = subject.0;
             }
             if self.found_by(held, query) {
                 self.found_by(held, subject);
             }
         }
         true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
+    /// The title that the XML, XML2 and JSON reports make of the query `at`: of the Bioseq that its
+    /// location `location` finds, else of the query Bioseq.
+    fn query_title(&mut self, held: ScopeHeld<'_, '_>, location: Option<&ParsedSeqId>, at: usize) {
+        if let Some(location) = location {
+            self.hit_title(held, location);
+        } else if let Some(bioseq) = held.queries.get(at).and_then(QueryEntry::bioseq) {
+            self.made_title(held, (bioseq, &SubjectSource::Query(at)), true);
+        }
+    }
+
+    /// The title made of the Bioseq that the kept lookup of the subject id `id` found.
+    fn hit_title(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) {
+        let handle = self.ids.entry(id).handle;
+        let answer = (self.state(handle)).and_then(HandleState::answer);
+        if let Some((bioseq, source)) = answer.and_then(|a| held.bioseq_of(a)).flatten() {
+            self.made_title(held, (bioseq, &source), false);
+        }
     }
 
     /// [`Self::rows_of`] the result set `set` of an XML2/JSON object's rows `rows`
@@ -9954,7 +10364,12 @@ impl SubjectScope {
             }
             let found = held
                 .bioseq_of(self.find_after_queries(held, id))
-                .map(|found| found.map(|(bioseq, source)| (bioseq, held.deflines_field(&source))));
+                .map(|found| {
+                    found.map(|(bioseq, source)| {
+                        self.made_title(held, (bioseq, &source), false);
+                        (bioseq, held.deflines_field(&source))
+                    })
+                });
             previous.step_ended(id, (), found, &align);
         }
         true
@@ -10019,8 +10434,19 @@ impl SubjectScope {
             alignments,
             order,
         };
-        (aligns[..kept].iter())
-            .all(|align| rows.walk(align, |_, id| self.found_by(held, (None, id))))
+        let mut headings = HitTitles {
+            headings: true,
+            ..HitTitles::default()
+        };
+        aligns[..kept].iter().all(|align| {
+            if !rows.walk(align, |_, id| self.found_by(held, (None, id))) {
+                return false;
+            }
+            if let Some(id) = align.seq_id(1).ok().filter(|id| headings.starts(id)) {
+                self.hit_title(held, id);
+            }
+            true
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588
@@ -10035,9 +10461,13 @@ impl SubjectScope {
         };
         let line = line_id(bioseq, held.deflines_field(&source), align);
         let Some(display) = line.filter(|display| **display != *id) else {
+            self.made_title(held, (bioseq, &source), true);
             return;
         };
         let answer = self.find_after_queries(held, &display);
+        if let Some(Some((bioseq, source))) = held.bioseq_of(answer.clone()) {
+            self.made_title(held, (bioseq, &source), true);
+        }
         // A miss (also an untitled tie, whose later holders the reader notes) is the reader's to
         // judge.
         let own = !matches!(answer, Ok(Err(_)))

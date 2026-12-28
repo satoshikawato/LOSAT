@@ -1008,6 +1008,18 @@ fn unpacked_accession_of_key_reads_the_key_of_each_unpacked_id() {
         let read = unpacked_accession_of_key(&key)
             .map(|(tree, accession)| (tree, accession.to_ascii_uppercase().into_boxed_slice()));
         assert_eq!(read, unpacked_accession(id), "{id:?}");
+        // The text ids' accession and version, of a packed handle too.
+        let text = id.textseq().filter(|text| text.accession.is_some());
+        assert_eq!(
+            text_handle_of_key(&key).map(|handle| (handle.tree, handle.version)),
+            text.map(|text| (handle_tree(id), text.version)),
+            "{id:?}"
+        );
+        assert_eq!(
+            text_handle_of_key(&key).is_some_and(|handle| reverse_matches_text(id, &handle)),
+            text.is_some(),
+            "{id:?}"
+        );
     }
     let mut key = Vec::new();
     assert_eq!(mask_handle_key_into(&ids[0], &mut key), Ok(true));

@@ -2505,6 +2505,132 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+/// Review 18 H-2 of line RG-F3 item WKF-L3 (cells `r18_z2` and `r18_z5`, NCBI BLAST+ 2.17.0 rc 0,
+/// each twice): the title made of a `-subject` Bioseq without one is a risk where the object looks
+/// up, before or after it, a Seq-id that the title binds and that gives another Bioseq
+/// (`SubjectScope::titles_bind`), not of a Bioseq with a title; the object is refused only where
+/// one of its subject ids names several Bioseqs alike, or its hits are joined by ids otherwise than
+/// by the Bioseqs found (`ScopeBioseqs::finds_alike`).
+#[test]
+fn a_title_that_binds_another_bioseqs_id_is_refused() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let read = |ids: &str, title: &str| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ {ids} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    };
+    let id = |text: &str| {
+        let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
+        seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
+    };
+    // The words of the risk of the lookups `lookups`, each with the title of the Bioseq found, and
+    // whether the object is refused where a pairwise report shows them as one query's hits; the
+    // Bioseqs are `own` and `other` (ids, title).
+    let judged = |own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
+        let values = [read(own.0, own.1), read(other.0, other.1)];
+        let subjects: Vec<Bioseq<'_>> = (values.iter())
+            .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+            .collect();
+        let deflines = RefCell::default();
+        let held = ScopeHeld {
+            subjects: &subjects,
+            queries: &[],
+            queries_hold: None,
+            deflines: &deflines,
+        };
+        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        for lookup in lookups {
+            let found = scope.find(held, &id(lookup));
+            assert!(!matches!(found, Ok(None)), "{lookup}");
+            scope.hit_title(held, &id(lookup));
+        }
+        let why = scope.risk_of((&subjects, &[]));
+        scope.risk = why.map(|why| TitleRisk {
+            why,
+            hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
+            joins: HitJoins::Following,
+        });
+        let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
+        let refused = of.refused_binds();
+        assert!(refused.is_none() || refused == why);
+        (why, refused.is_some())
+    };
+    let versioned = "genbank { accession \"ABCDE7\", version 1 }";
+    let (bare, named) = (
+        "embl { accession \"abcde7\" }",
+        "genbank { name \"NAMEX\", accession \"ABCDE7\" }",
+    );
+    let (first, second) = ("gb|ABCDE7.1|", "emb|abcde7|");
+    let binds = |own: (&str, &str), other: &str, lookups: &[&str]| {
+        judged(own, (other, "two"), lookups).0 == Some(UNTITLED_BINDS)
+    };
+    for title in ["", " .;"] {
+        let own = (versioned, title);
+        assert!(binds(own, bare, &[first, second]));
+        assert!(binds(own, bare, &[second, first]));
+        assert!(binds(own, named, &[first, "gb|ABCDE7|NAMEX"]));
+        assert!(!binds(own, bare, &[first]));
+    }
+    let own = (versioned, "");
+    // The title of a PDB id is made of the id.
+    let pdb = format!("{versioned}, pdb {{ mol \"1ABC\", chain 65 }}");
+    assert!(!binds((&pdb, ""), bare, &[first, second]));
+    // A title of its own, another version, accession or tree, and a name alone.
+    assert!(!binds((versioned, "one"), bare, &[first, second]));
+    let packed = |version: &str| format!("genbank {{ accession \"AB000007\"{version} }}");
+    let one = packed(", version 1");
+    for (other, lookup, is_bound) in [
+        (packed(""), "gb|AB000007|", true),
+        (packed(", version 2"), "gb|AB000007.2|", false),
+        (
+            "genbank { accession \"AB000008\" }".into(),
+            "gb|AB000008|",
+            false,
+        ),
+        (
+            "tpg { accession \"AB000007\" }".into(),
+            "tpg|AB000007|",
+            false,
+        ),
+    ] {
+        let lookups = ["gb|AB000007.1|", lookup];
+        assert_eq!(binds((&one, ""), &other, &lookups), is_bound, "{other}");
+    }
+    // Two hits in one row of ids that match, and the same Bioseqs found by ids that do not
+    // (`r18_z2`): only the second is refused.
+    assert_eq!(
+        judged(own, (bare, "two"), &[first, second]),
+        (Some(UNTITLED_BINDS), false)
+    );
+    let other = format!("{bare}, general {{ db \"Y\", tag str \"a\" }}");
+    let hits = [first, second, "gnl|Y|a"];
+    assert_eq!(
+        judged(own, (&other, "two"), &hits),
+        (Some(UNTITLED_BINDS), false)
+    );
+    // One Seq-id that both hold.
+    let both = format!("{versioned}, local str \"L\"");
+    let other = (format!("{bare}, local str \"L\""), "two");
+    let other = (other.0.as_str(), other.1);
+    assert!(judged((&both, ""), other, &[first, second, "lcl|L"]).1);
+    // A PDB id without a release date that another Bioseq holds with one.
+    let pdb = "pdb { mol \"1ABC\", chain 65";
+    let dated = format!("{pdb}, rel str \"x\" }}, local str \"d\"");
+    let undated = format!("{pdb} }}, local str \"u\"");
+    let dates = |lookups: &[&str]| judged((&dated, "one"), (&undated, "two"), lookups).0;
+    assert_eq!(dates(&["lcl|d", "pdb|1ABC|A"]), Some(PDB_DATED));
+    assert_eq!(dates(&["pdb|1ABC|A"]), Some(PDB_DATED));
+    assert_eq!(dates(&["lcl|d", "lcl|u"]), None);
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
 /// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
 /// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs

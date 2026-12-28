@@ -353,7 +353,7 @@ impl TaxDb {
     }
 
     /// Whether NCBI treats the database as missing (`IsMissingTaxInfo`): every lookup finds nothing.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn is_missing(&self) -> bool {
         self.files.is_none()
     }
@@ -777,9 +777,10 @@ pub struct LazyTaxDb {
     files: std::sync::Arc<TaxDbFiles>,
     /// Whether a lookup ([`LazyTaxDb::open`], [`LazyTaxDb::names`], [`LazyTaxDb::lookup`]) has
     /// taken the texts of opening since the handle was made or restarted
-    /// ([`LazyTaxDb::restart`]). The reads that are no lookup of NCBI's ([`LazyTaxDb::database`],
-    /// and every read of the shared files, [`TaxDbFiles::database`]) open the database without
-    /// taking them, so they stay for the first lookup.
+    /// ([`LazyTaxDb::restart`]), in the run whose state the handle holds
+    /// ([`LazyTaxDb::swap_handed`]). The reads that are no lookup of NCBI's
+    /// ([`LazyTaxDb::database`], and every read of the shared files, [`TaxDbFiles::database`]) open
+    /// the database without taking them, so they stay for the first lookup.
     handed: std::sync::atomic::AtomicBool,
 }
 
@@ -806,6 +807,15 @@ impl LazyTaxDb {
     pub fn restart(&self) {
         self.handed
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup of this handle's run has taken the texts of opening, swapped with `handed`,
+    /// that of another run of the same search over the same files (NCBI's run alone of the formats
+    /// of another answer, `algorithm::common::database::TaxdbRun::as_answer_run`): from here on the
+    /// next lookup takes them unless `handed`.
+    pub fn swap_handed(&self, handed: bool) -> bool {
+        self.handed
+            .swap(handed, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Opens the database if no reader of its files has (`CTaxDBFileInfo`, at the first

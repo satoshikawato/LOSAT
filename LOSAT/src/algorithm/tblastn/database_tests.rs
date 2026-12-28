@@ -1,5 +1,4 @@
 use super::*;
-use crate::report::hit_sort::ReportSort;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
 // Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
@@ -228,6 +227,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let pairwise = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -264,7 +264,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: RunPrefetch::at(&[], None, ReportSort::default()).with(&[]),
+        formats: RunPrefetch::at(&[], None).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -427,6 +427,39 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line DBID hlb 2e-1 (review B2): the walk of the reports' loads leaves out the subject that the
+// scope of the reporting query's batch finds as a query, in that query's report alone: the
+// report's number is the query's, and the subject is named by its ordinal id.
+#[test]
+fn the_walk_leaves_out_a_found_subject_in_its_own_report_alone() {
+    use crate::report::query_bioseq::FoundShown;
+    // The three queries report the sequence of ordinal id 5; query 1's scope finds a query for
+    // it, and for one of ordinal id 7, which no query reports. The list without a Seq-align
+    // (sequence 6 of query 2) is no read of the report.
+    let mut hitlists = vec![
+        hitlist(&[(5, 40), (9, 30)]),
+        hitlist(&[(9, 40), (5, 30)]),
+        hitlist(&[(5, 40), (6, 30)]),
+    ];
+    let mut seen = FoundShown::default();
+    seen.note_generated((1, 5), None, true);
+    seen.note_generated((1, 7), None, true);
+    seen.note_generated((2, 6), None, true);
+    let empty = hitlists[2]
+        .lists_mut()
+        .iter_mut()
+        .find(|list| list.oid == 6)
+        .unwrap();
+    empty.hsps.hsps.clear();
+    assert_eq!(
+        found_keys(seen.numbered_from(0), &hitlists),
+        std::collections::HashSet::from([(1, 5)])
+    );
+    assert!(found_keys(FoundShown::default().numbered_from(0), &hitlists).is_empty());
 }
 
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
@@ -597,7 +630,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: RunPrefetch::of(&formats, ReportSort::default()).with(&formats),
+                formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
             &[],
@@ -730,20 +763,20 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
 // `INT_MAX`, every batch then.
 #[test]
 fn the_run_prefetch_answers_at_its_own_limit() {
-    let unset = RunPrefetch::at(&[], None, ReportSort::default());
+    let unset = RunPrefetch::at(&[], None);
     assert!(!unset.off(0) && !unset.off(usize::MAX));
-    let two = RunPrefetch::at(&[], Some(2), ReportSort::default());
+    let two = RunPrefetch::at(&[], Some(2));
     assert!(!two.off(2) && two.off(3));
-    assert!(RunPrefetch::at(&[], Some(0), ReportSort::default()).off(0));
-    assert!(!RunPrefetch::at(&[], Some(i32::MAX), ReportSort::default()).off(usize::MAX));
+    assert!(RunPrefetch::at(&[], Some(0)).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
     for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
         assert!(
-            RunPrefetch::at(&[], limit, ReportSort::default()).prefetches_subjects(),
+            RunPrefetch::at(&[], limit).prefetches_subjects(),
             "{limit:?}"
         );
         let seq_aligns = RunPrefetch {
             format: shared::PrefetchFormat::of(8, false),
-            ..RunPrefetch::at(&[], limit, ReportSort::default())
+            ..RunPrefetch::at(&[], limit)
         };
         let int_max = limit == Some(i32::MAX);
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");

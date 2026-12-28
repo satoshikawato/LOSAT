@@ -3173,18 +3173,24 @@ fn with_outfmt<'w>(words: &[&'w str], number: &'w str) -> Vec<&'w str> {
 
 /// Asserts that the `-db` run `words` (`database_run` of the query file `query`), whose archive
 /// shares a psiblast search of rounds with the formats before it, writes the CLI's archive of the
-/// argv (stream 13 == stream 4 of its own `-outfmt 11`), discards nothing, and writes 0, 6, 7 and
-/// the standard error (stream 3) as that run does, whose archive, first in its search, shares none
-/// of theirs.
-fn joined_archive_is_the_cli_s(words: &[&str], query: &str) {
+/// argv (stream 13 == stream 4 of its own `-outfmt 11`), discards nothing, and writes 0, 6 and 7 as
+/// that run does, whose archive, first in its search, shares none of theirs. Gives the standard
+/// error (stream 3) of the run and of that one, which hold the same lines: the archive's run alone
+/// adds only what the CLI's run of its `-outfmt 11` posts (D-M2097-3).
+fn joined_archive_is_the_cli_s(words: &[&str], query: &str) -> [String; 2] {
     let (streams, cli) = joined_archive_and_reports_are_the_cli_s(words, query);
-    // The archive's run alone adds to stream 3 only what the CLI's run of its `-outfmt 11` posts
-    // (D-M2097-3).
-    assert_eq!(
-        streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
-        cli.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
-        "{words:?}: stream 3"
-    );
+    let on_3 = [&streams, &cli].map(|run| {
+        run.get(&STREAM_DIAGNOSTICS)
+            .map(|bytes| text(bytes))
+            .unwrap_or_default()
+    });
+    let [lines, cli_lines] = on_3.each_ref().map(|text| {
+        let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+        lines.sort_unstable();
+        lines
+    });
+    assert_eq!(lines, cli_lines, "{words:?}: stream 3");
+    on_3
 }
 
 /// `joined_archive_is_the_cli_s` without stream 3, which holds the posts of the argv's own format;
@@ -3238,7 +3244,8 @@ fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
         "-max_target_seqs",
         "2",
     ];
-    joined_archive_is_the_cli_s(&whole, "tests/fasta/psiblast/ps5_pk.faa");
+    let [on_3, cli] = joined_archive_is_the_cli_s(&whole, "tests/fasta/psiblast/ps5_pk.faa");
+    assert_eq!(on_3, cli);
     let weak = [
         "psiblast",
         "-db",
@@ -3251,9 +3258,11 @@ fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
         "1",
     ];
     let query = "tests/db_search/ids/pweak_r_q3.faa";
-    joined_archive_is_the_cli_s(&weak, query);
+    let [on_3, cli] = joined_archive_is_the_cli_s(&weak, query);
+    assert_eq!(on_3, cli);
     let organisms = [&weak[..], &["-out_pssm", "r.pssm", "-outfmt", "18"]].concat();
-    joined_archive_is_the_cli_s(&organisms, query);
+    let [on_3, cli] = joined_archive_is_the_cli_s(&organisms, query);
+    assert_eq!(on_3, cli);
     let databases = ["w0", "w1"].map(|name| {
         let path = losat_dir().join("tests/db_search/psiblast_line_apart");
         path.join(name).to_string_lossy().into_owned()
@@ -3276,6 +3285,34 @@ fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
     ];
     let query = "tests/db_search/psiblast_line_apart/w_q.faa";
     joined_archive_and_reports_are_the_cli_s(&alone, query);
+}
+
+// Review of #2426, L2: what the run alone of a joined archive (`ArchiveShare::Alone`, as above)
+// posts is on stream 3, as the CLI's `-outfmt 11` of the argv posts it: the query's title has the
+// byte 0x81, which the archive's writer posts (803.7) with the archive's own path, so no other
+// format of the search writes those lines. They come after the search's lines, where the CLI's run
+// has them among them (`Diagnostics`: each format adds its own in the search's order).
+#[test]
+fn psiblast_joined_archives_own_run_posts_on_stream_3() {
+    let words = [
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/pweak_r_v5",
+        "-query",
+        "q",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "r.pssm",
+        "-outfmt",
+        "18",
+    ];
+    let [posts, _] = joined_archive_is_the_cli_s(&words, "tests/db_search/apost/p3bad.faa");
+    assert!(
+        posts.contains("Error: (803.7) [psiblast] Blast4-archive."),
+        "{posts}"
+    );
+    assert!(posts.contains("\nBad char [0x81] in string at "), "{posts}");
 }
 
 // Line WUX's merge of #2097 (D-M2097-2, D-42-1): the Web's archive that shares the psiblast search

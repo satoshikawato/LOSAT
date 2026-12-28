@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isMemoryFailure } from '../../src/infra/memory-failure';
-import { rpcClient, serveRpc, type RpcEndpoint, type RpcServing } from '../../src/infra/data-worker/rpc';
+import { rpcClient, serveRpc, UNREAD_LIMIT, type RpcEndpoint, type RpcServing } from '../../src/infra/data-worker/rpc';
 
 interface Service {
   add(a: number, b: number): Promise<number>;
@@ -68,14 +68,23 @@ const CHROMIUM_CLONE_MEMORY = () =>
     'DataCloneError',
   );
 
+/** How a browser gives a message that arrived but that it could not read. */
+type UnreadAs = 'message' | 'messageerror';
+
 /** A message that the browser could not send for want of memory, in the tests below: one that holds this mark. */
 const TOO_BIG = 'too big to send';
 
 /**
  * Two in-memory endpoints wired asynchronously with structuredClone and transfer. A message that holds TOO_BIG, as its
- * result or an update, is not sent: its postMessage throws `refuse()` (Chromium's error by default).
+ * result or an update, is not sent: its postMessage throws `refuse()` (Chromium's error by default). A message that
+ * `unreadable` picks arrives in its turn as an event of type `unreadAs` without data, which does not say what it was:
+ * WebKit gives a `messageerror`, Chromium a `message` (both seen with a full memory, line WPUB-DB-READ, 2026-12-27).
  */
-function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY): [RpcEndpoint, RpcEndpoint] {
+function pair(
+  refuse: () => unknown = CHROMIUM_CLONE_MEMORY,
+  unreadable: (message: unknown) => boolean = () => false,
+  unreadAs: UnreadAs = 'messageerror',
+): [RpcEndpoint, RpcEndpoint] {
   const left = new EventTarget();
   const right = new EventTarget();
   const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
@@ -83,7 +92,8 @@ function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY): [RpcEndpoint, RpcE
       const answer = message as { value?: unknown; update?: readonly unknown[] };
       if (answer.value === TOO_BIG || answer.update?.includes(TOO_BIG) === true) throw refuse();
       const cloned = structuredClone(message, { transfer });
-      queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
+      const event = unreadable(message) ? new MessageEvent(unreadAs, { data: null }) : new MessageEvent('message', { data: cloned });
+      queueMicrotask(() => peer.dispatchEvent(event));
     },
     addEventListener: (type, listener) => self.addEventListener(type, listener),
   });
@@ -99,8 +109,14 @@ const rejection = (call: Promise<unknown>): Promise<Error> =>
     (e: unknown) => e as Error,
   );
 
-function connect(service: Service | Promise<Service> = new Impl(), serving?: RpcServing, refuse?: () => unknown) {
-  const [clientEnd, serverEnd] = pair(refuse);
+function connect(
+  service: Service | Promise<Service> = new Impl(),
+  serving?: RpcServing,
+  refuse?: () => unknown,
+  unreadable?: (message: unknown) => boolean,
+  unreadAs?: UnreadAs,
+) {
+  const [clientEnd, serverEnd] = pair(refuse, unreadable, unreadAs);
   serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take', 'wait', 'answer', 'step'], serving);
   return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take', 'wait', 'answer', 'step']);
 }
@@ -291,6 +307,127 @@ describe('rpc', () => {
     expect([ids.byteLength, lengths.byteLength]).toEqual([0, 0]);
     // Copied: the served side keeps them.
     expect([listed.byteLength, part.byteLength]).toEqual([1, 1]);
+  });
+
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the event of a message that arrives but cannot be read does not name its call, which
+  // then waited for good.
+  describe.each<UnreadAs>(['messageerror', 'message'])('when a message arrives that cannot be read, as a %s event', (unreadAs) => {
+    const LOST = {
+      name: 'MessageLostError',
+      message: 'The browser could not pass this request or its answer, which can happen when memory runs out.',
+    };
+    /** Picks the messages that hold `mark` as their result, as an argument of the call or of the update. */
+    const holding = (mark: unknown) => (message: unknown) => {
+      const { value, args, update } = message as { value?: unknown; args?: readonly unknown[]; update?: readonly unknown[] };
+      return value === mark || args?.includes(mark) === true || update?.includes(mark) === true;
+    };
+    /** Lets every message that is due arrive. */
+    const turns = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('fails the call whose answer it was, and neither a call that runs nor one answered beside it', async () => {
+      const impl = new Impl();
+      const client = connect(impl, undefined, undefined, holding(5), unreadAs);
+      const stop = new AbortController();
+      let ended = false;
+      const running = client.wait(stop.signal).finally(() => (ended = true));
+      // Their answers leave together: the page asks about all three calls when the first arrives, and has the others by the reply.
+      const calls = [client.add(2, 3), client.add(1, 1), client.answer('kept')];
+      expect(await Promise.allSettled(calls)).toMatchObject([
+        { status: 'rejected', reason: LOST },
+        { status: 'fulfilled', value: 2 },
+        { status: 'fulfilled', value: 'kept' },
+      ]);
+      await turns();
+      expect(ended).toBe(false);
+      stop.abort();
+      await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+      expect(await client.add(2, 2)).toBe(4);
+    });
+
+    it('fails the call whose request it was, which is not run, and tells the served side', async () => {
+      const impl = new Impl();
+      const asked: unknown[] = [];
+      impl.answer = async (value) => {
+        asked.push(value);
+        return 'done';
+      };
+      let unread = 0;
+      const client = connect(impl, { unread: () => unread++ }, undefined, holding('a large input'), unreadAs);
+      const calls = [client.answer('before'), client.answer('a large input'), client.answer('after')];
+      expect(await Promise.allSettled(calls)).toMatchObject([
+        { status: 'fulfilled', value: 'done' },
+        { status: 'rejected', reason: LOST },
+        { status: 'fulfilled', value: 'done' },
+      ]);
+      expect(asked).toEqual(['before', 'after']);
+      expect(unread).toBe(1);
+    });
+
+    it('fails no call when it was an update', async () => {
+      const steps: number[] = [];
+      const client = connect(undefined, undefined, undefined, holding(2), unreadAs);
+      expect(await client.count(new Uint8Array([1, 2, 4]).subarray(0), (step) => steps.push(step))).toBe('counted 3');
+      expect(steps).toEqual([1, 3]);
+    });
+
+    it('asks again when the reply about the lost calls cannot be read either', async () => {
+      let replies = 0;
+      const unreadable = (message: unknown) => holding(5)(message) || ('lost' in (message as object) && ++replies === 1);
+      await expect(connect(undefined, undefined, undefined, unreadable, unreadAs).add(2, 3)).rejects.toMatchObject(LOST);
+      expect(replies).toBe(2);
+    });
+
+    it('stops asking a client that can read nothing, and answers its calls again once it can', async () => {
+      let replies = 0;
+      let full = true;
+      const unreadable = (message: unknown) => full && ('ok' in (message as object) || ('lost' in (message as object) && ++replies > 0));
+      const client = connect(undefined, undefined, undefined, unreadable, unreadAs);
+      await expect(client.add(2, 3)).rejects.toMatchObject(LOST);
+      expect(replies).toBe(UNREAD_LIMIT);
+      full = false;
+      expect(await client.add(2, 3)).toBe(5);
+    });
+
+    it('stops asking a served side that can read nothing', async () => {
+      let unread = 0;
+      // An exchange without end would run in microtasks, where no timeout of the test acts: it can be read again after a while.
+      const unreadable = (message: unknown) => unread < 2 * UNREAD_LIMIT && ('check' in (message as object) || 'method' in (message as object));
+      const client = connect(undefined, { unread: () => unread++ }, undefined, unreadable, unreadAs);
+      await expect(client.add(2, 3)).rejects.toMatchObject(LOST);
+      // The call, then the checks.
+      expect(unread).toBe(UNREAD_LIMIT + 1);
+    });
+
+    it('keeps a call that runs while many answers that cannot be read arrive together', async () => {
+      const client = connect(undefined, undefined, undefined, holding(5), unreadAs);
+      const stop = new AbortController();
+      let ended = false;
+      const running = client.wait(stop.signal).finally(() => (ended = true));
+      const lost = await Promise.allSettled(Array.from({ length: 100 }, () => client.add(2, 3)));
+      expect(lost.filter((call) => call.status === 'rejected' && call.reason.name === 'MessageLostError')).toHaveLength(100);
+      await turns();
+      expect(ended).toBe(false);
+      stop.abort();
+      await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('is an answer of a worker that started: a later error event does not end the client', async () => {
+      const target = new EventTarget();
+      const posted: unknown[] = [];
+      const ends: Error[] = [];
+      const client = rpcClient<Service>(
+        { postMessage: (message) => posted.push(message), addEventListener: (type, listener) => target.addEventListener(type, listener) },
+        ['add'],
+        { onEnd: (error) => ends.push(error) },
+      );
+      const call = client.add(1, 2);
+      target.dispatchEvent(new MessageEvent(unreadAs));
+      target.dispatchEvent(new Event('error'));
+      expect(ends).toEqual([]);
+      expect(posted[1]).toEqual({ check: [1] });
+      target.dispatchEvent(new MessageEvent('message', { data: { id: 1, ok: true, value: 3 } }));
+      expect(await call).toBe(3);
+    });
   });
 
   it('serves only the listed methods', async () => {

@@ -18,7 +18,7 @@ The module keeps its name and its place in the module tree, so the test names, `
 
 Check: fails, naming `file:line`, for every inline module of a packaged `LOSAT/src` file whose `cfg`
 holds only in a test build (`#[cfg(test)]`, `#[cfg(all(test, ..))]`, or an inner `#![cfg(test)]`).
-`cfg(any(test, ..))` and `cfg(not(test))` are not test-only and stay. A test-only module inside
+`cfg(any(test, ..))` and `cfg(not(test))` are not test-only and stay (`losat_fuzz` counts as `test`). A test-only module inside
 another test-only one moves with it.
 
 `--fix` (a branch that merges a dev with such modules runs it; it is idempotent) moves each such
@@ -60,7 +60,8 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_crate_test_files as crate  # noqa: E402  (the one owner of `exclude`, cfg and module-path rules)
+import check_crate_test_files as crate  # noqa: E402  (the one owner of `exclude` and module-path rules)
+from check_program_edges import cfg_requires_test  # noqa: E402  (the one cfg(test) reader)
 
 LEDGER = "docs/evidence/ncbi_unit_cases/LEDGER.tsv"
 INDENT = 4  # rustfmt's indentation level
@@ -273,12 +274,12 @@ def find_modules(text: str) -> list[Found]:
             opener = matching(tokens, text, sig, at, -1)
             if opener < 1 or txt(opener - 1) != "#":
                 break
-            test = test or any(crate.test_only(p) for p in cfg_predicates(text, tokens, sig, opener, at + 1))
+            test = test or any(cfg_requires_test(p) for p in cfg_predicates(text, tokens, sig, opener, at + 1))
             at = opener - 2
         # an inner `#![cfg(test)]` first in the body
         if k + 3 < len(sig) and txt(k + 1) == "#" and txt(k + 2) == "!" and txt(k + 3) == "[":
             closer = matching(tokens, text, sig, k + 3, 1)
-            test = test or any(crate.test_only(p) for p in cfg_predicates(text, tokens, sig, k + 3, closer + 1))
+            test = test or any(cfg_requires_test(p) for p in cfg_predicates(text, tokens, sig, k + 3, closer + 1))
         within_test = any(f["test"] for f in stack)
         frame = {"kind": "mod", "test": test, "found": None, "name": name}
         if test and not within_test:

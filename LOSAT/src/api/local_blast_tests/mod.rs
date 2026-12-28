@@ -17,6 +17,7 @@ mod phi;
 mod scope_spans;
 mod stop;
 mod stop_support;
+mod stop_tblastn;
 mod support;
 mod tblastn;
 mod tblastx;

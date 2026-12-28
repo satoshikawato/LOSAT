@@ -3884,55 +3884,6 @@ impl ListedTitles<'_> {
         found
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-    // (cited at `report::db_subject::joined_in_reports`)
-    /// Marks the subjects whose Seq-align id the scope of every report that lists them (`hit_lists`)
-    /// finds as a query, by an id of the query's own, and that a report lists with another sequence
-    /// of a matching id that is no copy: the reports join them by the ids alone, as NCBI does
-    /// (`ParsedSubject::joined_by_id`). They write the query in such a subject's place and read no
-    /// database record of it, so neither its record nor what another query batch loads for it can
-    /// tell whether the two are one. A report whose hit then holds two sequences whose ids do not
-    /// match each other is refused (`shared::JoinedMembers`). Called once the call's finds are noted
-    /// (`seen`), before its checks, walks and writers, which all join by the subjects' places.
-    pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
-        use crate::report::db_subject::{any_joined_in_reports, joined_in_reports, joins_as_copy};
-        let seen = self.seen();
-        if !seen.any() {
-            return;
-        }
-        let mut finds: std::collections::HashMap<usize, bool> = Default::default();
-        for (query, rank) in Self::walked_subjects(hit_lists, &[]) {
-            let found = seen.scope_finds([query], self.listed.ordinals[rank]);
-            *finds.entry(rank).or_insert(true) &= found.every && !found.generated;
-        }
-        let mut joined = std::collections::BTreeSet::new();
-        for hit_list in hit_lists {
-            let list = std::slice::from_ref(hit_list);
-            // One pass over the list's ids first: few lists hold two that match.
-            let subjects: Vec<(usize, &ParsedSubject)> = Self::walked_subjects(list, &[])
-                .filter_map(|(_, rank)| Some((rank, self.parsed_subject(rank)?)))
-                .collect();
-            let ids: Vec<_> = subjects.iter().map(|(_, s)| s.alignment_id()).collect();
-            if !subjects.iter().any(|(rank, _)| finds[rank]) || !any_joined_in_reports(&ids) {
-                continue;
-            }
-            for &(rank, subject) in subjects.iter().filter(|(rank, _)| finds[rank]) {
-                let by_id_alone = |&(other, near): &(usize, &ParsedSubject)| {
-                    other != rank
-                        && joined_in_reports(subject.alignment_id(), near.alignment_id())
-                        && !joins_as_copy(subject, near)
-                };
-                if subjects.iter().any(by_id_alone) {
-                    joined.insert(rank);
-                }
-            }
-        }
-        for rank in joined {
-            let subject = self.parsed_subject(rank).expect("a joined subject");
-            self.parsed[rank] = Some(Arc::new(subject.clone().joined_by_id()));
-        }
-    }
-
     /// The subjects of the call's one walk, by report and rank: those of the final hit lists
     /// `hit_lists` (in the order of the reports) and each report's further prefetched subjects
     /// (`prefetched`), of which `found_keys` and `report_prep::DomainRecords::of` take those that
@@ -4908,12 +4859,11 @@ impl ListedTitles<'_> {
         crate::report::db_subject::any_joined_in_reports(&ids)
     }
 
-    /// `shared::refuse_apart_lines` of the subjects (by rank) of query `query` that follow each
-    /// other on two lines of a part, and of those of each line (`QueryGroup::part_neighbours`).
+    /// `shared::refuse_apart_lines` of the subjects `neighbours` (by rank) of query `query`.
     pub(super) fn refuse_apart_lines(
         &self,
         query: usize,
-        (neighbours, lines): crate::report::x_pairwise_par::PartLines,
+        neighbours: Vec<(u32, u32)>,
     ) -> Result<()> {
         let subject = |rank: u32| {
             let rank = rank as usize;
@@ -4921,8 +4871,7 @@ impl ListedTitles<'_> {
                 .map(|subject| (self.listed.ordinals[rank], subject))
         };
         let pairs = (neighbours.into_iter()).map(|(before, own)| [subject(before), subject(own)]);
-        let lines = (lines.into_iter()).map(|owns| owns.into_iter().filter_map(&subject));
-        shared::refuse_apart_lines(query, (pairs, lines), self.oids, self.program)
+        shared::refuse_apart_lines(query, pairs, self.oids, self.program)
     }
 
     /// The stored title of the subject of rank `rank` (empty for a subject in no final hit

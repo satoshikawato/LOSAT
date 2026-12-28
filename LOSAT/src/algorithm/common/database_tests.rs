@@ -1024,59 +1024,6 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     }
 }
 
-// `gb|JHT00001|`, found as the query, is joined by its id alone, and matches gb|JHT00001.1| and
-// gb|JHT00001.2|, which do not match each other. A hit of one of the two and it is written; a hit
-// of all three is refused, in the search's order by each format's own hits and in the sorts'.
-#[test]
-fn a_hit_joined_by_the_ids_alone_is_refused_where_two_of_its_ids_do_not_match() {
-    let found = genbank_subject("JHT00001", None).joined_by_id();
-    let first = genbank_subject("JHT00001", Some(1));
-    let second = genbank_subject("JHT00001", Some(2));
-    let other = genbank_subject("JHT00002", Some(1));
-    let refused = |subjects: &[(u32, &crate::report::db_subject::ParsedSubject)], joined| {
-        refuse_joined_hits(
-            0,
-            subjects.iter().copied().map(Some),
-            (usize::MAX, joined),
-            crate::seqdb::OidMap::unrestricted(),
-            "BLASTP",
-        )
-        .map_err(|error| error.to_string())
-    };
-    let (a, x, b, o) = ((0, &first), (1, &found), (2, &second), (3, &other));
-    // One pair, and the third id in a hit of its own: every format writes them.
-    for hits in [vec![a, x], vec![x, b], vec![b, x, o, a], vec![a, o, x, b]] {
-        assert_eq!(refused(&hits, BY_PREVIOUS.or(BY_FIRST)), Ok(true));
-    }
-    // The found one first: outfmt 0 compares the third with the second, which it does not match.
-    assert_eq!(refused(&[x, a, b], BY_PREVIOUS), Ok(true));
-    let error = refused(&[x, a, b], BY_FIRST).unwrap_err();
-    assert!(
-        error.contains("database sequences 1 and 2 are in the hits of query 1 with only"),
-        "{error}"
-    );
-    // Between the two: outfmt 5 compares the third with the hit's first, which it does not match.
-    assert_eq!(refused(&[a, x, b], BY_FIRST), Ok(true));
-    let error = refused(&[a, x, b], BY_PREVIOUS).unwrap_err();
-    assert!(
-        error.contains("database sequences 1 and 2 follow each other in the hits of query 1"),
-        "{error}"
-    );
-    // Apart in the search's order: `-sorthits 1` makes one hit of the three, or of two.
-    let hits = [a, (3, &other), x, b];
-    let (result, _) = ordered_refusal(&hits[..3], &[0, 1, 3], 0, 1);
-    result.unwrap();
-    let apart = [a, o, x, (4, &other), b];
-    let (result, _) = ordered_refusal(&apart, &[0, 1, 2, 3, 4], 0, 1);
-    let error = result.unwrap_err().to_string();
-    assert!(
-        error.contains("database sequences 0 and 2 are in one hit of query 2 as -sorthits"),
-        "{error}"
-    );
-    let (result, _) = ordered_refusal(&apart, &[0, 1, 3, 2, 4], 0, 1);
-    result.unwrap();
-}
-
 /// The subject `gb|<accession>|` with the version `version`.
 fn genbank_subject(
     accession: &str,

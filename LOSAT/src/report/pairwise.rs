@@ -5700,7 +5700,7 @@ pub(crate) fn blastp_part_neighbours(
     q_idx: usize,
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
-) -> super::x_pairwise_par::PartLines {
+) -> Vec<(u32, u32)> {
     blastp_report_group(
         sort,
         q_idx,
@@ -5708,7 +5708,7 @@ pub(crate) fn blastp_part_neighbours(
         &[],
         &joins,
     )
-    .map_or_else(Default::default, |group| {
+    .map_or_else(Vec::new, |group| {
         group.part_neighbours(num_descriptions, found_before, &joins)
     })
 }

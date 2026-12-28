@@ -415,29 +415,23 @@ impl<'h> QueryGroup<'h> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
     /// The subjects (the earlier's, the later's) of each two HSPs that follow each other in a part
-    /// of psiblast's two-part table and stand on two lines of it (`two_part_lines`), and those of
-    /// each line that shows several.
+    /// of psiblast's two-part table and stand on two lines of it (`two_part_lines`).
     pub(crate) fn part_neighbours(
         &self,
         num_descriptions: usize,
         found_before: &[bool],
         joins: impl Fn(u32, u32) -> bool,
-    ) -> PartLines {
-        let parts = two_part_lines(
+    ) -> Vec<(u32, u32)> {
+        two_part_lines(
             self.hsps().map(|(shown, hit)| (shown, hit.hit.s_idx)),
             num_descriptions,
             |&own| found_before.get(own as usize).copied().unwrap_or(false),
             |&before, &own| before == own || joins(before, own),
-        );
-        let neighbours = (parts.iter())
-            .flat_map(|part| part.windows(2))
-            .filter_map(|lines| Some((*lines[0].1.last()?, *lines[1].1.first()?)))
-            .collect();
-        let lines = (parts.into_iter().flatten())
-            .map(|(_, owns)| each_once(owns))
-            .filter(|owns| owns.len() > 1)
-            .collect();
-        (neighbours, lines)
+        )
+        .iter()
+        .flat_map(|part| part.windows(2))
+        .filter_map(|lines| Some((*lines[0].1.last()?, *lines[1].1.first()?)))
+        .collect()
     }
 
     /// The subjects with alignments (the first `num_alignments`).
@@ -529,9 +523,7 @@ impl<'h> QueryGroup<'h> {
     /// subjects in the order of their first HSPs, but for those that are read with the one before
     /// them (`ReadJoin::Shared`), and a line reads the entry of its first HSP. Where no alignment
     /// reads the other entries of a hit with a line (`-num_alignments`), NCBI does not load them:
-    /// they are read after the lines, so that LOSAT knows whether they are the line's sequence, but
-    /// for those that the reports join with the hit whatever they are (`ReadJoin::ByIdAlone`), and
-    /// those that follow such an entry in the line.
+    /// they are read after the lines, so that LOSAT knows whether they are the line's sequence.
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
@@ -568,10 +560,9 @@ impl<'h> QueryGroup<'h> {
                 }
             }
         }
-        // Each entry's subjects, its hit, the entry before it and how it joins that one, and the
-        // entry of each subject (its first).
+        // Each entry's subjects and its hit, and the entry of each subject (its first).
         let mut entries: Vec<Vec<usize>> = Vec::new();
-        let mut entry_hits: Vec<(usize, usize, ReadJoin)> = Vec::new();
+        let mut entry_hits: Vec<usize> = Vec::new();
         let mut entry_of: FxHashMap<u32, usize> = FxHashMap::default();
         // The subject of each hit's first HSP, and the hit of each HSP.
         let mut heads: Vec<u32> = Vec::new();
@@ -596,22 +587,17 @@ impl<'h> QueryGroup<'h> {
                 Some(before) if join == ReadJoin::Shared => entry_of[&before],
                 _ => {
                     entries.push(Vec::new());
-                    let before = before.map_or(0, |before| entry_of[&before]);
-                    entry_hits.push((hit, before, join));
+                    entry_hits.push(hit);
                     entries.len() - 1
                 }
             };
             entries[entry].push(own as usize);
             entry_of.insert(own, entry);
         }
-        let aligned = entry_hits.partition_point(|&(hit, ..)| hit < reading.shown.alignments);
+        let aligned = entry_hits.partition_point(|&hit| hit < reading.shown.alignments);
         // The description lines: the hit of each and the subject of its first HSP. A line of the
-        // two-part table can show several hits, which have it too (`has_line`), and its entries
-        // follow each other as its own part has them (`in_line`; `joined`: an entry, the one before
-        // it and how it joins that one).
+        // two-part table can show several hits, which have it too (`has_line`).
         let mut has_line = vec![false; heads.len()];
-        let mut in_line = vec![false; entries.len()];
-        let mut joined: Vec<(usize, usize, ReadJoin)> = Vec::new();
         let lines: Vec<(usize, u32)> = match found_before {
             None => (heads.iter().copied().enumerate())
                 .take(reading.shown.descriptions)
@@ -626,15 +612,8 @@ impl<'h> QueryGroup<'h> {
             .iter()
             .flatten()
             .map(|(hit, line)| {
-                for &(hit, own) in line {
+                for &(hit, _) in line {
                     has_line[hit as usize] = true;
-                    in_line[entry_of[&own]] = true;
-                }
-                for pair in line.windows(2) {
-                    let (before, own) = (pair[0].1, pair[1].1);
-                    if entry_of[&before] != entry_of[&own] {
-                        joined.push((entry_of[&own], entry_of[&before], joins(before, own)));
-                    }
                 }
                 (*hit as usize, line[0].1)
             })
@@ -649,23 +628,9 @@ impl<'h> QueryGroup<'h> {
                 described.push(entry);
             }
         }
-        // The other entries of the lines, each after the one before it.
-        for (entry, &(hit, before, join)) in entry_hits.iter().enumerate() {
-            if has_line[hit] && !in_line[entry] && join != ReadJoin::Apart {
-                joined.push((entry, before, join));
-            }
-        }
-        joined.sort_unstable_by_key(|&(entry, ..)| entry);
-        for (entry, before, join) in joined {
-            if entry >= aligned
-                && !read[entry]
-                && join != ReadJoin::ByIdAlone
-                && (before < aligned || read[before])
-            {
-                read[entry] = true;
-                described.push(entry);
-            }
-        }
+        described.extend(
+            (aligned..entries.len()).filter(|&entry| has_line[entry_hits[entry]] && !read[entry]),
+        );
         super::db_subject::PairwiseReads {
             hits: entries,
             described,
@@ -682,8 +647,7 @@ impl<'h> QueryGroup<'h> {
     /// [`Self::sort`] do the rows (`sort_group`, the one answer to which hits the sort joins); the first
     /// error of `apart`. Of those, only the pairs whose first hit is one of the first
     /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
-    /// line's into that line while their ids match, and a hit of several copies is one line. And
-    /// `members` of the own subjects of each of those hits, sorted and joined, that shows several.
+    /// line's into that line while their ids match, and a hit of several copies is one line.
     /// Nothing is read (or allocated) where the sort sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
@@ -691,7 +655,6 @@ impl<'h> QueryGroup<'h> {
         joins: impl Fn(u32, u32) -> bool,
         (joining, tblastx): (super::pairwise::JoiningSort, bool),
         mut apart: impl FnMut(u32, u32) -> Result<(), E>,
-        mut members: impl FnMut(&[u32]) -> Result<(), E>,
     ) -> Result<(), E> {
         let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
@@ -702,7 +665,7 @@ impl<'h> QueryGroup<'h> {
         let mut refused = Ok(());
         // The number of the hit that `before` ends, from 1.
         let mut hit = 1;
-        let sorted = sort_group(
+        sort_group(
             &order,
             &grouped,
             |_, _, (_, hit)| scores(hit),
@@ -720,49 +683,8 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         );
-        refused?;
-        let Some(sorted) = sorted else {
-            return Ok(());
-        };
-        let mut owns: Vec<u32> = Vec::new();
-        let mut hit = 0;
-        for (place, &group) in sorted.hits.iter().enumerate() {
-            if sorted.joined.binary_search(&place).is_err() {
-                if owns.len() > 1 {
-                    members(&owns)?;
-                }
-                owns.clear();
-                hit += 1;
-                if hit > shown {
-                    return Ok(());
-                }
-            }
-            for &(own, _) in &grouped[&order[group]] {
-                if !owns.contains(&own) {
-                    owns.push(own);
-                }
-            }
-        }
-        if owns.len() > 1 {
-            members(&owns)?;
-        }
-        Ok(())
+        refused
     }
-}
-
-/// `QueryGroup::part_neighbours`: the subjects of each two lines of a part that follow each other,
-/// and those of each line that shows several.
-pub(crate) type PartLines = (Vec<(u32, u32)>, Vec<Vec<u32>>);
-
-/// `subjects`, each once, in their order.
-fn each_once(subjects: Vec<u32>) -> Vec<u32> {
-    let mut once: Vec<u32> = Vec::new();
-    for subject in subjects {
-        if !once.contains(&subject) {
-            once.push(subject);
-        }
-    }
-    once
 }
 
 /// The writer's reads of the rows of one query (`rows`, all of the query `q_idx`, in the order of

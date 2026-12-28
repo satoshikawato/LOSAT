@@ -15253,13 +15253,6 @@ fn prefetch_call<'a>(
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
-    // A report made after the drop writes the database's own records, not the queries. A held XML2
-    // or JSON report joins its `Hit`s by the subjects' own records (`db_subject::held_hits`), so
-    // nothing is marked in a call that writes one, and the checks refuse such a hit there.
-    let held = xml2_live && report_prep::holds_reports(&args);
-    if let Some(titles) = listed_titles.as_mut().filter(|_| !dropped && !held) {
-        titles.join_found(&hit_lists);
-    }
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

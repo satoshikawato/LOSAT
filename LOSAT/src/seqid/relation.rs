@@ -2006,9 +2006,9 @@ fn group_picks(
 /// made (rule 2 of line RG-F3 item WKF-L3); where a later object's scope keeps them (XML2/JSON's
 /// one scope, decision D93-4), a handle of that object that takes one of those records has its
 /// rank there too. A record that a later archive object makes has none; one that may lie in
-/// memory that NCBI freed before has its place at most ([`takes_outgrown_list`]); nor has one that no Bioseq's add makes
-/// (a query location's Seq-id alone: no Bioseq holds it, so it is never the handle a lookup
-/// takes).
+/// memory that NCBI freed before has its place at most ([`takes_outgrown_list`]); one that no
+/// Bioseq's add makes has none (a query location's Seq-id alone: no Bioseq holds it, so it is never
+/// the handle a lookup takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
     /// The rank of each info key, and whether the record may lie below that place too.
@@ -2030,7 +2030,7 @@ impl HandleRanks {
     }
 
     /// Records the records that the Seq-ids `ids` of one Bioseq make, in that order: each of the
-    /// next rank ([`add`](Self::add)), which it has at most where `known` is false.
+    /// next rank, which it has at most where `known` is false.
     pub(crate) fn add_bioseq<'i>(
         &mut self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
@@ -2043,11 +2043,13 @@ impl HandleRanks {
 
     /// Records the record of the text id `id` (no other), of the next rank, where it is the first
     /// of its info.
+    #[cfg(test)]
     pub(crate) fn add(&mut self, id: &ParsedSeqId) {
         self.insert(id, false);
     }
 
-    /// [`add`](Self::add), of the next rank at most where `at_most`.
+    /// Records the record of the text id `id` (no other), where it is the first of its info: of the
+    /// next rank, at most where `at_most`.
     fn insert(&mut self, id: &ParsedSeqId, at_most: bool) {
         if id.textseq().is_none() {
             return;
@@ -2088,8 +2090,8 @@ impl HandleRanks {
 /// Bioseq `n + 2` makes can take its memory. glibc gives a list of 64 bytes to the next block of
 /// that size, as a record is; one of 2048 bytes or more, which its thread cache does not keep, to
 /// all that fits, for a few Bioseqs (each takes 2560 bytes or more); one of 128 KiB or more goes
-/// back to the system. LOSAT does not follow the allocator (decision D135-1 of line RG-F3, row
-/// `wkfl3_WD1`).
+/// back to the system. LOSAT does not follow the allocator: it gives such a record its place in the
+/// order made at most ([`HandleRanks::at_most`]; decision D135-1 of line RG-F3, row `wkfl3_WD1`).
 pub(crate) fn takes_outgrown_list(nth: usize, entry: usize) -> bool {
     let Some(doublings) = nth.checked_sub(2).and_then(usize::checked_ilog2) else {
         return false;
@@ -2101,7 +2103,8 @@ pub(crate) fn takes_outgrown_list(nth: usize, entry: usize) -> bool {
 
 /// LOSAT's words for a lookup that [`weak_pick`] finds several for, after the words that name the
 /// id and the Bioseqs or sequences it names (rule 3 of line RG-F3 item WKF-L3): the one clause of
-/// each such refusal of `blast_formatter`.
+/// each such refusal of `blast_formatter`; in the first object, of a tie that a record of a place at
+/// most ([`HandleRanks::at_most`]) leaves open.
 pub(crate) const PICKED_BY_ADDRESS: &str = "whose Seq-ids that id matches alike, where NCBI \
      BLAST+ 2.17.0 picks one by the memory addresses of its records of those Seq-ids, which \
      LOSAT follows only for the Seq-ids of the query and -subject Bioseqs of the archive's first \

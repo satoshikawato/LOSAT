@@ -2341,6 +2341,71 @@ fn group_picks_end_where_some_order_of_the_group_ends() {
     }
 }
 
+// Item WKF-L3 of line RG-F3: a handle whose record has its rank at most (`at_most`) lies before
+// each made after it, at any place among those made before. `weak_ends` gives the last handles of
+// the walks of those orders for one such handle; for several no fewer (it takes every order).
+#[test]
+fn a_handle_of_a_rank_at_most_is_walked_at_each_place_up_to_its_own() {
+    let kinds: Vec<(u8, Option<i32>)> = [0, 1]
+        .into_iter()
+        .flat_map(|tree| [None, Some(1), Some(2)].map(|version| (tree, version)))
+        .collect();
+    for (size, at_most) in (1..=4u32).flat_map(|size| (0..1usize << size).map(move |at| (size, at)))
+    {
+        for code in 0..kinds.len().pow(size) {
+            let mut handles: Vec<WeakHandle> = (0..size)
+                .map(|at| {
+                    let (tree, version) = kinds[code / kinds.len().pow(at) % kinds.len()];
+                    WeakHandle {
+                        traits: HandleTraits {
+                            tree,
+                            version,
+                            order: 1,
+                        },
+                        rank: Some(u64::from(at)),
+                        at_most: at_most >> at & 1 == 1,
+                        item: at as usize,
+                        sure: true,
+                    }
+                })
+                .collect();
+            // The orders: each handle made, put last, or at any place where it is `at_most`.
+            let mut orders: Vec<Vec<usize>> = vec![Vec::new()];
+            for (at, handle) in handles.iter().enumerate() {
+                orders = (orders.iter())
+                    .flat_map(|order| {
+                        let first = if handle.at_most { 0 } else { at };
+                        (first..=at).map(move |to| {
+                            let mut order = order.clone();
+                            order.insert(to, at);
+                            order
+                        })
+                    })
+                    .collect();
+            }
+            let mut walked: Vec<Option<usize>> = (orders.iter())
+                .map(|order| {
+                    order.iter().fold(None, |pick: Option<usize>, &at| {
+                        let kept = pick.filter(|&pick| handles[pick].is_better(&handles[at]));
+                        kept.or(Some(at))
+                    })
+                })
+                .collect();
+            walked.sort_unstable();
+            walked.dedup();
+            let ends = weak_ends(&mut handles);
+            if at_most.count_ones() < 2 {
+                assert_eq!(ends, walked, "{code} of {size}, at most {at_most:b}");
+            } else {
+                assert!(
+                    walked.iter().all(|end| ends.contains(end)),
+                    "{code} of {size}"
+                );
+            }
+        }
+    }
+}
+
 // Item WKF-L3 of line RG-F3: a record's rank is that of the first Seq-id of its info (a packed
 // accession's family shares one), the next rank; none past the first archive object;
 // `AddedHandles::finds` walks the handles in those ranks (`P_pge`: `emb||AB12`, made last).

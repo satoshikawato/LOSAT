@@ -659,7 +659,9 @@ fn made_order<'p>(
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
 pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
-    #[expect(clippy::redundant_closure)] // a closure, which the compiler builds into the loop
+    // `perf stat` of `blastn` and `blastp` runs counts fewer instructions with this closure than
+    // with the function's name.
+    #[expect(clippy::redundant_closure)]
     crate::seqid::mask_handle::with_handle_key(id, |key| handle_hash(key))
 }
 
@@ -677,8 +679,8 @@ pub(crate) fn accession_key(id: &ParsedSeqId) -> Option<HandleKey> {
     )
 }
 
-/// The [`HandleKey`] of the bytes `key` of a handle's key (built into its callers: every report
-/// makes the keys of its subjects' Seq-ids).
+/// The [`HandleKey`] of the bytes `key` of a handle's key (`inline(always)`: every report makes
+/// the keys of its subjects' Seq-ids).
 #[inline(always)]
 fn handle_hash(key: &[u8]) -> HandleKey {
     use std::hash::{Hash, Hasher};
@@ -12473,8 +12475,8 @@ impl HitLoads {
                     continue;
                 }
             } else {
-                // Some report of the call reads its subjects one by one (`ReportReads`): every report
-                // reaches this test, and nothing in this walk reads the flag.
+                // Some report of the call reads its subjects one by one (`ReportReads`): every
+                // report reaches this test, and nothing in this walk reads the flag.
                 loads.reads.one_by_one = true;
             }
             if call.held {

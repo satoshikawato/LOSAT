@@ -328,6 +328,9 @@ pub(crate) enum ShownSubjects<'a> {
         /// (`native::check_subject_finds`, line RG-XT item X7-6), by the reader batch's query and
         /// the record's index; the default asks nothing.
         seen: crate::report::query_bioseq::FoundFrom<'a>,
+        /// NCBI's warnings of the titles that the batch's reports make, by the reader batch's
+        /// query, for the first format's writer (`RecordsParsed::made_title_finds`).
+        titles: Option<&'a crate::report::made_titles::TitleTexts>,
     },
     Database {
         name: &'a [u8],
@@ -341,8 +344,60 @@ impl<'a> ShownSubjects<'a> {
     /// a database's subjects as they are.
     pub(crate) fn with_seen(self, seen: crate::report::query_bioseq::FoundFrom<'a>) -> Self {
         match self {
-            Self::Fasta { path, parsed, .. } => Self::Fasta { path, parsed, seen },
+            Self::Fasta {
+                path,
+                parsed,
+                titles,
+                ..
+            } => Self::Fasta {
+                path,
+                parsed,
+                seen,
+                titles,
+            },
             database => database,
+        }
+    }
+
+    /// The `-subject` records of the query batch whose reports write the warnings `titles` of the
+    /// titles that they make; a database's subjects as they are.
+    pub(crate) fn with_titles(
+        mut self,
+        warnings: Option<&'a crate::report::made_titles::TitleTexts>,
+    ) -> Self {
+        if let Self::Fasta { titles, .. } = &mut self {
+            *titles = warnings;
+        }
+        self
+    }
+
+    /// NCBI's warnings of the title that the report of the query `ordinal` makes of the query
+    /// itself (`TitleTexts::queries`); empty for a database.
+    pub(super) fn query_titles(&self, ordinal: usize) -> &[u8] {
+        let ShownSubjects::Fasta {
+            titles: Some(titles),
+            ..
+        } = self
+        else {
+            return &[];
+        };
+        let mut lines = titles.queries.iter();
+        lines
+            .find(|(query, _)| *query == ordinal)
+            .map_or(&[][..], |(_, lines)| &lines[..])
+    }
+
+    /// NCBI's warnings of the titles of the held report that it makes where the result of the query
+    /// `ordinal` arrives (`TitleTexts::held`); `None` for a database.
+    pub(super) fn held_arrival(
+        &self,
+        ordinal: usize,
+    ) -> Option<&'a crate::report::blast_xml2::HeldArrival> {
+        match *self {
+            ShownSubjects::Fasta { titles, .. } => {
+                titles?.held.iter().find(|held| held.at == ordinal)
+            }
+            ShownSubjects::Database { .. } => None,
         }
     }
 
@@ -410,7 +465,7 @@ impl<'a> ShownSubjects<'a> {
     pub(crate) fn query_fetches(&self, ordinal: usize) -> &[u8] {
         match self {
             ShownSubjects::Database { reported, .. } => reported.query_fetches(ordinal),
-            ShownSubjects::Fasta { .. } => &[],
+            ShownSubjects::Fasta { .. } => self.query_titles(ordinal),
         }
     }
 
@@ -433,7 +488,9 @@ impl<'a> ShownSubjects<'a> {
         static NONE: crate::report::query_warnings::QueryReads = Vec::new();
         match self {
             ShownSubjects::Database { reported, .. } => reported.query_reads(ordinal),
-            ShownSubjects::Fasta { .. } => &NONE,
+            ShownSubjects::Fasta { titles, .. } => titles
+                .and_then(|titles| titles.reads.queries().get(ordinal))
+                .unwrap_or(&NONE),
         }
     }
 }
@@ -586,7 +643,9 @@ impl RecordsParsed {
     /// made (`made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
     /// `made_title_finds`: of the batch's queries `queries`, the first of them the run's query
     /// `first`, whose results `batches` are in the reports' order (`sort_lists`), for each of the
-    /// run's formats `formats`. Nothing without `-parse_deflines`.
+    /// run's formats `formats`. Nothing without `-parse_deflines`. Returns NCBI's warnings of the
+    /// titles that the first of the formats that writes a report makes. `run_queries`: the run's
+    /// queries, `None` where they are read batch by batch.
     pub(super) fn made_title_finds(
         &self,
         seen: &mut crate::report::query_bioseq::FoundShown,
@@ -594,11 +653,31 @@ impl RecordsParsed {
         batches: &[BatchResults],
         formats: &[ResolvedOptions],
         refusals: &mut (impl crate::report::query_bioseq::FormatRefusals + ?Sized),
-    ) -> Result<()> {
-        use crate::report::made_titles::{FormatFinds, MadeTitles};
+        run_queries: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
+    ) -> Result<crate::report::made_titles::TitleTexts> {
+        use crate::report::made_titles::{
+            ids_and_title, FormatFinds, MadeTitles, TitleTexts, TitledBy,
+        };
         if self.subjects.is_empty() {
-            return Ok(());
+            return Ok(TitleTexts::default());
         }
+        let start = || {
+            let query_titles = formats.iter().any(|options| {
+                TitledBy::of(i32::from(options.outfmt)).is_some_and(TitledBy::titles_queries)
+            });
+            let subjects = subjects.iter().map(FastaRecord::ids_and_title);
+            match run_queries {
+                Some(run) => MadeTitles::of_run(
+                    subjects,
+                    (run.iter().map(ids_and_title), query_titles),
+                    true,
+                ),
+                None => {
+                    let queries = queries.iter().map(FastaRecord::ids_and_title);
+                    MadeTitles::of_open_run(subjects, (queries, query_titles), true)
+                }
+            }
+        };
         debug_assert!(batches.iter().all(|batch| batch.in_report_order));
         let read = queries_of(batches);
         let mut finds = Vec::with_capacity(formats.len());
@@ -609,7 +688,7 @@ impl RecordsParsed {
             }
             finds.push(self.hits.borrow_mut().format(index).titles.call_finds(
                 (0, options.outfmt.to_string()),
-                || MadeTitles::of(subjects.iter().map(FastaRecord::ids_and_title), true),
+                start,
                 (std::iter::once(0..queries.len()), |at: usize| {
                     queries[at].ids_and_title()
                 }),
@@ -622,8 +701,19 @@ impl RecordsParsed {
                 (true, options.app.name()),
             )?);
         }
+        let mut warnings: Vec<_> = finds
+            .iter_mut()
+            .map(|format| std::mem::take(&mut format.warnings))
+            .collect();
+        let mut texts_of = |live: Option<usize>| {
+            let warnings = live.map(|index| std::mem::take(&mut warnings[index]));
+            TitleTexts::of(warnings.unwrap_or_default(), |subject| {
+                u32::try_from(subject).ok()
+            })
+        };
         if finds.iter().all(|format| format.finds.is_empty()) {
-            return Ok(());
+            let live = (0..formats.len()).find(|&index| !refusals.refused(index));
+            return Ok(texts_of(live));
         }
         let reported = |queries: std::ops::Range<usize>, subject: usize| {
             let with_subject = read[queries.clone()].iter().zip(queries);
@@ -644,7 +734,30 @@ impl RecordsParsed {
                 source: None,
             })
         };
-        seen.note_made_titles(finds, refusals, reported, record, true)
+        seen.note_made_titles(finds, &mut *refusals, reported, record, true)?;
+        let live = (0..formats.len()).find(|&index| !refusals.refused(index));
+        Ok(texts_of(live))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    /// NCBI makes the report that the format `index` of the run still holds (`document`, outfmt 13
+    /// to 16) at the epilog: its warnings of the titles (`made_titles::RunTitles::epilog`).
+    pub(super) fn arrive_at_epilog(
+        &self,
+        index: usize,
+        program: &str,
+        document: Option<&mut super::blast_xml::RunXml2>,
+    ) {
+        use crate::report::blast_xml::StructuredXml;
+        let Some(document) = document.filter(|_| !self.subjects.is_empty()) else {
+            return;
+        };
+        let mut hits = self.hits.borrow_mut();
+        let warnings = hits.format(index).titles.epilog(0, 0, program);
+        let texts = crate::report::made_titles::TitleTexts::of(warnings, |_| None);
+        if let Some(arrival) = texts.held.first() {
+            document.arrive(Some(arrival));
+        }
     }
 
     /// The subject of record `index` as outfmt 0 shows it, `None` for one shown as a record read

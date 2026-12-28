@@ -131,6 +131,7 @@ pub(crate) fn run_pair(
         path: label,
         parsed: &no_parsed,
         seen: Default::default(),
+        titles: None,
     };
     // The run's decision for a matrix name that NCBI's XML does not know
     // (`blast_xml::xml_matrix_failure`): none, as ABI v1 writes outfmt 0, 6 and 7 (`v1_outfmt`);

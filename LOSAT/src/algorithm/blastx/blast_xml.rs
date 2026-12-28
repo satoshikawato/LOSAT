@@ -1807,6 +1807,17 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let ordinal = batch.query_ordinal + qidx;
             let query = &queries[ordinal];
             let show = shows(ordinal);
+            // NCBI's warnings of the titles that it makes now: the query's own, and those of a
+            // `-subject` run's held report, written with it (`made_titles::TitleTexts`).
+            let own_title = shown.query_titles(ordinal);
+            if !own_title.is_empty() {
+                writer.flush()?;
+                diagnostics.write_all(own_title)?;
+                diagnostics.flush()?;
+            }
+            if let Some(arrival) = shown.held_arrival(ordinal).filter(|_| !show.joins_held) {
+                document.arrive(Some(arrival));
+            }
             let Some(text) = texts.get(written) else {
                 // The held report that is never written (`written_queries`); the one held before
                 // it is written, or fails (`CaughtException`: its message follows).

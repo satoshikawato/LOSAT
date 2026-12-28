@@ -529,6 +529,33 @@ impl MadeTitles {
         ),
         protein: bool,
     ) -> Option<Self> {
+        MadeTitles::of_queries(subjects, (queries, query_titles, false), protein)
+    }
+
+    /// [`MadeTitles::of_run`] of a run whose later batches are not read yet (`queries`: the first
+    /// batch's): the scope is kept too where a title of a record is made, whose id a later query
+    /// may hold.
+    pub fn of_open_run<'r>(
+        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+        (queries, query_titles): (
+            impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+            bool,
+        ),
+        protein: bool,
+    ) -> Option<Self> {
+        MadeTitles::of_queries(subjects, (queries, query_titles, true), protein)
+    }
+
+    /// [`MadeTitles::of_run`], or [`MadeTitles::of_open_run`] (`open`).
+    fn of_queries<'r>(
+        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+        (queries, query_titles, open): (
+            impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+            bool,
+            bool,
+        ),
+        protein: bool,
+    ) -> Option<Self> {
         // Most sets have titles or no text ids: no handle is made for them.
         let may_match =
             |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
@@ -548,6 +575,7 @@ impl MadeTitles {
                 .chain(of_queries.filter_map(titled))
         };
         made().next()?;
+        let of_later = open && subjects.clone().filter_map(titled).next().is_some();
         let mut handles = Handles::default();
         let subjects: Vec<Option<Bioseq>> = subjects
             .clone()
@@ -563,9 +591,10 @@ impl MadeTitles {
         query_ids
             .flat_map(|ids| &ids.ids)
             .for_each(|id| known.add(id));
-        let looks_up_another = made()
-            .flat_map(|ids| &ids.ids)
-            .any(|id| known.reverse_matches(id).len() > 1);
+        let looks_up_another = of_later
+            || made()
+                .flat_map(|ids| &ids.ids)
+                .any(|id| known.reverse_matches(id).len() > 1);
         looks_up_another.then(|| MadeTitles {
             protein,
             subjects,

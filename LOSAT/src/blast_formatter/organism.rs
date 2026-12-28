@@ -16,7 +16,7 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     scope_index, BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead, When, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -249,6 +249,12 @@ pub(super) fn print_object(
     };
     let mut lookups = QueryLookups::new();
     let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:986-1035
+    // The report drops a Bioseq without a Blast-def-line (taxid 0) and shows nothing of it, so
+    // which of the matching `-subject` Bioseqs NCBI's scope loaded before decides nothing. For a
+    // protein its title can still end the report (below).
+    let drops_all = !protein && scope.subjects.iter().all(|b| b.binary_deflines().is_none());
+    let when = if drops_all { When::Never } else { When::InTurn };
     'queries: for (q, set) in sets.iter().enumerate() {
         let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
@@ -294,7 +300,7 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let subject = subjects.index_of(inputs, &scope, id)?;
+            let subject = subjects.index_when(inputs, &scope, id, when)?;
             // The report reads the subject's Bioseq.
             inputs
                 .loaders

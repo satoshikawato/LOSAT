@@ -176,7 +176,7 @@ fn giims_made<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> GiimTree {
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:396-405
 /// The `giim` handles of a scope that holds an object's query and `-subject` Bioseqs, by which the
 /// setup of the subjects finds each again by its best id. NCBI's tree finds a handle made from a
-/// *different* Giimport-id of the number (`!gid.Equals(gid2)`): the first one of a number is never
+/// *different* Giimport-id of the number (`x_FindInfo`): the first one of a number is never
 /// found again, and any other one of it finds the first one's handle.
 pub(super) struct ScopeGiims(GiimTree);
 

@@ -295,7 +295,11 @@ pub(super) fn print_object(
     let holds_lines = |at| scope.deflines_field(&SubjectSource::Bioseq(at)).is_some();
     let asks_all = !protein && scope.own_finds.at_reads;
     let drops_all = asks_all && !(0..scope.subjects.len()).any(holds_lines);
-    let when = if drops_all { When::Never } else { When::InTurn };
+    let when = if drops_all {
+        When::Dropped
+    } else {
+        When::InTurn
+    };
     'queries: for (q, set) in sets.iter().enumerate() {
         let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
@@ -445,6 +449,9 @@ pub(super) fn print_object(
         inputs.formats(),
         TitlesRead::Every,
     )?;
+    // A subject whose id finds several Bioseqs, each without a Blast-def-line (`When::Dropped`):
+    // the report reads one of them as it does any such Bioseq.
+    let is_one_of_several = |source: &SubjectSource| drops_all && source.is_one_of_several(&scope);
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {
         match source {
@@ -461,6 +468,7 @@ pub(super) fn print_object(
                 check_reported_title(db, *ordinal, replaced_bytes, TitleReads::Reports, PROGRAM)?;
                 parsed.push(subject);
             }
+            SubjectSource::NoBioseq(_) if is_one_of_several(source) => parsed.push(None),
             // No Bioseq: the report leaves its HSPs out (`ParsedSubject::scope_finds_none`).
             SubjectSource::NoBioseq(subject) => parsed.push(Some(Arc::clone(subject))),
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
@@ -582,6 +590,12 @@ pub(super) fn print_object(
                 titles: records.titles_of(s).unwrap_or(&untitled),
                 lines: lines.map(Arc::as_ref),
             },
+            SubjectSource::NoBioseq(_) if parsed[subject].is_none() => TaxPlain::Bioseq {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &[],
+                titles: &untitled,
+                lines: None,
+            },
             // No Bioseq to title: its parsed subject (above) gives its lines and its name.
             SubjectSource::NoBioseq(_) => TaxPlain::Record {
                 local_id: records.records[s].local_id.as_bytes(),
@@ -619,10 +633,20 @@ pub(super) fn print_object(
     // A Bioseq without a Blast-def-line has taxid 0, whose lookup throws unless the taxonomy
     // database names it.
     let zero_named = report.found_names(0);
-    let never_taken =
-        |s: usize| !zero_named && subjects.sources[s].is_bioseq_without_deflines(&scope);
+    if zero_named && subjects.sources.iter().any(is_one_of_several) {
+        return Err(refused(
+            "a subject id that names several -subject Bioseqs of the request, under a taxonomy \
+             database that names taxid 0",
+        ));
+    }
+    let never_taken = |s: usize| {
+        let source = &subjects.sources[s];
+        !zero_named && (source.is_bioseq_without_deflines(&scope) || is_one_of_several(source))
+    };
+    // Also where only the order of the loads tells the `Query=` block's Bioseq.
+    let other_query = subjects.location_finds_other(&scope, prefetched);
     for query in &pairs {
-        check_skips(query, &parsed, never_taken)?;
+        check_skips(query, &parsed, |s| !other_query && never_taken(s))?;
     }
     let stop = report.stop();
     if let Some(TaxReportStop { query, at }) = stop {

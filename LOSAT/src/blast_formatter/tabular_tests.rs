@@ -210,7 +210,10 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_prints_the_decided_type
                 }
             }
         }
-        decide_mixed_alternatives(&shown_families, &met_families, order).ok()
+        match decide_mixed_alternatives(&shown_families, &met_families, order) {
+            (_, true) => None,
+            (printed, false) => Some(printed),
+        }
     };
     let refuse = |met: &[&ParsedSeqId],
                   order: &[(HandleGroup, Vec<&ParsedSeqId>)],
@@ -3862,6 +3865,133 @@ fn an_id_of_which_nothing_is_shown_is_no_refusal() {
             assert!(matches!(subjects.sources[at], SubjectSource::Bioseq(1)));
         });
     });
+}
+
+/// Review 21 of PR #2182, M4, M3 c and L8: a subject that the report drops (`When::Dropped`) may
+/// name several `-subject` Bioseqs, none is refused; of the ids of hits that the report does not
+/// read, `end_query` asks whether one names none (not a local id, for which NCBI asks no server)
+/// and whether one passes the Bioseq of its own key.
+#[test]
+fn a_dropped_subject_and_an_unread_one_tell_several_bioseqs_from_none() {
+    let name = "genbank { name \"LOCUSY\" }";
+    let seqs = [
+        seq_text(name, "MKVL"),
+        seq_text(&format!("{name}, local str \"b\""), "MKVA"),
+        seq_text("genbank { accession \"AB000013\" }", "MKVC"),
+        seq_text("genbank { accession \"AB000013\", version 2 }", "MKVD"),
+    ];
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            let mut subjects = Subjects::default();
+            let several = seq_id("gb||LOCUSY");
+            let at = subjects
+                .index_when(inputs, scope, &several, When::Dropped)
+                .unwrap();
+            assert!(matches!(subjects.sources[at], SubjectSource::NoBioseq(_)));
+            assert!(subjects.sources[at].is_one_of_several(scope));
+            let none = seq_id("gb|AB000099.1|");
+            let dropped = subjects.index_when(inputs, scope, &none, When::Dropped);
+            assert!(dropped.is_err());
+            for (text, names_none, passes) in [
+                ("gb||LOCUSY", false, false),
+                ("gb|AB000099.1|", true, false),
+                ("lcl|absent", false, false),
+                ("lcl|b", false, false),
+                ("gb|AB000013|LOCN", false, true),
+            ] {
+                let mut subjects = Subjects::default();
+                subjects.index_unread(inputs, scope, &seq_id(text)).unwrap();
+                assert_eq!(subjects.unread_names_none(scope), names_none, "{text}");
+                assert_eq!(subjects.unread_passes_own_key(scope), passes, "{text}");
+            }
+        });
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Review 21 of PR #2182, M3 b: a query location without a version may find another `-subject`
+/// Bioseq than its own where the hits' Bioseqs, loaded before it, hold a match of it and not its
+/// own (archive la061), or where a hit that LOSAT gives the location's Bioseq has another match
+/// (archive lb004).
+#[test]
+fn a_location_without_a_version_may_find_a_loaded_bioseq_that_it_matches() {
+    let seqs = [
+        seq_text("genbank { accession \"AB000013\" }", "MKVL"),
+        seq_text(
+            "genbank { accession \"AB000013\", version 2 }, local str \"b\"",
+            "MKVA",
+        ),
+        seq_text("genbank { accession \"AB000077\", version 1 }", "MKVC"),
+    ];
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, _| {
+            let finds = |(location, own): (&str, usize), hits: &[&str], prefetched| {
+                let id = seq_id(location);
+                let queries = [QueryEntry::new(bioseqs[own], false).at_location(&id)];
+                let ids = scope_index(bioseqs, |_, _, _| {});
+                let scope = ScopeBioseqs::new(&queries, bioseqs, ids, inputs.loaders, false);
+                let mut subjects = Subjects::default();
+                for hit in hits {
+                    subjects.index_of(inputs, &scope, &seq_id(hit)).unwrap();
+                }
+                subjects.location_finds_other(&scope, prefetched)
+            };
+            let bare = ("gb|AB000013|", 0);
+            assert!(finds(bare, &["lcl|b"], true));
+            assert!(!finds(bare, &["lcl|b"], false));
+            assert!(!finds(bare, &["lcl|b", "gb|AB000013|"], true));
+            assert!(!finds(bare, &["gb|AB000077.1|"], true));
+            assert!(finds(bare, &["gb|AB000013|LOCN"], true));
+            assert!(!finds(bare, &["gb|AB000013|LOCN"], false));
+            assert!(finds(bare, &["lcl|b", "gb|AB000013|LOCN"], false));
+            assert!(!finds(("gb|AB000013.2|", 1), &["gb|AB000013|"], true));
+        });
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:188-206, 248-265
+/// Review 21 of PR #2182, M2: a `Hit` of a subject without definition lines shows the best id of
+/// its Bioseq under the type that the first `-subject` Bioseq of the family gave it (archive
+/// kb009), in the archive's order; its other ids and those of a subject without a `Hit` ask
+/// nothing.
+#[test]
+fn a_hit_shows_its_id_under_the_type_that_the_run_met_first() {
+    let (gb, embl) = (
+        seq_text("genbank { accession \"AB000013\", version 1 }", "MKVL"),
+        seq_text(
+            "embl { accession \"AB000013\", version 1 }, local str \"b1\"",
+            "MKVA",
+        ),
+    );
+    let shown = |seqs: &[String], written: bool| {
+        let mut out = None;
+        with_bioseqs(seqs, |bioseqs| {
+            without_prefetch(bioseqs, false, |inputs, scope| {
+                let mut subjects = Subjects::default();
+                subjects.index_of(inputs, scope, &seq_id("lcl|b1")).unwrap();
+                let lookups = QueryLookups::new();
+                let met = MetIds {
+                    loaders: inputs.loaders,
+                    queries: &[],
+                    scope,
+                    subjects: &subjects,
+                    lookups: &lookups,
+                    sets: &[],
+                    alignments: &[],
+                    prefetches: false,
+                    prefetched: false,
+                    prefetched_subjects: 0,
+                };
+                let alternatives = hit_alternatives(&met, &[written]).unwrap();
+                let id = seq_id("emb|AB000013.1|");
+                out = alternatives.printed(&[id]).map(|ids| ids[0].alternative());
+            });
+        });
+        out
+    };
+    assert_eq!(shown(&[gb.clone(), embl.clone()], true), Some(4));
+    assert_eq!(shown(&[embl.clone(), gb.clone()], true), None);
+    assert_eq!(shown(&[gb, embl], false), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882

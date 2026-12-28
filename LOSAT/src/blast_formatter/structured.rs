@@ -27,9 +27,10 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    asks_no_server, object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of,
-    BioseqKey, DeflinesField, LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds,
-    QueryLookups, ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects,
+    asks_no_server, hit_alternatives, object_queries, prefetch_object, prefetches, row_keys,
+    scope_index, shown_of, BioseqKey, DeflinesField, LetterCache, LetterEnd, MadeMaps, MetIds,
+    ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs, ScopeInputs, Shown,
+    SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -76,6 +77,7 @@ use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, MatchIndex, Sic};
+use crate::seqid::mask_handle::PrintedAlternatives;
 use crate::seqid::ParsedSeqId;
 
 /// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
@@ -1273,9 +1275,23 @@ impl Document {
                 }
             }
         }
+        // The Seq-aligns' ids are none that the scope's Bioseqs have not brought before them.
+        let met = MetIds {
+            loaders: inputs.loaders,
+            queries: &queries,
+            scope: &scope,
+            subjects: &subjects,
+            lookups: &lookups,
+            sets: &[],
+            alignments: &[],
+            prefetches,
+            prefetched,
+            prefetched_subjects,
+        };
+        let alternatives = hit_alternatives(&met, &written)?;
         let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
             &subjects,
-            &written,
+            (&written, &alternatives),
             &scope,
             inputs.database.map(|(_, db)| db),
             inputs.taxdb,
@@ -2108,7 +2124,7 @@ fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
 fn build_subject_names(
     subjects: &Subjects<'_>,
-    written: &[bool],
+    (written, alternatives): (&[bool], &PrintedAlternatives),
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&SeqDb>,
     taxdb: &TaxdbRun,
@@ -2207,7 +2223,7 @@ fn build_subject_names(
                 let (names, len) = bioseq_subject_names(
                     (bioseq, || scope.deflines_field(source)),
                     (protein, is_xml2),
-                    written[idx],
+                    written[idx].then_some(alternatives),
                     alignment_id,
                     &mut taxonomy_of,
                 )?;
@@ -2220,7 +2236,7 @@ fn build_subject_names(
                 let (names, len) = bioseq_subject_names(
                     (bioseq, || scope.deflines_field(source)),
                     (protein, is_xml2),
-                    written[idx],
+                    written[idx].then_some(alternatives),
                     alignment_id,
                     &mut taxonomy_of,
                 )?;
@@ -2249,7 +2265,8 @@ fn build_subject_names(
 /// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
 /// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
 /// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
-/// there; the names of a subject without a `Hit` are never read, and are not made. Its
+/// there; the names of a subject without a `Hit` (`None`) are never read, and are not made. Where
+/// it has no definition lines, its ids print under the alternatives of `written`. Its
 /// definition lines are those that the scope's walk of its descriptors found (`field`,
 /// `ScopeBioseqs::deflines_field`), decoded here. The `catch` of a throw of its definition lines
 /// names it by its Seq-align id (`alignment_id`, the first that found it, and whether another id
@@ -2260,14 +2277,14 @@ fn build_subject_names(
 fn bioseq_subject_names<'s, 'r>(
     (bioseq, field): (Bioseq<'r>, impl FnOnce() -> Option<DeflinesField<'r>>),
     (protein, is_xml2): (bool, bool),
-    written: bool,
+    written: Option<&PrintedAlternatives>,
     alignment_id: impl FnOnce() -> Option<(&'s ParsedSeqId, bool)>,
     taxonomy_of: &mut dyn FnMut(&[crate::seqid::BlastDefline]) -> Result<Vec<HitTaxonomy>>,
 ) -> Result<(SubjectNames, SubjectPos)> {
     let len = bioseq.length().unwrap_or(0);
-    if !written {
+    let Some(alternatives) = written else {
         return Ok((SubjectNames::of_unloaded(Vec::new()), len));
-    }
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
     // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
@@ -2306,6 +2323,8 @@ fn bioseq_subject_names<'s, 'r>(
     let title = bioseq.title().unwrap_or_default();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
+    // The `Hit` shows the ids of the Bioseq's handles (`hit_alternatives`).
+    let ids = alternatives.printed(&ids).unwrap_or(ids);
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;

@@ -1,12 +1,13 @@
 //! The Bioseqs of an archive's request that blast_formatter adds to NCBI's scope one by one: the
-//! throw of a Bioseq that holds one Seq-id twice.
+//! throw of a Bioseq that holds one Seq-id twice, and the `giim` ids that the scope does not find.
 
 use std::collections::HashSet;
 
 use super::refusals::FormatsName;
 use super::tabular::refused_in;
 use crate::cli::NativeError;
-use crate::report::archive::read::queries::{duplicate_bioseq_id, REPR_VIRTUAL};
+use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::report::archive::read::queries::{duplicate_bioseq_id, RenderError, REPR_VIRTUAL};
 use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::serial::asn_types::table::member;
 use crate::seqid::label::fasta;
@@ -133,14 +134,11 @@ fn repeated_id<'a>(
     bioseq: Bioseq<'a>,
     earlier: impl Iterator<Item = &'a ParsedSeqId>,
 ) -> Option<&'a ParsedSeqId> {
-    let mut giims = GiimTree::default();
-    if holds_one_giim_twice(bioseq) {
-        for id in earlier {
-            if let ParsedSeqId::Giim(giim) = id {
-                giims.find_or_create(giim);
-            }
-        }
-    }
+    let mut giims = if holds_one_giim_twice(bioseq) {
+        giims_made(earlier)
+    } else {
+        GiimTree::default()
+    };
     let mut keys = HashSet::new();
     let mut giim_handles = HashSet::new();
     bioseq.ids().find(|&id| match id {
@@ -161,6 +159,54 @@ fn holds_one_giim_twice(bioseq: Bioseq<'_>) -> bool {
     bioseq
         .ids()
         .any(|id| matches!(id, ParsedSeqId::Giim(giim) if !numbers.insert(giim.id)))
+}
+
+/// The tree of the handles that the `giim` ids of `ids`, in the order they are added, make.
+fn giims_made<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> GiimTree {
+    let mut giims = GiimTree::default();
+    for id in ids {
+        if let ParsedSeqId::Giim(giim) = id {
+            giims.find_or_create(giim);
+        }
+    }
+    giims
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2941
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:396-405
+/// The `giim` handles of a scope that holds an object's query and `-subject` Bioseqs, by which the
+/// setup of the subjects finds each again by its best id. NCBI's tree finds a handle made from a
+/// *different* Giimport-id of the number (`x_FindInfo`): the first one of a number is never
+/// found again, and any other one of it finds the first one's handle.
+pub(super) struct ScopeGiims(GiimTree);
+
+impl ScopeGiims {
+    pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> ScopeGiims {
+        let added = queries.iter().chain(subjects);
+        ScopeGiims(giims_made(added.flat_map(|bioseq| bioseq.ids())))
+    }
+
+    /// The throw of the read of `bioseq` by its best id (`FindBestChoice` with `BestRank`), where
+    /// that is a `giim` id that the scope does not find.
+    pub(super) fn check_found(&self, bioseq: Bioseq<'_>) -> Result<(), RenderError> {
+        const UNRESOLVED: ThrowSite = ThrowSite {
+            file: "src/objmgr/seq_map_ci.cpp",
+            line: 403,
+            kind: "CSeqMapException::eFail",
+            function: None,
+        };
+        match bioseq.best_id() {
+            Some(id @ ParsedSeqId::Giim(giim)) if self.0.find(giim).is_none() => {
+                let mut message = b"Cannot resolve ".to_vec();
+                fasta(id, &mut message);
+                message.extend_from_slice(b": unknown");
+                Err(RenderError::Exception(NcbiException::new(
+                    UNRESOLVED, message,
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329

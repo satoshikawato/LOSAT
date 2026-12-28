@@ -101,7 +101,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         let spec = SamSpec::parse(spec);
         let mut slots = Slots::default();
         let slot = slots.slot_of(&id, 0, &subjects, &scope, spec).unwrap();
-        let subject = slots.reference(slot);
+        let subject = slots.reference(slot, &subjects);
         assert_eq!(subject.length, 4294967301);
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
@@ -202,4 +202,59 @@ fn the_sort_of_the_default_mode_keeps_seq_aligns_in_the_order_of_their_starts() 
     assert!(!in_order(align(&second, 0.0), align(&first, 1.0)));
     assert!(in_order(align(&first, 1.0), align(&first, 1.0)));
     assert!(!in_order(align(&first, 1.0), align(&first, 0.0)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:222-239
+/// Review 21 of PR #2182, M3 a: the record of a subject that no Bioseq holds has an `N` for each
+/// letter of its range and no clip after it (archive mb001).
+#[test]
+fn a_subject_without_a_bioseq_writes_ns() {
+    use crate::report::db_subject::ParsedSubject;
+    let id = ParsedSeqId::Local(ObjectId::Str(b"z".to_vec()));
+    let mut subjects = Subjects::default();
+    let unheld = ParsedSubject::no_bioseq(id.clone());
+    subjects
+        .sources
+        .push(SubjectSource::NoBioseq(std::sync::Arc::new(unheld)));
+    subjects.facts.push((true, 0));
+    let scope = ScopeBioseqs::new(
+        &[],
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
+    let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
+    let dense_seg = PairDenseg::new(&[0, 100], [12], [Strand::Plus, Strand::Plus], [1, 1]);
+    let spec = SamSpec::parse(b"SQ");
+    let mut slots = Slots::default();
+    let slot = slots.slot_of(&id, 0, &subjects, &scope, spec).unwrap();
+    let query = SamSequence {
+        record: SamId::Query(QueryRecord {
+            id: SeqId::Db(&query_id),
+            searched_length: 12,
+            offset: 0,
+        }),
+        key: SamKey::Own(0),
+        index: 0,
+        length: 12,
+    };
+    let align = SamAlign {
+        subject: 0,
+        dense_seg: &dense_seg,
+        scores: SamScores::default(),
+        sort_evalue: None,
+    };
+    let mut document = SamDocument::new(spec, "2.17.0+", None);
+    let subject = slots.reference(slot, &subjects);
+    assert!(document
+        .query_aligns(&query, &[subject], &[align], &mut NoLetters)
+        .unwrap());
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("\nz\t0\tQuery_1\t1\t255\t100H12M\t*\t0\t0\tNNNNNNNNNNNN\t*"),
+        "{text}"
+    );
 }

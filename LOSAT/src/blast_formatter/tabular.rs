@@ -203,6 +203,12 @@ const MIXED_ALTERNATIVES: &str =
      show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
      prints the type of the first one it meets)";
 
+/// LOSAT's refusal where a query location may find another Bioseq than LOSAT's
+/// (`Subjects::location_finds_other`).
+pub(super) const LOCATION_FINDS_OTHER: &str =
+    "a query location of a Seq-id without a version that matches an id of several -subject \
+     Bioseqs, of which NCBI BLAST+ takes the best of those that its report has loaded";
+
 /// Records `alt` in `families` under `family`, tracking the first alternative seen and whether
 /// more than one alternative was seen for that family.
 fn record_family_alternative(
@@ -236,13 +242,15 @@ fn record_family_alternative(
 /// (what comes after the last group), the family stays undecided and is refused. A decided
 /// family prints every shown id under the decided alternative: the result holds the families
 /// where that is not the shown id's own (one shown id of another alternative, or shown ids of
-/// two), which the rows print through it (`PrintedAlternatives`).
+/// two), which the rows print through it (`PrintedAlternatives`), and whether a family stays
+/// undecided.
 fn decide_mixed_alternatives(
     shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
     met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
     order: &[(HandleGroup, Vec<&ParsedSeqId>)],
-) -> Result<PrintedAlternatives> {
+) -> (PrintedAlternatives, bool) {
     let mut printed = PrintedAlternatives::default();
+    let mut undecided = false;
     for (&family, &(shown_alt, multi_shown)) in shown_families {
         if !met_families.get(&family).is_some_and(|&(_, mixed)| mixed) {
             continue;
@@ -250,10 +258,10 @@ fn decide_mixed_alternatives(
         match first_alternative_of(order, family) {
             Some(alt) if multi_shown || alt != shown_alt => printed.insert(family, alt),
             Some(_) => {}
-            None => return Err(refused(MIXED_ALTERNATIVES)),
+            None => undecided = true,
         }
     }
-    Ok(printed)
+    (printed, undecided)
 }
 
 /// How a group of the run's first handles (`decide_mixed_alternatives`) gives the alternative of
@@ -339,33 +347,21 @@ fn source_ids<'s>(
 // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:300-304
 /// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
 /// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
-/// first-met alternative (`decide_mixed_alternatives`), gives the alternative that the rows print
-/// for each such family that has one and where a shown id has another (`PrintedAlternatives`),
-/// and records any packed GenBank, EMBL or DDBJ ids met in this object for later objects
-/// (`LoaderRun::note_met_gb`). The `-subject`
-/// Bioseqs come to the scope after the queries (`x_ExtractQueries`, then
-/// `s_ConvertSubjects2TSeqLocVector`), one `AddBioseq` each in the request's order, and each
-/// makes the handles of its ids in their order (`CBioseq_Info::x_SetObject`): where no earlier
-/// handle and no query holds the family, the first `-subject` Bioseq that holds an id of the
-/// family gives its alternative (NCBI BLAST+ 2.17.0 blast_formatter: the subject
-/// `emb|AB000014.1|` of the `-subject` Bioseqs `emb|AB000014.1|` and `gb|AB000011.1|` prints as
-/// `emb|AB000014.1|`, and as `gb|AB000014.1|` in the other order: rows `of6_bl2_mixalt_s2` and
-/// `of6_bl2_mixalt_s1`).
+/// first-met alternative, and gives the alternatives that the rows print
+/// (`MetIds::alternatives`).
 fn check_mixed_alternatives(
-    inputs: &ObjectInputs<'_>,
     spec: &TabularSpec,
-    queries: &[QueryEntry<'_>],
-    scope: &ScopeBioseqs<'_, '_>,
-    subjects: &Subjects<'_>,
-    lookups: &QueryLookups<'_>,
-    sets: &[std::ops::Range<usize>],
-    alignments: &[V<'_>],
+    met: &MetIds<'_, '_, '_, '_>,
     plans: &[QueryPlan<'_>],
     printed: &[bool],
-    prefetches: bool,
-    prefetched: bool,
-    prefetched_subjects: usize,
 ) -> Result<PrintedAlternatives> {
+    let &MetIds {
+        queries,
+        scope,
+        subjects,
+        lookups,
+        ..
+    } = met;
     let handle_ids = |source: &SubjectSource| {
         spec.has(TabularField::SubjectSeqId)
             || (spec.has(TabularField::SubjectAllSeqIds)
@@ -395,93 +391,199 @@ fn check_mixed_alternatives(
             visit_source_ids(source, scope, &mut record_shown);
         }
     }
-    let track_loads = inputs.loaders.has_gb_loads();
-    if shown_families.is_empty() && !track_loads {
-        return Ok(PrintedAlternatives::default());
-    }
-    let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
-    let earlier = inputs.loaders.earlier_families();
-    let mut visit_met = |id: &ParsedSeqId| {
-        if let Some(family) = packed_genbank_family(id) {
-            if shown_families.contains_key(&family) {
-                record_family_alternative(&mut met_families, family, id.alternative());
+    match met.alternatives(&shown_families) {
+        (_, true) => Err(refused(MIXED_ALTERNATIVES)),
+        (printed, false) => {
+            // Whether the `-subject` Bioseqs hold a shown family under two types.
+            let mixed_subjects = || {
+                let mut held = FxHashMap::default();
+                let ids = scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
+                for id in ids {
+                    if let Some(family) = packed_genbank_family(id) {
+                        record_family_alternative(&mut held, family, id.alternative());
+                    }
+                }
+                let mut mixed = held.iter().filter(|(_, &(_, mixed))| mixed);
+                mixed.any(|(family, _)| shown_families.contains_key(family))
+            };
+            if subjects.location_finds_other(scope, met.prefetched)
+                && (!printed.is_empty() || mixed_subjects())
+            {
+                return Err(refused(LOCATION_FINDS_OTHER));
             }
-            if track_loads {
-                inputs.loaders.note_met_gb(family, id);
+            Ok(printed)
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:188-206, 248-265
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
+/// The alternatives that the `Hit`s of the XML and JSON reports print (`MetIds::alternatives`):
+/// each shows of a subject without definition lines, `written` by subject index, the best id of
+/// its Bioseq's handle (`GetSeqIdList`), as `sseqid` shows them all. An undecided family is
+/// refused beside unequal copies of a subject id (`Subjects::finds_copies`); else it prints as the
+/// archive holds it.
+pub(super) fn hit_alternatives(
+    met: &MetIds<'_, '_, '_, '_>,
+    written: &[bool],
+) -> Result<PrintedAlternatives> {
+    let mut shown: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    for (source, _) in met
+        .subjects
+        .sources
+        .iter()
+        .zip(written)
+        .filter(|hit| *hit.1)
+    {
+        let bioseq = match source {
+            SubjectSource::Bioseq(at) => Some(met.scope.subjects[*at]),
+            SubjectSource::Query(at) => met.scope.queries[*at].bioseq(),
+            _ => None,
+        };
+        let best = bioseq.and_then(|bioseq| {
+            crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score)
+        });
+        if let Some((id, family)) = best.and_then(|id| Some((id, packed_genbank_family(id)?))) {
+            record_family_alternative(&mut shown, family, id.alternative());
+        }
+    }
+    match met.alternatives(&shown) {
+        (_, true) if met.subjects.finds_copies(met.scope) => Err(refused_in(
+            super::refusals::STRUCTURED_FORMATS,
+            "a Hit of a GenBank, EMBL or DDBJ id whose accession prefix, digit count and version \
+             the run also meets under another of these three types, where LOSAT cannot show which \
+             one NCBI BLAST+ meets first, beside unequal -subject Bioseqs of one id",
+        )),
+        (printed, _) => Ok(printed),
+    }
+}
+
+/// What a run has met of Seq-ids when it writes an object's rows, in NCBI's order as far as LOSAT
+/// models it: the object's queries, scope, subjects and further query entries, its result sets and
+/// Seq-aligns, whether the prefetch runs and ran whole, and the subjects that it loaded.
+pub(super) struct MetIds<'a, 'b, 'r, 'db> {
+    pub(super) loaders: &'a LoaderRun,
+    pub(super) queries: &'a [QueryEntry<'r>],
+    pub(super) scope: &'a ScopeBioseqs<'b, 'r>,
+    pub(super) subjects: &'a Subjects<'db>,
+    pub(super) lookups: &'a QueryLookups<'r>,
+    pub(super) sets: &'a [std::ops::Range<usize>],
+    pub(super) alignments: &'a [V<'r>],
+    pub(super) prefetches: bool,
+    pub(super) prefetched: bool,
+    pub(super) prefetched_subjects: usize,
+}
+
+impl MetIds<'_, '_, '_, '_> {
+    /// The alternatives under which the ids of `shown_families` print, where a shown id has
+    /// another (`PrintedAlternatives`), and whether a family stays undecided
+    /// (`decide_mixed_alternatives`). Records any packed GenBank, EMBL or DDBJ ids met in this
+    /// object for later objects (`LoaderRun::note_met_gb`). The `-subject`
+    /// Bioseqs come to the scope after the queries (`x_ExtractQueries`, then
+    /// `s_ConvertSubjects2TSeqLocVector`), one `AddBioseq` each in the request's order, and each
+    /// makes the handles of its ids in their order (`CBioseq_Info::x_SetObject`): where no earlier
+    /// handle and no query holds the family, the first `-subject` Bioseq that holds an id of the
+    /// family gives its alternative (NCBI BLAST+ 2.17.0 blast_formatter: the subject
+    /// `emb|AB000014.1|` of the `-subject` Bioseqs `emb|AB000014.1|` and `gb|AB000011.1|` prints as
+    /// `emb|AB000014.1|`, and as `gb|AB000014.1|` in the other order: rows `of6_bl2_mixalt_s2` and
+    /// `of6_bl2_mixalt_s1`).
+    fn alternatives(
+        &self,
+        shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    ) -> (PrintedAlternatives, bool) {
+        let track_loads = self.loaders.has_gb_loads();
+        if shown_families.is_empty() && !track_loads {
+            return (PrintedAlternatives::default(), false);
+        }
+        let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+        let earlier = self.loaders.earlier_families();
+        let mut visit_met = |id: &ParsedSeqId| {
+            if let Some(family) = packed_genbank_family(id) {
+                if shown_families.contains_key(&family) {
+                    record_family_alternative(&mut met_families, family, id.alternative());
+                }
+                if track_loads {
+                    self.loaders.note_met_gb(family, id);
+                }
+            }
+        };
+        for &align in self.alignments {
+            if let Ok(id) = seq_align_id(align, 0) {
+                visit_met(id);
+            }
+            if let Ok(id) = seq_align_id(align, 1) {
+                visit_met(id);
             }
         }
-    };
-    for &align in alignments {
-        if let Ok(id) = seq_align_id(align, 0) {
+        for query in self.queries {
+            for id in query.met_ids() {
+                visit_met(id);
+            }
+        }
+        for bioseq in self.scope.subjects {
+            for id in bioseq.ids() {
+                visit_met(id);
+            }
+        }
+        for query in &self.lookups.rows {
+            for id in query.met_ids() {
+                visit_met(id);
+            }
+        }
+        for source in &self.subjects.sources {
+            visit_source_ids(source, self.scope, &mut visit_met);
+        }
+        for id in &earlier {
             visit_met(id);
         }
-        if let Ok(id) = seq_align_id(align, 1) {
-            visit_met(id);
+        if !met_families.values().any(|&(_, mixed)| mixed) {
+            return (PrintedAlternatives::default(), false);
         }
-    }
-    for query in queries {
-        for id in query.met_ids() {
-            visit_met(id);
-        }
-    }
-    for bioseq in scope.subjects {
-        for id in bioseq.ids() {
-            visit_met(id);
-        }
-    }
-    for query in &lookups.rows {
-        for id in query.met_ids() {
-            visit_met(id);
-        }
-    }
-    for source in &subjects.sources {
-        visit_source_ids(source, scope, &mut visit_met);
-    }
-    for id in &earlier {
-        visit_met(id);
-    }
-    if !met_families.values().any(|&(_, mixed)| mixed) {
-        return Ok(PrintedAlternatives::default());
-    }
-    // At least one shown family is mixed across alternatives: check whether NCBI's first-met
-    // handle order proves the shown alternative. The request's query Bioseqs come to the scope
-    // before its `-subject` Bioseqs, which `AddBioseq` adds one by one, each making the handles
-    // of its ids in their order; LOSAT does not model the order of the queries' handles.
-    let mut order: Vec<(HandleGroup, Vec<&ParsedSeqId>)> = vec![
-        (HandleGroup::Unknown, earlier.iter().collect()),
-        (
-            HandleGroup::Unknown,
-            queries
+        // At least one shown family is mixed across alternatives: check whether NCBI's first-met
+        // handle order proves the shown alternative. The request's query Bioseqs come to the scope
+        // before its `-subject` Bioseqs, which `AddBioseq` adds one by one, each making the handles
+        // of its ids in their order; LOSAT does not model the order of the queries' handles.
+        let mut order: Vec<(HandleGroup, Vec<&ParsedSeqId>)> = vec![
+            (HandleGroup::Unknown, earlier.iter().collect()),
+            (
+                HandleGroup::Unknown,
+                self.queries
+                    .iter()
+                    .filter(|query| query.bioseq().is_some())
+                    .flat_map(QueryEntry::met_ids)
+                    .collect(),
+            ),
+            (
+                HandleGroup::InOrder,
+                self.scope
+                    .subjects
+                    .iter()
+                    .flat_map(|bioseq| bioseq.ids())
+                    .collect(),
+            ),
+        ];
+        if self.prefetched {
+            let aligned = self
+                .sets
                 .iter()
-                .filter(|query| query.bioseq().is_some())
-                .flat_map(QueryEntry::met_ids)
-                .collect(),
-        ),
-        (
-            HandleGroup::InOrder,
-            scope
-                .subjects
+                .flat_map(|set| &self.alignments[set.clone()])
+                .filter_map(|&align| seq_align_id(align, 1).ok());
+            order.push((HandleGroup::OneAlternative, aligned.collect()));
+            let loaded = self.subjects.sources[..self.prefetched_subjects]
                 .iter()
-                .flat_map(|bioseq| bioseq.ids())
-                .collect(),
-        ),
-    ];
-    if prefetched {
-        let aligned = sets
-            .iter()
-            .flat_map(|set| &alignments[set.clone()])
-            .filter_map(|&align| seq_align_id(align, 1).ok());
-        order.push((HandleGroup::OneAlternative, aligned.collect()));
-        let loaded = subjects.sources[..prefetched_subjects]
-            .iter()
-            .flat_map(|source| source_ids(source, scope));
-        order.push((HandleGroup::OneAlternative, loaded.collect()));
+                .flat_map(|source| source_ids(source, self.scope));
+            order.push((HandleGroup::OneAlternative, loaded.collect()));
+        }
+        if self.prefetched || !self.prefetches {
+            let location = self
+                .queries
+                .first()
+                .and_then(|query| query.location.as_ref());
+            order.push((HandleGroup::OneAlternative, location.into_iter().collect()));
+        }
+        decide_mixed_alternatives(shown_families, &met_families, &order)
     }
-    if prefetched || !prefetches {
-        let location = queries.first().and_then(|query| query.location.as_ref());
-        order.push((HandleGroup::OneAlternative, location.into_iter().collect()));
-    }
-    decide_mixed_alternatives(&shown_families, &met_families, &order)
 }
 
 /// The refusal of a form that the tabular formats do not write yet.
@@ -3851,6 +3953,16 @@ impl SubjectSource {
         matches!(self, SubjectSource::Bioseq(_) | SubjectSource::Query(_)) && !self.held_in(scope)
     }
 
+    /// Whether the id of a subject that LOSAT gives no Bioseq (`NoBioseq`) names `-subject`
+    /// Bioseqs, several (`Subjects::source_for`).
+    pub(super) fn is_one_of_several(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        let SubjectSource::NoBioseq(subject) = self else {
+            return false;
+        };
+        let id = subject.alignment_id();
+        !matches!(scope.subjects_holding(&OwnKeys::of(id), id), Ok(None))
+    }
+
     /// Whether the query Bioseq or `-subject` Bioseq of this source holds binary definition lines
     /// (`ScopeBioseqs::deflines_field`; one whose descriptors LOSAT refuses holds them too: NCBI
     /// reads its descriptors there). Not inlined, so that [`Self::builds_deflines`], which a table
@@ -4098,8 +4210,11 @@ pub(super) enum When {
     /// of a hit at `-outfmt 0`.
     Letters,
     /// Never, or nothing of what it finds is shown: a further id of a hit that only the description
-    /// table shows, a subject that the organism report drops.
+    /// table shows.
     Never,
+    /// Nothing of what it finds is shown, whichever `-subject` Bioseq that is: several are no
+    /// refusal, no Bioseq is one as elsewhere (a subject that the organism report drops).
+    Dropped,
     /// In the order that a sort gives the hits of the query.
     Sorted,
     /// In an order of the report's own, that of the SAM records (`Subjects::record_read`).
@@ -4197,12 +4312,13 @@ pub(super) struct Subjects<'db> {
     /// (`note_joined_in_sort`).
     joined_in_sort: bool,
     /// Whether LOSAT takes for an id found another `-subject` Bioseq than the one that the id's own
-    /// key finds by another handle (`note_copied`, `index_apart`): the better match
+    /// key finds by another handle (`note_copied`; `unread_passes_own_key`): the better match
     /// `gb|AB000013.2|` for `gb|AB000013|LOCN`, not `gb|AB000013|`.
     passed_own_key: bool,
     /// Whether a sort's read of an id, without the prefetch, matches another `-subject` Bioseq than
     /// LOSAT's that the report has looked up too (`matches_found`). Beside an id that several
-    /// `-subject` Bioseqs hold the report is refused, in this query or a later one.
+    /// `-subject` Bioseqs hold, or one of a hit that the report does not read that names none
+    /// (`unread_names_none`), the report is refused, in this query or a later one.
     matched_in_sort: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
@@ -4370,14 +4486,16 @@ impl<'db> Subjects<'db> {
                  -subject Bioseqs hold a subject id of the report",
             ));
         }
-        if self.joined_in_sort && self.passed_own_key {
+        if self.joined_in_sort && (self.passed_own_key || self.unread_passes_own_key(scope)) {
             return Err(refused_in(
                 formats,
                 "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id \
                  of the report matches several -subject Bioseqs",
             ));
         }
-        if self.matched_in_sort && (self.found_copies || !self.copied.is_empty()) {
+        if self.matched_in_sort
+            && (self.found_copies || !self.copied.is_empty() || self.unread_names_none(scope))
+        {
             return Err(loaded_match_refusal(formats));
         }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
@@ -4646,6 +4764,60 @@ impl<'db> Subjects<'db> {
         self.copied_upto = self.keys.len();
     }
 
+    /// Whether several `-subject` Bioseqs of other bytes hold an id that the report looked up, or
+    /// one that such an id matches (`ScopeBioseqs::finds_copies`).
+    pub(super) fn finds_copies(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        self.found_copies || self.keys.iter().any(|(id, _)| scope.finds_copies(id))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Whether NCBI's scope may give for a query location without a version, or for a hit that
+    /// LOSAT gives the location's Bioseq, another `-subject` Bioseq: it takes the best match of
+    /// the Bioseqs loaded before. So for a hit whose id that Bioseq does not hold and another one
+    /// matches too (without the prefetch, one that a hit before it loaded), and, where the prefetch
+    /// (`prefetched`) loads the hits' Bioseqs before the location's, for a location whose own
+    /// Bioseq no hit loads and that a loaded one matches.
+    /// Asked only for reports that LOSAT writes by the order of the loads alone.
+    pub(super) fn location_finds_other(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        prefetched: bool,
+    ) -> bool {
+        scope.queries.iter().enumerate().any(|(at, query)| {
+            let location = query.location.as_ref().filter(|id| {
+                let text = id.textseq();
+                text.is_some_and(|text| text.version.is_none())
+            });
+            let (Some(location), Some(bioseq)) = (location, query.bioseq()) else {
+                return false;
+            };
+            let is_own = |subject: &Bioseq<'_>| subject.place() == bioseq.place();
+            let Some(own) = scope.subjects.iter().position(is_own) else {
+                return false;
+            };
+            let (mut own_loaded, mut others_loaded) = (false, FxHashSet::default());
+            for (hit, index) in &self.keys {
+                match self.sources[*index] {
+                    SubjectSource::Query(query) if query == at => {}
+                    SubjectSource::Bioseq(other) => {
+                        others_loaded.insert(other);
+                        continue;
+                    }
+                    _ => continue,
+                }
+                let mut others = scope.matched_holders(hit).into_iter();
+                if !bioseq.ids().any(|held| one_handle(held, hit))
+                    && others.any(|at| at != own && (prefetched || others_loaded.contains(&at)))
+                {
+                    return true;
+                }
+                own_loaded = true;
+            }
+            let mut others = scope.other_holders(location, own).into_iter();
+            prefetched && !own_loaded && others.any(|at| others_loaded.contains(&at))
+        })
+    }
+
     /// Notes a hit whose Seq-aligns name two `-subject` Bioseqs under a sort that heads it with the
     /// other Bioseq, or splits it, in NCBI: LOSAT writes it as without the sort. The
     /// report is refused at the query's end (`end_query`) where it also finds an id that several
@@ -4818,7 +4990,7 @@ impl<'db> Subjects<'db> {
                     self.further.extend(read);
                 }
             }
-            When::Never => {}
+            When::Never | When::Dropped => {}
         }
         if let Ok(at) = self
             .looked
@@ -5032,10 +5204,28 @@ impl<'db> Subjects<'db> {
         };
         self.unread_at.insert(id.clone(), index);
         self.found_copies = self.found_copies || scope.finds_copies(id);
-        if let SubjectSource::Bioseq(at) = self.sources[index] {
-            self.passed_own_key |= passes_own_key(scope, id, at);
-        }
         Ok(index)
+    }
+
+    /// `passed_own_key` of the ids that `index_apart` found.
+    fn unread_passes_own_key(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        self.unread_at
+            .iter()
+            .any(|(id, &index)| match self.sources[index] {
+                SubjectSource::Bioseq(at) => passes_own_key(scope, id, at),
+                _ => false,
+            })
+    }
+
+    /// Whether an id of a hit that the report does not read (`index_apart`) names no Bioseq, and
+    /// NCBI asks its servers for it (`SubjectSource::no_bioseq`).
+    fn unread_names_none(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        self.unread_at.iter().any(|(id, &index)| {
+            let source = &self.sources[index];
+            matches!(source, SubjectSource::NoBioseq(_))
+                && !source.is_one_of_several(scope)
+                && SubjectSource::no_bioseq(id).is_none()
+        })
     }
 
     /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`).
@@ -5475,7 +5665,11 @@ impl<'db> Subjects<'db> {
                         None if shown == Shown::Subject => {
                             SubjectSource::no_bioseq(id).ok_or_else(unheld)?
                         }
-                        Some(Finds::Several) if shown == Shown::Subject => return Err(unheld()),
+                        Some(Finds::Several)
+                            if shown == Shown::Subject && self.when != When::Dropped =>
+                        {
+                            return Err(unheld())
+                        }
                         None | Some(Finds::Several) => {
                             SubjectSource::unheld(id).ok_or_else(unheld)?
                         }
@@ -5547,7 +5741,9 @@ impl<'db> Subjects<'db> {
             When::Alignments | When::Letters => !self.unnoted.contains(&index),
             _ => self.is_loaded(index),
         };
-        if matches!(self.when, When::Unordered | When::Never) || !scope.own_finds.at_reads {
+        if matches!(self.when, When::Unordered | When::Never | When::Dropped)
+            || !scope.own_finds.at_reads
+        {
             return None;
         }
         let Some(Finds::One(held)) = scope.subject_ids.finds_itself(own) else {
@@ -7445,19 +7641,21 @@ pub(super) fn print_object(
         || spec.has(TabularField::SubjectAllSeqIds)
     {
         alternatives = check_mixed_alternatives(
-            inputs,
             &spec,
-            &queries,
-            &scope,
-            &subjects,
-            &checks.lookups,
-            sets,
-            alignments,
+            &MetIds {
+                loaders: inputs.loaders,
+                queries: &queries,
+                scope: &scope,
+                subjects: &subjects,
+                lookups: &checks.lookups,
+                sets,
+                alignments,
+                prefetches,
+                prefetched,
+                prefetched_subjects,
+            },
             &plans,
             &printed,
-            prefetches,
-            prefetched,
-            prefetched_subjects,
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-567,828-840

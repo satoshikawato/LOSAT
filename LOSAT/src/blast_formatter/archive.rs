@@ -25,7 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, formats_of, FormatsName, Refusal, STRUCTURED_FORMATS};
-use super::scope_adds::{add_queries, check_added, EarlierObjects, ValueHashes};
+use super::scope_adds::{add_queries, check_added, EarlierObjects, ScopeGiims, ValueHashes};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
@@ -1230,7 +1230,10 @@ impl<'r, 'o> Run<'r, 'o> {
         self.output
             .begin_object(Site::of_format(formatting.choice.number), diag)?;
         if database.is_none() {
-            let (warnings, end) = setup_subjects(&request.subject, search_options.program)?;
+            let subjects = request.subject.bioseqs();
+            let giims = search.seq_ids.giim();
+            let giims = giims.then(|| ScopeGiims::of(&added, &subjects));
+            let (warnings, end) = setup_subjects(&subjects, giims, search_options.program)?;
             post_line(&mut self.output, diag, &warnings);
             if let Some(end) = end {
                 return Err(end);
@@ -1910,10 +1913,12 @@ fn check_subjects(subject: &Subject, queries: &[Bioseq<'_>]) -> anyhow::Result<(
 /// `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`, `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a
 /// read that LOSAT does not reproduce is refused (`Err`, before any warning). A Bioseq that
 /// declares 4294967295 letters and reads (a delta whose segments resolve) ends there at its
-/// length (`query_length`), the same way. The warnings of the Bioseqs before NCBI's end, and
-/// that end.
+/// length (`query_length`), the same way; so does one that the scope does not find by its best id,
+/// before its letters are read (`giims`, for an object with a `giim` id: `ScopeGiims`). The
+/// warnings of the Bioseqs before NCBI's end, and that end.
 fn setup_subjects(
-    subject: &Subject,
+    subjects: &[Bioseq<'_>],
+    giims: Option<ScopeGiims>,
     program: EProgram,
 ) -> anyhow::Result<(Vec<u8>, Option<anyhow::Error>)> {
     let mut warnings = Vec::new();
@@ -1938,8 +1943,12 @@ fn setup_subjects(
             return Ok((warnings, None))
         }
     };
-    for (index, bioseq) in subject.bioseqs().into_iter().enumerate() {
-        let end: anyhow::Error = match check_setup_letters(bioseq, protein) {
+    for (index, &bioseq) in subjects.iter().enumerate() {
+        let found = giims
+            .as_ref()
+            .map_or(Ok(()), |giims| giims.check_found(bioseq));
+        let read = found.and_then(|()| check_setup_letters(bioseq, protein));
+        let end: anyhow::Error = match read {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
             // 4294967295 letters (`kInvalidSeqPos`) throws (`query_length`).

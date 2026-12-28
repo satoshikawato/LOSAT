@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -854,8 +854,8 @@ fn first_pairwise_reading(
 /// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
 /// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
-/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
-/// it, `db_subject::rank_joins_in_hit`; psiblast's later round's two-part table, `found_before`):
+/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as NCBI joins it,
+/// `db_subject::rank_read_join`; psiblast's later round's two-part table, `found_before`):
 /// one result but PHI-BLAST's, whose report shows the description lines of each pattern
 /// occurrence's result in turn, then the alignments of each in turn (`PhiCall::lookup_results`,
 /// `report::phi_round`), each result's lines and alignments counted apart (`-num_descriptions`,
@@ -869,23 +869,11 @@ pub(super) fn pairwise_read_order(
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
     let mut results = shown.iter().map(|result| {
-        let hits = collect_hits_and_methods_from_hit_lists(
-            std::slice::from_ref(result),
-            query,
-            engine_counts,
-        );
         crate::report::x_pairwise_par::QueryGroup::read_order(
-            hits.into_iter()
-                .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
-            |(hit, seqalign_num_ident)| {
-                crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
-            },
+            pairwise_hits(std::slice::from_ref(result), query, engine_counts),
+            pairwise_scores,
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
+                crate::report::db_subject::rank_read_join(parsed, previous as usize, s_idx as usize)
             },
             reading,
             false,
@@ -941,6 +929,26 @@ fn then_result(
         described,
         aligned: aligned + next_aligned,
     }
+}
+
+/// The HSPs of query `query`'s hit list `shown` that its pairwise report reads, in the order of
+/// its rows, each with the key of its subject and its Seq-align's `num_ident` (`engine_counts`):
+/// those of `pairwise_read_order` and of the check of the sort's joins (`check_answer_reports`).
+fn pairwise_hits(
+    shown: &[Option<BlastpHitList>],
+    query: usize,
+    engine_counts: &EngineCounts,
+) -> impl Iterator<Item = (u32, (crate::common::Hit, usize))> {
+    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts)
+        .into_iter()
+        .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident)))
+}
+
+/// The values of the row of an HSP of `pairwise_hits` that a pairwise report sorts by.
+fn pairwise_scores(
+    (hit, seqalign_num_ident): &(crate::common::Hit, usize),
+) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
 }
 
 /// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
@@ -1560,6 +1568,7 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
+        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; a call whose run's calls
@@ -1587,14 +1596,7 @@ pub(super) fn prefetch_reported_subjects(
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-    // A domain section whose arrival makes the held report before its batch's `-db` prefetch
-    // makes the report's `-db` `Hit`s there: the next `-db` call loads them before its prefetch.
-    if let (Some(carries), Some(domain)) = (held_carry, reports.domain_results) {
-        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
-            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
-        }
-    }
+    note_made_before_prefetch(held_carry, reports, &call_reads);
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
@@ -3765,6 +3767,22 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// Notes a domain section whose arrival makes the held report before its batch's `-db` prefetch:
+/// it makes the report's `-db` `Hit`s there, so the next `-db` call loads them before its prefetch
+/// (`carries`: the run's carry of the held report's `Hit`s, none where the call holds no report).
+fn note_made_before_prefetch(
+    carries: Option<&crate::algorithm::blastp::held_report::HeldCarries>,
+    reports: &BlastpReports<'_>,
+    call_reads: &crate::report::db_subject::CallReads,
+) {
+    if let (Some(carries), Some(domain)) = (carries, reports.domain_results) {
+        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
+            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
+        }
+    }
+}
+
 /// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's
 /// `m_Ids`, one walk per throw answer of the call (`answers`, by answer: line RG item X7-2h, lead
 /// answer L14), each after its answer's run record (`shared::TaxdbRun::loads_before`); where the
@@ -4424,9 +4442,10 @@ fn check_answer_reports(
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
     // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // id, which a table of fields that read nothing of the subject does not; outfmt 0 to 5,
+    // 13 to 16 and the tables with qcovs or qcovus join the hits of matching Seq-align ids, which
+    // LOSAT does for copies of one record; 13 to 16 and the tables of taxonomy fields write their
+    // taxids).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
     // round) reads the letters of each included subject by its Seq-align id, as those formats
@@ -4434,40 +4453,53 @@ fn check_answer_reports(
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
-    // Where a pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that order
-    // as its writer reads them (the loads' `pairwise_read_order`).
-    let sorted_reading =
-        first_pairwise_reading(args, format_plans).filter(|reading| reading.sort.sorts_hits());
-    let found_before = prep
-        .psi_found_before
-        .as_ref()
-        .map(|found| found.found.as_slice());
-    let sorted = |query: usize| {
-        sorted_reading.map(|reading| {
-            pairwise_read_order(
-                &titles.parsed,
-                std::slice::from_ref(&reported_lists[query]),
-                query,
-                prep.engine_counts,
-                reading,
-                found_before,
-            )
-        })
-    };
     let shown_records = titles.check_parsed_reports(
         database,
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-            _ => false,
-        }),
-        &sorted,
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
+    // The hits that the reports join, in the search's order and in the pairwise report's (the
+    // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
+    // that the writer joins by (`ListedTitles::written_subject`): its holder's where every report
+    // of the answer writes it (its own where the call holds its reports), and which hits by what NCBI's
+    // run writes (`HitLoads::joining_hits`). psiblast hands no sort to its formatter
+    // (`ResolvedBlastpArgs::sort`).
+    let joined = JoinedHits {
+        by_previous: (format_plans.iter())
+            .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
+        by_first: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+            _ => false,
+        }),
+    };
+    if joined.any() {
+        let sorts = (format_plans.iter())
+            .filter_map(|&plan| pairwise_reading(args, plan))
+            .reduce(crate::report::pairwise::PairwiseReading::with_later)
+            .map_or([None; 2], |reading| reading.sorts());
+        for (query, hit_list) in reported_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            titles.check_joined_hits(
+                (query, hit_list),
+                (joined, sorts),
+                || {
+                    pairwise_hits(
+                        std::slice::from_ref(&reported_lists[query]),
+                        query,
+                        prep.engine_counts,
+                    )
+                },
+                pairwise_scores,
+                (&shown_records, hit_loads),
+            )?;
+        }
+    }
     check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
     Ok((shown_records, rank_reads))
@@ -5488,6 +5520,7 @@ impl HeldLetters {
     /// batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with the call's queries
     /// of a scope, `HitLoads::scope_reports`) join the found queries' by the pair of each query of
     /// those batches and the subject's rank, with their letters (`batch_pairs`, line DBID hlb).
+    /// `anchored`: whether a report of the call is query-anchored (`list_read_end`).
     #[allow(clippy::type_complexity)]
     pub(super) fn recounted<'f, F>(
         (shown_records, scoped, found, described): (
@@ -5507,10 +5540,11 @@ impl HeldLetters {
         ),
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
-        (query_records, args, subjects): (
+        (query_records, args, subjects, anchored): (
             &[crate::blastinput::fasta_reader::FastaRecord],
             &ResolvedBlastpArgs,
             ShownSubjects<'_>,
+            bool,
         ),
     ) -> Result<Self>
     where
@@ -5533,8 +5567,8 @@ impl HeldLetters {
         let database = database
             .filter(|_| !shown_records.is_empty() || !ordinals.is_empty() || !scoped.0.is_empty());
         if let (false, Some(database)) = (scoped.0.is_empty(), database) {
-            let pairs = Self::batch_pairs(hit_lists, scoped, |rank, ordinal, end| {
-                Self::read_holder((database, domain, next), (rank, ordinal, end), program)
+            let pairs = Self::batch_pairs(hit_lists, scoped, anchored, |rank, ordinal, ends| {
+                Self::read_holder((database, domain, next), (rank, ordinal, ends), program)
             })?;
             Self::join_batch_pairs((&mut found, &mut found_records), pairs);
         }
@@ -5563,7 +5597,7 @@ impl HeldLetters {
         let held = Self::holders(
             database.map(|database| (database, domain, next)),
             &shown,
-            lists,
+            (lists, anchored),
             program,
         )?;
         let held = Self {
@@ -5589,12 +5623,12 @@ impl HeldLetters {
 
     /// The holders' letters of the subjects `shown` (rank, ordinal; read from `database`, or the
     /// domain database's records' from their own, `DomainRecords::database_of`), by rank,
-    /// ascending: each holder's residues between two sentinels up to the end of the subject's
-    /// positions that the rows and the recounts read in `lists` (the call's lists and
-    /// PHI-BLAST's occurrence lists, `subject_read_end`), with the gap residue past the holder's
-    /// end up to there (as `shown_residues` gives them), and the holder's length, in a buffer of
-    /// exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the reports
-    /// keep for the subjects they show, no copy, and no letter past that end).
+    /// ascending: each holder's residues between two sentinels up to the end of the positions that
+    /// the rows and the recounts read in `lists` (the call's lists and PHI-BLAST's occurrence
+    /// lists; `holder_ends`, with `anchored`), with the gap residue past the holder's end up to the
+    /// end of the subject's own HSPs (as `shown_residues` gives them), and the holder's length, in
+    /// a buffer of exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the
+    /// reports keep for the subjects they show, no copy, and no letter past that end).
     fn holders<'l>(
         database: Option<(
             &database::BlastpDatabase,
@@ -5602,58 +5636,95 @@ impl HeldLetters {
             Option<&database::BlastpDatabase>,
         )>,
         shown: &[(usize, u32)],
-        lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
+        (lists, anchored): (impl Iterator<Item = &'l [Option<BlastpHitList>]>, bool),
         program: &str,
     ) -> Result<Vec<(u32, EncodedProtein)>> {
         let Some((database, domain, next)) = database else {
             return Ok(Vec::new());
         };
-        let mut ends: Vec<(u32, usize)> = shown.iter().map(|&(rank, _)| (rank as u32, 0)).collect();
-        ends.sort_unstable_by_key(|&(rank, _)| rank);
-        for hit_list in lists.flatten().flatten() {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp in hit_list.hsplist_array[..count]
-                .iter()
-                .flat_map(|list| &list.hsps)
-            {
-                if let Ok(index) = ends.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
-                    ends[index].1 = ends[index].1.max(subject_read_end(hsp));
-                }
-            }
-        }
+        let ends = Self::holder_ends(shown.iter().map(|&(rank, _)| rank as u32), lists, anchored);
         let mut held = Vec::with_capacity(shown.len());
         for &(rank, ordinal) in shown {
-            let end = ends
+            let ends = ends
                 .binary_search_by_key(&(rank as u32), |&(rank, _)| rank)
-                .map_or(0, |index| ends[index].1);
+                .map_or((0, 0), |index| ends[index].1);
             held.push((
                 rank as u32,
-                Self::read_holder((database, domain, next), (rank, ordinal, end), program)?,
+                Self::read_holder((database, domain, next), (rank, ordinal, ends), program)?,
             ));
         }
         held.sort_unstable_by_key(|&(rank, _)| rank);
         Ok(held)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    /// The end of the positions that a row of a query-anchored section of the query of `hit_list`
+    /// can read (`anchored`; 0 without such a report): that of the HSPs of every subject
+    /// (`subject_read_end`), as a Bioseq's row holds its HSPs of whichever subjects are that
+    /// Bioseq for the scope (`pairwise::HitRows`), and one subject's letters show them all.
+    fn list_read_end(hit_list: &BlastpHitList, anchored: bool) -> usize {
+        if !anchored {
+            return 0;
+        }
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        hit_list.hsplist_array[..count]
+            .iter()
+            .flat_map(|list| &list.hsps)
+            .map(subject_read_end)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The ends that the letters shown for the subjects of the ranks `ranks` are read up to in
+    /// `lists`, by rank, ascending: that of the subject's own HSPs (`subject_read_end`), and that
+    /// of the rows of the sections that show it (`list_read_end`).
+    pub(super) fn holder_ends<'l>(
+        ranks: impl Iterator<Item = u32>,
+        lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
+        anchored: bool,
+    ) -> Vec<(u32, (usize, usize))> {
+        let mut ends: Vec<(u32, (usize, usize))> = ranks.map(|rank| (rank, (0, 0))).collect();
+        ends.sort_unstable_by_key(|&(rank, _)| rank);
+        for hit_list in lists.flatten().flatten() {
+            // Asked where the list has a subject of `ranks`.
+            let mut row_end = None;
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp in hit_list.hsplist_array[..count]
+                .iter()
+                .flat_map(|list| &list.hsps)
+            {
+                if let Ok(index) = ends.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
+                    let (own, row) = &mut ends[index].1;
+                    *own = (*own).max(subject_read_end(hsp));
+                    *row = (*row).max(
+                        *row_end.get_or_insert_with(|| Self::list_read_end(hit_list, anchored)),
+                    );
+                }
+            }
+        }
+        ends
+    }
+
     /// The residues of the holder `ordinal` of the subject of rank `rank` (read from `database`,
     /// or a domain sequence's from its own, `DomainRecords::database_of`) between two sentinels
-    /// up to `end` (`holders`), and its length.
+    /// up to the further of the ends `own` and `row` (`holder_ends`), with the gap residue past
+    /// the holder's end up to `own`, and its length.
     fn read_holder(
         (database, domain, next): (
             &database::BlastpDatabase,
             Option<&DomainRecords>,
             Option<&database::BlastpDatabase>,
         ),
-        (rank, ordinal, end): (usize, u32, usize),
+        (rank, ordinal, (own, row)): (usize, u32, (usize, usize)),
         program: &str,
     ) -> Result<EncodedProtein> {
         let (mut aa_seq, aa_len) = DomainRecords::database_of(domain, rank, (database, next))
             .seqdb()
-            .x_read_protein_head(ordinal, end, (super::STORED_GAP, end))
+            .x_read_protein_head(ordinal, own.max(row), (super::STORED_GAP, own))
             .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
-        // The gap residue past the holder's end up to `end`, then the closing sentinel: both are
+        // The gap residue past the holder's end up to `own`, then the closing sentinel: both are
         // `STORED_GAP`, the sentinel byte the read gave.
-        aa_seq.resize(end + 2, super::STORED_GAP);
+        aa_seq.resize(aa_seq.len().max(own + 2), super::STORED_GAP);
         Ok(EncodedProtein { aa_seq, aa_len })
     }
 
@@ -5664,9 +5735,10 @@ impl HeldLetters {
     /// each query of those batches whose list reports the subject and its rank, ascending: NCBI's
     /// formatter empties its scope after each query batch, so the batches that load the holder
     /// for the subject's Seq-align id write its Bioseq (line DBID hlb). The letters are read by
-    /// `read` (the rank, the holder's ordinal and the end of the positions that the rows read of
-    /// the pair's HSPs, `subject_read_end`), as `holders` reads them; the record is the one that
-    /// `ListedTitles::show_holders` puts in a subject's place for every batch.
+    /// `read` (the rank, the holder's ordinal and the ends of the positions that the rows read of
+    /// the pair's HSPs and of its list's, `subject_read_end` and `list_read_end`, with `anchored`),
+    /// as `holders` reads them; the record is the one that `ListedTitles::show_holders` puts in a
+    /// subject's place for every batch.
     #[allow(clippy::type_complexity)]
     pub(super) fn batch_pairs(
         hit_lists: &[Option<BlastpHitList>],
@@ -5674,7 +5746,8 @@ impl HeldLetters {
             &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
             &dyn Fn(u32) -> std::ops::Range<usize>,
         ),
-        mut read: impl FnMut(usize, u32, usize) -> Result<EncodedProtein>,
+        anchored: bool,
+        mut read: impl FnMut(usize, u32, (usize, usize)) -> Result<EncodedProtein>,
     ) -> Result<(
         Vec<((u32, u32), EncodedProtein)>,
         Vec<crate::report::pairwise::FoundRecord>,
@@ -5702,7 +5775,11 @@ impl HeldLetters {
                     .unwrap_or(0);
                 pairs.push((
                     (query as u32, *rank as u32),
-                    read(*rank, bioseq.ordinal(), end)?,
+                    read(
+                        *rank,
+                        bioseq.ordinal(),
+                        (end, Self::list_read_end(hit_list, anchored)),
+                    )?,
                     std::sync::Arc::clone(&bioseq.record),
                 ));
             }

@@ -2,7 +2,9 @@
   in LOSAT Web, before the file is made: `taxdb.bti` for
   a search of a database (also one named in an imported search strategy; not `-outfmt 13` or
   `14` without a file `-out`, which end with an error before the search, nor `-outfmt 8`, `9`, `11`
-  or `12`, whose reports show no taxonomy name, but for the runs named below), for a `-subject` search
+  or `12`, whose reports show no taxonomy name, but for `psiblast` and `deltablast` runs that make a
+  PSSM of the reported sequences, `psiblast -phi_pattern` at `11`, and `PRE_FETCH_SEQS_LIMIT` set to
+  `2147483647`), for a `-subject` search
   or the archive of one in `blast_formatter` with `sscinames`-like fields or `-outfmt 18`, for `blast_formatter`
   writing a report of a database search (not `-outfmt 8`, `9`, `11` or `12`, nor `13` or `14`
   without a file `-out`, nor `17` of an archive that is not `blastn`'s, which ends with an error

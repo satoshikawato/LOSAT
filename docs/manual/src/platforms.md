@@ -31,7 +31,7 @@ LOSAT computes `exp`, `log`, `log10` and `pow` on its cross-platform path and wr
 
 ### Windows
 
-The v0.2.1 `.zip` archive with `losat.exe` needs Windows 10 or Windows Server 2016, or later, and no other software ([System requirements](installation.md#system-requirements)); v0.2.0 also needs `VCRUNTIME140.dll` ([Troubleshooting](troubleshooting.md#windows-missing-vcruntime140dll)). `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` copies `losat.exe` instead of linking, and `BLASTDB` uses `;`.
+The v0.2.1 `.zip` archive with `losat.exe` needs Windows 10 or Windows Server 2016, or later, and no other software ([System requirements](installation.md#system-requirements)); v0.2.0 also needs `VCRUNTIME140.dll` ([Troubleshooting](troubleshooting.md#windows-missing-vcruntime140dll)). `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` makes hard links to `losat.exe` (v0.2.0: copies), and `BLASTDB` uses `;`.
 
 ### Output differences between platforms
 

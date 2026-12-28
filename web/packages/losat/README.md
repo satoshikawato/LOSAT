@@ -97,10 +97,7 @@ holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 1
 `parseSubjectScores`), per round of `psiblast` and per pattern occurrence of its PHI-BLAST round
 (`occurrence`): the Max Score, Total Score, Query Cover, E value
 and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
-them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
-`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
-brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
-§8).
+them. A host shows `text` and calculates none of them from the HSPs (`docs/web/abi_v2.md` §8).
 
 `EngineInput.records`
 holds the ID and length of every record of the input as columns (`RecordKeys`: the IDs' UTF-8 bytes, each followed by LF,
@@ -132,8 +129,8 @@ standard error. The signal comes for each output that fails on its own,
 whether or not some of its chunks were sent, and for each output of a search that fails in a run of
 two searches, and the run goes on with the other outputs. These signals are the only sign of an
 output that could not be written: an empty stream is not one (outfmt 6 of a search without hits is
-empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required third argument
-(`new RunOutputReceiver(port, onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
+empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required second argument
+(`new RunOutputReceiver(onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
 of that output, whose error is at `error`: `'diagnostics'`, `'logfile'` or `'nowhere'`), and
 `RunOutputMessage` has a `discard` variant for it.
 

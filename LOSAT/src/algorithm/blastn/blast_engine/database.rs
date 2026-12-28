@@ -1169,13 +1169,17 @@ impl BlastnDatabase {
     }
 
     /// LOSAT's refusals of the search masked with `mask` (`ResolvedMask::check_losat_limits`),
-    /// whose scan reads words of `scanned_word` letters.
-    pub(super) fn check_mask_limits(&self, mask: &ResolvedMask, scanned_word: usize) -> Result<()> {
-        mask.check_losat_limits(
-            &self.db,
-            self.program,
-            crate::blastinput::db_mask::HardScan::Nucleotide { scanned_word },
-        )
+    /// whose scan is `scan`. The soft ranges of the sequences that the MegaBLAST index `index`
+    /// covers are not scanned (`LoadedIndex::covers`).
+    pub(super) fn check_mask_limits(
+        &self,
+        mask: &ResolvedMask,
+        scan: crate::blastinput::db_mask::HardScan,
+        index: Option<&crate::dbindex::search::LoadedIndex>,
+    ) -> Result<()> {
+        mask.check_losat_limits_where(&self.db, self.program, scan, &|oid| {
+            index.is_none_or(|index| !index.covers(oid))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:197-218 and
@@ -1186,13 +1190,21 @@ impl BlastnDatabase {
     /// block `block` of the preliminary stage (`block_subject`), in a search with `-db_soft_mask`
     /// or `-db_hard_mask` (the algorithm `algo_id`): the complement of its masks, which `masks`
     /// reads with the masks of the whole block (`SeqDb::read_mask_block`, once for all its
-    /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges or, with
-    /// `-db_hard_mask`, its hard ranges (blast_engine.c:165-176).
+    /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges (`kind`
+    /// soft) or, with `-db_hard_mask`, its hard ranges (blast_engine.c:165-176). The soft ranges
+    /// are clamped to the letters of the sequence's packed bytes
+    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans ends there (the search of
+    /// a sequence whose scan reads past them is refused before it starts,
+    /// `blastinput::db_mask::first_past_scan`) and finds no other match before the sequence
+    /// (`core::subject_split::ScanReach::Before`), so the clamp changes no hit, and the scan's
+    /// sums of the ends cannot wrap.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn seq_ranges_into(
         &self,
         block: BlockRange,
         ordinal: u32,
         algo_id: i32,
+        kind: crate::blastinput::db_mask::MaskKind,
         length: usize,
         masks: &mut MaskBlock,
         ranges: &mut Vec<(i32, i32)>,
@@ -1200,6 +1212,11 @@ impl BlastnDatabase {
         let stored =
             self.stored_masks(block, ordinal, algo_id, masks, shared::search_read_error_of)?;
         crate::core::subject_split::complement_masks(stored, length, ranges);
+        if kind == crate::blastinput::db_mask::MaskKind::Soft {
+            for range in ranges.iter_mut() {
+                *range = crate::core::subject_split::clip_to_packed(*range, length);
+            }
+        }
         Ok(())
     }
 
@@ -1257,18 +1274,20 @@ impl BlastnDatabase {
     }
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone
-    /// (a block of one sequence in `masks`), with the reader's errors as the reports' (`stored_masks`):
-    /// those of the letters of the traceback's fetch in a hard-masked search.
-    fn sequence_masks<'m>(
+    /// (a block of one sequence in `masks`), with the reader's errors as `error` reports them
+    /// (`stored_masks`): those of the letters of the traceback's fetch in a hard-masked search, and
+    /// those of the sequence at which the check before the search stopped (`read_db_seq_ranges`).
+    pub(super) fn sequence_masks<'m>(
         &self,
         ordinal: u32,
         algo_id: i32,
         masks: &'m mut MaskBlock,
+        error: fn(&SeqDbError, &str) -> anyhow::Error,
     ) -> Result<&'m [(u32, u32)]> {
         let Some(block) = self.db.x_block_range(ordinal, ordinal.saturating_add(1)) else {
             anyhow::bail!("LOSAT internal error: sequence {ordinal} is not in the database");
         };
-        self.stored_masks(block, ordinal, algo_id, masks, shared::database_error_of)
+        self.stored_masks(block, ordinal, algo_id, masks, error)
     }
 
     /// The stored masks of database sequence `ordinal` of the block `block` for the algorithm
@@ -1757,7 +1776,7 @@ where
     let hard_masks = |ordinal: u32, algo_id: i32| -> Result<Vec<(u32, u32)>> {
         let mut masks = MaskBlock::default();
         Ok(database
-            .sequence_masks(ordinal, algo_id, &mut masks)?
+            .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565

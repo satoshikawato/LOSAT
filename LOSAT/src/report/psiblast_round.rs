@@ -363,13 +363,12 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
-        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            (&parsed, self.found),
+            (self.parsed_subjects, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,
@@ -566,13 +565,12 @@ impl QuerySections for RoundSections<'_> {
         display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            (&parsed, self.found),
+            (self.parsed_subjects, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,

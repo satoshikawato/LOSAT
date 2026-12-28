@@ -489,6 +489,58 @@ fn a_subject_whose_row_is_refused_has_nulls() {
     );
 }
 
+/// Database sequences whose Seq-align ids NCBI BLAST+ takes for one sequence but that are not
+/// copies of one record (gb|AF000040.1| and gb|AF000040| of njoined) are one row of NCBI's table:
+/// each has that row's values, those of NCBI BLAST+ 2.17.0 (`joined.blastn` of
+/// LOSAT/tests/fixtures/db_search/joined_rows.ncbi.txt), also where format 0 has a search of its
+/// own: `-num_descriptions` and `-num_alignments` give it a hit list size other than the tabular
+/// formats' (`search_groups`). The run writes its tabular streams. A run whose own format is 0
+/// writes the names and the letters of the two and is refused, as outfmt 5 is (manifest row
+/// db.id.blastn.joined.5.reject's `expect:`).
+#[test]
+fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
+    let query = "tests/seqid/fasta/qnucl.fa";
+    let words = |outfmt| {
+        let db = "tests/db_search/ids/njoined";
+        ["blastn", "-query", query, "-db", db, "-outfmt", outfmt]
+    };
+    let frozen = read("tests/fixtures/db_search/joined_rows.ncbi.txt");
+    let frozen = std::str::from_utf8(&frozen).unwrap();
+    let (_, section) = frozen.split_once("[joined.blastn]\n").unwrap();
+    let (section, _) = section.split_once("\n[").unwrap();
+    let ncbi = table_rows(section).concat();
+    let [[_, cells @ ..]] = &ncbi[..] else {
+        panic!("{ncbi:?}");
+    };
+    let sizes = ["-num_descriptions", "10", "-num_alignments", "10"];
+    for sizes in [&[][..], &sizes] {
+        let (result, streams) = database_run(&[&words("6")[..], sizes].concat(), query);
+        result.unwrap();
+        assert_eq!(
+            value_rows(&streams),
+            [(0, 1, cells.clone()), (0, 0, cells.clone())],
+            "{sizes:?}"
+        );
+        let records = lines(&streams, STREAM_HITS).len();
+        assert!(records > 0, "{sizes:?}");
+        for tabular in [6, 7] {
+            let hits = lines(&streams, tabular)
+                .iter()
+                .filter(|line| !line.starts_with('#'))
+                .count();
+            assert_eq!(hits, records, "{sizes:?}: stream {tabular}");
+        }
+        assert!(!streams[&STREAM_ARCHIVE].is_empty(), "{sizes:?}");
+        let error = database_run(&[&words("0")[..], sizes].concat(), query)
+            .0
+            .unwrap_err();
+        assert!(
+            error.contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+            "{error}"
+        );
+    }
+}
+
 /// Each round of `psiblast` has the values of its own hit list, with the round: the highest and
 /// the total bit score of the round's HSP records of the subject.
 #[test]
@@ -548,13 +600,13 @@ fn a_subject_without_a_row_has_nulls() {
             q_idx: 1,
             s_idx: 2,
             occurrence: None,
-            row: Some(TableRow {
-                max_score: f64::INFINITY,
-                total_score: 1234.5,
-                query_cover: Some(7),
-                e_value: 1e-200,
-                percent_identity: 99.895,
-            }),
+            row: Some(TableRow::from_parts(
+                f64::INFINITY,
+                1234.5,
+                Some(7),
+                1e-200,
+                99.895,
+            )),
         },
         // A PHI-BLAST table under a query without letters (decision D-78-Q2): no cover, whose
         // text is NCBI's tabular `qcovs` there.
@@ -562,13 +614,7 @@ fn a_subject_without_a_row_has_nulls() {
             q_idx: 1,
             s_idx: 5,
             occurrence: Some(1),
-            row: Some(TableRow {
-                max_score: 60.5,
-                total_score: 110.5,
-                query_cover: None,
-                e_value: 1e-7,
-                percent_identity: 99.0,
-            }),
+            row: Some(TableRow::from_parts(60.5, 110.5, None, 1e-7, 99.0)),
         },
     ]);
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());

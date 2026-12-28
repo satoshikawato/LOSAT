@@ -216,7 +216,7 @@ fn refseq(accession: &str, version: Option<i32>) -> crate::seqid::model::ParsedS
 fn checked_past_cut(
     database: &BlastxDatabase,
     scopes: &crate::blastinput::query_batch::QueryScopes,
-    first: usize,
+    (first, prefetched): (usize, bool),
     (cut, every_list): (usize, bool),
     past: crate::seqid::model::ParsedSeqId,
 ) -> (
@@ -267,7 +267,7 @@ fn checked_past_cut(
     };
     let checked = titles.refuse_ids_of_queries(
         database,
-        (&batches, true, &shown),
+        (&batches, true, (&shown, prefetched)),
         &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
         &mut finds,
         &run,
@@ -290,7 +290,7 @@ fn a_query_found_past_the_cut_is_not_refused() {
         checked_past_cut(
             &database,
             &scopes,
-            0,
+            (0, true),
             (cut, every_list),
             refseq("XX_000009", Some(1)),
         )
@@ -302,34 +302,38 @@ fn a_query_found_past_the_cut_is_not_refused() {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
 // In outfmt 5, whose scope NCBI keeps for the run, a sequence past the cut whose id only a later
 // batch's query has: the scope does not hold that query at the batch's prefetch, which loads the
-// sequence. At the later batch, and at one after it, the scope finds the query.
+// sequence, and NCBI then searches the later query as that sequence (`Incompatible sequence
+// codings`, exit status 3): refused where the batch has a prefetch. A later query that the id finds
+// weakly is searched as itself. At the later batch, and at one after it, the scope finds the query.
 #[test]
-fn a_later_batchs_query_leaves_the_sequence_past_the_cut_loaded() {
+fn a_later_batchs_query_with_the_id_of_a_sequence_past_the_cut_is_refused() {
     use crate::blastinput::query_batch::QueryScopeSpan;
     let queries = ["ref|XX_000005.1|", "ref|XX_000009.1|", "ref|XX_000006.1|"];
     let scopes = scopes_of_queries(QueryScopeSpan::Run, &queries);
     let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
-    let check = |first| {
+    let check = |first, prefetched, version| {
         checked_past_cut(
             &database,
             &scopes,
-            first,
+            (first, prefetched),
             (1, false),
-            refseq("XX_000009", Some(1)),
+            refseq("XX_000009", version),
         )
     };
-    assert_eq!(check(0), (true, [1].into(), [].into()));
-    assert_eq!(check(1), (true, [1].into(), [1].into()));
-    assert_eq!(check(2), (true, [1].into(), [1].into()));
+    assert_eq!(check(0, true, Some(1)), (false, [1].into(), [].into()));
+    assert_eq!(check(0, false, Some(1)), (true, [1].into(), [].into()));
+    assert_eq!(check(0, true, None), (true, [1].into(), [].into()));
+    assert_eq!(check(1, true, Some(1)), (true, [1].into(), [1].into()));
+    assert_eq!(check(2, true, Some(1)), (true, [1].into(), [1].into()));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
 // A sequence past the cut whose load writes a text of a damaged taxonomy database: LOSAT's prefetch
-// leaves the load out where the scope surely finds a query, and loads the sequence as NCBI's where
-// only a later batch's query has its id: neither is refused. A find by a weak key (an id without
-// the version of the query's) is, where the load writes a text.
+// leaves the load out where the scope surely finds a query, which is not refused. A find by a weak
+// key (an id without the version of the query's) is, where the load writes a text.
 #[test]
 fn a_damaged_taxonomy_database_refuses_only_an_unsure_find_past_the_cut() {
     use crate::blastinput::query_batch::QueryScopeSpan;
@@ -340,10 +344,9 @@ fn a_damaged_taxonomy_database_refuses_only_an_unsure_find_past_the_cut() {
     assert!(damaged.taxdb.loads_write_texts(&damaged.db));
     let check = |database: &BlastxDatabase, first, versioned: bool| {
         let past = refseq("XX_000009", versioned.then_some(1));
-        checked_past_cut(database, &scopes, first, (1, false), past)
+        checked_past_cut(database, &scopes, (first, true), (1, false), past)
     };
     assert_eq!(check(&damaged, 1, true), (true, [1].into(), [1].into()));
-    assert_eq!(check(&damaged, 0, true), (true, [1].into(), [].into()));
     assert!(!check(&damaged, 1, false).0);
     let without = open_with_taxdb("x16_taxid", None, cwd);
     assert_eq!(check(&without, 1, false), (true, [1].into(), [1].into()));
@@ -368,7 +371,7 @@ fn a_name_that_ncbi_may_not_look_up_past_the_cut_is_refused() {
             accession: Some(accession.into()),
             ..Default::default()
         });
-        checked_past_cut(&database, &scopes, 0, (1, false), past)
+        checked_past_cut(&database, &scopes, (0, true), (1, false), past)
     };
     assert!(!check("AB12").0);
     assert_eq!(check("PIRW1"), (true, [1].into(), [1].into()));
@@ -775,4 +778,72 @@ fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
     let mut finds = BatchFinds::of_batch(0, 1);
     finds.seen.note_generated((0, 1), None, false);
     assert_eq!(joined(&finds), Ok(true));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:215
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+// A sequence past the cut (`zpApP`'s `ref|XP_000050.1|`) that also holds the Seq-id of the shown one
+// (`pP`'s `ref|NP_100001.1|`): the batch's prefetch loads both, so the report's lookup of the shown
+// Seq-id gives the other's record, in either order of the volumes. Not where a query of the batch
+// has the id of the one past the cut, which the prefetch then does not load.
+#[test]
+fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it() {
+    let shown_title = |volumes: [&str; 2], (shown, past): (usize, usize), found: bool| {
+        let name = volumes.map(|volume| fixture(&format!("../../db_search/multidb/{volume}")));
+        let database =
+            BlastxDatabase::open(name.join(" "), &ApplicationSettings::default()).unwrap();
+        let longest = database.x_check_stores().unwrap();
+        let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
+        let scope = crate::seqid::relation::QueryIndex::default;
+        let mut batches = one_query(&[(shown, 90), (past, 80)]);
+        let titles = ReportedSubjects::read_titles(
+            &database,
+            &batches,
+            true,
+            (false, Default::default()),
+            Default::default(),
+        )
+        .unwrap();
+        let cut = titles.cut_to_shown(&database, &mut batches, (1, false));
+        assert_eq!(cut.past, [past].into());
+        let mut finds = BatchFinds::of_batch(0, 1);
+        if found {
+            finds.unread.insert(past as u32);
+        }
+        let reported = ReportedSubjects::for_batch(
+            &database,
+            Subjects::Stream(super::super::x_db_stream::XStream {
+                db: &stream,
+                block: None,
+            }),
+            &mut batches,
+            titles,
+            true,
+            false,
+            false,
+            true,
+            false,
+            false,
+            shared::JoinedHits::default(),
+            false,
+            crate::report::tabular::PrintedIds::default(),
+            true,
+            crate::report::db_subject::ReportRead {
+                one_by_one: false,
+                batch: Some(0),
+                prefetch_fails: false,
+            },
+            cut,
+            (crate::report::db_subject::FormatThrow::Unread, None),
+            shared::HolderTables::default(),
+            (shared::PrefetchQueries::new(0, Some(0), &scope), &finds),
+        )
+        .unwrap();
+        let rank = usize::from(shown > past);
+        String::from_utf8(reported.records[rank].title.clone()).unwrap()
+    };
+    let (own, held) = ("ptitle 1 of the protein set", "p4 first line");
+    assert_eq!(shown_title(["pP", "zpApP"], (1, 2), false), held);
+    assert_eq!(shown_title(["zpApP", "pP"], (2, 0), false), held);
+    assert_eq!(shown_title(["pP", "zpApP"], (1, 2), true), own);
 }

@@ -2023,7 +2023,11 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             };
             titles.refuse_ids_of_queries(
                 database,
-                (results, options.gapped, &shown),
+                (
+                    results,
+                    options.gapped,
+                    (&shown, asks.prefetched && !unfetched),
+                ),
                 &queries,
                 &mut finds,
                 &run,

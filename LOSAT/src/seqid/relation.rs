@@ -2306,6 +2306,15 @@ impl<'a> FindsAtPrefetch<'a> {
     pub(crate) fn finds(self, keys: &ReportedKeys) -> bool {
         self.surely_finds(keys) || self.finds.holds_before(&keys.weak, self.end)
     }
+
+    /// Whether only a query of a later batch has the id itself of a reported sequence with the
+    /// keys `keys`: none of these queries, but one that the scope holds already. Never of the keys
+    /// alone, which are those of one batch.
+    pub(crate) fn found_later(self, keys: &ReportedKeys) -> bool {
+        matches!(self.finds, QueryFinds::Index(_))
+            && !self.surely_finds(keys)
+            && self.finds.holds_before(&keys.own, usize::MAX)
+    }
 }
 
 /// The keys of the ids of a scope's queries alone, sorted, own and weak in one block (apart by

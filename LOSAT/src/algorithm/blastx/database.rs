@@ -724,9 +724,12 @@ impl BatchTitles {
     /// finds a query for it there (`BatchQueries::at_prefetch`), NCBI's prefetch loads nothing of
     /// it (`BatchFinds::unread`); where only a later batch's query has its id (outfmt 5), the scope
     /// does not hold that query yet, and NCBI loads the sequence, whose ids its data loader then
-    /// keeps. Either way what LOSAT does not write of the find is no refusal, and LOSAT's prefetch
+    /// keeps. What LOSAT does not write of a find is no refusal there, and LOSAT's prefetch
     /// loads as NCBI's (`shared::prefetch_selection` leaves out a load that would write a text where
-    /// the scope surely finds a query). Refused is only a find that is neither noted nor sure
+    /// the scope surely finds a query). Refused is a sequence that the prefetch loads (`prefetched`)
+    /// and whose Seq-align id itself a later batch's query has (`BatchQueries::later_batch_has`):
+    /// NCBI's kept scope searches that query as the sequence, a protein, and ends there
+    /// (`Incompatible sequence codings`, exit status 3); and a find that is neither noted nor sure
     /// (`PrefetchFind::Unsure`), whose sequence LOSAT's prefetch loads: of a sequence whose load
     /// writes a text (`ParsedSubject::load_writes_text`), and by a name that NCBI's lookup may skip
     /// (`relation::asks_name_blockers`; every other weak find is NCBI's too), where NCBI may load
@@ -734,7 +737,7 @@ impl BatchTitles {
     pub(crate) fn refuse_ids_of_queries(
         &self,
         database: &BlastxDatabase,
-        (batches, gapped, shown): (&[BatchResults], bool, &ReportCut),
+        (batches, gapped, (shown, prefetched)): (&[BatchResults], bool, (&ReportCut, bool)),
         queries: &crate::blastinput::query_batch::BatchQueries<'_>,
         finds: &mut BatchFinds,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
@@ -771,8 +774,11 @@ impl BatchTitles {
                 run,
                 app,
             );
+            let refuses = read || prefetched && queries.later_batch_has(query, subject);
+            if refuses && checked.is_err() {
+                return checked;
+            }
             if read {
-                checked?;
                 continue;
             }
             let held = if finds.notes(ordinal) {
@@ -854,6 +860,12 @@ impl BatchFinds {
         self.seen.numbered_from(self.first)
     }
 
+    /// Whether the batch's prefetch loads nothing of the sequence `oid` past the lists that the
+    /// reports read (`unread`).
+    fn leaves_unread(&self, oid: usize) -> bool {
+        u32::try_from(oid).is_ok_and(|ordinal| self.unread.contains(&ordinal))
+    }
+
     /// Whether the finds hold a query of the batch for the sequence `ordinal`.
     fn notes(&self, ordinal: u32) -> bool {
         self.numbered().in_batch(0..self.queries)(ordinal)
@@ -901,7 +913,7 @@ fn shown_records(
         shared::PrefetchLookups::now(&database.taxdb),
     )
     .with_unread(past_cut);
-    for (&oid, subject) in parsed {
+    for (&oid, subject) in parsed.iter().filter(|(oid, _)| !past_cut.contains(oid)) {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
             loads.merged(),
@@ -1285,6 +1297,25 @@ impl ReportedSubjects {
         };
         let pairwise_reads = pairwise_reading.map(read_order).transpose()?;
         let mut pairwise_reads = pairwise_reads.into_iter().flatten();
+        // The sequences past the lists that the reports read, which NCBI's prefetch loads in one
+        // pass with those of the lists, by report: not one that the scope finds as a query there.
+        let past_lists = if past_cut.is_empty() {
+            Vec::new()
+        } else {
+            batches
+                .iter()
+                .flat_map(|batch| &batch.queries)
+                .map(|lists| {
+                    lists
+                        .iter()
+                        .filter(|list| super::report::reported(list, gapped))
+                        .map(|list| list.oid)
+                        .filter(|oid| past_cut.contains(oid))
+                        .filter(|&oid| !finds.leaves_unread(oid))
+                        .collect()
+                })
+                .collect()
+        };
         // The reports of one query batch, in its scope, with the walk's `m_Ids` for the batch's
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.
@@ -1320,6 +1351,7 @@ impl ReportedSubjects {
             (
                 // A subject that the batch's scope finds as a query is loaded by none of them.
                 &crate::report::db_subject::CallReads {
+                    prefetched: past_lists,
                     found: shared::found_keys(
                         seen,
                         report_lists

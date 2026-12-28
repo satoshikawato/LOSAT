@@ -1173,6 +1173,31 @@ impl<'a> BatchQueries<'a> {
             }
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3322-3333
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Whether a query of a later batch than that of the searched query `query`, and none of its
+    /// batch or before it, has the Seq-align id of the reported sequence `subject` itself, in the
+    /// scope that outfmt 5 keeps for the run. NCBI's prefetch of `query`'s batch then loads the
+    /// sequence, and the scope keeps what it resolved that id to: the later query with the same id
+    /// is searched as that sequence. A later query that the id finds weakly has another id, which
+    /// the scope resolves to that query itself.
+    pub(crate) fn later_batch_has(
+        &self,
+        query: usize,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        match self {
+            BatchQueries::Shown(scopes) => scopes
+                .at_prefetch(query)
+                .is_some_and(|finds| finds.found_later(subject.reported_keys())),
+            // A generated id is local, which nothing finds weakly.
+            BatchQueries::Generated(generated) => {
+                !generated.held_at_prefetch(subject) && generated.found(subject).is_some()
+            }
+        }
+    }
 }
 
 /// What NCBI's scope finds for a reported sequence at its batch's prefetch

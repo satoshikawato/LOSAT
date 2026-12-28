@@ -102,6 +102,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   private readonly asking = new Set<Promise<unknown>>();
   /** The engine's start of each argv, asked once (`printsOf`). */
   private readonly answers: ArgvAnswers;
+  /** The argv whose answer the form shows (`askPrintsSoon`), as JSON. */
+  private printsShown: string | undefined;
 
   protected constructor(
     protected readonly tool: ToolId,
@@ -365,8 +367,15 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     try {
       const busy = this.core.isBusy?.() === true;
       // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
-      await Promise.allSettled(this.askUnavailable(!busy));
-      if (!busy) await this.settleValidation();
+      // All at once with what the words print, so that one press waits for one download that fails, and then says so.
+      const prints = this.askPrints(this.state.get());
+      await Promise.allSettled([prints, ...this.askUnavailable(!busy)]);
+      await prints;
+      if (!busy) {
+        await this.settleValidation();
+        const { validation } = this.state.get();
+        if (validation.state === 'unavailable') throw new UnavailableError(validation.message);
+      }
       // The form is read once the engine has answered what its words print (the runs and the check's key read it), with no wait
       // after that before the press decides: a file read or an option changed meanwhile counts, and what it says is true.
       let state = this.state.get();
@@ -564,9 +573,10 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   }
 
   /**
-   * Asks it for a change of the form, and renders the form again when the answer for its words comes. The form shows the
-   * answer for these words (`ArgvAnswers.show`), which stays kept while the form does not change, however many other
-   * argvs the page asks.
+   * Asks it for a change of the form's words, and renders the form again when the answer for them comes. The form shows the
+   * answer for these words (`ArgvAnswers.show`), which stays kept while they do not change, however many other
+   * argvs the page asks. An ask that failed is not made again here: every change of the state after it, its own failure
+   * shown too, downloaded the engine file once more.
    */
   private askPrintsSoon(state: S): void {
     let argv: readonly string[];
@@ -575,6 +585,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     } catch {
       return;
     }
+    const key = JSON.stringify(argv);
+    if (key === this.printsShown) return;
+    this.printsShown = key;
     const known = this.answers.known(argv) !== undefined;
     const asked = this.answers.show(this, argv);
     if (known) return;
@@ -583,7 +596,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         const now = this.state.get();
         // The count of runs (`runCount`), the argv shown and what the form asks LOSAT read it: a new state for the same words, as
         // the answer is no part of it.
-        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === JSON.stringify(argv)) this.patch({});
+        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === key) this.patch({});
       },
       // A part of LOSAT that could not be loaded answers nothing: the check and the press ask again and say why.
       () => undefined,

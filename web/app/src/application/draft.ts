@@ -1705,6 +1705,11 @@ export class SearchDraft {
   }
 
   private async prepareAndEnqueue(): Promise<SubmitResult> {
+    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
+    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
+    // line WQA's D1 and D2, M1, 2026-11-19). What is still on its way at the press is waited for and not asked twice: a
+    // download asks three times itself before it fails, and the press then says so (line WPUB, 2026-12-29).
+    void this.askAgain();
     // Run never fetches, nor waits for a fetch that is running (fetchAccessions). A run that prints the command line's
     // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20): it is read once the
     // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before
@@ -1714,17 +1719,7 @@ export class SearchDraft {
       const problem = this.printsText() ? undefined : this.accessionProblem(role);
       if (problem !== undefined) return { ok: false, message: problem };
     }
-    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
-    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
-    // line WQA's D1 and D2, M1, 2026-11-19). A question still in flight at the press, which fails only after it, was not
-    // among those, and the next press then succeeded (its fourth review, L1): such a question is asked once more.
-    const failed = this.unavailableQuestions();
-    void this.askAgain();
     await this.idle();
-    if ([...this.unavailableQuestions()].some((question) => !failed.has(question))) {
-      void this.askAgain();
-      await this.idle();
-    }
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
@@ -2266,11 +2261,6 @@ export class SearchDraft {
     return [...formQuestions(state), ...sources];
   }
 
-  /** The questions that LOSAT could not answer and that are not asked again yet. */
-  private unavailableQuestions(): Set<string> {
-    return new Set(this.questions(this.state.get()).flatMap(({ key, unavailable }) => (unavailable === undefined ? [] : [key])));
-  }
-
   /**
    * Asks the engine for the options again if it could not answer them before. A validation that the engine answered
    * asks only this: a validation follows every index, also one that failed, which would otherwise be read again after
@@ -2400,6 +2390,7 @@ export class SearchDraft {
     const started = this.deps.now();
     // Kept for a source that cannot be read too: a byte order mark says why.
     let lead: InputLead | undefined;
+    let unavailable = false;
     try {
       // The source is added once: its other kind's index reads the same data (no second inflation of a .gz).
       // A compressed file is scanned while it is inflated; indexSource then answers at once.
@@ -2437,6 +2428,7 @@ export class SearchDraft {
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
       const overLimit = isInputOverLimit(error);
+      unavailable = isUnavailable(error);
       if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
@@ -2457,7 +2449,9 @@ export class SearchDraft {
     } finally {
       if (this.reads.get(task) === stop) this.reads.delete(task);
       this.refs.release(holder);
-      this.scheduleValidation();
+      // Not after a source that LOSAT could not read: the check would download the engine file once more, and one follows the
+      // next index, without which no run starts.
+      if (!unavailable) this.scheduleValidation();
     }
   }
 

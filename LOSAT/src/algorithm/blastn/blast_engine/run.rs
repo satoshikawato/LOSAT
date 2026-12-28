@@ -7161,6 +7161,12 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter.
+            .reading_tax_names(
+                !args.hits_only
+                    && crate::algorithm::common::database::TaxNameReads::NONE
+                        .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(

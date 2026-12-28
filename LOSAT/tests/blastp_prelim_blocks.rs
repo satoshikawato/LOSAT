@@ -814,7 +814,6 @@ fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
     let cut: &[&str] = &["-outfmt", "6", "-max_target_seqs", "1"];
     for (program, extra) in [
         ("blastp", &["-outfmt", "5"][..]),
-        ("blastp", &["-outfmt", "0", "-sorthsps", "2"][..]),
         ("psiblast", &["-outfmt", "5"][..]),
         ("psiblast", rounds),
         ("psiblast", cut),

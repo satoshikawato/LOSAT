@@ -546,13 +546,9 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
     }
 }
 
-// No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives
-// (NCBI's scans of a scope's Bioseqs and of a report's queries with `CSeq_id::Match`), for ids that
-// `compare` finds the same across alternatives, versions, letter case and a local id's string and
-// number, while entries are added between lookups, with a test of its own beside `compare`
-// (`blast_formatter::structured`'s counts), and for entries of several ids (a Bioseq's).
-#[test]
-fn match_index_finds_the_first_entry_that_a_scan_finds() {
+/// Seq-ids of every alternative whose pairs `compare` finds the same, different or not
+/// comparable, for the tests of what [`MatchIndex`] and [`BioseqLines`] find.
+fn assorted_ids() -> Vec<ParsedSeqId> {
     use crate::seqid::model::{GiimportId, IdPat};
     let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
         name: name.map(|s| s.as_bytes().to_vec()),
@@ -585,7 +581,7 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
             },
         })
     };
-    let ids = [
+    vec![
         // Versions: `X.1` and `X.2` both match `X`, not each other.
         ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(1))),
         ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(2))),
@@ -638,7 +634,17 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
         ParsedSeqId::Genbank(text(Some("AB000015"), Some("LOCUS1"), Some(3))),
         ParsedSeqId::Ddbj(text(None, Some("locus1"), Some(2))),
         ParsedSeqId::Embl(text(Some("AB000017"), Some("LOCUS1"), None)),
-    ];
+    ]
+}
+
+// No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives
+// (NCBI's scans of a scope's Bioseqs and of a report's queries with `CSeq_id::Match`), for ids that
+// `compare` finds the same across alternatives, versions, letter case and a local id's string and
+// number, while entries are added between lookups, with a test of its own beside `compare`
+// (`blast_formatter::structured`'s counts), and for entries of several ids (a Bioseq's).
+#[test]
+fn match_index_finds_the_first_entry_that_a_scan_finds() {
+    let ids = assorted_ids();
     let same = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
     // Entries of one id, added one by one; every id is looked up after each add, with the test
     // alone and with a condition of the caller's.
@@ -715,6 +721,42 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
     assert!(ids
         .iter()
         .all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+// The line of each id's Bioseq by the ids' keys is that of the scan of the lines, also where a
+// line before the id's own holds it (a name alone, an accession without a version, the local form
+// of its label) and where the first comparable id of its own line is another.
+#[test]
+fn bioseq_lines_give_the_line_of_a_scan() {
+    let mut ids = assorted_ids();
+    ids.push(ParsedSeqId::Local(ObjectId::Str(b"AB000015.2".to_vec())));
+    ids.push(ParsedSeqId::Local(ObjectId::Id(7)));
+    let reversed: Vec<ParsedSeqId> = ids.iter().rev().cloned().collect();
+    let mut earlier = 0;
+    for ids in [&ids, &reversed] {
+        for width in 1..=3 {
+            for from in 0..ids.len() {
+                let deflines = ids[from..].chunks(width).map(|ids| BlastDefline {
+                    ids: ids.to_vec(),
+                    ..BlastDefline::default()
+                });
+                let set = DeflineSet {
+                    deflines: deflines.collect(),
+                    utf8: false,
+                };
+                let lines = BioseqLines::new(&set.deflines);
+                for (at, id) in ids.iter().enumerate() {
+                    let line = lines.of(id);
+                    assert_eq!(line, set.bioseq_defline(id), "{id:?} of {set:?}");
+                    earlier += usize::from(
+                        at >= from && line.is_some_and(|line| line < (at - from) / width),
+                    );
+                }
+            }
+        }
+    }
+    assert!(earlier > 0);
 }
 
 // No NCBI counterpart: a `MatchIndex` lookup tests an entry after the first of a key exactly where

@@ -5633,6 +5633,17 @@ fn bioseq_subject_names<'s>(
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;
+    let shown = |id: &ParsedSeqId| {
+        let mut fasta = Vec::new();
+        crate::seqid::label::fasta(id, &mut fasta);
+        fasta == names.id
+    };
+    if (bioseq.ids()).any(|id| scope.first_of_another_type(id) && shown(id)) {
+        return Err(refused(
+            "a subject Bioseq whose GenBank, EMBL or DDBJ id NCBI BLAST+ writes with the type of \
+             an earlier Bioseq's accession of the same prefix and digit count",
+        ));
+    }
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`
     // archive) emits its own `HitDescr` with no `<accession>` when its best id is local.
     if names.descriptions.is_empty() {

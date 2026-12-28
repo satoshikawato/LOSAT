@@ -565,7 +565,7 @@ fn entry_bioseqs<'a>(
                 if let Some(id) = bioseq_set_id(set) {
                     if let Err(repeated) = set_ids.attach(id) {
                         // The Bioseqs attached before the set.
-                        check_entry_ids(&queries, role)?;
+                        check_entry_ids(queries.iter().map(|query| query.bioseq), role)?;
                         return Err(RenderError::Exception(repeated));
                     }
                 }
@@ -575,7 +575,7 @@ fn entry_bioseqs<'a>(
         }
         Ok(())
     })?;
-    check_entry_ids(&queries, role)?;
+    check_entry_ids(queries.iter().map(|query| query.bioseq), role)?;
     Ok((queries, rule))
 }
 
@@ -598,16 +598,19 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
     function: Some("ncbi::objects::CTSE_Info::x_SetBioseqIds"),
 };
 
-/// `AddTopLevelSeqEntry` of the entry's Bioseqs `queries` (all of them, or those attached before a
+/// `AddTopLevelSeqEntry` of the entry's Bioseqs `bioseqs` (all of them, or those attached before a
 /// Bioseq-set id that throws, [`entry_bioseqs`]): their ids are indexed in order by their handles,
 /// and an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
 /// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
 /// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The ids are read
-/// from the entry's `queries` as they are checked. The refusals name the `role` of the Bioseqs.
-fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), RenderError> {
+/// from the entry's Bioseqs as they are checked. The refusals name the `role` of the Bioseqs.
+fn check_entry_ids<'a>(
+    bioseqs: impl Iterator<Item = Bioseq<'a>> + Clone,
+    role: &str,
+) -> Result<(), RenderError> {
     let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
-    for (index, query) in queries.iter().enumerate() {
-        for id in query.bioseq.ids() {
+    for (index, bioseq) in bioseqs.clone().enumerate() {
+        for id in bioseq.ids() {
             let Some(key) = handle_key(id, role)? else {
                 continue;
             };
@@ -615,12 +618,8 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
                 seen.insert(key, index);
                 continue;
             };
-            let first = queries[first].bioseq;
-            if !first
-                .ids()
-                .chain(query.bioseq.ids())
-                .all(handle_fasta_is_own)
-            {
+            let first = (bioseqs.clone().nth(first)).expect("a Bioseq read before");
+            if !first.ids().chain(bioseq.ids()).all(handle_fasta_is_own) {
                 return Err(RenderError::Unsupported(
                     "the same Seq-id twice in one entry of the queries, spelled by another entry's id"
                         .into(),
@@ -634,12 +633,23 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
                     "duplicate Bioseq id {} present in\n  seq1: {}\n  seq2: {}",
                     String::from_utf8_lossy(&text),
                     id_string(first.ids()),
-                    id_string(query.bioseq.ids())
+                    id_string(bioseq.ids())
                 ),
             )));
         }
     }
     Ok(())
+}
+
+/// [`check_entry_ids`] of a Bioseq that is an entry of its own (a `role` Bioseq of an archive's
+/// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
+/// depends on the ids made before it, leaves it unchecked.
+pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
+    let decided = || bioseq.ids().all(|id| mask_handle_key(id).is_ok());
+    if bioseq.ids().nth(1).is_none() || !decided() {
+        return Ok(());
+    }
+    check_entry_ids(std::iter::once(bioseq), role)
 }
 
 /// `CBioseq_Info::IdString` of ids whose handles spell them as they are.

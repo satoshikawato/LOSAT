@@ -47,7 +47,9 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::fields;
 use crate::report::archive::options::{ParamValue, RemoteOptions};
 use crate::report::archive::read::options::{archive_request, BuiltOptions, EProgram};
-use crate::report::archive::read::queries::{check_setup_letters, RenderError, SubjectSetup};
+use crate::report::archive::read::queries::{
+    check_bioseq_ids, check_setup_letters, RenderError, SubjectSetup,
+};
 use crate::report::archive::read::request::{Bioseq, ParamSet, Queries, Request, Subject};
 use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
@@ -1857,6 +1859,9 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
             if bioseqs.iter().any(|bioseq| bioseq.ids().next().is_none()) {
                 return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into());
             }
+            for &bioseq in &bioseqs {
+                add_bioseq(bioseq, "query Bioseq")?;
+            }
             bioseqs.len()
         }
     };
@@ -1867,6 +1872,21 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
         .into());
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:202-209, 235-240
+// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-904
+/// The request's Bioseq `bioseq` added to NCBI's scope: two ids of one handle in it
+/// (`gb|AB000001.1|` and `emb|AB000001.1|`, `lcl|a` and `lcl|A`) throw, and the run ends before
+/// the object's first byte (NCBI BLAST+ 2.17.0 exit status 255, every output format).
+fn add_bioseq(bioseq: Bioseq<'_>, role: &str) -> anyhow::Result<()> {
+    check_bioseq_ids(bioseq, role).map_err(|error| match error {
+        RenderError::Exception(exception) => NativeError::exception(&exception).into(),
+        RenderError::Unsupported(_) | RenderError::Write(_) => Refusal::UnreadArchive(format!(
+            "a {role} that holds two Seq-ids that NCBI BLAST+ takes as one, on which it stops"
+        ))
+        .into(),
+    })
 }
 
 /// What NCBI dereferences for a query Bioseq without an id.
@@ -1887,6 +1907,7 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
         if bioseq.length().is_none() {
             return Err(invalid_archive());
         }
+        add_bioseq(*bioseq, "-subject Bioseq")?;
     }
     if bioseqs.is_empty() {
         return Err(Refusal::Undecided("the first subject of a request without one").into());

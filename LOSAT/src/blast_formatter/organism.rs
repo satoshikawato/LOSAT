@@ -93,7 +93,8 @@ fn check_taken(taken: &[(usize, usize)], parsed: &[Option<Arc<ParsedSubject>>]) 
 /// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
 /// the subject of the last HSP it took, or of a subject whose Seq-align id matches it
 /// (`tax_report::SubjectTable::same`: the subjects of one source, or
-/// `db_subject::joined_in_reports` of the parsed subjects `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
+/// `db_subject::joined_in_reports` of the parsed subjects `parsed`). Of `pairs`, the distinct
+/// Seq-align subject ids of one query with their subjects,
 /// refused where the two can differ: two ids of one subject (an id with itself too) that do not
 /// match, or ids of two subjects that match where the subjects do not join, or the other way.
 fn check_skips(
@@ -392,6 +393,11 @@ pub(super) fn print_object(
                     subject
                 }
             };
+            // Noted before the scores are read: NCBI takes an HSP whose scores do not read too, and
+            // throws there, where the walk could skip it.
+            if skipped.is_none() {
+                taken.extend(previous.held().map(|before| (before, subject)));
+            }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores
@@ -438,7 +444,6 @@ pub(super) fn print_object(
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
             };
             if skipped.is_none() {
-                taken.extend(previous.held().map(|before| (before, subject)));
                 let found = found.map(|bioseq| Some((bioseq, scope.deflines_field(source))));
                 previous.step_ended(id, subject, found, &align);
             }

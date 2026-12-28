@@ -217,11 +217,14 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
+    let prefetches = read.is_some();
     let prefetch = read
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();
+    // The prefetch resolved the handle of every subject id before the first record.
+    let resolved = prefetches && !prefetch.threw;
 
     let spec = SamSpec::parse(&inputs.choice.spec);
     let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
@@ -314,7 +317,7 @@ pub(super) fn print_object(
             inputs
                 .loaders
                 .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
-            let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
+            let slot = slots.slot_of((subject_id, source), &subjects, (&scope, resolved), spec)?;
             records.push(ReadRecord {
                 slot,
                 dense_seg: align.pair_dense_seg().map_err(read_stop)?,
@@ -337,9 +340,14 @@ pub(super) fn print_object(
         };
         let entry = lookups.entry(&queries, named);
         let length = query_reference_length(entry.length)?;
+        let name = forced_accession(query_id, entry.scope_ids());
+        // A query id that no query Bioseq holds, but a `-subject` Bioseq.
+        if named >= queries.len() && db.is_none() && scope.named_otherwise(query_id, name) {
+            return Err(refused(NAMED_OTHERWISE));
+        }
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
-                id: SeqId::Db(forced_accession(query_id, entry.scope_ids())),
+                id: SeqId::Db(name),
                 // The search's range, which only the search's Dense-segs read (the archive's
                 // are made; the records take `SamSequence::length`): a length past the `i32`
                 // range keeps `i32::MAX`, never a negative value.
@@ -463,6 +471,11 @@ pub(super) fn print_object(
     }
 }
 
+/// The refusal of a Seq-id that NCBI's formatter names by another sequence than the one whose
+/// letters and length its record shows (`ScopeBioseqs::named_otherwise`).
+const NAMED_OTHERWISE: &str = "a Seq-id without a version that NCBI BLAST+ names by one Bioseq \
+     of the request and reads in another, which it found before for an id that matches it";
+
 /// The refusal of the texts of the loads around a subject whose Bioseq handle throws
 /// (`HandleThrows`), where the prefetch did not load the subjects.
 const HANDLE_THROW_TEXTS: &str = "database sequences that NCBI BLAST+'s SAM formatter loads \
@@ -500,15 +513,15 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
 
 impl<'a> Slots<'a> {
     /// The slot of the Seq-align subject id `id` of the subject `source`, made where no Seq-align
-    /// before had it. With `SR` (the subjects are the references), a subject named by a second
+    /// before had it. `resolved`: whether the prefetch looked every subject id up; else an id
+    /// that NCBI names otherwise is refused (`ScopeBioseqs::named_otherwise`). With `SR` (the subjects are the references), a subject named by a second
     /// id is refused: NCBI lists a reference in `@SQ` once per Bioseq within a query
     /// (`m_KnownRefSeqs`) and once per Seq-id across the queries (`CSAM_Headers::AddSequence`).
     fn slot_of(
         &mut self,
-        id: &'a ParsedSeqId,
-        source: usize,
+        (id, source): (&'a ParsedSeqId, usize),
         subjects: &Subjects<'_>,
-        scope: &ScopeBioseqs<'_, '_>,
+        (scope, resolved): (&ScopeBioseqs<'_, '_>, bool),
         spec: SamSpec,
     ) -> Result<usize> {
         if let Some(&slot) = self.of_id.get(id) {
@@ -542,6 +555,10 @@ impl<'a> Slots<'a> {
                 forced_accession(id, bioseq.ids()).clone()
             }
         };
+        let of_request = BioseqKey::of_subject(&subjects.sources[source]).is_some();
+        if !resolved && of_request && scope.named_otherwise(id, &name) {
+            return Err(refused(NAMED_OTHERWISE));
+        }
         let slot = self.names.len();
         self.of_id.insert(id, slot);
         self.names.push(name);

@@ -4305,8 +4305,8 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 /// another whose ids match and in a hit of its own (`bioseq_in_hits`). NCBI's `CAlnMix` makes the
 /// rows per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first row
 /// takes the segment that its sort by length places first); LOSAT's rows are per hit, in the hits'
-/// order, also of two that the sort joins (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
-/// database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
+/// order, also of two that the sort joins (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013,
+/// `lcl|nowhere`, AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
 /// DBID ad-DBID-96). The pairwise format shows each hit as NCBI does, two of matching ids that a
 /// sort puts next to each other as one (`hits_after_sort`).
 fn refuse_bioseq_in_rows(

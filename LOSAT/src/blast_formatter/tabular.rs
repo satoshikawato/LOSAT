@@ -51,7 +51,9 @@ use crate::report::archive::read::queries::seq_vector::{RowVector, SeqMap};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
-use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::db_subject::{
+    forced_accession, is_acc_ver, pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk,
+};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
 use crate::report::query_anchored::{display_reads, DisplayRead, GroupEnd};
@@ -1627,6 +1629,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// those of the first object that XML2/JSON's one scope keeps, else none, from the start
     /// (`LoaderRun::object_ranks`).
     ranks: OnceCell<Arc<HandleRanks>>,
+    /// The type of the first id of each family of packed accessions of the request
+    /// ([`Self::first_of_another_type`], which makes it at its first question).
+    first_types: OnceCell<FxHashMap<PackedGenbankFamily, u8>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -2103,6 +2108,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             tied: TiedSubjects::default(),
             added_handles: Default::default(),
             ranks: (loaders.object_ranks()).map_or_else(OnceCell::new, OnceCell::from),
+            first_types: OnceCell::new(),
             handles: handles.map(RefCell::new),
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
@@ -2767,6 +2773,73 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             }
             _ => self.row_query(id, None, lookups, inputs, subjects),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
+    /// Whether NCBI writes the id `id` of a Bioseq of the request, from its handle, with another
+    /// type than its own: GenBank, EMBL and DDBJ ids whose accessions pack alike
+    /// (`packed_genbank_family`) have one record, of the type of the first that the run makes a
+    /// handle of. The request's Bioseqs make the first handles, in the order of
+    /// [`request_ranks`] (cells `f_eg`, `f_ge2` and `f_q` of review 16, NCBI BLAST+ 2.17.0 rc 0:
+    /// `gb|AB000009.1|` after `emb|AB000001.1|` is written `emb|AB000009.1|`).
+    pub(super) fn first_of_another_type(&self, id: &ParsedSeqId) -> bool {
+        let Some(family) = packed_genbank_family(id) else {
+            return false;
+        };
+        let types = self.first_types.get_or_init(|| {
+            let mut types = FxHashMap::default();
+            let queries = request_bioseqs(self.queries);
+            for id in queries
+                .chain(self.subjects.iter().copied())
+                .flat_map(Bioseq::ids)
+            {
+                if let Some(family) = packed_genbank_family(id) {
+                    types.entry(family).or_insert(id.alternative());
+                }
+            }
+            types
+        });
+        types
+            .get(&family)
+            .is_some_and(|&first| first != id.alternative())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2743-2786
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1540-1546
+    /// Whether NCBI's `CScope::GetAccVer` can name `id` otherwise than `name`, the name that the
+    /// Bioseq which the scope finds for it gives (`forced_accession`): of an id whose own handle no
+    /// lookup resolved before, it reads the Bioseq that the data sources find, the query Bioseqs'
+    /// first, not the one that the scope found before for another id that matches it (cell
+    /// `mf3_d60_bnu_gall` of review 16, NCBI BLAST+ 2.17.0 rc 0: `gb|AB000001|` after
+    /// `gb|AB000001.1|NAMEX`). The lookup of a query location's id resolves its handle first.
+    pub(super) fn named_otherwise(&self, id: &ParsedSeqId, name: &ParsedSeqId) -> bool {
+        if is_acc_ver(id) {
+            return false;
+        }
+        let entry = self.id_entry(id);
+        let otherwise = self.with_blockers(|blockers| {
+            if (self.query_bioseqs_holding(&entry, id, blockers)).is_some() {
+                return false;
+            }
+            let found = subject_finds(
+                &self.subject_ids,
+                None,
+                (self.subjects, self.tied),
+                &entry.own,
+                id,
+                blockers,
+                || self.handle_ranks(),
+            );
+            match found.or_else(SubjectMiss::taken) {
+                Ok(Some(Finds::One(at))) => forced_accession(id, self.subjects[at].ids()) != name,
+                Ok(Some(Finds::Several)) => true,
+                Ok(None) | Err(_) => false,
+            }
+        });
+        otherwise
+            && !(self.queries.iter())
+                .filter_map(|query| query.location.as_ref())
+                .any(|location| handle_key(location) == handle_key(id))
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now
@@ -7991,9 +8064,8 @@ const UNRESOLVED_FRAME: &str =
 /// its pruning reads; empty elsewhere): NCBI makes that report's `Hit`s at the flush, after this
 /// object's prefetch and before the result sets of this object that join or follow it, so the rows
 /// of `held` are the first of the plan's result sets and the prefetch does not read them; and of an
-/// XML2/JSON
-/// object 2..N of query locations, the query data source of its scope (`query_bioseqs`: the
-/// held reports' query Bioseqs and the earlier objects' that its lookups find), which the
+/// XML2/JSON object 2..N of query locations, the query data source of its scope (`query_bioseqs`:
+/// the held reports' query Bioseqs and the earlier objects' that its lookups find), which the
 /// lookups of its replay ask first, as those of query Bioseqs ask theirs
 /// (`ScopeBioseqs::query_bioseqs_holding`; `None` elsewhere), and the object's table of its
 /// Seq-ids so far (`table`), which the scope of its query locations takes ([`located_in`]), so that

@@ -8854,6 +8854,11 @@ impl<'t, 'a, T: Copy> PreviousTaxId<'t, 'a, T> {
         }
     }
 
+    /// What the previous id's HSP holds.
+    pub(super) fn held(&self) -> Option<T> {
+        self.previous.map(|(_, held)| held)
+    }
+
     /// What the previous id's HSP holds where the subject id `id` matches it: the HSP is then
     /// skipped before its lookup, and is that one's subject.
     pub(super) fn skipped(&self, id: &ParsedSeqId) -> Option<T> {

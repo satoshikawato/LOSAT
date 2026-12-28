@@ -341,6 +341,9 @@ struct PlannedQuery<'a> {
     /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
     /// DBID s7wk-a11).
     hits_by_runs: bool,
+    /// Where `hits_by_runs` and the sort joins hits, the hit that names each (`hits_after_sort`);
+    /// else empty.
+    sorted_into: Vec<u32>,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -548,6 +551,7 @@ impl PlannedQuery<'_> {
                     .find(|&&(_, of)| of == joined)
                     .map_or(at, |&(align, _)| self.align_s_idx[align] as usize),
             };
+            let hit = self.sorted_into.get(hit).map_or(hit, |&into| into as usize);
             Some(Arc::new(
                 parsed.in_hit(u32::try_from(hit).unwrap_or(u32::MAX)),
             ))
@@ -2097,7 +2101,7 @@ pub(super) fn print_object(
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
-        let pq = PlannedQuery {
+        let mut pq = PlannedQuery {
             aligns,
             align_s_idx,
             runs,
@@ -2109,6 +2113,7 @@ pub(super) fn print_object(
             hits,
             joined_aligns,
             hits_by_runs,
+            sorted_into: Vec::new(),
             end: end.map(Box::new),
             unread_from,
             placeholders,
@@ -2130,6 +2135,7 @@ pub(super) fn print_object(
             may_list: AtomicBool::new(false),
             lists_in_scores: AtomicBool::new(false),
         };
+        pq.sorted_into = hits_after_sort(&pq, (sort, tblastx));
         if held_in_hits && view != PairwiseView::Pairwise {
             let count = if psi_task { usize::MAX } else { num_alignments };
             refuse_bioseq_in_rows(&pq, &subjects.sources, (sort, tblastx, count))?;
@@ -3174,6 +3180,31 @@ fn report_hits(pq: &PlannedQuery<'_>, sort: (ReportSort, bool)) -> Option<Vec<Ve
     Some(joined_hits(&pq.aligns, hits))
 }
 
+/// The hit that shows each hit of `pq` after its sort where a hit's subject does not say it
+/// (`PlannedQuery::hits_by_runs`): the first of those that the sort joins (`report_hits`). Empty
+/// where it joins none, and where it joins two that follow each other before the sort too, which
+/// the writer would join before it sorts (`refuse_unnamed_hits` refuses those).
+fn hits_after_sort(pq: &PlannedQuery<'_>, (sort, tblastx): (ReportSort, bool)) -> Vec<u32> {
+    if !(pq.hits_by_runs && sort.sorts()) {
+        return Vec::new();
+    }
+    let Some(hits) = report_hits(pq, (sort, tblastx)) else {
+        return Vec::new();
+    };
+    let mut into: Vec<u32> = (0u32..).take(pq.hits).collect();
+    for hit in &hits {
+        let first = pq.align_s_idx[hit[0]];
+        for &align in hit {
+            into[pq.align_s_idx[align] as usize] = first;
+        }
+    }
+    let joins = (0u32..).zip(&into).any(|(hit, &into)| hit != into);
+    if !joins || into.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Vec::new();
+    }
+    into
+}
+
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
 /// is TBLASTX), each the indices of its Seq-aligns (`aligns`) in the sort's order
 /// (`QueryGroup::sorted_reads`), two that then follow each other one where `joins` of their runs;
@@ -4047,9 +4078,8 @@ const SKIP_RENAMES: &str = "a hit that shows several Bioseqs, where NCBI BLAST+ 
 ///    (`gb||LOCN` and `gb|XY000002.1|`, joined in the archive by `gb|XY000002.1|LOCN` between
 ///    them): NCBI shows two hits (`SORT_SPLITS`);
 /// 2. a sort puts two hits of matching ids next to each other that the writer does not join, as
-///    in a query with a hit of several Bioseqs (`ParsedSubject::in_hit`)
-///    or of one Bioseq in two hits: NCBI shows one (`SORT_JOINS`; of subjects that no sequence
-///    holds `hits_of_one_subject` asked it before);
+///    where they follow each other before the sort too (`hits_after_sort`): NCBI shows one
+///    (`SORT_JOINS`; of subjects that no sequence holds `hits_of_one_subject` asked it before);
 /// 3. outfmt 0, sorted or not, skips the hit's first Seq-aligns and the first that it shows is of
 ///    another Bioseq (`SKIP_RENAMES`).
 ///
@@ -4275,10 +4305,10 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 /// another whose ids match and in a hit of its own (`bioseq_in_hits`). NCBI's `CAlnMix` makes the
 /// rows per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first row
 /// takes the segment that its sort by length places first); LOSAT's rows are per hit, in the hits'
-/// order (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
+/// order, also of two that the sort joins (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013, `lcl|nowhere`, AB000013 of a
 /// database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
-/// DBID ad-DBID-96). The pairwise format shows each hit as NCBI does; where a sort puts two hits
-/// of matching ids next to each other, `refuse_unnamed_hits` refuses it.
+/// DBID ad-DBID-96). The pairwise format shows each hit as NCBI does, two of matching ids that a
+/// sort puts next to each other as one (`hits_after_sort`).
 fn refuse_bioseq_in_rows(
     pq: &PlannedQuery<'_>,
     sources: &[SubjectSource],

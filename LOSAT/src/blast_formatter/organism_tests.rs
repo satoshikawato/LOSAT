@@ -33,6 +33,10 @@ fn the_skips_are_checked_against_ncbis_match_of_the_seq_align_ids() {
         not_covered(&error).map(|(format, _)| format),
         Some(ORGANISM_FORMAT)
     );
+    // The same where the plan has the previous HSP of each HSP that NCBI takes.
+    check_taken(&[(0, 1), (1, 0)], &[]).unwrap();
+    let error = check_taken(&[(0, 1), (1, 1)], &[]).unwrap_err();
+    assert!(format!("{error:#}").contains(ONE_TAKEN_AS_TWO));
     // Matching ids of two subjects without parsed Seq-ids: NCBI skips, LOSAT does not.
     let error = check_skips(&[(&a, 0), (&a2, 1)], &[]).unwrap_err();
     assert_eq!(

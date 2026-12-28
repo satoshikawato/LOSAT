@@ -60,6 +60,34 @@ fn report_stop(stop: Stop) -> Result<Stop> {
     }
 }
 
+/// LOSAT's reason where its report skips an HSP that NCBI's takes, by the HSP's subject.
+const ONE_TAKEN_AS_TWO: &str = "Seq-aligns of one subject under ids that do not match, which \
+     NCBI BLAST+ takes as two subjects";
+
+/// LOSAT's reason where its report and NCBI's differ in the skip of an HSP of another subject.
+const TWO_TAKEN_AS_ONE: &str = "Seq-aligns of two subjects whose ids match where the sequences \
+     are not taken as one, or the other way";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+/// `check_skips` where the plan knows the HSP that NCBI's previous id is of (`PreviousTaxId`; no
+/// database): `taken` holds, for each HSP that NCBI takes after one, that one's subject and its
+/// own. The report's walk has the same previous HSP, so it differs only where it skips one of
+/// these: an HSP that NCBI skips has the previous one's subject in the plan.
+fn check_taken(taken: &[(usize, usize)], parsed: &[Option<Arc<ParsedSubject>>]) -> Result<()> {
+    let parsed_of = |subject: usize| parsed.get(subject).and_then(Option::as_deref);
+    for &(previous, subject) in taken {
+        if previous == subject {
+            return Err(refused(ONE_TAKEN_AS_TWO));
+        }
+        if let (Some(a), Some(b)) = (parsed_of(previous), parsed_of(subject)) {
+            if joined_in_reports(a.alignment_id(), b.alignment_id()) {
+                return Err(refused(TWO_TAKEN_AS_ONE));
+            }
+        }
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
 /// The check that LOSAT's report skips the HSPs that NCBI's skips. NCBI's skips an HSP whose
 /// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
@@ -79,10 +107,7 @@ fn check_skips(
     for ids in by_subject.values() {
         for (at, a) in ids.iter().enumerate() {
             if ids[at..].iter().any(|b| compare(a, b) != Sic::Yes) {
-                return Err(refused(
-                    "Seq-aligns of one subject under ids that do not match, which NCBI BLAST+ \
-                     takes as two subjects",
-                ));
+                return Err(refused(ONE_TAKEN_AS_TWO));
             }
         }
     }
@@ -115,10 +140,7 @@ fn check_skips(
                     (Some(x), Some(y)) if joined_in_reports(x.alignment_id(), y.alignment_id())
                 );
                 if matched != joined {
-                    return Err(refused(
-                        "Seq-aligns of two subjects whose ids match where the sequences are \
-                         not taken as one, or the other way",
-                    ));
+                    return Err(refused(TWO_TAKEN_AS_ONE));
                 }
             }
         }
@@ -284,6 +306,8 @@ pub(super) fn print_object(
     // before it.
     let mut planned: Vec<Vec<TaxHsp>> = Vec::with_capacity(sets.len());
     let mut pairs: Vec<Vec<(&ParsedSeqId, usize)>> = Vec::with_capacity(sets.len());
+    // `check_taken`'s of every query.
+    let mut taken: Vec<(usize, usize)> = Vec::new();
     // Per query, the Seq-aligns that do not read: the positions in its HSPs (`TaxReport::with_seen`'s
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
@@ -414,6 +438,7 @@ pub(super) fn print_object(
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
             };
             if skipped.is_none() {
+                taken.extend(previous.held().map(|before| (before, subject)));
                 let found = found.map(|bioseq| Some((bioseq, scope.deflines_field(source))));
                 previous.step_ended(id, subject, found, &align);
             }
@@ -511,8 +536,16 @@ pub(super) fn print_object(
             }
         }
     }
-    for query in &pairs {
-        check_skips(query, &parsed)?;
+    // A line without a Seq-id is read again by the subject alone (`tax_report::read_again`).
+    let lineless = |at| {
+        (records.request_deflines(at)).is_some_and(|lines| lines.tax_walk_meets_lineless_line())
+    };
+    if db.is_none() && !(0..parsed.len()).any(lineless) {
+        check_taken(&taken, &parsed)?;
+    } else {
+        for query in &pairs {
+            check_skips(query, &parsed)?;
+        }
     }
     // The subjects of the HSPs with a list follow the sources' own (`listed_subject`): NCBI reads
     // the list of each Seq-align that starts a run, so one source may show other lines in

@@ -2242,7 +2242,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     // `lcl|AB12|gb||AB12` and `pir|AB12|` NCBI takes for one Bioseq (the packed accession finds
     // gb||AB12 by its name): its two hits name that Bioseq under the Seq-ids pir|AB12| and
     // gb||AB12, which do not match. NCBI writes -outfmt 1 to 4 and 18 (exit status 0, its bytes
-    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_hits`) and 18
+    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_rows`) and 18
     // by the organism report's `check_skips` (line RG-KB item 12i-d; lifting is line RG-F3's item
     // F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
     RefusedRow {
@@ -2289,8 +2289,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     // and lcl|AB12 name one database sequence (aAh's, which holds both ids): NCBI writes each
     // hit's description line by its own Seq-align id (`CShowBlastDefline`), LOSAT one subject per
     // sequence (`Subjects`). NCBI writes every row (exit status 0, its bytes stay in `ncbi/`);
-    // LOSAT refuses -outfmt 0 by `refuse_hit_of_another_line` (line RG-KB item 12i-d2), 1 to 4 by
-    // `refuse_bioseq_in_hits` and 18 by the organism report's `check_skips`, as kb12id_n_s1.
+    // LOSAT refuses -outfmt 0 to 4 by `refuse_hit_of_another_line` (line RG-KB item 12i-d2) and 18 by
+    // the organism report's `check_skips`, as kb12id_n_s1.
     RefusedRow {
         program: "blast_formatter",
         name: "kb12id2_al3_0",
@@ -2321,7 +2321,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits",
+        losat_err: "another id of a database sequence",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2329,7 +2329,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits",
+        losat_err: "another id of a database sequence",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2337,7 +2337,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits",
+        losat_err: "another id of a database sequence",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2345,7 +2345,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits",
+        losat_err: "another id of a database sequence",
     },
     RefusedRow {
         program: "blast_formatter",

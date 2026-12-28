@@ -6,13 +6,91 @@ Blast4-archive ::= {
       service "plain",
       queries bioseq-set {
         seq-set {
-seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } }
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              title "query one"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 105,
+              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            }
+          }
         }
       },
-      subject sequences { { id { genbank { accession "AB000001", version 1 } }, descr { title "TITLE one" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { genbank { accession "AB000001" } }, descr { title "TITLE two" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { genbank { accession "AB000009", version 1 } }, descr { title "TITLE nine" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { genbank { accession "AB000008", version 1 } }, descr { title "TITLE eight" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEEWLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } } },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "AB000001",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE one"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000001"
+            }
+          },
+          descr {
+            title "TITLE two"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000009",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE nine"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "AB000008",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE eight"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEEWLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        }
+      },
       algorithm-options {
         {
           name "EvalueThreshold",
@@ -99,7 +177,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "AB000001", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "AB000001",
+              version 1
+            }
+          },
           starts {
             0,
             0
@@ -153,7 +237,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "AB000009", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "AB000009",
+              version 1
+            }
+          },
           starts {
             0,
             0
@@ -207,7 +297,12 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "AB000001" } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "AB000001"
+            }
+          },
           starts {
             0,
             0
@@ -261,7 +356,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "AB000008", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "AB000008",
+              version 1
+            }
+          },
           starts {
             0,
             0

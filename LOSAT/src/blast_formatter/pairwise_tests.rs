@@ -732,6 +732,7 @@ fn plan_of(
         hsp_queries: Vec::new(),
         hits,
         hits_by_runs,
+        sorted_into: Vec::new(),
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
@@ -2924,6 +2925,28 @@ fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
     assert_eq!(apart([90, 10, 50], &records, BY_BITS, all), None);
     assert_eq!(apart([90, 50, 10], &unjoined, BY_BITS, all), None);
     assert_eq!(apart([90, 10, 50], &unjoined, unsorted, all), None);
+
+    // The same of one Bioseq, whose hits the plan joins (`hits_after_sort`); not two that follow
+    // each other before the sort too, which the writer would join before it sorts.
+    let of_one_bioseq = |ids: [&'static str; 3], bits: [u32; 3], sort| {
+        let hits = [0, 1, 2].map(|at| hit(&[(ids[at], bits[at])]));
+        let mut pq = PlannedQuery {
+            ids_shared: true,
+            hits_by_runs: true,
+            ..plan_of_hits(&hits, sort, ALL)
+        };
+        pq.sorted_into = hits_after_sort(&pq, (sort, false));
+        let into = pq.sorted_into.clone();
+        (into, why(pq, &records, sort, all, &[]))
+    };
+    let ids = [BOTH, OTHER, ACCESSION];
+    let joined = (vec![0, 1, 0], None);
+    assert_eq!(of_one_bioseq(ids, [90, 10, 50], BY_BITS), joined);
+    assert_eq!(of_one_bioseq(ids, [90, 60, 50], BY_BITS), (vec![], None));
+    assert_eq!(of_one_bioseq(ids, [90, 10, 50], unsorted), (vec![], None));
+    let (into, refusal) = of_one_bioseq([BOTH, ACCESSION, OTHER], [90, 50, 10], BY_BITS);
+    assert_eq!(into, Vec::<u32>::new());
+    refused_as(refusal, SORT_JOINS);
 }
 
 /// `first_runs`, `HitReads` and `sorted_read_hits` under a sort: a hit has the name of the Bioseq

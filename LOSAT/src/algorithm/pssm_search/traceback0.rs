@@ -137,24 +137,32 @@ impl<R: PssmRows> PssmTraceback0<'_, R> {
         work: Vec<PrelimList>,
         pool: &crate::utils::threading::SearchPool<'_>,
     ) -> Result<Vec<Option<BlastpHspList>>> {
+        let stop = pool.stop();
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if pool.enabled() && pool.threads() > 1 {
+            #[cfg(test)]
+            stop.note("PSSM traceback on the pool");
             use rayon::prelude::*;
             return pool.install(|| {
                 work.into_par_iter()
                     .map_init(PssmGapScratch::new, |scratch, list| {
+                        stop.check()?;
                         self.trace(list, scratch)
                     })
                     .collect()
             });
         }
-        let _ = pool;
+        #[cfg(test)]
+        stop.note("PSSM traceback");
         let mut scratch = PssmGapScratch::new();
         work.into_iter()
-            .map(|list| self.trace(list, &mut scratch))
+            .map(|list| {
+                stop.check()?;
+                self.trace(list, &mut scratch)
+            })
             .collect()
     }
 

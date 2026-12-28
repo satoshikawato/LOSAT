@@ -543,6 +543,7 @@ impl NonRedoTraceback<'_> {
                 self.subjects,
                 compact_hit_lists,
                 self.sorts_results,
+                self.pool.stop(),
             )?)
         } else if self.args.rps_search.is_some() {
             // rpsblast: the RPS engine's final hit lists (`rps_hooks::rps_search`).

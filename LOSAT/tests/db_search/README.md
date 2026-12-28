@@ -1930,6 +1930,16 @@ of a row is one argument, so a cell with spaces is a list of names). `multidb/` 
   under the lines `ref|NP_900003.1|` (`NM_`) and `gnl|BL_ORD_ID|7`, and a random sequence under
   `ref|NP_900005.1|gnl|BL_ORD_ID|0` (stored with the string tag "0"); `xq.faa`, that random protein; the lists
   `sl_pxm7.txt`, `sl_pxm19.txt`, `sl_nxm7.txt`, `sl_ord7.txt`, `sl_ord15.txt`, `sl_ord19.txt`, `sl_np5.txt`.
+- `xpP` / `vpP` (line DBID hlb; rows `db.hlb.{bp,ps}.o2.*`, built by hand before the script's mode below, `.pjs` kept): version 5
+  `-parse_seqids` of `xpP.fa` (`gi|5201|ref|NP_100001.1|`, the letters of `pq_1.faa`'s qp1, default title) and `vpP.fa`
+  (`ref|NP_100001|`, `-title vpP`): one accession, so that in a list of both the reports of some query batches write one's
+  record for the other (`pq_12.faa`, `pq_21.faa`, prefetch off). `xpT` / `vpT` (line DBID hlb 2c-tax; rows
+  `db.hlb.*.o2t.*`; `make_multidb.py --hlbtax-only MAKEBLASTDB` builds only these): the same records (`xpT.fa`, `vpT.fa`)
+  with `-taxid 10090` and `-taxid 9606`, so that a batch holder's taxonomy names (with `BLASTDB=tests/seqdb/taxdb/good`)
+  differ from the subject's own.
+- `xnN` / `vnN`, `s140nN` / `bnP` / `bnU` (line DBID hlb 2e; rows `db.hlb.tn.*`; `make_tblastn_hlb.py MAKEBLASTDB` builds
+  them): nucleotide back-translations of the protein sets `xpP`, `vpP`, `pP` and `pU`, for TBLASTN: two records of one
+  accession in two databases (`"xnN vnN"`), and one Seq-id in two volumes (`"s140nN bnP bnU"`).
 
 The ncbi rows search `taxfilter/q.fna` (BLASTN, BLASTX, TBLASTX) or `taxfilter/q.faa` (BLASTP, TBLASTN, PSIBLAST) and cover:
 two names in outfmt 0, 5, 6, 7, 8, 11, 15 and 16 (`bn`), the other order (`bn.rev`), a name twice (`dup`), Galaxy's call with
@@ -3418,6 +3428,8 @@ query start is `-1020`.
   -dbtype prot -parse_seqids -blastdb_version 5 -out xpPc` (2026-12-22).
 - `multidb/pq_m1.faa` (line DBID-HLB item b3-db, rows `db.hlb.ps.phi.m1.*`): the first record of `multidb/pq_m12.faa`
   alone (qm1, two occurrences of `tests/fixtures/phi/nglst.pat`) (2026-12-23).
+- `multidb/pq_g12.faa` (line DBID-HLB step 2e-1, row `db.hlb.tn.found.tx`): the two records of `multidb/pq_12.faa`, the
+  first one under the id `gi|5001|ref|NP_100001.1|`, whose GI is that of sequence 1 of `multidb/gnP` (2026-12-27).
 - `xpost/s60*.faa`: written by `make_xpost_inputs.py` (commit be806c7d4, 2026-11-16).
 - `xpost/m2b_*_qm.*`: made by agent4's `m2/probe_m2b.py`, and `xpost/db/{nST,pA,pB,pR3}/*.fa` by the probes of K4h review 2,
   as `make_xpost_inputs.py`'s docstring says (commit 135255760, 2026-11-16); neither script is in this repository, and the
@@ -4516,6 +4528,7 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
 
     for d in v0 v1 w0 w1 x0 x1; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -out $d; done
     makeblastdb -in ../x7d/kcm.fa -dbtype prot -parse_seqids -blastdb_version 4 -out kcm
+    for d in r0 r1 r2; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -title r -out $d; done
 
 - `w0 w1` with `w_q.faa` (three queries), `v0 v1` with `v_q.faa` (two, the byte 0xE9 in the second one's title): the first
   sequence of the second database (`gb|TTT00001.1|`) holds `gb|SSS00001.1|` too, the id of the first sequence of the
@@ -4524,6 +4537,9 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
   a run of `-outfmt 11`, which prefetches nothing.
 - `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
 - `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
+- `r0 r1 r2` with `r_q.faa` (`api/local_blast_tests/archive_after_refused.rs`): `prf||NM1_X` is in two of the databases. With
+  `-num_iterations 3 -inclusion_ethresh 1e-30 -save_pssm_after_last_round` outfmt 18 alone is refused at the PSSM after round 2
+  ("past the last row"), and outfmt 11 alone writes.
 
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 

@@ -3324,8 +3324,10 @@ fn refusal_of_run(
         [] => Vec::new(),
         fasta => parsed_records(fasta),
     };
-    let mut scopes = super::QueryScopes::new(span, program)
-        .with_subject_types(subjects.iter().map(|subject| subject.believed()));
+    let mut scopes = super::QueryScopes::new(span, program).with_subject_types(
+        Default::default(),
+        subjects.iter().map(|subject| subject.believed()),
+    );
     read_batches(&mut scopes, batches)
 }
 
@@ -3572,6 +3574,49 @@ fn the_type_of_a_repeat_counts_where_a_report_writes_its_own_id() {
             .with_queries_as_found(outfmts_write_found_queries(outfmts));
         let refusal = read_batches(&mut scopes, &[SPLIT, first, repeat]);
         assert_eq!(refusal.is_some(), refuses, "{outfmts:?}: {refusal:?}");
+    }
+}
+
+// Line RG-XT item pp-names-distinct-bioseq: two types in one info refuse a run only where its output
+// writes one of them (`FoundWriters::types_written`).
+#[test]
+fn an_info_with_two_types_refuses_a_run_that_writes_one_of_them() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::mask_handle::TypesWritten;
+    let behind_gi: &[u8] = b">gi|9|emb|KCW91009.1| d\nMKVL\n";
+    // Of `SPLIT`, the Seq-loc id of the first record has the type gb.
+    let gis: &[u8] = b">gi|6|gb|KCW91010.1| a\nMKVL\n>gi|7|gb|KCW91010.1|KCNB b\nMKV\n";
+    for (written, pair, record, refuses) in [
+        (TypesWritten::None, SPLIT, EMBL, false),
+        (TypesWritten::SeqAlignIds, SPLIT, behind_gi, true),
+        (TypesWritten::SeqAlignIds, gis, EMBL, true),
+        (TypesWritten::SeqAlignIds, gis, behind_gi, false),
+        (TypesWritten::All, gis, behind_gi, true),
+    ] {
+        let subjects = parsed_records(record);
+        let ids = || subjects.iter().map(|subject| subject.believed());
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_subject_types(written, ids());
+        let refusal = read_batches(&mut scopes, &[pair]);
+        assert_eq!(
+            refusal.is_some(),
+            refuses,
+            "-subject {written:?}: {refusal:?}"
+        );
+        // The same record as a later query, and as a reported database sequence.
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_subject_types(written, []);
+        let refusal = read_batches(&mut scopes, &[pair, record]);
+        assert_eq!(refusal.is_some(), refuses, "query {written:?}: {refusal:?}");
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_subject_types(written, []);
+        assert_eq!(read_batches(&mut scopes, &[pair]), None);
+        let reported = crate::report::db_subject::ParsedSubject::of_record(
+            ids().next().unwrap().unwrap(),
+            b"s",
+        );
+        let refusal = scopes.refuse_reported_types([&reported], false);
+        assert_eq!(refusal.is_err(), refuses, "-db {written:?}: {refusal:?}");
     }
 }
 

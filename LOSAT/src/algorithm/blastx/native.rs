@@ -465,6 +465,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
+    let types = super::report::types_written(std::slice::from_ref(&options), strategy.is_some());
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
@@ -475,7 +476,7 @@ fn run_inner(
         .map(|scopes| {
             scopes
                 .named(program.refusal)
-                .with_subject_types(subjects.iter().map(FastaRecord::believed))
+                .with_subject_types(types, subjects.iter().map(FastaRecord::believed))
                 .with_query_range(query_range)
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,

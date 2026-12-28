@@ -4913,13 +4913,19 @@ fn tblastx_query_scopes(
     let subject_records = subjects.is_some();
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
     QueryScopes::of_search(args.parse_deflines, subject_records, xml, "TBLASTX").map(|scopes| {
+        let formats = outfmts().map(report::output_format).collect::<Vec<_>>();
+        let records = args.strategy.is_some() || outputs.hits.is_some();
+        let types = found_writers(&formats, true).types_written(args.show_gis, records);
         let scopes = scopes.named(args.app().name());
         if xml && !subject_records {
             scopes.with_whole_run_of(query_runs.input_records)
         } else {
             scopes
         }
-        .with_subject_types(subjects.into_iter().flatten().map(FastaRecord::believed))
+        .with_subject_types(
+            types,
+            subjects.into_iter().flatten().map(FastaRecord::believed),
+        )
         .with_batch_scope(args.batch_scope.clone())
         .after_calls(args.first_query_ordinal > 0)
         .with_query_range(query_runs.query_range)

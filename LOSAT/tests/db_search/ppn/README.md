@@ -125,6 +125,14 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   record 2, `gb|KCW91010.1|KCNB` of the first 300 letters of its record 1 and thirty `AT`, `gb|KCW91010.1|` of the first
   400; `subsame` (`qp_subsame.faa`) `typesub` as `emb|KCW91010.1|` and
   `dbj|KCW91010.1|`.
+- 2026-12-28, review RVPPOR F2: `subcut` (`qp_subcut.faa`) `gi|5|gb|KCW91010.1|KCNA`, the letters of `typesub`'s two
+  records one behind the other, and `gi|5|emb|KCW91010.1|`, its letters 31 to 120; `ssubcut.faa` `lcl|t`, letters 1 to 170 of
+  record 1, `lcl|o`, the first record of `../x76/kcp.fa`, and `gb|KCW91010.1|`, letters 41 to 152 of record 1: a hit on
+  `lcl|t` comes before the one on `gb|KCW91010.1|`.
+- 2026-12-28, the types where the output writes none: `ty` (`qp_ty.faa`, `s_ty.faa`) `gi|6|gb|KCW99999.1|` twice, random
+  letters and their letters 151 to 310, for `lcl|t`, letters 91 to 300, `emb|KCW99999.1|`, letters 101 to 300 with four in
+  ten changed, and `lcl|o`; `qn_typesinfo.fna` the proteins of `typesinfo` back-translated; `typesgi` (`qp_typesgi.faa`)
+  those of `typesinfo` under `gi|6|gb|KCX99999.1|`, `gi|7|gb|KCX99999.1|KCNB` and `gi|5|emb|KCX99998.1|`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

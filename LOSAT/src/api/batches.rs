@@ -450,7 +450,11 @@ fn run_scopes(
     };
     Some(
         QueryScopes::new(QueryScopeSpan::Run, program_name(search))
-            .with_subject_types(inputs.subject.iter().map(FastaRecord::believed))
+            // The caller gets the hit records, whose Seq-ids have their types.
+            .with_subject_types(
+                crate::seqid::mask_handle::TypesWritten::All,
+                inputs.subject.iter().map(FastaRecord::believed),
+            )
             .with_query_range(query_range_of(command))
             .with_strand(strand)
             .with_query_masks(query_masks),

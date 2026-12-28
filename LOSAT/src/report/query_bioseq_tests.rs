@@ -11125,7 +11125,10 @@ fn blastn_subject_scopes(
 ) -> crate::blastinput::query_batch::QueryScopes {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
-        .with_subject_types(subjects.iter().map(|subject| subject.believed()))
+        .with_subject_types(
+            Default::default(),
+            subjects.iter().map(|subject| subject.believed()),
+        )
         .with_record_finds(true, true, false)
 }
 
@@ -11431,7 +11434,7 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         let scope = IdScope::new();
         scope.add_record(&record_ids.ids, mark(b"ACGTT"), "subject");
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
-            .with_subject_types([Some(&record_ids)])
+            .with_subject_types(Default::default(), [Some(&record_ids)])
             .with_record_finds(true, false, false);
         for (at, query) in queries.iter().enumerate() {
             let ids = &query.believed().unwrap().ids;
@@ -11592,4 +11595,62 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
         );
     }
     assert_eq!(found(names, false, id, 2), Some((5, false)));
+}
+
+// Line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0, every program and `-outfmt` with the
+// same input of `gb`, `emb` and `dbj` ids): which reports write a Seq-id with its type.
+#[test]
+fn the_reports_that_write_seq_ids_with_their_types() {
+    use crate::report::tabular::TabularSpec;
+    use crate::seqid::mask_handle::TypesWritten;
+    let table = |fields: &str| {
+        let outfmt = format!("6 {fields}");
+        let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
+        TabularSpec::of_formatter(&choice).unwrap()
+    };
+    let written = |writers: Vec<FoundWriter<'_>>, show_gis, records| {
+        let writers = FoundWriters {
+            program: crate::blastinput::app::Program::Blastn,
+            writers,
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        };
+        writers.types_written(show_gis, records)
+    };
+    for writer in [FoundWriter::Pairwise, FoundWriter::Anchored] {
+        assert_eq!(written(vec![writer], false, false), TypesWritten::None);
+        assert_eq!(written(vec![writer], true, false), TypesWritten::All);
+        assert_eq!(written(vec![writer], false, true), TypesWritten::All);
+    }
+    for (fields, types) in [
+        (
+            "qaccver saccver qacc sacc sallacc sgi sallgi stitle salltitles",
+            TypesWritten::None,
+        ),
+        ("qseqid", TypesWritten::All),
+        ("sseqid", TypesWritten::All),
+        ("sallseqid", TypesWritten::All),
+    ] {
+        let spec = table(fields);
+        let writer = FoundWriter::Table(Some(&spec));
+        assert_eq!(written(vec![writer], true, false), types, "{fields}");
+    }
+    let sam = FoundWriter::Sam {
+        target_letters: true,
+        subject_reference: false,
+    };
+    for writer in [FoundWriter::Table(None), FoundWriter::TaxReport, sam] {
+        assert_eq!(written(vec![writer], true, false), TypesWritten::None);
+    }
+    for writer in [
+        FoundWriter::Xml,
+        FoundWriter::Structured,
+        FoundWriter::SubjectArchive,
+    ] {
+        assert_eq!(written(vec![writer], false, false), TypesWritten::All);
+    }
+    let annots = vec![FoundWriter::Pairwise, FoundWriter::Annots];
+    assert_eq!(written(annots, false, false), TypesWritten::SeqAlignIds);
 }

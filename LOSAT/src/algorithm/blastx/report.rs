@@ -792,6 +792,17 @@ pub(super) fn subject_found_writers(
     found_writers_of(formats, true)
 }
 
+/// Which Seq-ids the reports of the formats `resolved` of a run write with their type
+/// (`FoundWriters::types_written`, with its `records`).
+pub(super) fn types_written(
+    resolved: &[ResolvedOptions],
+    records: bool,
+) -> crate::seqid::mask_handle::TypesWritten {
+    let formats = resolved.iter().map(FoundFormat::of).collect::<Vec<_>>();
+    let show_gis = resolved.iter().any(|options| options.show_gis);
+    subject_found_writers(&formats).types_written(show_gis, records)
+}
+
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).
 pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
     batches

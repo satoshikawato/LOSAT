@@ -195,6 +195,9 @@ fn search_records(
     // it only decides where the read ends, and the take decides for the call.
     let mut held = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
     let scan_refusals: &mut dyn crate::report::query_bioseq::FormatRefusals = &mut held;
+    // Which Seq-ids the call writes with their type, or gives with its hit records.
+    let records = args.strategy.is_some() || outputs.hits.is_some();
+    let types = report::types_written(&resolved, records);
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -207,7 +210,7 @@ fn search_records(
         // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
         (false, false),
         xml_matrix,
-        args.parse_deflines,
+        (args.parse_deflines, types),
         args.batch_scope.as_ref(),
         args.first_query_ordinal > 0,
         subject_finds.map(move |(ids, records)| (ids, records, scan_refusals)),
@@ -283,6 +286,7 @@ fn search_records(
             search_subjects: Subjects::Fasta(&subjects),
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
+            types,
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts: false,
@@ -345,6 +349,8 @@ struct RunReports<'a> {
     serial_batches: bool,
     /// `-parse_deflines` (`query_batch::QueryScopes`).
     parse_deflines: bool,
+    /// The Seq-ids that the call writes with their type (`report::types_written`).
+    types: crate::seqid::mask_handle::TypesWritten,
     /// `BlastxArgs::batch_scope`: the library's refusal or pre-applied repeats of the call's batch.
     batch_scope: Option<&'a crate::blastinput::query_batch::BatchScope>,
     /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
@@ -409,7 +415,8 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
 /// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the scopes
 /// tell the batches apart (`RunReports::batch_starts`). `batch_keys`: they keep each batch's keys
-/// (`RunReports::batch_keys`).
+/// (`RunReports::batch_keys`). `types`: the Seq-ids that the call writes with their type
+/// (`RunReports::types`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -422,7 +429,7 @@ fn scan_xml_titles(
     (subject_set, subjects): (bool, &[FastaRecord]),
     (batch_starts, batch_keys): (bool, bool),
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
-    parse_deflines: bool,
+    (parse_deflines, types): (bool, crate::seqid::mask_handle::TypesWritten),
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
     after_calls: bool,
     subject_finds: super::blast_xml::SubjectScan<'_>,
@@ -446,7 +453,7 @@ fn scan_xml_titles(
             None => scopes,
         };
         scopes
-            .with_subject_types(subjects.iter().map(FastaRecord::believed))
+            .with_subject_types(types, subjects.iter().map(FastaRecord::believed))
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -821,6 +828,7 @@ fn write_run(
         search_subjects,
         serial_batches,
         parse_deflines,
+        types,
         batch_scope,
         after_calls,
         batch_starts,
@@ -868,7 +876,7 @@ fn write_run(
                 Some(options) => scopes.named(options.app.name()),
                 None => scopes,
             }
-            .with_subject_types(subjects.iter().map(FastaRecord::believed))
+            .with_subject_types(types, subjects.iter().map(FastaRecord::believed))
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -1814,6 +1822,9 @@ fn search_database(
     let batch_keys = crate::blastinput::query_batch::outfmts_describe_beside_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
+    // Which Seq-ids the call writes with their type, or gives with its hit records.
+    let records = args.strategy.is_some() || outputs.hits.is_some();
+    let types = report::types_written(&resolved, records);
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -1825,7 +1836,7 @@ fn search_database(
         (false, &[]),
         (batch_starts, batch_keys),
         xml_matrix,
-        args.parse_deflines,
+        (args.parse_deflines, types),
         args.batch_scope.as_ref(),
         args.first_query_ordinal > 0,
         None,
@@ -1844,6 +1855,7 @@ fn search_database(
             search_subjects,
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
+            types,
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts,

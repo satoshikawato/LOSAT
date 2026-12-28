@@ -2058,7 +2058,7 @@ Rebuilding less:
   PAIRPARDISCARR, and for the ordered claim of stage D1 every task with a subject of more than one chunk job;
   `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull request that added
   it (perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps the previous path) runs the strips or the
-  partitioned stage of a subject chunk whenever other threads of the search pool can help
+  partitioned stage of a subject chunk whenever other threads of the search pool can help and have no subject to claim
   (`blastn/blast_engine/x_bnunits.rs`): claimants of the chunk's own subject that offer themselves
   (`utils::threading::XOffers`, stage D2c, below) first, then idle threads (the idle count `utils::threading::XIdle`).
   The stage (its helpers: `utils::threading::XHelpers`) runs from the chunk's start with the helpers there then, or,
@@ -2079,6 +2079,12 @@ Rebuilding less:
   helpers that looked for other threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
   reference side where a dc-megablast chunk in the scope of PAIRPARDISC / PAIRPARDISCARR has no pool
   (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
+  While the pass over the subjects has one to claim (`XUnits::pass_source`, `XIdle::claimable`), no thread counts as
+  idle and no claimant offers itself: a chunk in strips takes about 1.5 times the reference scan's CPU, so a chunk is
+  shared only when no whole subject is left (the claim of the last subject ends this, before its search). Before that
+  rule a megablast search of a database of 5 to 10 Mb genomes at 16 threads was 3 to 4 % slower than without the switch.
+  The traceback pass over a subject set visits only the subjects with a kept HSP (`prelim_hits_by_subject`), as the
+  database path does.
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
@@ -2087,7 +2093,7 @@ Rebuilding less:
   before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
   as before.
   Stage D2c: a claimant, the subject's thread too, joins its own subject's oldest open chunk, else claims the next
-  chunk at once (`XChunkClaims::next_claim`). A chunk is open from its claim until its stage's seats are taken, its
+  chunk at once (`XChunkClaims::next_claim`); while the pass has a subject to claim, it claims at once. A chunk is open from its claim until its stage's seats are taken, its
   last strip is handed out, no stage can take it, or its scan ends. At an open chunk the claimant runs a
   pending job of the pool or, with none, sleeps (at most 1 ms at a time) with its offer standing; the stage that takes
   the offer up starts a participant job for it and wakes it, and so does the chunk when it closes. An offer not taken up

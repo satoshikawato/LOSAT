@@ -984,7 +984,8 @@ enum Next {
 /// chunks `job_ends[j - 1]..job_ends[j]`, one chunk each but for a hard-masked subject's runs of
 /// short chunks), each claimed once in order; a slot per chunk for its list; the count of chunks
 /// merged, in chunk order, into `state` by the thread that holds the merge (`merging`). A claimant
-/// joins an open chunk before it claims another (`next_claim`, stage D2c).
+/// joins an open chunk before it claims another (`next_claim`, stage D2c), but while the pass has a
+/// subject to claim it claims at once (`choose`).
 struct XChunkClaims<'u, L, M> {
     units: &'u XUnits,
     job_ends: &'u [usize],
@@ -1187,7 +1188,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     /// The next claim of a claimant and its first chunk's offers, or `None` with no job left. With
     /// `offers` (every claim but a subject's own first one and a nested subject's, `claimant`) the
     /// thread joins its subject first: while a claimed chunk's scan can take a thread it offers
-    /// itself there (`join`), and it claims at once when none can. It is counted busy meanwhile
+    /// itself there (`join`), and it claims at once when none can or while the pass has a subject to
+    /// claim (`choose`). It is counted busy meanwhile
     /// (`claimant`), and no chunk of another subject holds it up.
     fn next_claim(&self, offers: bool) -> Option<(std::ops::Range<usize>, Arc<XOffers>)> {
         loop {
@@ -1388,7 +1390,9 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 /// index to list); each list merged into `merged` in chunk order by the thread that stores the
 /// list the merge waits for (`XChunkClaims::store`). Before a claim a thread joins the subject's
 /// oldest chunk whose scan can still take one (`XChunkClaims::next_claim`), so the lists alive at
-/// once stay few.
+/// once stay few; while the pass has a subject to claim it claims at once instead
+/// (`XChunkClaims::choose`), and the lists alive at once are at most one more than the claimants
+/// that hold one until the merge reaches them.
 /// A thread with no job left leaves, this one once every list is merged; the
 /// scope's end waits for the claimants, running pending jobs of the pool meanwhile, never a
 /// pass's loop (those started before any item, `x_bnstream`). A panic in a chunk stops the

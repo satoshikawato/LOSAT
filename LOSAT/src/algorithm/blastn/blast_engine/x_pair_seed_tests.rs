@@ -1003,8 +1003,13 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         let q_len = 3000 + rng.below(3000) as usize;
         let query = random_dna(&mut rng, q_len);
         let minus = reverse_complement(&query);
-        let subject = subject_of_query(&mut rng, &query, &minus, 30_000);
-        let s_len = subject.len();
+        // (the last packed byte holds two letters past the subject's `s_len`, and the query's
+        // letters 500 to 599 end there)
+        let mut subject = subject_of_query(&mut rng, &query, &minus, 30_000);
+        subject.extend_from_slice(&query[500..600]);
+        subject.drain(..subject.len() % COMPRESSION_RATIO);
+        let packed_end = subject.len();
+        let s_len = packed_end - 2;
         let packed = encode_subject_ncbi2na_packed(&subject);
         let ctx_seqs = [
             encode_iupac_to_blastna(&query),
@@ -1041,7 +1046,15 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         let index = QueryContextIndex::new(&contexts, false);
         let score_matrix = build_blastna_matrix(1, -2);
         let nucl_score_table = build_nucl_score_table(1, -2);
-        for (li, (seq_ranges, masked)) in range_layouts(rng.next(), s_len).iter().enumerate() {
+        let mut layouts = range_layouts(rng.next(), s_len).to_vec();
+        // a stored mask's last range may end past the sequence, inside its last packed byte: the
+        // random ranges, then one of 41 words whose last ends with the packed letters
+        let left = packed_end - word_length - 40 * scan_step;
+        let mut past = layouts[1].0.clone();
+        past.retain(|&(_, right)| (right as usize) < left);
+        past.push((left as i32, packed_end as i32));
+        layouts.push((past, true));
+        for (li, (seq_ranges, masked)) in layouts.iter().enumerate() {
             let masked = *masked;
             let levels = (case + li) % 2 == 1;
             let diag_offset = 37 + rng.below(1000) as isize;
@@ -1122,6 +1135,13 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut seeds);
                     });
                 },
+            );
+            assert_eq!(
+                seeds
+                    .iter()
+                    .any(|seed| seed.s as usize + word_length > s_len),
+                li == 3,
+                "case {case} layout {li}: a word that ends past the sequence"
             );
             let mut reference = new_hash();
             let mut reference_hits = Vec::new();

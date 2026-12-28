@@ -800,7 +800,7 @@ pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
 /// of one idle thread to the stage that took it: the helper job it hands the token to takes it up
 /// (`XToken::take_up`: the job's helping guard, then the token back), and a token that no job
 /// takes up goes back when it drops. Idle = the pool's threads less those counted and the tokens
-/// out; `try_take` never hands out a token while that is 0. Made once per query batch
+/// out, and none while a pass has an item to claim (`claimable`); `try_take` never hands out a token while that is 0. Made once per query batch
 /// (`PrelimBatch::x_idle`); a plain building block (stage D's registry extends it).
 /// A thread that has a chunk of its subject to claim is not idle: it stays counted busy while it
 /// chooses, and offers itself to its subject's own open chunk (`XOffers`), never to this count.
@@ -873,10 +873,11 @@ impl XIdle {
             .fetch_add(change, std::sync::atomic::Ordering::AcqRel);
     }
 
-    /// Whether a pass has an item to claim now. Then no thread is idle, whatever the count says: one
-    /// that is not counted is on its way to that item, and sharing another thread's chunk with it
+    /// Whether a pass has an item to claim now. Then no thread is idle, whatever the count says: a
+    /// thread that is not counted can take that item, and sharing another thread's chunk with it
     /// costs more than the item it leaves (a chunk in strips takes about 1.5 times the reference
-    /// scan's work).
+    /// scan's work). (A subject's own thread that waits for its last lists is not counted and cannot
+    /// claim: it is not offered either, for one chunk's time at most.)
     pub(crate) fn claimable(&self) -> bool {
         self.claimable.load(std::sync::atomic::Ordering::Acquire) > 0
     }
@@ -887,6 +888,13 @@ impl XIdle {
         if self.claimable() {
             return 0;
         }
+        self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
+    }
+
+    /// The tests' count without `claimable`: the pool's threads less those counted and the tokens
+    /// out.
+    #[cfg(test)]
+    pub(crate) fn uncounted(&self) -> usize {
         self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
     }
 

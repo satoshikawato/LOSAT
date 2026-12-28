@@ -14,8 +14,9 @@
 //! largest count. With `LOSAT_X_STATS` the `[X_STATS] BNUNITS` line shows that the new path ran:
 //! it counts every chunk in the stages' scope once, whatever its stage (`chunks=`, the same on
 //! every run), and where the thread count is more than the threads that the search's subjects and
-//! chunk tasks can hold at once, the first long chunk finds an idle thread and no token out, so
-//! `at_start + splits` is more than zero on every run (elsewhere a stage at the start or a split
+//! chunk tasks can hold at once, a long chunk of the last subject finds an idle thread and no token
+//! out (no thread counts as idle while a subject is left to claim, and the claim of the last one
+//! ends that before its search), so `at_start + splits` is more than zero on every run (elsewhere a stage at the start or a split
 //! depends on the timing and is not checked; the bytes are). The search with `=0` has no idle
 //! count and prints no such line. That those bytes equal NCBI's is the business of the fixtures
 //! (`tests/blastn_regression_fixtures.py`): this file has no frozen NCBI bytes.

@@ -188,8 +188,8 @@ impl<'a, R> Window<'a, R> {
     }
 
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): counts the window as a source of items to claim, or
-    /// not, by what it holds now: called where a claim found none and where the window moved. It
-    /// looks again after it set the source, so that of two threads that set it at once the later
+    /// not, by what it holds now: called where a claim found none or took the pass's last item, and
+    /// where the window moved. It looks again after it set the source, so that of two threads that set it at once the later
     /// one leaves it by what both see.
     fn note_source(&self) {
         let Some(source) = &self.source else {
@@ -208,7 +208,8 @@ impl<'a, R> Window<'a, R> {
         }
     }
 
-    /// A claim found no item: the source goes off, unless the window moved meanwhile.
+    /// A claim found no item, or took the last one: the source goes off, unless the window moved
+    /// meanwhile.
     fn nothing_to_claim(&self, found: Claim) -> Claim {
         if self.source.as_ref().is_some_and(|source| source.is_on()) {
             self.note_source();
@@ -233,6 +234,9 @@ impl<'a, R> Window<'a, R> {
                 Ordering::Relaxed,
                 Ordering::Relaxed,
             ) {
+                // The source goes off before the search of the last item: its chunks may take the
+                // threads that are free, whether or not one of them has looked here again.
+                Ok(_) if next + 1 >= self.n => return self.nothing_to_claim(Claim::Item(next)),
                 Ok(_) => return Claim::Item(next),
                 Err(now) => next = now,
             }

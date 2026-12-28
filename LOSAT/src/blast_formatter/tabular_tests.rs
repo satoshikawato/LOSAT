@@ -2981,12 +2981,14 @@ fn the_display_id_of_a_list_is_elsewhere_where_it_found_another_sequence() {
         header: ReportedHeader::Parsed(Arc::clone(subject)),
     };
     let subject = parsed(&["gb|A00001.1|", "gb|A00002.1|"]);
-    let mut subjects = Subjects::default();
-    subjects.sources = vec![
-        source(0, &subject),
-        source(1, &parsed(&["gb|A00002.1|"])),
-        source(0, &parsed(&["gb|A00002.1|", "gb|A00001.1|"])),
-    ];
+    let mut subjects = Subjects {
+        sources: vec![
+            source(0, &subject),
+            source(1, &parsed(&["gb|A00002.1|"])),
+            source(0, &parsed(&["gb|A00002.1|", "gb|A00001.1|"])),
+        ],
+        ..Default::default()
+    };
     let second = subject.under_hit_lists(&[], &[&b"seqid:A00002.1"[..]]);
     let first = subject.under_hit_lists(&[], &[&b"seqid:A00001.1"[..]]);
     let handle = handle_key(&id("gb|A00002.1|")).expect("a handle");

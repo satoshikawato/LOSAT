@@ -210,7 +210,10 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_prints_the_decided_type
                 }
             }
         }
-        decide_mixed_alternatives(&shown_families, &met_families, order).ok()
+        match decide_mixed_alternatives(&shown_families, &met_families, order) {
+            (_, true) => None,
+            (printed, false) => Some(printed),
+        }
     };
     let refuse = |met: &[&ParsedSeqId],
                   order: &[(HandleGroup, Vec<&ParsedSeqId>)],

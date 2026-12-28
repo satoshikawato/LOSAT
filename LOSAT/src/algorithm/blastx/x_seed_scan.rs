@@ -84,7 +84,7 @@
 //! `Lookup::Standard`), so they go with the table and no other table can see them. The switch
 //! takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it is `0`, the AVX2 forms
 //! where the CPU has AVX2, the plain loops for sparse tables (at most three tenths of the backbone
-//! cells with hits) on x86-64 without AVX2 and in WebAssembly, nothing on aarch64 (not timed); `=2`
+//! cells with hits) on every other CPU; `=2`
 //! the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not act the
 //! branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of LOSAT_X_BXDIAG keeps
 //! its candidate loop. Where LOSAT_X_BXDIAG's fused loop runs by default (x86-64 with AVX2 and

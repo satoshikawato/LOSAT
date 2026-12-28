@@ -144,9 +144,9 @@
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
 //! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
-//! POPCNT, the plain loops for sparse tables on other x86-64 CPUs and in WebAssembly, and changes
-//! nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU
-//! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
+//! POPCNT and the plain loops for sparse tables on every other CPU (on aarch64, Neoverse-N2, one
+//! protein x the fly genome `-db` took x0.84 of the cycles). `LOSAT_X_TBNSCANBYTE=2` takes the plain
+//! loops on any CPU for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
 //! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
 //! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` (the units scanned this way,
@@ -189,11 +189,6 @@ const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
 /// A table is sparse when at most `X_SPARSE_TENTHS` tenths of its backbone cells have hits
 /// (presence bytes of 1): the plain loops then win (`XScanByte::Sparse`).
 const X_SPARSE_TENTHS: usize = 3;
-
-/// Whether CPUs without the AVX2 forms (no AVX2 or no POPCNT) take the plain loops for sparse
-/// tables by default: on the targets they were timed on (x86-64 without AVX2, WebAssembly);
-/// elsewhere (aarch64) only with `=3`.
-const X_SPARSE_DEFAULT: bool = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"));
 
 // No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a word's subject offset as the entry of a block's candidate list
@@ -424,7 +419,7 @@ impl XScanByte {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
 /// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
 /// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
-/// words are candidates, see the module text; on aarch64 nothing); `2` takes the plain loops on any
+/// words are candidates, see the module text); `2` takes the plain loops on any
 /// CPU and table, `3` the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
@@ -440,7 +435,7 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
     let avx2 = !matches!(value, Some(2 | 3)) && avx2_detected();
     if value == Some(2) || (value.is_some() && avx2) {
         XScanByte::On { avx2 }
-    } else if value == Some(3) || (value == Some(1) && X_SPARSE_DEFAULT) {
+    } else if value.is_some() {
         XScanByte::Sparse
     } else {
         XScanByte::Off

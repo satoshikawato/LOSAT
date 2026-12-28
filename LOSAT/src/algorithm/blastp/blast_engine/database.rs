@@ -3553,7 +3553,7 @@ fn held_ids<'s>(
     set: &'s crate::seqid::DeflineSet,
     line: &'s [crate::seqid::ParsedSeqId],
     every_line: bool,
-) -> impl Iterator<Item = &'s crate::seqid::ParsedSeqId> {
+) -> impl Iterator<Item = &'s crate::seqid::ParsedSeqId> + Clone {
     let rest = every_line.then(|| set.ids()).into_iter().flatten();
     line.iter().chain(rest)
 }

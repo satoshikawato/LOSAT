@@ -153,7 +153,7 @@ impl DeflineSet {
     // `x_GetFilteredHeader` drops definition lines only for a membership bit or a GI list,
     // which LOSAT's searches do not use.
     /// Every Seq-id of every definition line, in order (`CSeqDB::GetSeqIDs`).
-    pub fn ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
+    pub fn ids(&self) -> impl Iterator<Item = &ParsedSeqId> + Clone {
         self.deflines.iter().flat_map(|defline| defline.ids.iter())
     }
 

@@ -172,6 +172,41 @@ fn same_as_one_table(
     letters: Option<&str>,
     extra: &[&str],
 ) -> (reach_support::Reach, Run) {
+    let (reach, run, _) =
+        same_files_as_one_table(None, query, subject, threads, vars, letters, extra);
+    (reach, run)
+}
+
+/// Files by name.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// `same_as_one_table` for runs that write into `directory` too: also asserts that both runs leave
+/// the same files there, which it removes and returns.
+fn same_files_as_one_table(
+    directory: Option<&Path>,
+    query: &Path,
+    subject: &[&OsStr],
+    threads: u32,
+    vars: &[(&str, &str)],
+    letters: Option<&str>,
+    extra: &[&str],
+) -> (reach_support::Reach, Run, Files) {
+    let take_files = || -> Files {
+        let paths = directory.into_iter().flat_map(|directory| {
+            let entries = std::fs::read_dir(directory).unwrap();
+            entries.map(|entry| entry.unwrap().path())
+        });
+        let mut files: Files = paths
+            .map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                let name = path.file_name().unwrap().to_string_lossy();
+                (name.into_owned(), bytes)
+            })
+            .collect();
+        files.sort();
+        files
+    };
     let what = format!(
         "{:?} {extra:?} {vars:?} threads {threads} blocks {letters:?}",
         subject[0]
@@ -179,6 +214,7 @@ fn same_as_one_table(
     let mut off = vars.to_vec();
     off.push(SWITCH_OFF);
     let reference = blastp(query, subject, threads, &off, extra);
+    let files = take_files();
     let reach = reach_support::Reach::new("bpprelim");
     let mut on = vars.to_vec();
     on.push(reach.var());
@@ -192,7 +228,8 @@ fn same_as_one_table(
         run.stderr, reference.stderr,
         "{what}: standard error differs"
     );
-    (reach, run)
+    assert!(take_files() == files, "{what}: the files differ");
+    (reach, run, files)
 }
 
 // The reports that only the search of all queries writes, with `-subject`, in blocks of the
@@ -1101,34 +1138,78 @@ impl RefusedByBlocks {
 }
 
 /// A block that LOSAT refuses hands the run over to the search of all queries
-/// (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before have written.
+/// (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before have written: every report
+/// that names the queries of a subject (the pairwise reports, their HTML, with no descriptions or
+/// no alignments, the XML2 and JSON reports in one file and in files of their own, and the tables
+/// that merge a subject's hits), on standard output and in a file.
 #[test]
 fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
     let input = RefusedByBlocks::new("handover", "");
     let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
-    let mut handed_over = Vec::new();
-    for outfmt in ["0", "5", "6", "11", "15"] {
-        let extra = ["-parse_deflines", "-outfmt", outfmt];
+    let directory = input.dir.join("out");
+    std::fs::create_dir(&directory).unwrap();
+    let out = directory.join("report");
+    let to_file = ["-out", out.to_str().unwrap()];
+    let cases: [(&str, &[&str], bool); 17] = [
+        ("0", &[], false),
+        ("0", &["-html"], false),
+        ("0", &["-num_alignments", "0"], false),
+        ("0", &["-num_descriptions", "0"], false),
+        ("0", &to_file, false),
+        ("1", &[], false),
+        ("2", &["-html"], false),
+        ("3", &[], false),
+        ("4", &[], false),
+        ("6 std qcovs", &[], false),
+        ("7 std qcovs", &to_file, false),
+        ("13", &to_file, false),
+        ("14", &to_file, false),
+        ("15", &[], false),
+        ("16", &to_file, false),
+        // These write no query for a subject: no block refuses.
+        ("6", &[], true),
+        ("11", &[], true),
+    ];
+    for (outfmt, options, blocks_write) in cases {
+        let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
+        extra.extend(options);
         for (query, block, batch) in [
             (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
             (&input.long, None, None),
         ] {
-            let case = format!("outfmt {outfmt}, blocks {block:?}");
             let vars: Vec<(&str, &str)> = batch.into_iter().collect();
-            let (reach, run) = same_as_one_table(query, &database, 1, &vars, block, &extra);
-            // Outfmt 5 is refused by both searches: its scope is the run's.
-            let code = if outfmt == "5" { Some(1) } else { Some(0) };
-            assert_eq!(run.code, code, "{case}: {}", run.stderr);
-            if outfmt != "5" && reach.sides("LOSAT_X_BPQBLOCK") == (true, true) {
-                handed_over.push(case);
-            }
+            let (reach, run, files) = same_files_as_one_table(
+                Some(&directory),
+                query,
+                &database,
+                1,
+                &vars,
+                block,
+                &extra,
+            );
+            let case = format!("{extra:?}, blocks {block:?}: {}", run.stderr);
+            assert_eq!(run.code, Some(0), "{case}");
+            let sides = reach.sides("LOSAT_X_BPQBLOCK");
+            assert_eq!(sides, (true, !blocks_write), "{case}");
+            // The report, and with outfmt 13 and 14 a file for each query.
+            let count = match (options.contains(&"-out"), outfmt) {
+                (false, _) => 0,
+                (true, "13" | "14") => 4,
+                (true, _) => 1,
+            };
+            assert_eq!(files.len(), count, "{case}");
+            assert_eq!(run.stdout.is_empty(), count > 0, "{case}");
         }
     }
-    // The reports whose blocks refuse; those of outfmt 6 and 11 write no query for a subject.
-    let refused = ["0", "15"].map(|outfmt| {
-        [Some("1"), None].map(|block: Option<&str>| format!("outfmt {outfmt}, blocks {block:?}"))
-    });
-    assert_eq!(handed_over, refused.concat());
+    // Outfmt 5's scope is the run's: both searches refuse the input above, but a lookup that is
+    // cut at two sequences (input M3 of review 13 of #2201) refuses in a block alone.
+    let database = "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr";
+    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/psort_qb.faa");
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "2")];
+    let database = [OsStr::new("-db"), OsStr::new(database)];
+    let (reach, run) = same_as_one_table(&query, &database, 1, &vars, Some("1"), &["-outfmt", "5"]);
+    assert_eq!(run.code, Some(0), "outfmt 5: {}", run.stderr);
+    assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "outfmt 5");
 }
 
 /// What the blocks before the refused one wrote to standard error is not lost and not written
@@ -1179,36 +1260,33 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
 fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
     let input = RefusedByBlocks::new("handoverstrategy", "");
     let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
-    let (strategy, out) = (input.dir.join("strategy.asn"), input.dir.join("out.txt"));
+    let directory = input.dir.join("out");
+    std::fs::create_dir(&directory).unwrap();
+    let (strategy, out) = (directory.join("strategy.asn"), directory.join("out.txt"));
     let (strategy, out) = (strategy.to_str().unwrap(), out.to_str().unwrap());
     let vars = [("BATCH_SIZE", "1")];
     for outfmt in ["0", "15"] {
-        for (to, options) in [
-            ("file", vec!["-export_search_strategy", strategy]),
-            ("-", vec!["-export_search_strategy", "-"]),
-            ("- -out", vec!["-export_search_strategy", "-", "-out", out]),
+        for (count, options) in [
+            (1, vec!["-export_search_strategy", strategy]),
+            (0, vec!["-export_search_strategy", "-"]),
+            (1, vec!["-export_search_strategy", "-", "-out", out]),
         ] {
-            let case = format!("outfmt {outfmt}, strategy to {to}");
             let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
             extra.extend(options);
-            let files = || {
-                [strategy, out].map(|path| {
-                    let bytes = std::fs::read(path).ok();
-                    let _ = std::fs::remove_file(path);
-                    bytes
-                })
-            };
-            let off = [vars[0], SWITCH_OFF];
-            let reference = blastp(&input.short, &database, 1, &off, &extra);
-            let of_one_search = files();
-            let (reach, run) =
-                same_as_one_table(&input.short, &database, 1, &vars, Some("1"), &extra);
-            // The files of the second of its runs, the one in blocks.
-            assert!(files() == of_one_search, "{case}: the files differ");
-            assert!(run.stdout == reference.stdout, "{case}: the report differs");
-            assert_eq!(run.code, Some(0), "{case}: {}", run.stderr);
+            let (reach, run, files) = same_files_as_one_table(
+                Some(&directory),
+                &input.short,
+                &database,
+                1,
+                &vars,
+                Some("1"),
+                &extra,
+            );
+            let case = format!("{extra:?}: {}", run.stderr);
+            assert_eq!(run.code, Some(0), "{case}");
             assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "{case}");
-            let written: usize = (of_one_search.iter().flatten())
+            assert_eq!(files.len(), count, "{case}");
+            let written: usize = (files.iter().map(|(_, bytes)| bytes))
                 .chain([&run.stdout])
                 .map(|bytes| {
                     String::from_utf8_lossy(bytes)

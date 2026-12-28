@@ -4397,6 +4397,77 @@ fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_f
     }
 }
 
+/// The variable that runs [`blastp_blocks_hand_over_child`] in its child process.
+const HAND_OVER_CHILD: &str = "LOSAT_TEST_HAND_OVER_CHILD";
+
+/// A blastp block that LOSAT refuses hands the call over to the search of all queries
+/// (`blast_engine/x_hand_over.rs`; input M3 of review 13 of #2201): a call's writers and files get
+/// the bytes of the command line's search of all queries, each once.
+#[test]
+fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
+    run_in_child(
+        "blastp_blocks_hand_over_child",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "2"),
+            ("BATCH_SIZE", "1"),
+            ("LOSAT_X_BPQBLOCK", "1"),
+            (HAND_OVER_CHILD, "1"),
+        ],
+    );
+}
+
+/// The run of the test above in its child process; without [`HAND_OVER_CHILD`] it does nothing.
+#[test]
+fn blastp_blocks_hand_over_child() {
+    if std::env::var_os(HAND_OVER_CHILD).is_none() {
+        return;
+    }
+    let query = engine_tests("db_search/ids/psort_qb.faa");
+    let db = ["psort_h2", "psort_hr"].map(|name| engine_tests(&format!("db_search/ids/{name}")));
+    let db = db.join(" ");
+    let fasta = std::fs::read(&query).unwrap();
+    let records = read_fasta(Program::Blastp, Role::Query, &fasta).unwrap();
+    let options = ["-evalue", "1e-3"];
+    let search = validate(Program::Blastp, &options).unwrap();
+    let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+    let directory = temp_path("handover");
+    std::fs::create_dir_all(&directory).unwrap();
+    let out = directory.join("report.out");
+    let command_line = |outfmt: &str| {
+        let output = command(env!("CARGO_BIN_EXE_losat"))
+            .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+            .args(options)
+            .args(["-outfmt", outfmt, "-out"])
+            .arg(&out)
+            .env("LOSAT_X_BPQBLOCK", "0")
+            .output()
+            .expect("run the command line");
+        assert!(output.status.success(), "outfmt {outfmt}: {output:?}");
+        (take_files(&directory), output.stderr)
+    };
+    for outfmt in ["0", "5", "13", "15"] {
+        let (files, posts) = command_line(outfmt);
+        let mut diagnostics = Vec::new();
+        run_to_file(&search, inputs, outfmt, &out, &mut diagnostics)
+            .unwrap_or_else(|error| panic!("outfmt {outfmt}: {error}"));
+        assert!(take_files(&directory) == files, "outfmt {outfmt}: files");
+        assert_eq!(diagnostics, posts, "outfmt {outfmt}: posts");
+    }
+    // Several writers of one call.
+    let formats = ["0", "15", "1"];
+    let mut writers: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+        .iter()
+        .zip(writers.iter_mut())
+        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn std::io::Write + Send)))
+        .collect();
+    run(&search, inputs, &mut reports, &mut Vec::new()).unwrap();
+    for (outfmt, written) in formats.iter().zip(writers) {
+        let (files, _) = command_line(outfmt);
+        assert!(written == files[0].1, "outfmt {outfmt}: the writer");
+    }
+}
+
 /// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
 /// [`a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
 const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";

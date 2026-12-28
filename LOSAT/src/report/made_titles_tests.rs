@@ -233,8 +233,8 @@ fn a_line_looks_its_title_up_by_the_id_it_shows() {
     assert!(run(TitledBy::Lines, Titled::Line(0), b"t").is_err());
     // Two made titles are one text (`s51_53`: NCBI's line is LOSAT's).
     run(TitledBy::Lines, Titled::Line(0), b"").unwrap();
-    // A title of the characters that NCBI trims is none.
-    run(TitledBy::Lines, Titled::Line(0), b".").unwrap();
+    // NCBI trims no title of `.,;~ ` alone (create_defline.cpp:3049-3055): it is a title.
+    assert!(run(TitledBy::Lines, Titled::Line(0), b".").is_err());
 }
 
 /// A query found in the place of a subject with its id makes its title: the subject whose id it then

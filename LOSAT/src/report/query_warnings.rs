@@ -1349,10 +1349,11 @@ fn write_document_post<R: Write + ?Sized>(
 
 /// Where the posts of a `-html` report's reads of NCBI's formatter registries go: `posts`, the
 /// sink that a caller sets apart for them (`ReportOutputs::html_posts` of a library call's later
-/// search, the diagnostics of a later format of BLASTX), else `diagnostics`, the run's. The one
-/// owner of that rule, for the reports' writers (`QueryWarnings::html_posts_sink`) and for the
-/// prologs' references, which every program writes before its search (each program's prolog
-/// writers; line RG T4a2 fix round 3, review e N1; line RG item T4b-f).
+/// search, the diagnostics for a later format of a call without receivers), else `diagnostics`,
+/// the run's. The one owner of that rule, for the reports' writers
+/// (`QueryWarnings::html_posts_sink`) and for the prologs' references, which every program writes
+/// before its search (each program's prolog writers; line RG T4a2 fix round 3, review e N1; line RG
+/// item T4b-f).
 pub(crate) fn html_posts_sink<'s, W: Write + ?Sized>(
     posts: Option<&'s mut W>,
     diagnostics: &'s mut W,
@@ -1620,9 +1621,10 @@ impl<'a> QueryWarnings<'a> {
     /// of NCBI's formatter registries (`html_post`; the prologs' references
     /// post through `html_posts_sink`), where `sink` takes texts that the call writes elsewhere:
     /// the repeats of a later search of a library call (`ReportOutputs::html_posts`) and the
-    /// standard error of a later format of BLASTX (`algorithm::blastx::local`), so that each
-    /// report posts what a run of its format alone posts, also in a call of several formats
-    /// (line RG T4a2 fix round 2, review c C3 = review d D5). `None` leaves them on `sink`.
+    /// standard error of a later format of a call without receivers, which goes nowhere
+    /// (`local_blast::ReportStderr::Dropped`), so that each report posts what a run of its format
+    /// alone posts, also in a call of several formats (line RG T4a2 fix round 2, review c C3 =
+    /// review d D5). `None` leaves them on `sink`.
     pub fn with_html_posts(mut self, posts: Option<&'a mut dyn Write>) -> Self {
         if posts.is_some() {
             self.html_posts = posts;

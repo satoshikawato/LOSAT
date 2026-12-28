@@ -2606,7 +2606,8 @@ fn write_pairwise_prologs(
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
 ) -> Result<()> {
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -2618,7 +2619,11 @@ fn write_pairwise_prologs(
                 args.tabular_taxdb.unwrap_or(false),
                 args.app().ncbi_name(),
                 &mut format.sink,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
         } else if report::output_format(format.outfmt).is_pairwise() {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
@@ -3099,8 +3104,8 @@ fn write_tblastx_outputs(
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
     // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
-    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
-    // at every format.
+    // standard error (the diagnostics, or a later format's receiver, or nowhere where the caller
+    // gives none) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
     // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one

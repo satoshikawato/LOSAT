@@ -8054,7 +8054,8 @@ fn write_prolog(
     // taxonomy database that it cannot find (`tabular::write_tabular_prolog_warning`); its line
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
     // LOSAT's refusals of the set-up below and before those of a query batch or its report.
-    for format in outputs.formats.iter() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -8069,7 +8070,11 @@ fn write_prolog(
                 spec,
                 taxdb_found,
                 args.app.ncbi_name(),
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
         }
     }
@@ -16154,8 +16159,9 @@ fn report_call(
         let side_sink = format.sink.side_files().cloned();
         // The taxonomy database's messages of XML2 and JSON, and of the organism report's
         // lookups, go to the format's standard error at every format (`stderr`: the diagnostics,
-        // or a later format's receiver where the caller gives one), and the archive saves the
-        // warnings of its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's
+        // or a later format's receiver, or nowhere where the caller gives none), and the archive
+        // saves the warnings of its batches' queries; so do the Seq-annots' posts of the bytes that
+        // NCBI's
         // stream replaces (`seqalign::write_query_to`). What each format's reports write to
         // standard error also goes to the caller's receiver of the format
         // (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).

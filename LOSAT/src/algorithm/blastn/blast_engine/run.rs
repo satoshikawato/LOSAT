@@ -6246,8 +6246,8 @@ fn post_process_hits_and_write(
             .as_deref_mut()
             .map(|observer| FormatProbe::new(observer, format_index));
         // The taxonomy database's messages of XML2 and JSON go to the format's standard error
-        // (`stderr`: the diagnostics, or a later format's receiver where the caller gives one) at
-        // every format.
+        // (`stderr`: the diagnostics, or a later format's receiver, or nowhere where the caller
+        // gives none) at every format.
         // So do those of the formatters of a tabular field list that shows a taxonomy name
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
@@ -12215,7 +12215,9 @@ fn write_pairwise_prologs(
     shown: &ShownSubjects,
     before_search: bool,
 ) -> Result<()> {
-    for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    let formats = outputs.formats.iter_mut().zip(output_formats);
+    for (index, (format, &output_format)) in formats.enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -12226,7 +12228,11 @@ fn write_pairwise_prologs(
                 spec,
                 shown.tabular_taxdb_found,
                 shown.app,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
             crate::report::tabular::write_field_names(
                 spec,

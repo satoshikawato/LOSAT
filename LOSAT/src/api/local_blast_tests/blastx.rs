@@ -548,7 +548,8 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
 /// NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8 and 9: a `-parse_deflines`
 /// subject id with DEL, `#` in every Seq-align) reach the diagnostics at the first format of a
 /// search, as its run alone writes them, and a later format's are its receiver's alone (none here:
-/// `OWNER_DECISIONS.d/2285.md`, row of 2026-12-23; review F1 of line NP M4a-1b2; NCBI 2.17.0 `blastx -subject -parse_deflines -outfmt 8`: `Error: (803.7) [blastx]
+/// `OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`; review F1 of line NP
+/// M4a-1b2; NCBI 2.17.0 `blastx -subject -parse_deflines -outfmt 8`: `Error: (803.7) [blastx]
 /// Seq-annot.data.align.E.segs.std.E.ids.E.local.str` / `Bad char [0x7F] in string at line N`).
 #[test]
 fn the_first_seq_annot_format_posts_the_bytes_its_stream_replaces() {

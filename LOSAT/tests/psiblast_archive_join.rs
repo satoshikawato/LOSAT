@@ -1864,7 +1864,7 @@ fn a_pssm_file_that_cannot_be_written_ends_the_call_before_the_archives_run_alon
 // The diagnostics of a call are what the command line's run of its first format writes to standard
 // error, also where the archive that shares the search posts the byte of the query's title that
 // its stream replaces (`Error: (803.7)`), at one round and at several, in either order
-// (`docs/decisions/OWNER_DECISIONS.d/2285.md`, row of 2026-12-23).
+// (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
 #[test]
 fn the_archives_own_posts_are_not_in_the_diagnostics_of_the_first_format() {
     let case = ROUNDS.iter().find(|case| case.name == "f1_6_11").unwrap();

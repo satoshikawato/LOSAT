@@ -1114,7 +1114,8 @@ pub(crate) struct LaterReceivers<'s> {
     pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
     /// The caller has no receivers, and another format writes the search's posts: what the
     /// format's reports write goes nowhere (`ReportStderr::Dropped`), as the diagnostics are the
-    /// first format's (`docs/decisions/OWNER_DECISIONS.d/2285.md`, row of 2026-12-23).
+    /// first format's (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of
+    /// `ReportOutputs::call_posts`).
     pub(crate) dropped: bool,
 }
 
@@ -1361,6 +1362,37 @@ pub(crate) fn later_receivers<'s>(
             own: Some(&mut place.own),
             ..LaterReceivers::default()
         },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+/// Where a part of the format at `index` that belongs to no query (its prolog, its epilog) writes
+/// its standard error, such as the warning of the formatter that it makes (`x_CheckTaxDB`): as its
+/// reports, to the caller's receiver of the format (`later_receivers`), and for the call's `first`
+/// written format, not in a later search of the call, to the diagnostics too. Without receivers
+/// the first format's go to the diagnostics and a later one's nowhere.
+pub(crate) fn run_part_stderr<'s>(
+    (later, index, later_search): (&'s mut Option<&mut [LaterPosts]>, usize, bool),
+    first: bool,
+    diagnostics: &'s mut dyn Write,
+) -> ReportStderr<'s> {
+    // `None`: only the queries' warnings, which no such part writes, ask for the format.
+    let copies = first && !later_search;
+    match later_receivers(|| None, later, index, later_search, copies) {
+        LaterReceivers {
+            copy: Some(receiver),
+            ..
+        } => ReportStderr::Copied {
+            diagnostics,
+            receiver,
+            shared_posts: None,
+        },
+        LaterReceivers {
+            own: Some(receiver),
+            ..
+        } => ReportStderr::Own(receiver),
+        _ if first => ReportStderr::Diagnostics(diagnostics),
+        _ => ReportStderr::Dropped,
     }
 }
 

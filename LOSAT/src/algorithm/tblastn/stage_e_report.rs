@@ -1156,8 +1156,8 @@ pub(super) fn render(
     }
     // The warnings of each query are written before its report, once, with the first
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // format's standard error (the diagnostics, or a later format's receiver where the caller
-    // gives one) at every format.
+    // format's standard error (the diagnostics, or a later format's receiver, or nowhere where the
+    // caller gives none) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
     // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one

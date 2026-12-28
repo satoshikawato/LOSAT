@@ -2064,13 +2064,14 @@ impl ReportOutputs<'_> {
     /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote
     /// in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's
     /// warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
-    /// post at its read); the later search's diagnostics hold no such line where the caller has receivers
-    /// (`later_receivers`). Where it has none the later search's posts without a match go nowhere,
-    /// as every later format's own lines (`LaterReceivers::dropped`), but where the first search's
-    /// first written format stopped, as above. Its `-html` posts come after them. The hit list and
-    /// the observer's events, each query's statistics among them (`FormatObserver::query_stats`), are
-    /// those of the search of the formats of one batch's scope, whose rows they mark. Each format's
-    /// refusal is its own search's. The search of the call's first format runs first. Of the errors with which
+    /// post at its read); the later search's diagnostics hold no such line where the caller has
+    /// receivers (`later_receivers`). Where it has none the later search's posts without a match go
+    /// nowhere, as every later format's own lines (`LaterReceivers::dropped`), but where the first
+    /// search's first written format stopped, as above. Its `-html` posts come after them. The hit
+    /// list and the observer's events, each query's statistics among them
+    /// (`FormatObserver::query_stats`), are those of the search of the formats of one batch's
+    /// scope, whose rows they mark. Each format's refusal is its own search's. The search of the
+    /// call's first format runs first. Of the errors with which
     /// its two searches fail the call, each at its own first check that refuses one of its formats,
     /// the call fails with the one of the lowest place (`SpanCalls`): an error of the first search
     /// where no format of the later one that fails the call comes before it (the later search does
@@ -2235,9 +2236,9 @@ impl ReportOutputs<'_> {
     }
 
     /// The later search's posts that the call's diagnostics take after the first search's: `new`,
-    /// those that do not repeat one of the first's (`new_posts`; none where its formats' receivers
-    /// have them, `search_apart`), then its `-html` posts `posts`, which go to the call's receiver
-    /// of them where it has one (`html_posts`).
+    /// those that do not repeat one of the first's (`new_posts`; none, `search_apart`, but where
+    /// the first search's first written format stopped), then its `-html` posts `posts`, which go
+    /// to the call's receiver of them where it has one (`html_posts`).
     fn later_lines(
         diagnostics: &mut (dyn Write + Send),
         html_posts: &mut Option<&mut (dyn Write + Send)>,

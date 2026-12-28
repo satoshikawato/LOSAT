@@ -21,7 +21,9 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
+use crate::api::local_blast::{
+    run_part_stderr, FormatProbe, FoundSubject, ReportOutputs, ReportedSubject,
+};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
@@ -860,6 +862,10 @@ fn write_run(
             .with_batch_keys(batch_keys)
         })
     }));
+    // The first format that the search writes, as in its batches and epilogs.
+    let first = crate::api::local_blast::FormatRefusal::first_written(
+        refusals.iter().map(|refusal| &**refusal),
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
     for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
         // A format that failed alone before (the `-db` list's sums, a `-subject` record's ids) has
@@ -873,9 +879,9 @@ fn write_run(
         // A later format's `-html` prolog posts its references' reads as a run of it alone, also
         // without a receiver (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2,
         // review c C3).
-        let (mut warnings, posts) = if index == 0 || later.is_some() {
+        let (mut warnings, posts) = if Some(index) == first || later.is_some() {
             let place = (&mut *later, index, later_search);
-            let warnings = run_part_stderr(place, index == 0, &mut **diagnostics);
+            let warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
             (warnings, caller_posts)
         } else {
             let posts =
@@ -1572,42 +1578,6 @@ fn write_prefetch_posts(
         }
     }
     Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-/// Where the prolog and the epilog of the format at `index` write their standard error (the
-/// warnings of the formatters that they make, `x_CheckTaxDB`): as its batches' reports, to the
-/// caller's receiver of the format (`local_blast::later_receivers`), and for the call's `first`
-/// written format, not in a later search of the call, to the diagnostics too. Without receivers
-/// the first format's go to the diagnostics and a later one's nowhere.
-fn run_part_stderr<'s>(
-    (later, index, later_search): (
-        &'s mut Option<&mut [crate::api::local_blast::LaterPosts]>,
-        usize,
-        bool,
-    ),
-    first: bool,
-    diagnostics: &'s mut dyn Write,
-) -> crate::api::local_blast::ReportStderr<'s> {
-    use crate::api::local_blast::{later_receivers, LaterReceivers, ReportStderr};
-    // `None`: only the queries' warnings, which neither part writes, ask for the format.
-    let copies = first && !later_search;
-    match later_receivers(|| None, later, index, later_search, copies) {
-        LaterReceivers {
-            copy: Some(receiver),
-            ..
-        } => ReportStderr::Copied {
-            diagnostics,
-            receiver,
-            shared_posts: None,
-        },
-        LaterReceivers {
-            own: Some(receiver),
-            ..
-        } => ReportStderr::Own(receiver),
-        _ if first => ReportStderr::Diagnostics(diagnostics),
-        _ => ReportStderr::Dropped,
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200

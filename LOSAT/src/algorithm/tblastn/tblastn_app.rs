@@ -1739,7 +1739,8 @@ pub(super) fn write_first_batch_prologs(
         Some(_) => 0,
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -1779,7 +1780,11 @@ pub(super) fn write_first_batch_prologs(
                     &spec,
                     taxdb_found,
                     &mut format.sink,
-                    &mut *outputs.diagnostics,
+                    &mut crate::api::local_blast::run_part_stderr(
+                        (&mut outputs.later_warnings, index, later_search),
+                        Some(index) == first,
+                        &mut *outputs.diagnostics,
+                    ),
                 )?;
             }
         } else if let Some(kind) = super::stage_e_report::xml2_kind(format.outfmt) {

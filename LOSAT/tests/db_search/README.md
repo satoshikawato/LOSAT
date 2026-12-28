@@ -1210,6 +1210,10 @@ These rows guard that rule of one batch at a time. They do not guard the numberi
 can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
 library call whose sink is a file the call creates (`OutputSink::File`), that keeps the hit records, has an observer or
 writes several formats), and its guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
+TBLASTN's row of that rule is `db.sortjoin.tblastn.mix.b321.1` (`ids/psort_q3.faa`, three copies of `psort_q.faa`;
+`ids/nsort_m1`): `BATCH_SIZE=321` puts the first two queries in one batch, read one by one, and the third in another,
+which `PRE_FETCH_SEQS_LIMIT=4` prefetches. The rows of `gb|JHT00001|` follow those of `gb|JHT00001.1|` in the first two
+reports (one Bioseq) and those of `gb|JHT00002.1|` in the third (its own).
 A hit of two sequences that `-sorthsps` alone ends on the second's HSP (line WPUB SORT32; rows
 `db.sortjoin.blastp.hs.*` and `db.sortjoin.blastn.hs.*`): `make_ids.py --sortjoin-only` also writes `ids/psort_hs` and
 `ids/nsort_hs` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`: `gb|JHT00001.1|`, `gb|JHT00001|` and

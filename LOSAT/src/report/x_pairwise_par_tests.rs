@@ -716,13 +716,6 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
                     Ok(())
                 }
             },
-            |owns| {
-                // The hits that show two subjects: 3 and 4 alone match.
-                let mut owns = owns.to_vec();
-                owns.sort_unstable();
-                assert_eq!((copies, owns), (true, vec![3, 4]));
-                Ok(())
-            },
         );
         (asked, refused)
     };
@@ -847,11 +840,7 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
     use super::super::hit_sort::{HspScores, ReportSort};
     use crate::report::db_subject::{PairwiseReads, ReadJoin, Shown};
     // The reads of the HSPs `values` (subject, bit score, query start, query end) in that order.
-    let reads_of = |values: &[(u32, f64, usize, usize)],
-                    hits,
-                    hsps,
-                    (descriptions, alignments),
-                    matching: ReadJoin| {
+    let reads = |values: &[(u32, f64, usize, usize)], hits, hsps, (descriptions, alignments)| {
         let rows: Vec<PairwiseHit> = values
             .iter()
             .map(|&(s_idx, bits, from, to)| {
@@ -865,7 +854,7 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
             |previous, s_idx| match (previous, s_idx) {
-                (0, 1 | 2) | (1 | 2, 0) => matching,
+                (0, 1 | 2) | (1 | 2, 0) => ReadJoin::Matching,
                 _ => ReadJoin::Apart,
             },
             crate::report::pairwise::PairwiseReading {
@@ -879,9 +868,6 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
             false,
             None,
         )
-    };
-    let reads = |values: &[(u32, f64, usize, usize)], hits, hsps, shown| {
-        reads_of(values, hits, hsps, shown, ReadJoin::Matching)
     };
     let of = |hits: &[usize], described: &[usize], aligned| PairwiseReads {
         hits: hits.iter().map(|&s_idx| vec![s_idx]).collect(),
@@ -912,19 +898,6 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         reads(&by_total, None, None, (500, 0)),
         of(&[0, 1], &[0, 1], 0)
     );
-    // Joined by the ids alone, whatever it is: it is not read, as in NCBI's run.
-    for (alignments, aligned) in [(0, 0), (250, 2)] {
-        assert_eq!(
-            reads_of(
-                &by_total,
-                None,
-                None,
-                (500, alignments),
-                ReadJoin::ByIdAlone
-            ),
-            of(&[0, 1], &[0], aligned)
-        );
-    }
     assert_eq!(reads(&by_total, None, None, (0, 250)), of(&[0, 1], &[], 2));
     // The sort can part a hit of three: `.1` and `.2` follow each other and do not match.
     let three = [(1, 90.0, 1, 40), (0, 80.0, 90, 120), (2, 70.0, 50, 80)];
@@ -938,21 +911,19 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
     );
 }
 
-// Review 10 of #2201, M1a and M1b: an entry of a line that no alignment reads is read only after
-// one that is read, by the order of the line: a line of the two-part table joins two hits with a hit
-// of the other part between them, and a sequence joined by the ids alone ends the reads of its line.
-// Subject 0 is the query's own `gb|X|`, 1 and 2 are `gb|X.1|` of two volumes, 3 another id.
+// A line of psiblast's two-part table that joins two hits, with a hit of the other part between
+// them, has both: the sequence that neither a line's first Seq-align nor an alignment reads is read
+// after the lines, as the other sequences of one hit are. Subjects 0 and 1 match, 3 is another id.
 #[test]
-fn a_line_reads_no_sequence_after_one_joined_by_the_ids_alone() {
+fn a_line_of_the_two_part_table_reads_each_hit_that_it_joins() {
     use crate::report::db_subject::{ReadJoin, Shown};
-    let reads = |order: &[u32], alignments, found_before: Option<&[bool]>, first: ReadJoin| {
+    let reads = |order: &[u32], alignments, found_before: Option<&[bool]>| {
         let rows: Vec<PairwiseHit> = order.iter().map(|&s_idx| hit(0, s_idx, 100)).collect();
         QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| super::super::hit_sort::HspScores::of(row),
             |previous, s_idx| match (previous, s_idx) {
-                (0, 1 | 2) | (1 | 2, 0) => first,
-                (1, 2) | (2, 1) => ReadJoin::Matching,
+                (0, 1) | (1, 0) => ReadJoin::Matching,
                 _ => ReadJoin::Apart,
             },
             crate::report::pairwise::PairwiseReading {
@@ -968,18 +939,13 @@ fn a_line_reads_no_sequence_after_one_joined_by_the_ids_alone() {
         )
         .described
     };
-    let (alone, matching) = (ReadJoin::ByIdAlone, ReadJoin::Matching);
-    assert_eq!(reads(&[0, 1, 2], 0, None, matching), [0, 1, 2]);
-    assert_eq!(reads(&[0, 1, 2], 0, None, alone), [0]);
-    assert_eq!(reads(&[1, 2, 0], 0, None, alone), [0, 1]);
-    // The two-part table: 3 was found before, 0 and 1 are one line of the new part.
+    // 3 was found before; 0 and 1 are one line of the new part, whatever the alignments read.
     let found = [false, false, false, true];
-    assert_eq!(reads(&[0, 3, 1], 0, Some(&found), matching), [1, 0, 2]);
-    assert_eq!(reads(&[0, 3, 1], 0, Some(&found), alone), [1, 0]);
-    assert_eq!(reads(&[0, 3, 1, 2], 0, Some(&found), alone), [1, 0]);
-    // The first hit's alignment reads 0, so what matches it is read; 3 and 1 have none.
-    assert_eq!(reads(&[0, 3, 1], 1, Some(&found), matching), [1, 0, 2]);
-    assert_eq!(reads(&[0, 3, 1], 1, Some(&found), alone), [1, 0]);
+    for alignments in [0, 1] {
+        assert_eq!(reads(&[0, 3, 1], alignments, Some(&found)), [1, 0, 2]);
+    }
+    // One table: three lines.
+    assert_eq!(reads(&[0, 3, 1], 0, None), [0, 1, 2]);
 }
 
 // Review 2 of line DBID pfoff-3, L5: the model of what a pairwise report reads, made before

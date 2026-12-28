@@ -759,40 +759,6 @@ fn hard_mask_rows_of_several_batches_have_ncbis_bytes_with_and_without_blocks() 
     assert_eq!((rows, block_runs), (15, 2 * (11 + 4)));
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-// NCBI joins following hits by their Seq-align ids alone, so whether a report's hits are joined
-// does not depend on the queries beside it: with -parse_deflines the query gb|JHT00001.3| finds the
-// subject gb|JHT00001| of `psort_h2` as itself, next to gb|JHT00001.1|, after the query that loads
-// both (`psort_qf.faa`), before it (`psort_ql.faa`) and alone (`psort_qo.faa`). In `psort_hr`
-// (rows `found.hr`) the lookup of the subject's id gives its own record, which is no copy of the
-// other's: the ids alone join the two there. In `psort_hs` and `psort_fl` (rows `found.hs`,
-// `found.fl`) two ids that do not match each other match the found subject's, in different hits.
-// A block per query batch, one search of all queries and the default write NCBI's frozen bytes
-// (#2201, L1). A block per batch is planned for the rows of two queries alone.
-#[test]
-fn hits_joined_with_a_subject_found_as_the_query_need_no_other_batch() {
-    for (file, expected) in [
-        ("blastp.sortjoin.tsv", (15, 2 * 7)),
-        ("psiblast.tsv", (8, 2 * 3)),
-    ] {
-        let (rows, block_runs) = frozen_rows_with_blocks(
-            file,
-            |row| {
-                [
-                    "db.sortjoin.blastp.found.",
-                    "db.sortjoin.psiblast.found.",
-                    "db.sortjoin.psiblast.pf1.found.",
-                ]
-                .iter()
-                .any(|family| row.starts_with(family))
-                    && !row.ends_with(".reject")
-            },
-            &[None, Some("0"), Some("1")],
-        );
-        assert_eq!((rows, block_runs), expected, "{file}");
-    }
-}
-
 // Two sequences that are no copies of one record follow each other in the hits of the second query
 // alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
 // query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,

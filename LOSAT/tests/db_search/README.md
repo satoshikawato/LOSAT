@@ -4218,7 +4218,16 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   rows `db.x73.tbn.thr_rev.*`; blastx's other order is `t5/thr_nqyr.fna` (rows `db.x73.bx.thr_rev.*`). Rows `.b1` run
   `BATCH_SIZE=1`: the batch of `lcl|qb` does not find the record, its prefetch fails, and outfmt 0 to 4 end with exit 255.
   Rows `db.x73.{bx,tbn}.thr_tax.*` run the one-batch search with a damaged taxonomy database (`BLASTDB=` the `bad_magic` or
-  `btd_empty` of `../seqdb/taxdb`): the record has taxid 9606, but NCBI loads nothing of a found sequence and writes no message.
+  `btd_empty` of `../seqdb/taxdb`): the record has taxid 9606, but NCBI loads nothing of a found sequence, so no load
+  writes a message. Outfmt 18 opens the taxonomy database itself: its `bad_magic` rows have NCBI's message.
+- `kbx73/skip_last_bx.fna` (blastx): the two records of `multidb/ldo_shortx.fna` in the other order, so that `-query_loc
+  150-420` skips the last one (rows `db.ldo.bx.drop.last.*` with `multidb/ldq2`, whose sequence has its id, `lcl|Query_2`).
+  `kbx73/skip_first_rtbn.fna` (rpstblastn): the first record of `multidb/ldo_shortx.fna` (120 letters), then
+  `../fasta/rps/col_qn.fna` (rows `db.x73.rtbn.skip.*`, `-query_loc 130-420`, the profile `lcl|Query_1` of `rps/rpscol`). In these rows
+  and `db.ldo.bx.drop.q1.*`, `.good.15` (`multidb/ldq`, `ldq2`) a database sequence or profile has the id of a query that NCBI
+  numbers: NCBI's pairwise and query-anchored reports show that query in its place, a table with a field list its length (exit
+  0), its default table ends with exit status 255, and its XML, XML2 and JSON have no results, with its CSeqalign exception
+  on the standard error (exit 0). LOSAT refuses these runs.
 - `kbx73/thr2_p.*` (blastp) and `kbx73/thr2_n.*` (tblastn): `gnl|PIG|x001 first record` (70 residues) and `gnl|PIG|x004 second
   record` (98 residues), random proteins A and B (seed 116) and, for `thr2_n`, one codon per residue; the lookup of either id
   throws. `kbx73/thr2_q.faa`: `gnl|PIG|x001 first query` (B, then A), `lcl|qa second query` and `gnl|PIG|x004 third query` (both A,

@@ -79,7 +79,7 @@
 //!   with `-db` a definition line that does not read as the reports read it, holds a byte outside
 //!   ' ' ..= '~' or gives no tabular subject id (`database::reported_subjects`), with parsed
 //!   Seq-ids a header that the reports refuse and two sequences that outfmt 0 would join
-//!   (`check_reported_parsed`, `refuse_joined_hits`), one that the batches' prefetch reads where
+//!   (`check_reported_parsed`, `check_joined_hits`), one that the batches' prefetch reads where
 //!   no report reads it (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields
 //!   that read nothing of the subject) and cannot read as NCBI does (`check_prefetched_parsed`),
 //!   ambiguity data that the traceback cannot decode (`traceback_listed`), a taxid or a lookup of

@@ -204,7 +204,7 @@ fn assert_pool_frames(seq: &[u8], window: usize, id: u8, pool: &SearchPool<'_>) 
     let got = x_frames_on_pool(
         seq.len(),
         window,
-        &|from, out: &mut [u8]| {
+        &|from: usize, out: &mut [u8]| {
             fills.lock().unwrap().push((from, out.len()));
             out.copy_from_slice(&seq[from..from + out.len()]);
         },

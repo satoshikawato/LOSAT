@@ -405,20 +405,48 @@ impl<'a> XCodonsLeft<'a> {
     }
 }
 
+/// The letters of the windows of `x_frames_on_pool`. Any `Fn(from, out)` that writes the letters
+/// `[from, from + out.len())` is one, with nothing to start; a record whose ambiguous letters are
+/// resolved from one generator of random numbers starts each window with the generator's state
+/// there (`subjects.rs`).
+pub(crate) trait XWindowLetters: Sync {
+    /// What a window needs from the windows before it.
+    type Start;
+
+    /// The start of window `w`: called once for every window, in the order of the windows (under
+    /// the lock with which the threads take them).
+    fn start(&self, w: usize) -> Self::Start;
+
+    /// Writes the letters `[from, from + out.len())` of the window that `start` belongs to: its
+    /// codon starts and the two letters after the last of them. Called on the thread that took the
+    /// window, in any order.
+    fn fill(&self, start: Self::Start, from: usize, out: &mut [u8]);
+}
+
+impl<F: Fn(usize, &mut [u8]) + Sync + ?Sized> XWindowLetters for F {
+    type Start = ();
+
+    fn start(&self, _: usize) {}
+
+    fn fill(&self, (): (), from: usize, out: &mut [u8]) {
+        self(from, out);
+    }
+}
+
 /// `x_generate_frames_in_windows` with windows that can run on any thread in any order: window w
 /// translates the codon starts q in `[w * window, min((w + 1) * window, len - 2))` (reading the
 /// letters up to two past them), whose residues have indices of their own in each frame: those of
 /// forward frame q % 3 follow the earlier windows' (index q / 3), those of the reverse frame
 /// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of
 /// `pool` (`x_each_on_pool`), each item taking the next one (`XCodonsLeft`); each fills its letters
-/// (`fill(w * window, ..)`) in a buffer that its thread keeps for the next window. The frames are
+/// (`XWindowLetters::fill` from `w * window`) in a buffer that its thread keeps for the next window. The frames are
 /// those of `x_generate_frames_in_windows` (the same residues at the same indices, the same lengths
 /// and sentinels), whichever thread translates which window and in which order: one form for every
 /// subject, at every thread count.
-pub(crate) fn x_frames_on_pool(
+pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
     len: usize,
     window: usize,
-    fill: &(dyn Fn(usize, &mut [u8]) + Sync),
+    window_letters: &L,
     table: &GeneticCode,
     pool: &SearchPool<'_>,
 ) -> Vec<QueryFrame> {
@@ -460,17 +488,17 @@ pub(crate) fn x_frames_on_pool(
         let words = x_codon_words();
         // Every item takes the next window, whatever its own number.
         let run = |_: usize| {
-            let (from, to, mut out) = {
+            let (from, to, mut out, start) = {
                 let mut left = left.lock().unwrap_or_else(|e| e.into_inner());
                 let to = (left.from + window).min(starts);
                 let (from, out) = left.take(to);
-                (from, to, out)
+                (from, to, out, window_letters.start(from / window))
             };
             X_WINDOW_LETTERS.with(|kept| {
                 let mut letters = kept.take();
                 letters.clear();
                 letters.resize(to + 2 - from, 0);
-                fill(from, &mut letters);
+                window_letters.fill(start, from, &mut letters);
                 for (f, (forward, reverse)) in out.iter_mut().enumerate() {
                     // The codon starts q0, q0 + 3, ... of class f.
                     let q0 = from + (f + 3 - from % 3) % 3;

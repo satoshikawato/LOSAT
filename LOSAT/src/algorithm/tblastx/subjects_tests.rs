@@ -473,28 +473,24 @@ fn pool_records() -> Vec<Vec<u8>> {
         block[X_FRAME_WINDOW - 500..X_FRAME_WINDOW + 500].fill(b'N');
         records.push(block);
     }
+    // Windows with more draws than one call of `x_skip_draws` takes.
+    let mut mostly_n = letters(5, 2 * X_FRAME_WINDOW + 5, b"ACGT");
+    mostly_n[100..X_FRAME_WINDOW + 90_000].fill(b'N');
+    records.push(mostly_n);
+    // `U` draws nothing, but its record's frames are not said to be those of its letters.
+    records.push(b"U".repeat(100));
+    records.push(letters(6, 100, b"ACGTUu"));
     records
 }
 
-/// LOSAT_X_TBXFRAMEPAR: the frames of a record with ambiguous letters made on the pool, the draws
-/// taken first (`x_resolved_frames_on_pool`), are those of the one pass that draws as it fills
-/// its windows (`x_resolved_frames_one_pass`, `=0`) and those of the bases of
-/// `preliminary_subject_bases`, with either value of LOSAT_X_TBXRESOLVE, for windows and blocks
-/// of draws that do not divide each other (a window's fill then counts the drawing letters of its
-/// block before it) and for the search's own, on both pools.
+/// LOSAT_X_TBXFRAMEPAR: the frames of a record made on the pool (`x_record_frames_on_pool`) are
+/// those of the one pass that draws as it fills its windows (`x_resolved_frames_one_pass`, `=0`)
+/// and those of the bases of `preliminary_subject_bases`, and are said to be the frames of its
+/// letters when that has no bases to give; with either value of LOSAT_X_TBXRESOLVE, for small
+/// windows and the search's own, on both pools.
 #[test]
-fn resolved_frames_on_the_pool_are_those_of_the_one_pass() {
+fn record_frames_on_the_pool_are_those_of_the_one_pass() {
     let records = pool_records();
-    let sizes = [
-        (1, 1),
-        (2, 3),
-        (3, 5),
-        (7, 5),
-        (33, 64),
-        (64, 64),
-        (X_FRAME_WINDOW, X_DRAW_BLOCK),
-        (X_FRAME_WINDOW, 1000),
-    ];
     on_pools(|pool| {
         for id in [1, 4, 11] {
             let table = GeneticCode::from_id(id);
@@ -503,29 +499,147 @@ fn resolved_frames_on_the_pool_are_those_of_the_one_pass() {
                 if record.len() > 1000 && id != 1 {
                     continue;
                 }
-                let bases = preliminary_subject_bases(record).unwrap_or_else(|| record.clone());
-                let want = generate_frames(&bases, &table);
+                let bases = preliminary_subject_bases(record);
+                let want = generate_frames(bases.as_deref().unwrap_or(record), &table);
                 for by_table in [true, false] {
                     let what = format!("record {i} code {id} table {by_table}");
                     let one_pass = x_resolved_frames_one_pass(record, &table, by_table);
                     assert_same(&one_pass, &want, &what);
-                    for (window, block) in sizes {
+                    for window in WINDOWS {
                         // The long records only with the search's windows.
                         if record.len() > 1000 && window < X_FRAME_WINDOW {
                             continue;
                         }
-                        assert_same(
-                            &x_resolved_frames_on_pool(
-                                record, &table, by_table, pool, window, block,
-                            ),
-                            &want,
-                            &format!("{what} window {window} block {block}"),
-                        );
+                        let (got, of_letters) =
+                            x_record_frames_on_pool(record, &table, by_table, pool, window);
+                        assert_eq!(of_letters, bases.is_none(), "{what} window {window}");
+                        assert_same(&got, &want, &format!("{what} window {window}"));
                     }
                 }
             }
         }
     });
+}
+
+/// What happens to a window of `x_frames_on_pool`: a thread takes it, or has filled it.
+#[derive(Clone, Copy, Debug)]
+enum Event {
+    Start(usize),
+    Fill(usize),
+}
+
+/// Every order of the starts and the fills of `windows` windows in which the windows start in
+/// order and each is filled after its start.
+fn orders(windows: usize) -> Vec<Vec<Event>> {
+    fn extend(windows: usize, started: usize, open: &[usize], so_far: &[Event]) -> Vec<Vec<Event>> {
+        if started == windows && open.is_empty() {
+            return vec![so_far.to_vec()];
+        }
+        let mut all = Vec::new();
+        let with = |event| [so_far, &[event]].concat();
+        if started < windows {
+            let open = [open, &[started]].concat();
+            all.extend(extend(
+                windows,
+                started + 1,
+                &open,
+                &with(Event::Start(started)),
+            ));
+        }
+        for (i, &w) in open.iter().enumerate() {
+            let mut rest = open.to_vec();
+            rest.remove(i);
+            all.extend(extend(windows, started, &rest, &with(Event::Fill(w))));
+        }
+        all
+    }
+    extend(windows, 0, &[], &[])
+}
+
+/// LOSAT_X_TBXFRAMEPAR: `XResolvedWindows` gives every window the bases of
+/// `preliminary_subject_bases`, in every order in which threads can take and fill four windows (a
+/// window taken before the one before it is filled, and after): with ambiguous letters on both
+/// sides of a window's end, in the last two letters and everywhere, and with `U` only. Where a
+/// window is filled before the next one is taken, the next one starts from the state it hands on;
+/// a window filled later hands nothing on.
+#[test]
+fn windows_resolve_the_same_bases_in_every_order() {
+    const WINDOW: usize = 7;
+    let with_n = |places: &[usize]| {
+        let mut record = letters(3, 4 * WINDOW + 2, b"ACGTacgt");
+        for &at in places {
+            record[at] = b'N';
+        }
+        record
+    };
+    let records = [
+        with_n(&[6, 7, 8, 13, 14]),
+        with_n(&[5, 6, 9, 20, 21, 22, 23]),
+        with_n(&[28, 29]),
+        b"N".repeat(4 * WINDOW + 2),
+        letters(4, 4 * WINDOW + 2, b"ACGTNRYKMSWBDHVnryUu-*"),
+        letters(9, 3 * WINDOW + 3, b"ACGTNRYKMSWBDHVnryUu-*"),
+        b"U".repeat(4 * WINDOW + 2),
+    ];
+    let orders = orders(4);
+    assert_eq!(orders.len(), 105);
+    for (i, record) in records.iter().enumerate() {
+        let bases = preliminary_subject_bases(record).expect("a letter to resolve");
+        let draws: Vec<AtomicUsize> = record
+            .chunks(WINDOW)
+            .map(|letters| AtomicUsize::new(x_count_letters(letters).0))
+            .collect();
+        for order in &orders {
+            for by_table in [true, false] {
+                let what = format!("record {i} order {order:?} table {by_table}");
+                let resolved = XResolvedWindows::new(record, by_table, &draws);
+                let mut starts = [const { None }; 4];
+                let mut started = 0;
+                for &event in order {
+                    match event {
+                        Event::Start(w) => {
+                            starts[w] = Some(resolved.start(w));
+                            started = w + 1;
+                        }
+                        Event::Fill(w) => {
+                            let from = w * WINDOW;
+                            let mut out = vec![0; (WINDOW + 2).min(record.len() - from)];
+                            let before = resolved.taken().after.is_some();
+                            resolved.fill(starts[w].take().unwrap(), from, &mut out);
+                            assert_eq!(out, bases[from..from + out.len()], "window {w} {what}");
+                            assert_eq!(
+                                resolved.taken().after.is_some(),
+                                before || started == w + 1,
+                                "window {w} {what}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `x_skip_draws` takes as many draws as it is asked for, also more than one call's block.
+#[test]
+fn skipped_draws_are_draws() {
+    for draws in [
+        0,
+        1,
+        34,
+        X_COUNT_BLOCK - 1,
+        X_COUNT_BLOCK,
+        3 * X_COUNT_BLOCK + 5,
+    ] {
+        let (mut skipped, mut drawn) = (NcbiRandom::new(77), NcbiRandom::new(77));
+        x_skip_draws(&mut skipped, draws);
+        for _ in 0..draws {
+            drawn.get_rand();
+        }
+        for _ in 0..40 {
+            assert_eq!(skipped.get_rand(), drawn.get_rand(), "{draws} draws");
+        }
+    }
 }
 
 /// LOSAT_X_TBXFRAMEPAR: the fills of stored sequences (`bases_into`, the preliminary stage's, and
@@ -650,63 +764,33 @@ fn fills_give_the_pool_form_the_frames_of_the_one_pass() {
     }
 }
 
-/// The one-byte draws of `x_resolved_frames_on_pool`: for every ncbi4na value `ncbi4na_of` gives
-/// (0 to 15), `resolve_ncbi4na_with` reads a draw and the draw `% 12` alike (it reads the draw
-/// `& 0x3` for 0 and 15, `% 2` or `% 3` for two or three bases, and 12 is a multiple of 4, 3 and
-/// 2), and it draws exactly for the values other than 1, 2, 4 and 8, as `resolve_ncbi4na_base`
-/// does from `CRandom`; and a byte draws (`x_drawn`) exactly when `ONE_BASE` has no base for it.
+/// `x_count_letters` counts, for every byte, a draw exactly where `resolve_ncbi4na_base` takes one
+/// from `CRandom` (where `ONE_BASE` has no base) and a `U` for both cases of it, and neither exactly
+/// for the letters of `is_unambiguous`; and the counts of many letters are the sums of theirs, for
+/// lengths around the 128 letters it adds at once.
 #[test]
-fn a_draw_mod_12_resolves_as_the_draw() {
-    use crate::core::blast_encoding::{resolve_ncbi4na_base, resolve_ncbi4na_with};
-    use crate::utils::random_gen::NcbiRandom;
-    let mut random = NcbiRandom::new(12_345);
-    let mut draws: Vec<u32> = (0..20_000).map(|_| random.get_rand()).collect();
-    draws.extend((0..=48).chain([
-        u32::MAX - 12,
-        u32::MAX - 1,
-        u32::MAX,
-        1 << 31,
-        (1 << 31) - 1,
-    ]));
-    for mask in 0..=15u8 {
-        for &draw in &draws {
-            assert_eq!(
-                resolve_ncbi4na_with(mask, || draw),
-                resolve_ncbi4na_with(mask, || draw % 12),
-                "mask {mask} draw {draw}"
-            );
-        }
-        let calls = std::cell::Cell::new(0);
-        resolve_ncbi4na_with(mask, || {
-            calls.set(calls.get() + 1);
-            7
-        });
-        assert_eq!(
-            calls.get() == 1,
-            !matches!(mask, 1 | 2 | 4 | 8),
-            "mask {mask}"
-        );
-        assert!(calls.get() <= 1);
-        // `resolve_ncbi4na_base` takes from `CRandom` what `resolve_ncbi4na_with` reads.
-        let (mut base_random, mut with_random) = (NcbiRandom::new(99), NcbiRandom::new(99));
-        for _ in 0..64 {
-            assert_eq!(
-                resolve_ncbi4na_base(mask, &mut base_random),
-                resolve_ncbi4na_with(mask, || with_random.get_rand()),
-                "mask {mask}"
-            );
-        }
-        assert_eq!(
-            base_random.get_rand(),
-            with_random.get_rand(),
-            "mask {mask}"
-        );
-    }
+fn letters_are_counted_as_they_draw() {
+    let mut each = Vec::new();
     for byte in 0..=u8::MAX {
-        let code = ncbi4na_of(byte);
-        assert!(code <= 15, "byte {byte}");
-        let draws = !matches!(code, 1 | 2 | 4 | 8);
-        assert_eq!(ONE_BASE[usize::from(byte)] == 0, draws, "byte {byte}");
-        assert_eq!(x_drawn(&[byte]), usize::from(draws), "byte {byte}");
+        let (mut random, mut untouched) = (NcbiRandom::new(99), NcbiRandom::new(99));
+        crate::core::blast_encoding::resolve_ncbi4na_base(ncbi4na_of(byte), &mut random);
+        let undrawn = (0..40).all(|_| random.get_rand() == untouched.get_rand());
+        let (draws, uracils) = x_count_letters(&[byte]);
+        assert_eq!(draws, usize::from(!undrawn), "byte {byte}");
+        assert_eq!(ONE_BASE[usize::from(byte)] == 0, draws == 1, "byte {byte}");
+        assert_eq!(uracils, usize::from(b"Uu".contains(&byte)), "byte {byte}");
+        assert_eq!(is_unambiguous(&[byte]), draws + uracils == 0, "byte {byte}");
+        each.push((draws, uracils));
+    }
+    let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(1000).collect();
+    for sequence in [bytes, vec![b'A'; 300], vec![b'u'; 300], vec![b'N'; 300]] {
+        for len in [0, 1, 127, 128, 129, 255, 256, 257, sequence.len()] {
+            let letters = &sequence[..len];
+            let sum = letters.iter().fold((0, 0), |(draws, uracils), &letter| {
+                let (d, u) = each[usize::from(letter)];
+                (draws + d, uracils + u)
+            });
+            assert_eq!(x_count_letters(letters), sum, "{len} letters");
+        }
     }
 }

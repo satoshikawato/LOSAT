@@ -4536,6 +4536,8 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `f2v2p` = `ID hold own^AX hold shared` (L1+TAIL, ID = `sp|P0C000|NAMEA_HUMAN` or `pir|AB12|`). The queries are one codon per
   residue: `past_qY.fna` is B as `Y the find`; `past_qf2W1.fna` is `gb||NAMEA_HUMAN plain` (B), then `lcl|qz the find` (B2);
   `past_qf2PB.fna` is `pir|ABXY| blocker` (R), `pir||AB12 plain` (B) and `lcl|qz the find` (B2).
+  Rows `db.x73.rtbn.cut.*` search `yx_past` and `s_past` in both orders with `past_qa.fna` (B as `lcl|qa plain`) and
+  `past_qaY.fna` (the same, then B as `Y the find`): no query of the first batch has the id of the holder past the limit.
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

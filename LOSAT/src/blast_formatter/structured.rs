@@ -1553,9 +1553,177 @@ impl Document {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
+<<<<<<< ours
             if q >= written_here {
                 query_groups.push(Vec::new());
                 continue;
+||||||| base
+            let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
+            subject_ids.clear();
+            let kept = prune_seqalign_len(&all, self.head.hitlist, |id, new_subject| {
+                subject_ids.push((id, new_subject));
+            })
+            .map_err(stop_error)?;
+            let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
+            // Whether a hit before ended the query's report: XML2 and JSON leave it at the load of
+            // a subject whose lookup throws, and read none of the hits after it.
+            let mut left = false;
+            let mut prev_id: Option<&ParsedSeqId> = None;
+            for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
+                let Some(sid) = sid else {
+                    return Err(refused("a discontinuous (disc) Seq-align"));
+                };
+                let query_id = align.seq_id(0).map_err(stop_error)?;
+                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
+                // Where the hit so far is the Seq-align before alone, the pruning compared the two
+                // ids already (`prev_id` is that Seq-align's subject id).
+                let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
+                    !new_subject
+                } else {
+                    prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes)
+                };
+                if same {
+                    if let Some(group) = groups.last_mut() {
+                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
+                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
+                        // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                        if let HitSubject::Source(first) = group.subject {
+                            if inputs.database.is_none() && !unheld(sid)? {
+                                let source = subjects.index_of(&inputs, &scope, sid)?;
+                                if source != first {
+                                    group.own.push((group.aligns.len(), source));
+                                }
+                            }
+                        }
+                        group.aligns.push(align);
+                        group.rows.push(row);
+                    }
+                } else {
+                    let source = if unheld(sid)? {
+                        None
+                    } else if left {
+                        Some(subjects.index_unread(&inputs, &scope, sid)?)
+                    } else {
+                        // The hit's report reads its subject's Bioseq.
+                        let source = subjects.index_of(&inputs, &scope, sid)?;
+                        inputs.loaders.note_subject_read(
+                            &subjects.sources[source],
+                            SubjectRead::Extracts(&scope),
+                        );
+                        left = is_xml2 && subjects.sources[source].load_throws().is_some();
+                        Some(source)
+                    };
+                    let subject = if let Some(source) =
+                        source.filter(|&source| !no_bioseq(&subjects, source))
+                    {
+                        HitSubject::Source(source)
+                    } else {
+                        let mut fasta_id = Vec::new();
+                        crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let throws =
+                            source.and_then(|at| subjects.sources[at].load_throws().cloned());
+                        let next = unscoped.len();
+                        let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
+                            unscoped.push((fasta_id.clone(), throws));
+                            next
+                        });
+                        HitSubject::Unscoped(at)
+                    };
+                    groups.push(HitGroup {
+                        subject,
+                        aligns: vec![align],
+                        rows: vec![row],
+                        own: Vec::new(),
+                    });
+                    prev_id = Some(sid);
+                }
+=======
+            let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
+            subject_ids.clear();
+            let kept = prune_seqalign_len(&all, self.head.hitlist, |id, new_subject| {
+                subject_ids.push((id, new_subject));
+            })
+            .map_err(stop_error)?;
+            let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
+            // Whether a hit before ended the query's report: XML2 and JSON leave it at the load of
+            // a subject whose lookup throws, and read none of the hits after it.
+            let mut left = false;
+            let mut prev_id: Option<&ParsedSeqId> = None;
+            for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
+                let Some(sid) = sid else {
+                    return Err(refused("a discontinuous (disc) Seq-align"));
+                };
+                let query_id = align.seq_id(0).map_err(stop_error)?;
+                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
+                // Where the hit so far is the Seq-align before alone, the pruning compared the two
+                // ids already (`prev_id` is that Seq-align's subject id).
+                let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
+                    !new_subject
+                } else {
+                    prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes)
+                };
+                if same {
+                    if let Some(group) = groups.last_mut() {
+                        // A Seq-align of another Bioseq than the hit's first Seq-align's
+                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
+                        // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                        // BLAST+ 2.17.0, line DBID s7wk S1).
+                        if let HitSubject::Source(first) = group.subject {
+                            if !unheld(sid)? {
+                                let source = if left {
+                                    subjects.index_unread(&inputs, &scope, sid)?
+                                } else {
+                                    subjects.index_of(&inputs, &scope, sid)?
+                                };
+                                if source != first {
+                                    group.own.push((group.aligns.len(), source));
+                                }
+                            }
+                        }
+                        group.aligns.push(align);
+                        group.rows.push(row);
+                    }
+                } else {
+                    let source = if unheld(sid)? {
+                        None
+                    } else if left {
+                        Some(subjects.index_unread(&inputs, &scope, sid)?)
+                    } else {
+                        // The hit's report reads its subject's Bioseq.
+                        let source = subjects.index_of(&inputs, &scope, sid)?;
+                        inputs.loaders.note_subject_read(
+                            &subjects.sources[source],
+                            SubjectRead::Extracts(&scope),
+                        );
+                        left = is_xml2 && subjects.sources[source].load_throws().is_some();
+                        Some(source)
+                    };
+                    let subject = if let Some(source) =
+                        source.filter(|&source| !no_bioseq(&subjects, source))
+                    {
+                        HitSubject::Source(source)
+                    } else {
+                        let mut fasta_id = Vec::new();
+                        crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let throws =
+                            source.and_then(|at| subjects.sources[at].load_throws().cloned());
+                        let next = unscoped.len();
+                        let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
+                            unscoped.push((fasta_id.clone(), throws));
+                            next
+                        });
+                        HitSubject::Unscoped(at)
+                    };
+                    groups.push(HitGroup {
+                        subject,
+                        aligns: vec![align],
+                        rows: vec![row],
+                        own: Vec::new(),
+                    });
+                    prev_id = Some(sid);
+                }
+>>>>>>> theirs
             }
             let set = &alignments[set.clone()];
             let place = GroupPlace {

@@ -133,7 +133,7 @@ pub(crate) struct TableReport<'a> {
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
     /// The subjects with parsed Seq-ids by subject index: which subjects one row shows, those whose
-    /// Seq-align ids match (`db_subject::rank_read_join`).
+    /// Seq-align ids match (`db_subject::read_joins`).
     pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
 }
 
@@ -213,17 +213,20 @@ fn push_table(
     // NCBI's join asks the two Seq-align ids alone, and a row's values read none of the subjects'
     // records: matching ids are one row here also where outfmt 0 refuses the two
     // (`common::database::check_joined_hits`), whose names and letters it would have to write.
-    let joins = |previous: u32, s_idx: u32| {
-        super::db_subject::rank_read_join(report.parsed, previous as usize, s_idx as usize)
-            != super::db_subject::ReadJoin::Apart
-    };
+    let (joins, rejoins) = super::db_subject::read_joins(|s_idx: u32| {
+        report.parsed.get(s_idx as usize).and_then(Option::as_deref)
+    });
     let indexed: Vec<_> = query.iter().enumerate().collect();
     let Some(group) = QueryGroup::sorted(
         &indexed,
         &[],
-        joins,
+        (joins, rejoins),
         report.sort,
-        (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
+        (
+            report.tblastx,
+            crate::report::hit_sort::GivenScores::NONE,
+            crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
+        ),
     ) else {
         return;
     };
@@ -232,26 +235,21 @@ fn push_table(
         tblastx: report.tblastx,
     };
     // NCBI's loop over the sorted Seq-aligns: a row ends where an id does not match the one before
-    // it, also inside a hit, whose ids match in a chain that the sort can part.
-    let mut hits_of: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> = Default::default();
-    let mut row_of = std::collections::HashMap::new();
-    let (mut row, mut before) = (0, None);
-    for (_, hit) in group.hsps() {
-        let own = hit.hit.s_idx;
-        if before.is_some_and(|before| before != own && !joins(before, own)) {
-            row += 1;
-        }
-        before = Some(own);
-        hits_of.entry(row).or_default().push(hit);
-        // A subject whose HSPs are in more than one row has the first of them.
-        row_of.entry(own).or_insert(row);
-    }
-    let rows: Vec<Option<TableRow>> = (0..=row)
-        .map(|row| {
-            let throws = pairwise::table_reads_throw(report.reads, row, &hits_of);
-            (!throws).then(|| table_row(&hits_of[&row], columns))
+    // it, also inside a hit, whose ids match in a chain that the sort can part (the reread of
+    // `QueryGroup::sorted`).
+    let rows: std::collections::HashMap<_, Option<TableRow>> = group
+        .subject_hits
+        .iter()
+        .map(|(&row, hsps)| {
+            let throws = pairwise::table_reads_throw(report.reads, row, &group.subject_hits);
+            (row, (!throws).then(|| table_row(hsps, columns)))
         })
         .collect();
+    // A subject whose HSPs are in more than one row has the first of them.
+    let mut row_of = std::collections::HashMap::new();
+    for (row, hit) in group.hsps() {
+        row_of.entry(hit.hit.s_idx).or_insert(row);
+    }
     let mut listed = std::collections::HashSet::new();
     for s_idx in query.iter().map(|hit| hit.hit.s_idx) {
         if listed.insert(s_idx) {
@@ -259,7 +257,7 @@ fn push_table(
                 q_idx,
                 s_idx,
                 occurrence,
-                row: rows[row_of[&s_idx] as usize],
+                row: rows[&row_of[&s_idx]],
             });
         }
     }

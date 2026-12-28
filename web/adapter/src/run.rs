@@ -1808,10 +1808,15 @@ impl FormatObserver for RangeRecorder {
         }
     }
 
-    fn subject_end(&mut self, format: usize, _first_hsp: HspIndex) {
+    // An HSP `first_hsp` written already: its heading stands above the next HSPs too.
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
         if self.streams[format] == 0 {
             if let Some(start) = self.subject_start.take() {
-                self.subject = Some((start, self.position(format)));
+                let written = self.parts[self.current].out0_subject.get(first_hsp);
+                self.subject = match written {
+                    Some(Some(heading)) => Some(*heading),
+                    _ => Some((start, self.position(format))),
+                };
             }
         }
     }
@@ -7909,6 +7914,37 @@ pub(crate) mod tests {
                 valid.parts[0].out0_subject.len()
             ),
             (1, 1, 1)
+        );
+    }
+
+    // A heading marked again with an HSP written already (`FormatObserver::subject_begin`) is that
+    // HSP's: the rows after a subject that cannot be shown stand under the heading above it, not
+    // under the empty one of that subject (L4 of review R-2271g, line WQA).
+    #[test]
+    fn a_heading_marked_again_is_the_range_of_the_hsp_it_names() {
+        let mut recorder = recorder();
+        let at = recorder.positions[0].clone();
+        let mut mark = |first_hsp: usize, heading: u64, hsp: usize| {
+            recorder.subject_begin(0, first_hsp);
+            at.fetch_add(heading, Ordering::SeqCst);
+            recorder.subject_end(0, first_hsp);
+            recorder.hsp_begin(0, hsp);
+            at.fetch_add(100, Ordering::SeqCst);
+            recorder.hsp_end(0, hsp);
+        };
+        mark(0, 20, 0);
+        mark(1, 0, 1);
+        mark(0, 0, 2);
+        mark(3, 30, 3);
+        assert!(recorder.fault.is_none());
+        assert_eq!(
+            recorder.parts[0].out0_subject,
+            [
+                Some((0, 20)),
+                Some((120, 120)),
+                Some((0, 20)),
+                Some((320, 350))
+            ]
         );
     }
 

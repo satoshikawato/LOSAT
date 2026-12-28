@@ -54,8 +54,11 @@ pub struct Report {
     pub spans: Vec<Option<Range<usize>>>,
     /// By `HspRecord::index`: the byte range in `bytes` of the heading of the HSP's subject (the
     /// defline and `Length=` line that the pairwise format writes before the first HSP of each
-    /// subject); every HSP of the subject in that query has the same range. `None` for the
-    /// formats without headings.
+    /// subject); every HSP of the subject in that query has the same range, but where the report
+    /// writes the subject's heading again between them. An HSP that the report shows without a
+    /// heading of its own, its Seq-id matching that of the HSP shown before it, has the range of
+    /// the heading above it, and one whose subject cannot be shown (`alignment skipped`) an empty
+    /// range. `None` for the formats without headings.
     pub subject_headings: Vec<Option<Range<usize>>>,
 }
 
@@ -461,9 +464,14 @@ impl FormatObserver for RangeRecorder {
         self.heading_start[format] = Some(self.position(format));
     }
 
-    fn subject_end(&mut self, format: usize, _first_hsp: HspIndex) {
+    // An HSP `first_hsp` written already: its heading stands above the next HSPs too.
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
         if let Some(start) = self.heading_start[format].take() {
-            self.heading[format] = Some(start..self.position(format));
+            let written = self.headings[self.parts.current()][format].get(first_hsp);
+            self.heading[format] = match written {
+                Some(Some(heading)) => Some(heading.clone()),
+                _ => Some(start..self.position(format)),
+            };
         }
     }
 

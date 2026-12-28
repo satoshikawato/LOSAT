@@ -1234,6 +1234,58 @@ fn a_self_search_gives_one_hsp_with_its_rows_and_sections() {
     assert!(outcome.reports[0].subject_headings[0].is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// Line WQA item D63-sh1, L4 of review R-2271g: an alignment whose heading throws leaves NCBI's
+// `previousId`, so the next one whose id `Match`es that of the one shown before it has no heading:
+// its range is that of the heading above it, not the empty one of the subject that threw (as it
+// was). `1ABC` matches `1ABC_A` and `1ABC_B`, which do not match each other: with `1ABC` not
+// shown, `1ABC_B` has the second heading of a hit.
+#[test]
+fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_above_it() {
+    let subject = |id: &[u8], title: &[u8], length: usize| {
+        [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
+    };
+    let query = [b">q\n", PROTEIN, b"\n"].concat();
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let headings = |subjects: [Vec<u8>; 3]| {
+        let (queries, subjects) =
+            crate::api::read_inputs(&search, &query, &subjects.concat()).unwrap();
+        let outcome = run_collect(&search, Inputs::new(&queries, &subjects), &["0"]).unwrap();
+        let shown: Vec<u32> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
+        assert_eq!(shown, [0, 1, 2]);
+        let report = &outcome.reports[0];
+        let skipped = report.spans[1].clone().unwrap();
+        assert!(report.bytes[skipped].ends_with(b"...alignment skipped\n"));
+        assert!(report.subject_headings[1].clone().unwrap().is_empty());
+        let texts = [0, 2].map(|hsp| {
+            assert!(report.bytes[report.spans[hsp].clone().unwrap()].starts_with(b" Score ="));
+            let heading = report.subject_headings[hsp].clone().unwrap();
+            String::from_utf8(report.bytes[heading].to_vec()).unwrap()
+        });
+        (
+            texts,
+            report.subject_headings[0] == report.subject_headings[2],
+        )
+    };
+    let first = ">1ABC_A one\nLength=66\n\n".to_string();
+    assert_eq!(
+        headings([
+            subject(b"pdb|1ABC|A", b"one", 66),
+            subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
+            subject(b"pdb|1ABC|", b"three", 50),
+        ]),
+        ([first.clone(), first.clone()], true)
+    );
+    assert_eq!(
+        headings([
+            subject(b"pdb|1ABC|A", b"one", 66),
+            subject(b"pdb|1ABC|", b"Bad \x81 name", 58),
+            subject(b"pdb|1ABC|B", b"three", 50),
+        ]),
+        ([first, ">1ABC_B three\nLength=50\n\n".to_string()], false)
+    );
+}
+
 #[test]
 fn two_searches_give_each_format_its_own_report_and_records_from_the_first() {
     let (query, subject) = one_protein();

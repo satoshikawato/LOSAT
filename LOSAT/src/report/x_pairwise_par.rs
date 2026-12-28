@@ -176,6 +176,11 @@ impl<H: Copy> AlignmentDisplay<H> {
         self.started + 1
     }
 
+    /// The alignment shown last (`previousId`'s), under whose heading one that `continues` stands.
+    pub(crate) fn shown_last(&self) -> Option<H> {
+        self.shown_last
+    }
+
     /// Whether the alignment `hsp` is shown without a heading (NCBI's `showDefLine` is false):
     /// its Seq-align id `Match`es that of the last one shown (`same_ids`).
     #[inline]

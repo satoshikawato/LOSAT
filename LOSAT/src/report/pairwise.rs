@@ -1402,7 +1402,10 @@ pub fn write_subject_header<W: Write>(
 /// `QueryLeftOfRecord`, TBLASTN `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate`
 /// where `GetAlnScores` throws or the row cannot be translated; showalign.cpp:3956-3981) tries
 /// none and writes NCBI's line (`write_hsp_skipped`). `probe` marks the heading of each subject
-/// tried (an empty one where it throws), not the same subject's tries again.
+/// tried (an empty one where it or the load throws), not the same subject's tries again; and where
+/// an HSP is shown without a heading and the heading marked last is not known to be the one above
+/// it (the first of a hit, or after a throw), the heading of the HSP shown last again
+/// (`FormatObserver::subject_begin`).
 ///
 /// With `-html` (`html`: the report's data and where its headings' posts are kept) the
 /// heading is `>`, the link of `lcl|Subject_N` (the registry's `[LOCAL_ID] TOOL_URL`, if any) and
@@ -1431,6 +1434,16 @@ fn write_subject_alignments_part<'h, W: Write>(
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     use super::x_pairwise_par::HeadingStarts;
+    /// The heading that `probe` marked last.
+    #[derive(PartialEq)]
+    enum Marked {
+        /// That of a hit before.
+        Earlier,
+        /// The one above the HSP shown last.
+        Above,
+        /// The empty one of this subject, which cannot be shown.
+        Empty(u32),
+    }
     let html_throws = html.is_some_and(|(report, _)| report.links.registry.throws());
     // The subject that the display loaded last (the hit's first at the start of its alignments,
     // `x_pairwise_par::alignment_start`).
@@ -1442,8 +1455,7 @@ fn write_subject_alignments_part<'h, W: Write>(
         .map(|hit| hit.hit.s_idx);
     // The subject whose load was asked last, and the Seq-id text of its line where that throws.
     let mut thrown: Option<(u32, Option<&[u8]>)> = None;
-    // The subject whose heading threw at the HSP before.
-    let mut tried = None;
+    let mut marked = Marked::Earlier;
     for (&hit, &hsp_index) in hits[part.clone()].iter().zip(&hsp_indices[part]) {
         let s_idx = hit.hit.s_idx;
         if hit.skips_pairwise_hsp() {
@@ -1476,14 +1488,29 @@ fn write_subject_alignments_part<'h, W: Write>(
                     thrown.insert((s_idx, id)).1
                 }
             };
+            let (above, mark) = match id {
+                None => (
+                    display.shown_last().map_or(hsp_index, |last| last.1),
+                    Marked::Above,
+                ),
+                Some(_) => (hsp_index, Marked::Empty(s_idx)),
+            };
+            if marked != mark {
+                if let Some(probe) = probe.as_mut() {
+                    writer.flush()?;
+                    probe.subject_begin(above);
+                    probe.subject_end(above);
+                }
+                marked = mark;
+            }
             match id {
                 None => (None, HeadingStarts::Once),
                 Some(id) => (Some(id.to_vec()), HeadingStarts::Never),
             }
         } else {
             let heading = heading_of(s_idx);
-            let marked = tried != Some(s_idx);
-            if let Some(probe) = probe.as_mut().filter(|_| marked) {
+            let marks = marked != Marked::Empty(s_idx);
+            if let Some(probe) = probe.as_mut().filter(|_| marks) {
                 writer.flush()?;
                 probe.subject_begin(hsp_index);
             }
@@ -1502,11 +1529,14 @@ fn write_subject_alignments_part<'h, W: Write>(
                 s_idx,
                 &mut *place,
             )?;
-            if let Some(probe) = probe.as_mut().filter(|_| marked) {
+            if let Some(probe) = probe.as_mut().filter(|_| marks) {
                 writer.flush()?;
                 probe.subject_end(hsp_index);
             }
-            tried = skipped.is_some().then_some(s_idx);
+            marked = match skipped {
+                None => Marked::Above,
+                Some(_) => Marked::Empty(s_idx),
+            };
             let starts = match skipped {
                 None => {
                     thrown = Some((s_idx, None));

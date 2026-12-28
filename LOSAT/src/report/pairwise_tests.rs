@@ -2644,6 +2644,89 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     assert_eq!(write(display), format!("<hsp 0>\n{skipped}"));
 }
 
+// L4 of review R-2271g (line WQA, D63-sh1): the headings that the observer gets where a subject's
+// load throws. An HSP shown without a heading after it, in the same hit or in a later one, stands
+// under the heading of the HSP shown last, which is marked again with that HSP; the subject that
+// cannot be shown has one empty heading, also where its id `Match`es that of the HSP shown last.
+#[test]
+fn a_heading_above_an_hsp_after_a_load_that_throws_is_marked_again() {
+    use crate::api::local_blast::{FormatObserver, FormatProbe};
+    #[derive(Default)]
+    struct Events(Vec<(&'static str, HspIndex)>);
+    impl FormatObserver for Events {
+        fn hsp_begin(&mut self, _: usize, _: HspIndex) {}
+        fn hsp_end(&mut self, _: usize, hsp: HspIndex) {
+            self.0.push(("hsp", hsp));
+        }
+        fn subject_begin(&mut self, _: usize, _: HspIndex) {}
+        fn subject_end(&mut self, _: usize, first_hsp: HspIndex) {
+            self.0.push(("heading", first_hsp));
+        }
+    }
+    let make = |s_idx: u32| {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.hit.s_idx = s_idx;
+        hit.subject_length = Some(59);
+        hit
+    };
+    let titles: [&[u8]; 3] = [b"one", b"", b"three"];
+    let heading_of = |s_idx: u32| match s_idx {
+        1 => SubjectHeading::Database(DatabaseHeading::Skipped(b"two")),
+        _ => SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx)),
+    };
+    // The subjects of the query's hits; every id matches every other.
+    let events = |subjects: &[&[u32]]| {
+        let (mut out, mut events) = (Vec::new(), Events::default());
+        let (mut display, mut first) = (AlignmentDisplay::new(), 0);
+        for hit in subjects {
+            let owned: Vec<PairwiseHit> = hit.iter().map(|&s_idx| make(s_idx)).collect();
+            let hits: Vec<&PairwiseHit> = owned.iter().collect();
+            let indices: Vec<HspIndex> = (first..first + hits.len()).collect();
+            first += hits.len();
+            write_subject_alignments_part(
+                &mut out,
+                Some(&mut FormatProbe::new(&mut events, 0)),
+                &heading_of,
+                true,
+                (&[], None),
+                AlignIds::NONE,
+                (&hits, &indices),
+                0..hits.len(),
+                None,
+                (&mut display, |_, _| true),
+                &mut crate::report::query_warnings::ReportHooks::new(
+                    &mut crate::report::query_warnings::no_places,
+                    false,
+                ),
+                |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+            )
+            .unwrap();
+        }
+        let line = "Sequence with id two no longer exists in database...alignment skipped\n";
+        let mut expected = "> one\nLength=59\n\n".to_string();
+        for (hsp, s_idx) in subjects.concat().into_iter().enumerate() {
+            match s_idx {
+                1 => expected.push_str(line),
+                _ => expected.push_str(&format!("<hsp {hsp}>\n")),
+            }
+        }
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+        events.0
+    };
+    let one_hit = [
+        ("heading", 0),
+        ("hsp", 0),
+        ("heading", 1),
+        ("hsp", 1),
+        ("hsp", 2),
+        ("heading", 0),
+        ("hsp", 3),
+        ("hsp", 4),
+    ];
+    assert_eq!(events(&[&[0, 1, 1, 2, 0]]), one_hit);
+    assert_eq!(events(&[&[0], &[1, 1], &[2, 0]]), one_hit);
+}
+
 // NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
 // psiblast -in_pssm of it -subject d63pv/pdb.faa (rows db.d63pv.tblastn.oth_s2,
 // db.d63pv.psiblast.oth_pdb): where the query cannot be read, the line in place of each HSP of

@@ -1532,6 +1532,17 @@ impl ShownInstead {
     }
 }
 
+/// The Bioseq whose title a description line writes ([`ScopeWalk::display_line`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineFinds {
+    /// The hit's own.
+    Own,
+    /// That of another sequence, or of another definition line of the hit's, with that line.
+    Other(DbSequence, usize),
+    /// One that LOSAT does not know.
+    Unknown,
+}
+
 /// What one alignment of a query-anchored section (outfmt 1 to 4) loads ([`HitLoads::note_rows`]):
 /// another sequence's Bioseq by a line (`ShownInstead::written`; `None` where LOSAT does not name
 /// it), or the subject's own record: the sequence whose Bioseq its load gave (itself or a copy of
@@ -1817,6 +1828,19 @@ impl ScopePlaces {
         found.sort_unstable();
         found.dedup_by_key(|(at, _)| *at);
         found
+    }
+
+    /// Whether every load whose line holds the handle `handle` is of the Bioseq of `subject`.
+    fn only_of(&self, handle: HandleKey, subject: &ParsedSubject) -> bool {
+        if self.loads.is_empty() {
+            return true;
+        }
+        let index = self.index.get_or_init(|| ScopeIndex::build(self));
+        index.exact.get(&handle).is_none_or(|loads| {
+            loads
+                .iter()
+                .all(|&at| subject.is_bioseq(self.loads[at as usize], self.line(at)))
+        })
     }
 
     /// Whether the load `at` comes from a failed prefetch (`maybe`) and may not have happened.
@@ -4047,8 +4071,9 @@ impl ScopeWalk {
         }
     }
 
-    /// [`ScopeWalk::display`] of this walk alone.
-    fn display_one(&mut self, subject: &ParsedSubject) -> Option<ShownInstead> {
+    /// What the second lookup of the described `subject` finds in this walk alone, kept in the
+    /// cache; `None` where that lookup is the Seq-align id's own.
+    fn display_resolved(&mut self, subject: &ParsedSubject) -> Option<Resolved> {
         let keys = subject.display_keys()?;
         let handle = keys.handle?;
         let resolved = self
@@ -4056,6 +4081,44 @@ impl ScopeWalk {
             .or_else(|| self.scope_match(&keys).map(|(resolved, _)| resolved))
             .or_else(|| self.registered_place(handle))?;
         self.scope.cache.insert(handle, CachedAnswer::new(resolved));
+        Some(resolved)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// [`ScopeWalk::display`] with the line by which the Bioseq found was loaded, whose title the
+    /// description line writes (blast_formatter's reports, of one scope).
+    pub(crate) fn display_line(&mut self, subject: &ParsedSubject) -> LineFinds {
+        match self.display_resolved(subject) {
+            None => LineFinds::Own,
+            Some(Resolved::Blob(sequence, _, line)) if line != NO_LINE => {
+                if subject.is_bioseq(sequence, line) {
+                    LineFinds::Own
+                } else {
+                    LineFinds::Other(sequence, line as usize)
+                }
+            }
+            Some(_) => LineFinds::Unknown,
+        }
+    }
+
+    /// Whether the second lookup of the described `subject` finds its own Bioseq whatever the
+    /// order of the loads: no other Bioseq that the walk loaded holds the display id, and no
+    /// lookup of that id found another one.
+    pub(crate) fn displays_own(&self, subject: &ParsedSubject) -> bool {
+        let Some(handle) = subject.display_other_id().and_then(handle_key) else {
+            return true;
+        };
+        let own_cached = match self.cached(handle) {
+            None => true,
+            Some(Resolved::Blob(sequence, _, line)) => subject.is_bioseq(sequence, line),
+            Some(_) => false,
+        };
+        own_cached && self.scope.only_of(handle, subject)
+    }
+
+    /// [`ScopeWalk::display`] of this walk alone.
+    fn display_one(&mut self, subject: &ParsedSubject) -> Option<ShownInstead> {
+        let resolved = self.display_resolved(subject)?;
         match Self::answer(subject, Some(resolved)) {
             // The subject's own Bioseq: its own title, as where the load gave it.
             HitLoad::Shown(shown)
@@ -6910,6 +6973,11 @@ impl ParsedSubject {
     /// the OID and the id asked for, bdbloader.cpp:440-449).
     pub fn bioseq_line(&self) -> usize {
         self.target as usize
+    }
+
+    /// Whether the Bioseq of `sequence` loaded by its definition line `line` is this subject's.
+    fn is_bioseq(&self, sequence: DbSequence, line: u32) -> bool {
+        self.sequence == Some(sequence) && self.target == line
     }
 
     /// What `GenerateDefline` reads of the subject Bioseq: its Seq-ids, whether it has a source

@@ -31,9 +31,9 @@ use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object, row_keys,
     BioseqKey, BioseqRecords, LetterCache, LetterEnd, LineBioseq, LineBytes, LinesRead, LoadsAt,
-    ObjectInputs, OwnLines, PrefetchRead, QueryEntry, QueryLetters, QueryLookups, ReportSink,
-    ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects, TitlesRead,
-    UNREAD_DEFLINES,
+    ObjectInputs, OwnLines, PrefetchRead, QueryEntry, QueryLetters, QueryLookups, ReportReads,
+    ReportSink, ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects,
+    TitlesRead, LINE_FINDS_UNKNOWN, UNREAD_DEFLINES,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -764,11 +764,11 @@ struct SourceShown {
 /// (`refuse_shown_titles`); `links` the run's links with `-html`. The models of the reads of the
 /// queries' hits come with them where `reads_lines` or a Bioseq with lines of its own asked for
 /// them (`shown_lines`; else none), for `note_shown_subjects_read`.
-fn shown_sources<'a>(
+fn shown_sources<'a, 'db>(
     planned: &mut [PlannedQuery<'a>],
-    subjects: &mut Subjects<'_>,
+    subjects: &mut Subjects<'db>,
     scope: &ScopeBioseqs<'_, '_>,
-    inputs: &ObjectInputs<'_>,
+    inputs: &ObjectInputs<'db>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
     (display, psi_task, links): (
@@ -845,6 +845,16 @@ fn shown_sources<'a>(
         describe_by_other(&mut described, scope, line, protein_subjects)?;
         let record = described.described_as().expect("the record just set");
         records.own_lines[own].set_title_of((q, run), Arc::clone(record));
+    }
+    let reads = || report_reads(planned, table, display.0);
+    for (at, record) in subjects.titles_of_others(inputs, scope, reads)? {
+        let parsed = shown[at].parsed.as_mut().expect("a parsed subject");
+        // A query of the request that has the display id comes first (`describing_query`).
+        if !parsed.described_by_other() {
+            Arc::make_mut(parsed).set_described_as(record);
+            let subject = std::slice::from_ref(&shown[at].parsed);
+            crate::report::db_subject::check_pairwise_records(subject, protein_subjects, PROGRAM)?;
+        }
     }
     refuse_shown_titles(planned, &records.title_refusals, table, psi_task)?;
     let sources = &subjects.sources;
@@ -1327,6 +1337,52 @@ fn lines_of_hits<'r>(
             .push((q, run, pq.runs[run as usize] as usize, line));
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1567
+/// The lookups of subjects that the report of each query makes (`Subjects::titles_of_others`): the
+/// description lines' where the table runs (`table`), then those of the Seq-aligns of the first
+/// `num_alignments` hits; `None` where a sort's order is not known here (`report_hits`).
+fn report_reads<'p>(
+    planned: &'p [PlannedQuery<'_>],
+    (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
+    num_alignments: usize,
+) -> Option<Vec<ReportReads<'p>>> {
+    let of_query = |pq: &'p PlannedQuery<'_>| {
+        let id = |i: usize| pq.aligns[i].seq_id(1).ok();
+        let (hits, lines) = if sort.sorts() {
+            let lines = if pq.sorted_table { num_descriptions } else { 0 };
+            (report_hits(pq, (sort, tblastx))?, lines)
+        } else {
+            let mut from = 0;
+            let hits = pq.align_s_idx.chunk_by(|one, next| one == next);
+            let hits = hits.map(|hit| {
+                from += hit.len();
+                (from - hit.len()..from).collect()
+            });
+            (hits.collect(), pq.table_rows)
+        };
+        let line = |hit: &Vec<usize>| {
+            let first = *hit.first()?;
+            let list = match pq.lists_description(first) {
+                true => pq.list_in(&pq.aligns[first], ListReads::Table).ok()?,
+                false => Vec::new(),
+            };
+            Some((
+                pq.runs[pq.subject_of(first) as usize] as usize,
+                id(first)?,
+                list,
+            ))
+        };
+        Some(ReportReads {
+            block: pq.block,
+            lines: hits.iter().take(lines).filter_map(line).collect(),
+            aligned: (hits.iter().take(num_alignments).flatten())
+                .filter_map(|&i| id(i))
+                .collect(),
+        })
+    };
+    planned.iter().map(of_query).collect()
 }
 
 /// The Seq-aligns (indices of `aligns`) that give the description lines of the hits of `pq` that
@@ -2285,6 +2341,9 @@ pub(super) fn print_object(
                 ends,
                 &|source, listed| {
                     let query = describing_query(listed, &scope, subjects.looked_at(source))?;
+                    if query.is_none() && subjects.shares_display_id(listed) {
+                        return Err(refused(LINE_FINDS_UNKNOWN));
+                    }
                     let oid = || shown[source].oid.expect("a database subject");
                     describe_listed(listed, query, (protein_subjects, taxdb_found), oid)
                 },
@@ -4333,9 +4392,9 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 /// rows per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits, whose first row
 /// takes the segment that its sort by length places first); LOSAT's rows are per hit, in the hits'
 /// order, also of two that the sort joins (NCBI BLAST+ 2.17.0 on the hits AB000011, AB000013,
-/// `lcl|nowhere`, AB000013 of a database, whose second AB000013 segment is the longer, shows it first; review 16 B1 of line
-/// DBID ad-DBID-96). The pairwise format shows each hit as NCBI does, two of matching ids that a
-/// sort puts next to each other as one (`hits_after_sort`).
+/// `lcl|nowhere`, AB000013 of a database, whose second AB000013 segment is the longer, shows it
+/// first; review 16 B1 of line DBID ad-DBID-96). The pairwise format shows each hit as NCBI does,
+/// two of matching ids that a sort puts next to each other as one (`hits_after_sort`).
 fn refuse_bioseq_in_rows(
     pq: &PlannedQuery<'_>,
     sources: &[SubjectSource],

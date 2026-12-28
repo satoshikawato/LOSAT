@@ -1166,17 +1166,14 @@ WPUB SORT9; rows `db.sortjoin.<program>.m1.*` and `.m2.*`): `make_ids.py --sortj
 `ids/psort_m2`, `ids/nsort_m1` and `ids/nsort_m2` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`
 (`MATCHING`): s1's letters under `gb|JHT00001|` and `gb|JHT00001.1|`, first and third, with s2 between them, so that
 `-sorthits 2` puts the two records next to each other and NCBI's outfmt 0 to 4 reports show them as one hit. In m2
-the first is `gb|JHT00001|`: two Bioseqs, not copies of one record, and LOSAT refuses the report after its prolog
-(rows `.m2.sh2.0.reject`, NCBI's first bytes up to the report of the query). In m1 the first is `gb|JHT00001.1|`, which
-NCBI's lookup gives for the third's id too: copies for LOSAT as well, and the report is NCBI's (rows `.m1.sh2.0`,
-which a refusal of more than the m2 records would break).
+the first is `gb|JHT00001|`: two Bioseqs, not copies of one record (rows `.m2.sh2.0`, refused until #2271). In m1 the
+first is `gb|JHT00001.1|`, which NCBI's lookup gives for the third's id too: copies for LOSAT (rows `.m1.sh2.0`).
 
 The m2 pair in outfmt 1 without descriptions (line WPUB SORT34; rows `db.sortjoin.blastp.m2.sh2.nd0.1` and
 `db.sortjoin.blastn.m2.sh2.nd0.1`, `-sorthits 2 -num_descriptions 0`): the query-anchored formats show which hits are
-joined in the description table alone, so nothing in the report shows the pair's join, and LOSAT writes NCBI's report.
-With one description (line WPUB SORT35; rows `.m2.sh2.nd1.1`) the table ends before the pair, and LOSAT writes NCBI's
-report as well; with two (rows `.m2.sh2.nd2.1.reject`) its last line shows the pair as one hit, and LOSAT refuses the
-report after its prolog.
+joined in the description table alone, so nothing in the report shows the pair's join. With one description (line WPUB
+SORT35; rows `.m2.sh2.nd1.1`) the table ends before the pair; with two (rows `.m2.sh2.nd2.1`, refused until #2271) its
+last line shows the pair as one hit.
 
 The same two records next to each other in the search's order (line WPUB SORT11; rows `db.sortjoin.<program>.so.0`,
 no `-sorthits`): `make_ids.py --sortjoin-only` also writes `ids/psort_so` and `ids/nsort_so` (version 5) from the
@@ -1200,7 +1197,7 @@ shown in the hit are that hit's Bioseq, so their HSPs share the hit's rows: the 
 databases (`ids/pjoin_abc`, `ids/njoin_abc`; rows `.pf1.join.1`, `.pf1.join.3`) and the copies that `-sorthits 2`
 puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subject that the loads give no row in the
 hit's row where the reports read their subjects one by one, and makes it a Bioseq of its own where the batch's
-prefetch loads them (`report::db_subject::HitLoads::anchored_bioseq_in`). The so pair (rows `.pf1.so.1`) is one
+prefetch loads them (`report::db_subject::HitLoads::anchored_row_in`). The so pair (rows `.pf1.so.1`) is one
 Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`); so is BLASTN's rep pair (rows
 `.pf1.rep.1`, `.rep.1`).
 One run whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
@@ -1219,10 +1216,9 @@ A hit of two sequences that `-sorthsps` alone ends on the second's HSP (line WPU
 `gb|JHT00001.2|`, each with another piece of the query. The search finds them in the order second, first, third. The
 first two are one hit (NCBI's lookup of the second's id gives the first), and the third is another: two description
 lines and two headings (rows `.hs.0`). `-sorthsps 2` sorts the first two's HSPs by their query start, so the second's
-comes last, and its id matches the third's: NCBI shows the three as one hit. The third is not a copy, so LOSAT refuses
-the report after its prolog, with `-sorthits 0` too (rows `.hs.sp2.0.reject`, `.hs.sh0.sp2.0.reject`). BLASTP's rows
-have `-evalue 1e-10`, which leaves out the chance hits of the random residues: one of them, of the first, would end the
-hit.
+comes last, and its id matches the third's, which is not a copy: NCBI shows the three as one hit, with `-sorthits 0`
+too (rows `.hs.sp2.0`, `.hs.sh0.sp2.0`, refused until #2271). BLASTP's rows have `-evalue 1e-10`, which leaves out the
+chance hits of the random residues: one of them, of the first, would end the hit.
 The same three hits without a sort in the other formats (rows `db.sortjoin.<program>.hs.5.reject`, five programs, and
 BLASTP's `.hs.16.reject` and `.hs.6.qcov.reject`): NCBI's XML, XML2 and JSON reports and its `qcovs` compare each
 Seq-align id with that of the hit's first alignment, not with the one before it as outfmt 0 to 4 do. The search finds
@@ -1272,18 +1268,20 @@ of `ids/make_sortjoin_fasta.py`):
 
 Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
 `runend/q_ej*` of `runend/make_runend.py`): LOSAT does not refuse two such records of a query that the run never
-reports, and of the query whose report ends it only those that its written description lines can show (with a sort,
-those next to each other in the search's order whatever the lines, since NCBI joins them before it sorts and LOSAT
-does not know their line; so it refuses some that NCBI's output does not show, item WPUB-ENDJOIN). In the rows `.end.sh2.0` (the m2 pair, `-sorthits 2`, five programs) the first query's report ends the run
+reports, and of the query whose report ends it only those next to each other in the search's order that its written
+description lines can show (with a sort, whatever the lines, since NCBI joins them before it sorts and LOSAT does not
+know their line; so it refuses some that NCBI's output does not show, item WPUB-ENDJOIN). In the rows `.end.sh2.0` (the m2 pair, `-sorthits 2`, five programs) the first query's report ends the run
 and a later query has the pair, which NCBI never writes: LOSAT writes NCBI's bytes, error and exit status. BLASTP and
 BLASTN need no environment variable there (`t5/ppig1`, `t5/npig1` with `t5/thr_qy.faa`, `t5/thr_nqy.fna`; exit status
 255); the other three end as the rows `db.runend.*` do (`ids/pdupe_at` or `ids/ndupe_at` in a list with a database
 without an accession table, `PRE_FETCH_SEQS_LIMIT=0`; exit status 2). `.end.pf.0` is the same with `ids/pfound_v5`'s
 pair in the search's order. In the rows `.end.one.*` one query has both, so the report that holds the pair ends the
 run. NCBI writes the description table before the first alignment ends the run, so the pair shows only in the lines
-of the table: LOSAT refuses it with BLASTN's 500 lines (`.end.one.0.reject`) and BLASTP's two
-(`.end.one.nd2.0.reject`), and writes NCBI's report with none (`.end.one.nd0.0`), with one, which comes before the pair
-(`.end.one.nd1.0`), and with `-html`, whose first line ends the run before it is written (`.end.one.nd2.html.0`).
+of the table. LOSAT writes the pair that BLASTN's `-sorthits 2` puts next to each other (the m2 pair) in the table of
+500 lines (`.end.one.0`, refused until #2271) and nothing of it without lines (`.end.one.nd0.0`). It refuses BLASTP's
+pair in the search's order with two lines (`.end.one.nd2.0.reject`), and writes NCBI's report with one, which comes
+before the pair (`.end.one.nd1.0`), and with `-html`, whose first line ends the run before it is written
+(`.end.one.nd2.html.0`).
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

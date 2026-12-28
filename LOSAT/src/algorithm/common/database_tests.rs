@@ -1243,7 +1243,7 @@ fn the_sort_of_a_query_anchored_report_without_descriptions_is_not_checked() {
     }
 }
 
-// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd1.1, .nd2.1.reject): the description table takes
+// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd1.1, .nd2.1): the description table takes
 // the Seq-aligns after its last line's into that line while their ids match, so a pair on the last
 // line is joined there and one behind it is not shown. Outfmt 0 shows the pair in the headings of
 // the alignments, whichever format is first. The pair here is one with an empty handle, which alone

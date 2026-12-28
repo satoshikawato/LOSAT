@@ -81,10 +81,7 @@ use anyhow::Result;
 use crate::seqdb::SeqDb;
 use crate::utils::threading::SearchPool;
 
-use super::{
-    block_subject, search_blocks_of, search_read_error, x_done_kept_block, x_read_block,
-    BlastnDatabase, BlastnSubjectRef, BLOCK_BYTES,
-};
+use super::{search_blocks_of, BlastnDatabase, BlastnSubjectRef, BLOCK_BYTES};
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
 // computes.
@@ -161,53 +158,11 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
     block_bytes
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
-// stops at the first block that cannot be read or the first sequence whose length is rejected
-// (`block_subject`), and after a block whose long sequence's bytes cannot be
-// read where the kernel reads them (`SubjectPacked::Deferred`, `x_done_kept_block`); the kernel
-// itself returns no other error. The parallel rounds of the same blocks return the same error
-// (the round's first in ordinal order).
-/// The error that the search of `database` with blocks of `BLOCK_BYTES` returns, found by reading
-/// those blocks in order as the stage reads them (`x_read_block`, with the reads of its blocks),
-/// each sequence's length and a deferred sequence's bytes; `error` (the cut's) when every
-/// block and length reads (an error that does not come back on a second read).
-///
-/// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
-/// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
-/// one whose mask read failed, nor a hard-masked gap): a failed read of them here (all its bytes,
-/// in one read) is the search's error when it is the cut's (the cut search
-/// read them and failed there first, as the one-thread order does); another one means that the
-/// search did not read them, and the blocks after it are read on.
+/// The error that the search of `database` with blocks of `BLOCK_BYTES` returns
+/// (`first_read_error`); `error` (the cut's) when every block and length reads (an error that does
+/// not come back on a second read).
 pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
-    let (db, program) = (&database.db, database.program);
-    let mut next_ordinal = 0u32;
-    let mut kept = Vec::new();
-    while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
-        let block = match x_read_block(db, range, &mut kept) {
-            Ok(block) => block,
-            Err(first) => return search_read_error(first, program),
-        };
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
-        for i in 0..block.len() {
-            match block_subject(&block, i) {
-                // Reads nothing for a sequence that the block holds whole.
-                Ok(subject) => _ = subject.packed.whole(&mut None),
-                Err(first) => return search_read_error(first, program),
-            }
-        }
-        if let Err(first) = x_done_kept_block(block, &mut kept) {
-            if format!("{:#}", search_read_error(first, program)) == format!("{error:#}") {
-                return error;
-            }
-        }
-        if stopped {
-            break;
-        }
-        next_ordinal = range.end_ordinal();
-    }
-    error
+    super::first_read_error(database, u32::MAX, &error).unwrap_or(error)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413

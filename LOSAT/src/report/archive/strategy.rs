@@ -549,11 +549,23 @@ impl HeldSink {
 
     // No NCBI counterpart: see `CallStrategy`.
     /// Drops the held requests whose batches' first queries pass `through`: the run alone of a
-    /// call's first format writes them (`CallStrategy`).
-    fn drop_through(&mut self, through: impl Fn(usize) -> bool) {
+    /// call's first format writes them and posts their replaced bytes (`CallStrategy`). The run's
+    /// archive `archive`, which goes on without that format, saves those posts here, as its own
+    /// run alone makes them.
+    fn drop_through(
+        &mut self,
+        through: impl Fn(usize) -> bool,
+        archive: Option<&ArchiveHandle>,
+    ) -> std::io::Result<()> {
         while self.requests.front().is_some_and(|(at, _)| through(*at)) {
-            self.requests.pop_front();
+            let Some((_, HeldRequest::Complete(encoded) | HeldRequest::Partial(encoded))) =
+                self.requests.pop_front()
+            else {
+                break;
+            };
+            emit_strategy_posts(&encoded.posts, None, &mut std::io::sink(), archive)?;
         }
+        Ok(())
     }
 }
 
@@ -573,8 +585,7 @@ impl Shared {
             return hook_lock(&self.held).write_through(through, diagnostics, archive);
         };
         if call.first_ends_alone() {
-            hook_lock(&self.held).drop_through(through);
-            return Ok(());
+            return hook_lock(&self.held).drop_through(through, archive);
         }
         if !self.writes_through(&through) {
             return Ok(());
@@ -1209,6 +1220,21 @@ impl StrategyExport {
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
         self.0.write_held(|at| at <= first, diagnostics, archive)
+    }
+
+    // No NCBI counterpart: NCBI's command line writes one format.
+    /// `release_through` of a batch that the call's first format did not reach
+    /// (`Posts::save_unwritten`): the run's archive `archive` saves the posts, and none shows on
+    /// the run's diagnostics `diagnostics`, which take the posts held before them only
+    /// (`Shared::posts_first`), as at the run's end (`end_run`).
+    pub(crate) fn release_unshown(
+        &self,
+        first: usize,
+        diagnostics: &mut dyn Write,
+        archive: &ArchiveHandle,
+    ) -> std::io::Result<()> {
+        self.0.posts_first(|at| at <= first, diagnostics)?;
+        (self.0).write_held(|at| at <= first, &mut std::io::sink(), Some(archive))
     }
 
     /// Whether `other` is this export (`Posts`'s request marks compare by it).

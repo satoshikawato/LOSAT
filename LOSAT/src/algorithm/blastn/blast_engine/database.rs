@@ -1877,6 +1877,63 @@ where
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
+// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
+// stops at the first block that cannot be read or the first sequence whose length is rejected
+// (`block_subject`), and after a block whose long sequence's bytes cannot be read where the kernel
+// reads them (`SubjectPacked::Deferred`, `x_done_kept_block`); the kernel itself returns no other
+// error. The parallel rounds of the same blocks return the same error (the round's first in
+// ordinal order).
+/// The error that the search of the sequences of `database` before the ordinal id `end` returns,
+/// found by reading their blocks again in order as the stage reads them (`x_read_block`), each
+/// sequence's length and a deferred sequence's bytes; `None` when all read. `searched` is the error
+/// that the search returned.
+///
+/// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
+/// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
+/// one whose mask read failed, nor a hard-masked gap): a failed read of them here (all its bytes,
+/// in one read) is the search's error when it is `searched` (the search read them and failed there
+/// first, as the one-thread order does); another one means that the search did not read them, and
+/// the blocks after it are read on.
+pub(super) fn first_read_error(
+    database: &BlastnDatabase,
+    end: u32,
+    searched: &anyhow::Error,
+) -> Option<anyhow::Error> {
+    let (db, program) = (&database.db, database.program);
+    let mut next_ordinal = 0u32;
+    let mut kept = Vec::new();
+    while let Some(range) = db
+        .next_block(next_ordinal, BLOCK_BYTES)
+        .and_then(|range| range.before(end))
+    {
+        let block = match x_read_block(db, range, &mut kept) {
+            Ok(block) => block,
+            Err(first) => return Some(search_read_error(first, program)),
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        let stopped = block.stopped_at_negative();
+        for i in 0..block.len() {
+            match block_subject(&block, i) {
+                // Reads nothing for a sequence that the block holds whole.
+                Ok(subject) => _ = subject.packed.whole(&mut None),
+                Err(first) => return Some(search_read_error(first, program)),
+            }
+        }
+        if let Err(first) = x_done_kept_block(block, &mut kept) {
+            let first = search_read_error(first, program);
+            if format!("{first:#}") == format!("{searched:#}") {
+                return Some(first);
+            }
+        }
+        if stopped {
+            break;
+        }
+        next_ordinal = range.end_ordinal();
+    }
+    None
+}
+
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
 /// rounds).

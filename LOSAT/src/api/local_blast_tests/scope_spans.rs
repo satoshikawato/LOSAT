@@ -812,9 +812,8 @@ fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
     assert!(!alone.fails_call());
 }
 
-// The later search's posts that the call's diagnostics take after the first search's
-// (`new_posts`) are its posts that do not repeat one of the first's, a post of several lines
-// whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one
+// The later search's posts that only its formats' runs alone write (`new_posts`) are its posts
+// that do not repeat one of the first's, a post of several lines whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one
 // write) that repeats the first search's goes, and one of another title before it, whose header
 // and byte lines are those of the first search's post, stays whole, also where its title starts
 // like a post's header. A write of several one-line posts (`Warning: ` lines) is each line a post, and a line
@@ -856,4 +855,6 @@ fn the_later_search_adds_its_new_posts_whole() {
             post("Warning: fam#three")
         )
     );
+    // The first search's posts are all in the later one's.
+    assert_eq!(new_posts(&later, &first), b"");
 }

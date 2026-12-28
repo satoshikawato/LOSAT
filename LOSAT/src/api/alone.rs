@@ -1653,18 +1653,18 @@ fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
     (error as *const dyn std::error::Error).cast::<()>() as usize
 }
 
-/// The posts of `later` (a later search's diagnostics, `ReportOutputs::search_apart`) that do
-/// not repeat a post of `first` (the first search's), whole (`Posted::posts`: a post of several
-/// lines is one): each post of `first` matches one repeat of it, so a post that the later search
-/// makes more often than the first keeps the rest, and a post that shares lines with one of the
-/// first's but is not it (the title post of another title) stays whole.
-pub(super) fn new_posts(first: &Posted, later: &Posted) -> Vec<u8> {
+/// The posts of `search` (one search's diagnostics, `ReportOutputs::search_apart`) that do not
+/// repeat a post of `other` (the other search's), whole (`Posted::posts`: a post of several lines
+/// is one): each post of `other` matches one repeat of it, so a post that `search` makes more often
+/// than `other` keeps the rest, and a post that shares lines with one of the other's but is not it
+/// (the title post of another title) stays whole.
+pub(super) fn new_posts(other: &Posted, search: &Posted) -> Vec<u8> {
     let mut repeats: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
-    for post in first.posts() {
+    for post in other.posts() {
         *repeats.entry(post).or_default() += 1;
     }
     let mut posts = Vec::new();
-    for post in later.posts() {
+    for post in search.posts() {
         match repeats.get_mut(post).filter(|count| **count > 0) {
             Some(count) => *count -= 1,
             None => posts.extend_from_slice(post),
@@ -2051,25 +2051,28 @@ impl ReportOutputs<'_> {
     /// call's first format has the call's diagnostics; the other is a later search of the call
     /// (`later_search`: its `-html` posts kept apart, `html_posts`, and its formats' queries'
     /// warnings going to their receivers, `later_warnings`, or nowhere), whose diagnostics repeat
-    /// the first's but for the posts that only its formats make, each post of the first search's
-    /// matching one repeat (`new_posts`). Those go to the receiver of each of its formats, whose
-    /// runs alone all write them, and the first search's formats' do not; a line that one format's
-    /// run wrote in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`:
-    /// NCBI's warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
-    /// post at its read). Where the caller has no receivers they (also a later format's writer's own
-    /// lines and the archive's posts) follow the first search's in the call's diagnostics. Its
-    /// `-html` posts come after them. The hit list and the observer's events, each query's
-    /// statistics among them (`FormatObserver::query_stats`), are those of the search of the formats
-    /// of one batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
-    /// of the call's first format runs first. Of the errors with which its two searches fail the
-    /// call, each at its own first check that refuses one of its formats, the call fails with the
-    /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the
-    /// later one that fails the call comes before it (the later search does not run then), else
-    /// the later search runs too and its error is the call's where it comes before; an error that
-    /// no format's check gave (the run's) is that of its search's first format that fails the call
-    /// (`SpanCalls::after_step`). In a call's shared search (`FormatRefusal::Diverges`) an error of
-    /// the first search ends both, and the formats' runs alone after it decide the call's error
-    /// (`end_alone`).
+    /// the first's but for the posts that only its formats make, each post of the one search
+    /// matching one repeat in the other (`new_posts`). The posts of either search without a match
+    /// go to the receiver of each of that search's formats, whose runs alone all write them, and
+    /// the other's formats' do not; the first search's, which the call's diagnostics hold, are a
+    /// copy in its first format's (`LaterPosts::copy`). A line that one format's run wrote in the
+    /// first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's warning of
+    /// a UTF8String header at outfmt 5's prefetch, which the later search's formats post at its
+    /// read); the later search's diagnostics hold no such line where the caller has receivers
+    /// (`later_receivers`). Where it has none the later search's posts without a match (also a
+    /// later format's writer's own lines and the archive's posts) follow the first search's in the
+    /// call's diagnostics. Its `-html` posts come after them. The hit list and the observer's
+    /// events, each query's statistics among them (`FormatObserver::query_stats`), are those of the
+    /// search of the formats of one batch's scope, whose rows they mark. Each format's refusal is
+    /// its own search's. The search of the call's first format runs first. Of the errors with which
+    /// its two searches fail the call, each at its own first check that refuses one of its formats,
+    /// the call fails with the one of the lowest place (`SpanCalls`): an error of the first search
+    /// where no format of the later one that fails the call comes before it (the later search does
+    /// not run then), else the later search runs too and its error is the call's where it comes
+    /// before; an error that no format's check gave (the run's) is that of its search's first
+    /// format that fails the call (`SpanCalls::after_step`). In a call's shared search
+    /// (`FormatRefusal::Diverges`) an error of the first search ends both, and the formats' runs
+    /// alone after it decide the call's error (`end_alone`).
     pub(super) fn search_apart(
         &mut self,
         search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
@@ -2188,6 +2191,19 @@ impl ReportOutputs<'_> {
                     }
                 }
                 new.clear();
+                if later {
+                    let of_first = new_posts(&later_lines, &first_copy);
+                    for (at, receiver) in receivers.iter_mut().enumerate().take(run_span.len()) {
+                        match at {
+                            // The call's first format, whose search is the first.
+                            0 => receiver.copy(&of_first),
+                            _ if run_span[at] == run_span[0] => {
+                                receiver.own.extend_from_slice(&of_first);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
             match later {
                 false => first_copy.leave_out(warnings.iter().flat_map(LaterPosts::copies)),

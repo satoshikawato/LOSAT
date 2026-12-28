@@ -1089,13 +1089,18 @@ impl ReportedPrefetch {
     /// has not failed alone, which writes the diagnostics and whose receiver copies them
     /// (`add_pssm_messages`, which takes that format from here): the files' own are the lead
     /// walk's of the time they were made (`make_pssms`), whose formats a later check can have
-    /// refused.
+    /// refused. In a later search of the call the files have none: what its first format's run
+    /// writes there goes to its receiver alone, as the others' (`local_blast::later_receivers`).
     pub(super) fn lead_pssm_messages(
         &self,
         outputs: &ReportOutputs<'_>,
         files: &mut PssmFiles,
     ) -> Option<usize> {
         outputs.later_warnings.as_ref()?;
+        if outputs.later_search() {
+            files.set_read_messages(Vec::new());
+            return None;
+        }
         let lead = outputs.lead()?;
         files.set_read_messages(self.messages_of(self.answers.answer_of(lead)).to_vec());
         Some(lead)

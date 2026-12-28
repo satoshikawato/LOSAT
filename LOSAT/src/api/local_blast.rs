@@ -998,9 +998,9 @@ impl FormatOutput<'_> {
 pub struct LaterPosts {
     /// What the format's reports write to its standard error in the call's shared search
     /// (`later_receivers`), up to where the search stopped writing them: the caller counts it on
-    /// top of the lines that the run of every format writes. In a later search of the call also the
-    /// lines that the run of every format of that search writes and the first search's do not
-    /// (`ReportOutputs::search_apart`).
+    /// top of the lines that the run of every format writes. In a call whose formats are searched
+    /// apart also the lines that the run of every format of its search writes and those of the
+    /// other search's do not (`ReportOutputs::search_apart`).
     pub own: Vec<u8>,
     /// The parts of `own` that the call's diagnostics hold too, noted where the writer of both
     /// wrote them (`copy`): in order, apart from each other. The other lines of `own` went here
@@ -1740,9 +1740,10 @@ pub struct ReportOutputs<'a> {
     /// the first.
     /// In the later search of a call whose formats of the two scope spans are searched apart
     /// (`search_spans_apart`), every format is a later format of the call: the formats after its
-    /// first as above, and its first writes the search's posts to the diagnostics, which repeat
-    /// the earlier search's, and every other line of its reports to its receiver alone
-    /// (`later_receivers`).
+    /// first as above, and its first writes the search's posts to that search's diagnostics, and
+    /// every other line of its reports to its receiver alone (`later_receivers`). Of the posts of
+    /// the two searches those that repeat each other are in the call's diagnostics, once, and the
+    /// others in the receivers of the formats of the search that made them (`search_apart`).
     pub later_warnings: Option<&'a mut [LaterPosts]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the

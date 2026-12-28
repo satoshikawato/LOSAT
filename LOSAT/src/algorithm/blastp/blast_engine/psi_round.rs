@@ -3533,9 +3533,11 @@ impl<'o> LineMask<'o> {
 /// Writes what NCBI writes while it makes a PSSM of the running line of a query's rounds
 /// (`messages`, by format, `RoundOutcome::read_messages`; the formats `masked` are of other
 /// lines): lines of the runs that make that PSSM, so each format of the line that has not failed
-/// gives its own to its receiver (`ReportOutputs::later_warnings`), and on the first line
-/// (`first_line`) the first of them also writes its own to the diagnostics, whose copy its
-/// receiver holds (`local_blast::LaterPosts::copy`).
+/// writes its own where its reports write their standard error (`local_blast::later_receivers`):
+/// to its receiver (`ReportOutputs::later_warnings`), and on the first line (`first_line`) the first
+/// of them, not in a later search of the call, to the diagnostics, whose copy its receiver holds.
+/// The BLAST archive, which saves what the diagnostics take, is in no later search with receivers
+/// here (`ReportOutputs::search_apart`: outfmt 5 is beside 13 to 16 only, `BlastpApp::list_cut`).
 fn write_pssm_messages(
     outputs: &mut ReportOutputs<'_>,
     masked: &[usize],
@@ -3545,21 +3547,26 @@ fn write_pssm_messages(
     if outputs.formats.is_empty() && first_line {
         return outputs.diagnostics.write_all(&messages[0]);
     }
+    let later_search = outputs.later_search();
+    let shared_posts = std::cell::Cell::new(false);
     let mut writes = first_line;
     for (index, format) in outputs.formats.iter().enumerate() {
         if masked.contains(&index) || format.refusal.refused() {
             continue;
         }
-        let written = std::mem::take(&mut writes);
-        if written {
-            outputs.diagnostics.write_all(&messages[index])?;
-        }
-        let receivers = outputs.later_warnings.as_deref_mut();
-        if let Some(receiver) = receivers.and_then(|receivers| receivers.get_mut(index)) {
-            match written {
-                true => receiver.copy(&messages[index]),
-                false => receiver.own.extend_from_slice(&messages[index]),
-            }
+        let first = std::mem::take(&mut writes);
+        let receivers =
+            format.later_receivers(&mut outputs.later_warnings, index, later_search, first);
+        if first || receivers.received() {
+            receivers
+                .stderr(
+                    &mut *outputs.diagnostics,
+                    (false, None),
+                    &shared_posts,
+                    None,
+                )
+                .0
+                .write_all(&messages[index])?;
         }
     }
     Ok(())

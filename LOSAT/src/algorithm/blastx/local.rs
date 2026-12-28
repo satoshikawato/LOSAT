@@ -1527,8 +1527,10 @@ fn written_formats(
 /// (`native::batch_titles`), of a batch that writes `formats` ([`written_formats`]). Where a load
 /// of the first format's posted it before (`Posts::archive_alone`), it is a line of the formats of
 /// the other answer, whose runs alone make this read and not that load (`Posts::write_own`): of the
-/// first written format's standard error, of a later one's receiver. The archive's handle, which
-/// `write_own` does not feed, saves it once, whichever format comes first.
+/// first written format's standard error, of a later one's receiver. The archive's handle saves it
+/// once, whichever format comes first: from the first write below, and it is muted while the
+/// formats write theirs, since the diagnostics, where the first written format's go, feed it too
+/// (`report::archive::DiagTee`).
 fn write_read_post(
     post: &crate::report::diag_log::Posts,
     formats: &[(usize, Option<usize>)],

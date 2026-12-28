@@ -1549,15 +1549,15 @@ fn a_seq_align_format_has_no_text_of_another_format_s_reads_one_by_one() {
     }
 }
 
-/// The query of the tests below: the records `q0`, `q1` and `q2` of `file`, then `q0` again, whose
-/// id under `-parse_deflines` makes a call of outfmt 5 and formats of one batch's scope two
-/// searches (`ReportOutputs::search_spans_apart`).
-fn repeated_query(name: &str, file: &str) -> super::support::TempFasta {
+/// The query of the tests below: the records of `file` with the definition lines `titles`, the
+/// first of which comes again at the end: its id under `-parse_deflines` makes a call of outfmt 5
+/// and formats of one batch's scope two searches (`ReportOutputs::search_spans_apart`).
+fn repeated_query(name: &str, file: &str, titles: &[&str]) -> super::support::TempFasta {
     let text = std::fs::read_to_string(file).expect("the queries");
-    let record = |id: &str| {
+    let record = |title: &&str| {
         let mut records = text.split_inclusive('\n').collect::<Vec<_>>();
         let start = (records.iter())
-            .position(|line| line.strip_prefix('>').map(str::trim_end) == Some(id))
+            .position(|line| line.strip_prefix('>').map(str::trim_end) == Some(*title))
             .expect("the record");
         records.drain(..start);
         let end = (records.iter().skip(1)).position(|line| line.starts_with('>'));
@@ -1565,19 +1565,20 @@ fn repeated_query(name: &str, file: &str) -> super::support::TempFasta {
         records.concat()
     };
     let path = super::support::temp_path(name);
-    std::fs::write(&path, ["q0", "q1", "q2", "q0"].map(record).concat())
-        .expect("write the repeated query");
+    let repeated: String = titles.iter().chain(&titles[..1]).map(record).collect();
+    std::fs::write(&path, repeated).expect("write the repeated query");
     super::support::TempFasta(path)
 }
 
 /// Each of `lists`, of `program` against `db` with [`repeated_query`] of `query`, one query a batch
-/// (`BATCH_SIZE=1`): each format has its run alone's bytes and text, NCBI's warning (803.10) once
-/// in it, as NCBI BLAST+ 2.17.0's run of that format writes it.
+/// (`BATCH_SIZE=1`): each format has its run alone's bytes and text, which for outfmt 5, 8 and 11
+/// hold NCBI's warning (803.10) once, as NCBI BLAST+ 2.17.0's runs of these formats write it.
 fn assert_title_warning_once_searched_apart(
     (program, db, query): (&str, &str, &str),
     lists: &[&[&str]],
 ) {
-    let query = repeated_query(&format!("repeated_{program}.fa"), query);
+    let titles = ["q0", "q1", "q2"];
+    let query = repeated_query(&format!("repeated_{program}.fa"), query, &titles);
     let query = query.0.display().to_string();
     let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
     argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
@@ -1673,4 +1674,155 @@ fn a_later_search_has_its_title_warning_after_reads_one_by_one() {
     if lib_child_support::in_child(module_path!(), test, &vars) {
         assert_later_search_has_the_title_warning();
     }
+}
+
+/// The formats of a first search have the title warning that all their runs alone post, and that
+/// outfmt 5, of the later search, does not have twice: its own run posts it at a load, a line of
+/// that format's own (finding L2 of round 8 of PR #2426's review: outfmt 5 had it twice).
+fn assert_later_format_has_the_title_warning_once() {
+    let (blastn, blastp) = (
+        ("blastn", DUP5[2].1, DUP5[2].2),
+        ("blastp", DUP5[0].1, DUP5[1].2),
+    );
+    let lists: [&[&str]; 4] = [
+        &["8", "5"],
+        &["11", "5"],
+        &["8", "5", "11"],
+        &["8", "5", "6"],
+    ];
+    for program in DUP5 {
+        assert_title_warning_once_searched_apart(program, &lists);
+    }
+    for program in [blastn, blastp] {
+        assert_title_warning_once_searched_apart(program, &lists[..3]);
+    }
+}
+
+/// [`assert_later_format_has_the_title_warning_once`] where outfmt 5 prefetches.
+#[test]
+fn a_later_format_has_the_title_warning_of_the_first_search_once_after_a_prefetch() {
+    let test = "a_later_format_has_the_title_warning_of_the_first_search_once_after_a_prefetch";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_later_format_has_the_title_warning_once();
+    }
+}
+
+/// [`assert_later_format_has_the_title_warning_once`] where it reads its subjects one by one.
+#[test]
+fn a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one_by_one() {
+    let test =
+        "a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one_by_one";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_later_format_has_the_title_warning_once();
+    }
+}
+
+/// Each of `lists`, of `argv` with the repeated query `query` ([`repeated_query`]), which searches
+/// outfmt 5 apart: each format has its run alone's bytes and text, which hold `message` as often as
+/// `counts` says, as NCBI BLAST+ 2.17.0's run of that format does.
+fn assert_message_counts_searched_apart(
+    argv: &[&str],
+    query: &super::support::TempFasta,
+    (message, counts): (&str, &[(&str, usize)]),
+    lists: &[&[&str]],
+) {
+    let query = query.0.display().to_string();
+    let argv = [argv, &["-query", &query, "-parse_deflines"]].concat();
+    for &(outfmt, count) in counts {
+        let posts = alone(&argv, &[outfmt]).remove(0).1;
+        assert_eq!(
+            String::from_utf8_lossy(&posts).matches(message).count(),
+            count,
+            "{argv:?}: outfmt {outfmt} alone"
+        );
+    }
+    for formats in lists {
+        for web in [true, false] {
+            ended_alone(&argv, formats, web);
+        }
+    }
+}
+
+/// Outfmt 8's warnings of the replaced bytes of the database's titles are not outfmt 5's, whose run
+/// posts more of them, where the later search is outfmt 8's (`db.tchar.blastp.14`'s database and
+/// queries; finding L2 of round 8 of PR #2426's review: outfmt 8 had 14).
+#[test]
+fn a_later_search_has_its_own_replaced_title_posts_only() {
+    let test = "a_later_search_has_its_own_replaced_title_posts_only";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let queries = ["q1 query one", "q2 query two"];
+    let query = repeated_query("tc_q2.faa", "tests/db_search/tchar/tc_q2.faa", &queries);
+    assert_message_counts_searched_apart(
+        &["losat", "blastp", "-db", "tests/db_search/tchar/tc_p"],
+        &query,
+        ("(803.7)", &[("5", 35), ("8", 7)]),
+        &[&["5", "8"], &["8", "5"]],
+    );
+}
+
+/// The same of BLASTX, on the database and taxonomy files of `db.tchar.blastx.h3e.eq.7t`.
+#[test]
+fn a_later_blastx_search_has_its_own_replaced_title_posts_only() {
+    let test = "a_later_blastx_search_has_its_own_replaced_title_posts_only";
+    let vars = [
+        ("BATCH_SIZE", "1"),
+        ("BLASTDB", "tests/db_search/tchar/taxdb_eq_empty"),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let query = "tests/db_search/tchar/tc_q1.fna";
+    let query = repeated_query("tc_q1.fna", query, &["q1 query one"]);
+    let db = "tests/db_search/tchar/tc_tax_p";
+    assert_message_counts_searched_apart(
+        &["losat", "blastx", "-db", db, "-evalue", "1e-10"],
+        &query,
+        ("(803.7)", &[("5", 28), ("8", 7)]),
+        &[&["5", "8"], &["8", "5"]],
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+/// The lines of a PSSM's reads in a later search are in the receivers of its formats alone, once
+/// (`psi_round::write_pssm_messages`; `-out_pssm`: `ReportedPrefetch::add_pssm_messages`), as each
+/// format's run alone writes them (finding L1 of round 8 of PR #2426's review: twice).
+#[test]
+fn a_later_search_has_the_warnings_of_its_pssms_reads_once() {
+    let test = "a_later_search_has_the_warnings_of_its_pssms_reads_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query = repeated_query("prd_q.faa", "tests/db_search/ids/prd_q.faa", &["q"]);
+    let warning = "Failed to retrieve sequence gnl|BL_ORD_ID|0\n";
+    let lists: [&[&str]; 6] = [
+        &["5", "15"],
+        &["5", "16"],
+        &["5", "16", "15"],
+        &["15", "5"],
+        &["5", "13"],
+        &["5", "14"],
+    ];
+    let argv = ["losat", "psiblast", "-db", "tests/db_search/ids/prd_otag"];
+    let counts = ["5", "13", "14", "15", "16"].map(|outfmt| (outfmt, 2));
+    assert_message_counts_searched_apart(
+        &[&argv[..], &["-num_iterations", "2"]].concat(),
+        &query,
+        (warning, &counts),
+        &lists,
+    );
+    let file = super::support::TempFasta(super::support::temp_path("later_search.pssm"));
+    let path = file.0.display().to_string();
+    assert_message_counts_searched_apart(
+        &[
+            &argv[..],
+            &["-out_pssm", &path, "-save_pssm_after_last_round"],
+        ]
+        .concat(),
+        &query,
+        (warning, &counts),
+        &lists,
+    );
 }

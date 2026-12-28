@@ -344,7 +344,7 @@ pub(crate) struct QueryGroup<'h> {
 }
 
 /// NCBI's display before every `STEP`th HSP of each hit of a query, from its first: a part of the
-/// report that starts inside a hit reads at most that many HSPs of it, however long the hit is.
+/// report that starts inside a hit reads at most that many of its HSPs to know its display.
 struct HitDisplays {
     /// Where in `before` the displays of the hit at each position start.
     first: Vec<usize>,

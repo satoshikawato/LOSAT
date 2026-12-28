@@ -3544,6 +3544,11 @@ fn psiblast_pssms(
         h: gapped.h,
     };
     let mut files = PssmFiles::new(request, args.app.ncbi_name());
+    // The search's pool ended with it; this thread runs the call.
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    #[cfg(test)]
+    stop.note("PSSM after the last round");
     // The queries whose reports NCBI's run passes: a load that ends the run (at a query's report,
     // its PSSM's reads, or the next arrival, where a held report throws) leaves the files of the
     // queries before it (`HitLoads::passes`).
@@ -3552,6 +3557,8 @@ fn psiblast_pssms(
         let Some(aligns) = aligns.as_ref().filter(|aligns| !aligns.is_empty()) else {
             continue;
         };
+        // Not a `PssmStop`: no file of this call is written.
+        stop.check()?;
         let alignments = aligns.alignments();
         let subject = |s_idx: u32| keys.letters(shown_subjects, query, s_idx);
         let ordinal = ranges.query_input.ordinal(query);

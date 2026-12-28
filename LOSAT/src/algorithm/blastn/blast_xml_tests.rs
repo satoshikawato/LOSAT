@@ -507,8 +507,8 @@ fn whole_list(s_idx: u32) -> BlastnHspList {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
 // Two subjects shown in one `Hit` (`pdb|1ABC|A` and `pdb|1ABC|`, whose ids match), of which the
-// scope finds one as the query: each HSP's rows are its own subject's, in either order (the frozen
-// NCBI 2.17.0 rows `pd.join.*` of `tests/outfmt0_manifest.tsv`).
+// scope finds one as the query: each HSP is read by its own subject's id, in either order (NCBI
+// 2.17.0's outputs are `tests/fixtures/outfmt16/pd_join_*`, read by `parse_deflines_subject.rs`).
 #[test]
 fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;

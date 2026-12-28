@@ -7,8 +7,8 @@
       "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
       "search_target": {
         "subjects": [
-          "1ABC_A",
-          "1ABC"
+          "1ABC",
+          "1ABC_A"
         ]
       },
       "params": {
@@ -29,9 +29,9 @@
                 "num": 1,
                 "description": [
                   {
-                    "id": "pdb|1ABC|A",
-                    "accession": "1ABC_A",
-                    "title": "the query"
+                    "id": "pdb|1ABC| ",
+                    "accession": "1ABC",
+                    "title": "rec blank"
                   }
                 ],
                 "len": 600,
@@ -41,8 +41,8 @@
                     "bit_score": 533.047,
                     "score": 1157,
                     "evalue": 3.86533e-156,
-                    "identity": 200,
-                    "positive": 200,
+                    "identity": 198,
+                    "positive": 198,
                     "query_from": 1,
                     "query_to": 600,
                     "query_frame": 1,
@@ -52,16 +52,16 @@
                     "align_len": 200,
                     "gaps": 0,
                     "qseq": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG",
-                    "hseq": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG",
-                    "midline": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG"
+                    "hseq": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQCGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNISCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG",
+                    "midline": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQ GYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNI CNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG"
                   },
                   {
                     "num": 2,
                     "bit_score": 490.892,
                     "score": 1065,
                     "evalue": 1.90356e-143,
-                    "identity": 199,
-                    "positive": 199,
+                    "identity": 197,
+                    "positive": 197,
                     "query_from": 2,
                     "query_to": 598,
                     "query_frame": -3,
@@ -71,16 +71,16 @@
                     "align_len": 199,
                     "gaps": 0,
                     "qseq": "LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
-                    "hseq": "LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
-                    "midline": "LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH"
+                    "hseq": "LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCS*C*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHTGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
+                    "midline": "LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCS C*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNH GSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH"
                   },
                   {
                     "num": 3,
                     "bit_score": 479.895,
                     "score": 1041,
                     "evalue": 3.86892e-140,
-                    "identity": 199,
-                    "positive": 199,
+                    "identity": 197,
+                    "positive": 197,
                     "query_from": 3,
                     "query_to": 599,
                     "query_frame": 3,
@@ -90,8 +90,8 @@
                     "align_len": 199,
                     "gaps": 0,
                     "qseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR",
-                    "hseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR",
-                    "midline": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR"
+                    "hseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPVWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHQLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR",
+                    "midline": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDP WLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQH LQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR"
                   },
                   {
                     "num": 4,
@@ -117,8 +117,8 @@
                     "bit_score": 470.273,
                     "score": 1020,
                     "evalue": 3.06634e-137,
-                    "identity": 199,
-                    "positive": 199,
+                    "identity": 197,
+                    "positive": 197,
                     "query_from": 3,
                     "query_to": 599,
                     "query_frame": -2,
@@ -128,16 +128,16 @@
                     "align_len": 199,
                     "gaps": 0,
                     "qseq": "PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
-                    "hseq": "PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
-                    "midline": "PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T"
+                    "hseq": "PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQLMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PHWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
+                    "midline": "PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQ MLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*P WIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T"
                   },
                   {
                     "num": 6,
                     "bit_score": 447.362,
                     "score": 970,
                     "evalue": 2.40403e-130,
-                    "identity": 199,
-                    "positive": 199,
+                    "identity": 198,
+                    "positive": 198,
                     "query_from": 2,
                     "query_to": 598,
                     "query_frame": 2,
@@ -147,8 +147,8 @@
                     "align_len": 199,
                     "gaps": 0,
                     "qseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK",
-                    "hseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK",
-                    "midline": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK"
+                    "hseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SSVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK",
+                    "midline": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*S VVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK"
                   },
                   {
                     "num": 7,
@@ -193,8 +193,8 @@
                     "bit_score": 20.7703,
                     "score": 39,
                     "evalue": 0.04194,
-                    "identity": 10,
-                    "positive": 16,
+                    "identity": 9,
+                    "positive": 15,
                     "query_from": 452,
                     "query_to": 550,
                     "query_frame": -3,
@@ -204,8 +204,8 @@
                     "align_len": 33,
                     "gaps": 0,
                     "qseq": "CSHDGQRTYDPSFLLRIFSGTAERYERICSWYP",
-                    "hseq": "CPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTP",
-                    "midline": "C H+G    +   ++R+  G  +  E I SW P"
+                    "hseq": "CPHNGHFFGNVIMIIRMIQCGYDVPEEISSWTP",
+                    "midline": "C H+G    +   ++R+     +  E I SW P"
                   },
                   {
                     "num": 10,
@@ -337,7 +337,7 @@
                     "align_len": 23,
                     "gaps": 0,
                     "qseq": "FFRNVVTTLDHTDDHDNVTEEVT",
-                    "hseq": "FFGNVIMIIRMIQGGYDVPEEIS",
+                    "hseq": "FFGNVIMIIRMIQCGYDVPEEIS",
                     "midline": "FF NV+  +       +V EE++"
                   },
                   {
@@ -497,8 +497,8 @@
                     "bit_score": 392.377,
                     "score": 850,
                     "evalue": 8.572e-114,
-                    "identity": 146,
-                    "positive": 147,
+                    "identity": 150,
+                    "positive": 150,
                     "query_from": 1,
                     "query_to": 450,
                     "query_frame": 1,
@@ -508,53 +508,53 @@
                     "align_len": 150,
                     "gaps": 0,
                     "qseq": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQC",
-                    "hseq": "GVYFSICFWDHIVRHLEQYECWCGKYNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAIVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICSNCAMGILCSNATYWLGMILDCCPNCFERDNIVQPFAQEKHLIAAPCQC",
-                    "midline": "GVYFSICFWDHIVRHLEQYECWCGK NQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLA+VYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNIC NCAMGILCSNATYWLGMILDCCP CFERDNIVQPFAQEKHLIAAPCQC"
+                    "hseq": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQC",
+                    "midline": "GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQC"
                   },
                   {
                     "num": 26,
-                    "bit_score": 362.594,
-                    "score": 785,
-                    "evalue": 7.92183e-105,
-                    "identity": 145,
-                    "positive": 147,
+                    "bit_score": 365.343,
+                    "score": 791,
+                    "evalue": 1.1782e-105,
+                    "identity": 150,
+                    "positive": 150,
                     "query_from": 2,
-                    "query_to": 448,
+                    "query_to": 451,
                     "query_frame": -3,
                     "hit_from": 2,
-                    "hit_to": 448,
+                    "hit_to": 451,
                     "hit_frame": -3,
-                    "align_len": 149,
+                    "align_len": 150,
                     "gaps": 0,
-                    "qseq": "TGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
-                    "hseq": "TGTEQRSGVFPERTAERCCHVRSSSGSSPGSYPASR*RCCTGYP*RSCCRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKQ*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCIYRTSIRTVPGDERCGPRSRC*SKH",
-                    "midline": "TGTEQRSGVFPERTAERCCHVRSS+GSSPGSYPASR*RCCTGYP*RSC RC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGK *PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGC+YRTSIRTVPGDERCGPRSRC*SKH"
+                    "qseq": "GTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
+                    "hseq": "GTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH",
+                    "midline": "GTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH"
                   },
                   {
                     "num": 27,
-                    "bit_score": 357.095,
-                    "score": 773,
-                    "evalue": 3.58129e-103,
-                    "identity": 145,
-                    "positive": 145,
+                    "bit_score": 360.303,
+                    "score": 780,
+                    "evalue": 3.87702e-104,
+                    "identity": 150,
+                    "positive": 150,
                     "query_from": 3,
-                    "query_to": 449,
+                    "query_to": 452,
                     "query_frame": 3,
                     "hit_from": 3,
-                    "hit_to": 449,
+                    "hit_to": 452,
                     "hit_frame": 3,
-                    "align_len": 149,
+                    "align_len": 150,
                     "gaps": 0,
-                    "qseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPV",
-                    "hseq": "CLLQHLLLGPHRSSPGTVRMLVR*IQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYCLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLQQLRYGYPVQQRYLLAGYDPGLLPELLRT*QHRSAVRSGKTPDRCSVPV",
-                    "midline": "CLLQHLLLGPHRSSPGTVRMLVR* QPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGY LP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHL QLRYGYPVQQRYLLAGYDPGLLP LLRT*QHRSAVRSGKTPDRCSVPV"
+                    "qseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVP",
+                    "hseq": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVP",
+                    "midline": "CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVP"
                   },
                   {
                     "num": 28,
                     "bit_score": 348.848,
                     "score": 755,
                     "evalue": 1.08858e-100,
-                    "identity": 149,
+                    "identity": 150,
                     "positive": 150,
                     "query_from": 1,
                     "query_to": 450,
@@ -565,46 +565,46 @@
                     "align_len": 150,
                     "gaps": 0,
                     "qseq": "ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVNHSQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT",
-                    "hseq": "ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVNNSQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT",
-                    "midline": "ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVN+SQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT"
+                    "hseq": "ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVNHSQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT",
+                    "midline": "ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVNHSQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT"
                   },
                   {
                     "num": 29,
-                    "bit_score": 342.433,
-                    "score": 741,
-                    "evalue": 9.28847e-99,
-                    "identity": 146,
-                    "positive": 147,
+                    "bit_score": 347.473,
+                    "score": 752,
+                    "evalue": 2.8227e-100,
+                    "identity": 150,
+                    "positive": 150,
                     "query_from": 3,
-                    "query_to": 449,
+                    "query_to": 452,
                     "query_frame": -2,
                     "hit_from": 3,
-                    "hit_to": 449,
+                    "hit_to": 452,
                     "hit_frame": -2,
-                    "align_len": 149,
+                    "align_len": 150,
                     "gaps": 0,
-                    "qseq": "HWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
-                    "hseq": "HWHGAAIRCFS*ANG*TMLSRSKQFGQQSRIIPSQ*VALLHRIPIAQLLQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLYLPHQHSYCSR*RTMWSQKQMLK*T",
-                    "midline": "HWHGAAIRCFS*ANG*TMLSRSKQ+GQQSRIIPSQ*VALLHRIPIAQL QMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWL LPHQHSYCSR*RTMWSQKQMLK*T"
+                    "qseq": "WHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
+                    "hseq": "WHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T",
+                    "midline": "WHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T"
                   },
                   {
                     "num": 30,
-                    "bit_score": 330.977,
-                    "score": 716,
-                    "evalue": 2.608e-95,
-                    "identity": 147,
-                    "positive": 147,
+                    "bit_score": 332.81,
+                    "score": 720,
+                    "evalue": 7.32098e-96,
+                    "identity": 150,
+                    "positive": 150,
                     "query_from": 2,
-                    "query_to": 448,
+                    "query_to": 451,
                     "query_frame": 2,
                     "hit_from": 2,
-                    "hit_to": 448,
+                    "hit_to": 451,
                     "hit_frame": 2,
-                    "align_len": 149,
+                    "align_len": 150,
                     "gaps": 0,
-                    "qseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRAS",
-                    "hseq": "VFTSASASGTTSFVTWNSTNAGAVNTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLLFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRAS",
-                    "midline": "VFTSASASGTTSFVTWNSTNAGAV TTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWL FTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRAS"
+                    "qseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASA",
+                    "hseq": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASA",
+                    "midline": "VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASA"
                   },
                   {
                     "num": 31,
@@ -649,7 +649,7 @@
                     "bit_score": 17.5628,
                     "score": 32,
                     "evalue": 0.377683,
-                    "identity": 9,
+                    "identity": 8,
                     "positive": 15,
                     "query_from": 85,
                     "query_to": 180,
@@ -660,8 +660,8 @@
                     "align_len": 32,
                     "gaps": 0,
                     "qseq": "NSECPHNGHFFGNVIMIIRMIQGGYDVPEEIS",
-                    "hseq": "NSQRGPAADFFRNVVTTLDHTDDHDNVTEEVT",
-                    "midline": "NS+      FF NV+  +       +V EE++"
+                    "hseq": "HSQRGPAADFFRNVVTTLDHTDDHDNVTEEVT",
+                    "midline": "+S+      FF NV+  +       +V EE++"
                   },
                   {
                     "num": 34,
@@ -698,7 +698,7 @@
                     "align_len": 17,
                     "gaps": 0,
                     "qseq": "SLTVVTTANTKTTVRTT",
-                    "hseq": "AVNTTRTANARTTVTSS",
+                    "hseq": "AVKTTRTANARTTVTSS",
                     "midline": "++    TAN +TTV ++"
                   },
                   {
@@ -717,7 +717,7 @@
                     "align_len": 31,
                     "gaps": 0,
                     "qseq": "FFRNVVTTLDHTDDHDNVTEEVTVVRAFAVL",
-                    "hseq": "FFGNVIMIIRMIQGGYDVPEEISSWTPLAIV",
+                    "hseq": "FFGNVIMIIRMIQGGYDVPEEISSWTPLAMV",
                     "midline": "FF NV+  +       +V EE++     A++"
                   },
                   {
@@ -725,8 +725,8 @@
                     "bit_score": 17.1046,
                     "score": 31,
                     "evalue": 0.796984,
-                    "identity": 6,
-                    "positive": 6,
+                    "identity": 5,
+                    "positive": 5,
                     "query_from": 368,
                     "query_to": 397,
                     "query_frame": -3,
@@ -736,8 +736,8 @@
                     "align_len": 10,
                     "gaps": 0,
                     "qseq": "CCHVRSSTGS",
-                    "hseq": "CCRC*SRTGS",
-                    "midline": "CC   S TGS"
+                    "hseq": "CSRC*SRTGS",
+                    "midline": "C    S TGS"
                   },
                   {
                     "num": 38,

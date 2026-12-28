@@ -3363,7 +3363,7 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1434-1475
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880
 /// An id without a version read one by one shows the highest version that NCBI's scope has loaded
 /// of its accession (`LoaderAnswers::version_joins`): the domain hit `gb|AB600003.3|` joins `-db`'s
 /// `gb|AB600003|`, which the domain database's lookup answers by `gb|AB600003.1|`, in either order
@@ -3420,6 +3420,70 @@ fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
             "{case}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:651-683
+/// The scope finds only the versions that it holds (`AskEntry::shows_version_of`): not those of an
+/// earlier batch, which its reset drops, but with `-outfmt 5`; also those of the report that NCBI
+/// makes after the reset, in the next batch's scope, whatever the batch before that one asked. Two
+/// domain sections are made in the order of their asks, and another line of the answering sequence
+/// is another Bioseq (review 21 of #2087).
+#[test]
+fn a_version_joins_in_one_scope_in_the_order_of_the_sections() {
+    let (bare, first, third) = (
+        test_id(b"gb|AB600003|"),
+        test_id(b"gb|AB600003.1|"),
+        test_id(b"gb|AB600003.3|"),
+    );
+    let main = loader_ask(false, true, 0, false);
+    let section = loader_ask(true, true, 1, false);
+    let batches = |keeps_scope: bool, last: LastReport, count: usize| {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, keeps_scope, last);
+        assert_eq!(answers.version_joins(&third, [&third], section), None);
+        for _ in 0..count {
+            answers.next_batch(false, keeps_scope, last);
+        }
+        answers.version_joins(&bare, [&first], main)
+    };
+    assert_eq!(batches(false, LastReport::InBatch, 0), Some(section));
+    assert_eq!(batches(false, LastReport::InBatch, 1), None);
+    assert_eq!(batches(true, LastReport::InBatch, 3), Some(section));
+
+    // The last report of batch 1 is made in batch 2's scope, also where batch 1 asked before.
+    let last = |ask| LoaderAsk {
+        last_report: true,
+        ..ask
+    };
+    for (gap, joined) in [(1, Some(last(section))), (2, None)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::NextBatch);
+        assert_eq!(answers.version_joins(&third, [&third], last(section)), None);
+        for _ in 0..gap {
+            answers.next_batch(false, false, LastReport::NextBatch);
+        }
+        assert_eq!(answers.version_joins(&bare, [&first], main), joined);
+    }
+
+    // Two domain sections: the one that asks without a version is the later.
+    let other = loader_ask(true, true, 0, false);
+    let sections = |asks: [(&crate::seqid::ParsedSeqId, LoaderAsk); 2]| {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::InBatch);
+        let [(id, ask), (later, later_ask)] = asks;
+        assert_eq!(answers.version_joins(id, [], ask), None);
+        answers.version_joins(later, [], later_ask)
+    };
+    assert_eq!(sections([(&third, section), (&bare, other)]), Some(section));
+    assert_eq!(sections([(&bare, other), (&third, section)]), None);
+
+    // Another line of the sequence that answers, and the same one.
+    let line = |line| LoaderAsk { line, ..section };
+    assert_eq!(
+        sections([(&third, line(1)), (&bare, section)]),
+        Some(line(1))
+    );
+    assert_eq!(sections([(&third, section), (&bare, section)]), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
@@ -3827,6 +3891,7 @@ fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> Lo
         section,
         domain,
         ordinal,
+        line: 0,
         served: true,
         prefetched,
         batch_load: prefetched,

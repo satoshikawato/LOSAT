@@ -3,8 +3,9 @@
 //! lengths and damaged in rounds drawn from a fixed seed (`cases_of`, `seqdb/damaged_files_tests.rs`),
 //! then read by the functions that the fuzz targets call (the `exercise_tests.rs` of each reader's
 //! module). Any result but a panic or a hang is accepted. A panic is caught and named with its file
-//! and case, and a test fails listing them all. Each file must open intact, and must have damaged
-//! copies that open and damaged copies that read differently, so that the damage reaches the reader.
+//! and case, and a test fails listing them all. Each file must open intact and read the same each
+//! time, and must have a round of damage other than a cut whose copy still opens and reads
+//! differently, so that the damage reaches the values read.
 //!
 //! No NCBI counterpart: tests of LOSAT's own code.
 
@@ -13,7 +14,7 @@ use std::path::Path;
 
 use super::exercise_tests::{read_values, ROOTS};
 use super::table::named;
-use crate::seqdb::damaged_files_tests::{cases_of, Rng};
+use crate::seqdb::damaged_files_tests::{cases_of, Damage, Rng};
 use crate::seqdb::exercise_tests::Trace;
 
 /// The most cuts of a file, and its seeded rounds of damage.
@@ -29,32 +30,51 @@ fn sweep(files: &[(&str, u8)], read: impl Fn(u8, &[u8], &mut Trace)) {
             .join("tests")
             .join(file);
         let intact = std::fs::read(&path).unwrap_or_else(|error| panic!("{file}: {error}"));
-        let outcome = |bytes: &[u8]| {
-            let mut trace = Trace::default();
-            catch_unwind(AssertUnwindSafe(|| read(number, bytes, &mut trace)))
-                .map(|()| trace.finish())
-        };
-        let (opened, digest) = outcome(&intact).expect("the intact file reads");
-        assert!(opened > 0, "{file} ({number}): the intact file must open");
-        let (mut still_opened, mut changed) = (0, 0);
-        let mut rng = Rng::seeded(&format!("{file}/{number}"));
-        for case in cases_of(&intact, &mut rng, CUTS, ROUNDS) {
-            match outcome(&case.bytes) {
-                Ok((opened, other)) => {
-                    still_opened += usize::from(opened > 0);
-                    changed += usize::from(other != digest);
-                }
-                Err(_) => problems.push(format!("{file} ({number}): {} panicked", case.describe())),
-            }
-        }
-        if still_opened == 0 || changed == 0 {
-            problems.push(format!(
-                "{file} ({number}): the damage did not reach the reader (opened {still_opened}, \
-                 changed {changed})"
-            ));
-        }
+        sweep_input(file, number, &intact, &read, &mut problems);
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Reads damaged copies of `intact`, the input `name`, and adds what is wrong to `problems`.
+fn sweep_input(
+    name: &str,
+    number: u8,
+    intact: &[u8],
+    read: &impl Fn(u8, &[u8], &mut Trace),
+    problems: &mut Vec<String>,
+) {
+    let outcome = |bytes: &[u8]| {
+        let mut trace = Trace::default();
+        catch_unwind(AssertUnwindSafe(|| read(number, bytes, &mut trace))).map(|()| trace.finish())
+    };
+    let first = outcome(intact).expect("the intact input reads");
+    assert!(first.0 > 0, "{name} ({number}): the intact input must open");
+    // An address or a random order in the digest would make every case look changed.
+    let again = outcome(intact).expect("the intact input reads");
+    assert_eq!(again, first, "{name} ({number}): two readings differ");
+    let mut changed = 0;
+    let mut rng = Rng::seeded(&format!("{name}/{number}"));
+    for case in cases_of(intact, &mut rng, CUTS, ROUNDS) {
+        match outcome(&case.bytes) {
+            // The cuts do not count: one between two objects reads differently by what it lacks.
+            Ok((opened, digest)) => {
+                let cut = matches!(case.round, None | Some((_, Damage::Cut)));
+                changed += usize::from(!cut && opened >= first.0 && digest != first.1);
+            }
+            Err(_) => problems.push(format!("{name} ({number}): {} panicked", case.describe())),
+        }
+    }
+    if changed == 0 {
+        problems.push(format!(
+            "{name} ({number}): no seeded damage of an input that still opens changed what is read"
+        ));
+    }
+    // Nor may a damaged copy leave something behind that changes a later reading.
+    if outcome(intact).ok() != Some(first) {
+        problems.push(format!(
+            "{name} ({number}): the intact input reads differently after its damaged copies"
+        ));
+    }
 }
 
 /// The number of a root type (`ROOTS`).
@@ -95,16 +115,21 @@ fn damaged_documents_never_panic() {
 
 #[test]
 fn damaged_pssm_files_never_panic() {
+    use crate::algorithm::pssm_search::exercise_tests::{read_in_pssm_file, read_profile_file};
     sweep(
         &[
             ("fixtures/pssm/d3c_v_pop_null_one.asn", 0),
             ("fixtures/pssm/ps9_ber_base.asnb", 0),
             ("fixtures/pssm/ps9_xml_dl_ctrl.xml", 0),
-            ("fixtures/makeprofiledb/in/c1.smp", 0),
         ],
-        |_, bytes, trace| {
-            crate::algorithm::pssm_search::exercise_tests::read_pssm_file(bytes, trace)
-        },
+        |_, bytes, trace| read_in_pssm_file(bytes, trace),
+    );
+    sweep(
+        &[
+            ("fixtures/makeprofiledb/in/c1.smp", 0),
+            ("fixtures/makeprofiledb/in/c1.smp.bin", 0),
+        ],
+        |_, bytes, trace| read_profile_file(bytes, trace),
     );
 }
 

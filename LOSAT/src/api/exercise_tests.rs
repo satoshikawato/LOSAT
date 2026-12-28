@@ -23,9 +23,13 @@ pub(crate) fn read_strategy_file(program: u8, bytes: &[u8], trace: &mut Trace) {
     match search.read_strategy(bytes) {
         Ok(strategy) => {
             trace.opened += 1;
+            trace.note(&strategy.queries());
+            trace.note(&strategy.query_end());
+            trace.note(&strategy.subjects());
             trace.note(&strategy.database());
+            // The arguments, with the options that the strategy set.
             let command = strategy.command(&search);
-            trace.note(&command.map(|_| ()).map_err(|error| error.to_string()));
+            trace.note(&command.map_err(|error| error.to_string()));
         }
         Err(error) => trace.note(&error.to_string()),
     }

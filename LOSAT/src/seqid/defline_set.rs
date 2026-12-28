@@ -541,6 +541,64 @@ impl<'a> BioseqLines<'a> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
+/// Whether each Seq-id of the definition lines `deflines` is held by its own line alone, so that
+/// [`BioseqLines::of`] of it is that line and needs no index: no line has two ids that `compare`
+/// may compare (the first of them answers for both, `seqid_in`), every id has its usual form
+/// ([`usual_form`]), and no two have one [`scope_keys`] key (`keys`: those of all the ids; asked
+/// only where the rest holds). It holds for nearly every sequence of a database; where it does
+/// not, a line may still hold its ids alone.
+pub(crate) fn held_by_own_lines(
+    deflines: &[BlastDefline],
+    mut keys: impl Iterator<Item = u64>,
+) -> bool {
+    for defline in deflines {
+        let mut classes = 0u32;
+        for id in &defline.ids {
+            // Bit 0: the ids compared across alternatives (the alternative 0, a local id, has no
+            // usual form).
+            let class = match compared_across(id) {
+                true => 1,
+                false => 1 << id.alternative(),
+            };
+            if classes & class != 0 || !usual_form(id) {
+                return false;
+            }
+            classes |= class;
+        }
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    deflines.len() < 2 || keys.all(|key| seen.insert(key))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67, 163-184
+/// Whether `id` has the form that NCBI's databases give an id of its alternative, in which two ids
+/// that `compare` finds the same have one [`scope_keys`] key: an accession with a version, a PIR
+/// or PRF name alone, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
+/// one character) without a date, which is also the Seq-id of its handle
+/// (`mask_handle::pdb_handle_seq_id`). No local id has it, which the label of an id of another
+/// alternative can match ([`local_form`]).
+fn usual_form(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => false,
+        ParsedSeqId::Pdb(pdb) => {
+            let chain = match pdb.chain_id.as_deref() {
+                Some(&[chain]) if chain.is_ascii() => Some(i32::from(chain)),
+                Some([_]) | None => return false,
+                Some(_) => None,
+            };
+            pdb.chain == chain && pdb.rel.is_none()
+        }
+        ParsedSeqId::Pir(text) | ParsedSeqId::Prf(text) => {
+            text.accession.is_none() && text.version.is_none() && text.release.is_none()
+        }
+        _ => id
+            .textseq()
+            .is_none_or(|text| text.accession.is_some() && text.version.is_some()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
 /// `s_SeqDB_SeqIdIn`: whether the first id of `ids` that is comparable with `target` matches.
 fn seqid_in(ids: &[ParsedSeqId], target: &ParsedSeqId) -> bool {
     for id in ids {

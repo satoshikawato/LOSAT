@@ -357,6 +357,145 @@ fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     assert_eq!(line(&gb("AAA00005", 2)), None);
 }
 
+/// [`held_by_own_lines`] of the definition lines `deflines`, as [`BlobKeys::of_deflines`] asks it.
+fn own_lines_hold(deflines: &[BlastDefline]) -> bool {
+    let mut keys = Vec::new();
+    for id in deflines.iter().flat_map(|defline| &defline.ids) {
+        crate::seqid::defline_set::scope_keys(id, &mut keys);
+    }
+    held_by_own_lines(deflines, keys.into_iter())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+// No row of its own (review 8 of #2271, M1): the keys of a sequence whose ids are each held by
+// their own line alone (`held_by_own_lines`) are made without the index of its lines, and are
+// those that the index gives, over random definition lines of ids that match across alternatives,
+// versions, names, PDB chains and dates, and local forms.
+#[test]
+fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
+    use crate::seqid::model::{Date, IdPat, PatentSeqId, TextseqId};
+    // xorshift64, a fixed seed.
+    let mut state = 0x2271_0b4d_63a1_9e37_u64;
+    let mut below = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as usize % n
+    };
+    let text = [
+        ParsedSeqId::Genbank as fn(TextseqId) -> ParsedSeqId,
+        ParsedSeqId::Embl,
+        ParsedSeqId::Tpg,
+        ParsedSeqId::Other,
+        ParsedSeqId::Swissprot,
+        ParsedSeqId::Pir,
+    ];
+    let bytes = |text: &str| text.as_bytes().to_vec();
+    let mut held = 0;
+    let mut elsewhere = 0;
+    for _ in 0..60_000 {
+        // Few alternatives and values in one sequence, so that its ids meet.
+        let (kinds, first) = (1 + below(3), below(12));
+        let mut deflines = Vec::new();
+        for _ in 0..1 + below(4) {
+            let mut ids = Vec::new();
+            for _ in 0..1 + below(2) {
+                let number = below(4);
+                let id = match (first + below(kinds)) % 12 {
+                    at @ 0..=6 => text[at % 6](TextseqId {
+                        accession: [None, Some("AAA00001"), Some("aaa00001"), Some("LOCUSB")]
+                            [number]
+                            .map(bytes),
+                        name: [None, None, Some("LOCUSA"), Some("locusb")][below(4)].map(bytes),
+                        version: [None, Some(1), Some(2)][below(3)],
+                        release: [None, None, None, Some("r")][below(4)].map(bytes),
+                    }),
+                    7 | 8 => ParsedSeqId::Pdb(PdbSeqId {
+                        mol: bytes(["1ABC", "1ABC", "1abc", "2ABC"][number]),
+                        chain: [None, Some(65), Some(66), Some(321), Some(233)][below(5)],
+                        rel: [None, None, None, None, Some(Date::Str(bytes("d")))][below(5)]
+                            .clone(),
+                        chain_id: [
+                            None,
+                            Some(&b"A"[..]),
+                            Some(b"B"),
+                            Some(b"AA"),
+                            Some(b"\xe9"),
+                        ][below(5)]
+                        .map(<[u8]>::to_vec),
+                    }),
+                    9 => ParsedSeqId::Gi(1 + number as i64),
+                    10 => ParsedSeqId::Local(match number {
+                        0 => ObjectId::Id(1),
+                        at => ObjectId::Str(bytes(["1", "AAA00001.1", "LOCUSA"][at - 1])),
+                    }),
+                    _ if number == 0 => ParsedSeqId::Patent(PatentSeqId {
+                        seqid: 1 + below(2) as i32,
+                        cit: IdPat {
+                            country: bytes(["US", "us"][below(2)]),
+                            id: PatentNumber::Number(bytes("1")),
+                            doc_type: None,
+                        },
+                    }),
+                    _ => ParsedSeqId::General(Dbtag {
+                        db: bytes(["a", "A", "b"][number - 1]),
+                        tag: [ObjectId::Id(1), ObjectId::Str(bytes("1"))][below(2)].clone(),
+                    }),
+                };
+                ids.push(id);
+            }
+            deflines.push(BlastDefline {
+                ids,
+                ..BlastDefline::default()
+            });
+        }
+        let lines = BlobKeys::other_lines(&deflines);
+        let keys = BlobKeys::of_deflines(None, 0, &deflines);
+        assert_eq!(keys.other_lines, lines, "{deflines:?}");
+        held += usize::from(deflines.len() > 1 && own_lines_hold(&deflines));
+        elsewhere += usize::from(!lines.is_empty());
+    }
+    assert!(held > 5_000 && elsewhere > 5_000, "{held} {elsewhere}");
+
+    // The lines of a sequence of nr: accessions with a version in several alternatives, with and
+    // without a name, GIs, the chains of one PDB molecule, a name alone.
+    let sp = |accession, name: &str| {
+        let ParsedSeqId::Genbank(mut text) = gb(accession, 1) else {
+            unreachable!("a GenBank id")
+        };
+        text.name = Some(bytes(name));
+        ParsedSeqId::Swissprot(text)
+    };
+    let pdb = |chain: Option<i32>, chain_id: &str| {
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: bytes("1ABC"),
+            chain,
+            rel: None,
+            chain_id: Some(bytes(chain_id)),
+        })
+    };
+    let line = |ids| BlastDefline {
+        ids,
+        ..BlastDefline::default()
+    };
+    let mut deflines = vec![
+        line(vec![ParsedSeqId::Gi(1), sp("P00001", "NAMEA")]),
+        line(vec![ParsedSeqId::Gi(2), sp("P00002", "NAMEA")]),
+        line(vec![pdb(Some(65), "A")]),
+        line(vec![pdb(Some(66), "B")]),
+        line(vec![pdb(None, "AA")]),
+        line(vec![gb("AAA00001", 1)]),
+        line(vec![emb("AAA00001", 2)]),
+        line(vec![ParsedSeqId::Pir(TextseqId {
+            name: Some(bytes("S00001")),
+            ..Default::default()
+        })]),
+    ];
+    assert!(own_lines_hold(&deflines));
+    deflines.push(line(vec![emb("AAA00001", 1)]));
+    assert!(!own_lines_hold(&deflines));
+}
+
 /// The loads before reports of the query batch `batch`: a run's record of the loads `loads` of
 /// the query batch `noted` ([`ScopeRecord::note`]), after calls of which no record holds anything
 /// where `unrecorded`.

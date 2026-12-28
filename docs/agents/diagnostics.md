@@ -1776,7 +1776,8 @@ Rebuilding less:
   its subjects one at a time on the whole pool, and a subject's batch of chunks the same way its chunks one at a time, so
   that the seed stage scans each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its
   header). Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
-  two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips: the Sakai genome against MG1655 and
+  two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips on the pool (since
+  perf/spd-dc-c1 a dc-megablast task scans strips too, on its own thread: `LOSAT_X_BNDCONE`): the Sakai genome against MG1655 and
   its 92 kb plasmid scanned MG1655 on one thread. The rule: the longest unit's letters x S^(p) > all the letters, the
   unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p) per kind of table at the largest of
   2 / 4 / 8 / 16 threads not above p: dc-megablast 1.7 / 2.5 / 3.2 / 3.4, blastn 1.7 / 2.9 / 4.1 / 4.7, any other
@@ -5546,7 +5547,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_PAIRPARDISC=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`; it does not depend on PAIRPAR) blastn `-task dc-megablast`, one query-subject pair
   on a pool of 2+ threads (or on one thread, a subject or chunk task of the pool included: `LOSAT_X_BNDCONE`): the two-hit seed stage of a subject chunk with a discontiguous megablast
   table (one or two templates) and the diagonal hash (query block over 8000 letters, `scan_range`
-  0, unmasked subject, a subject the thread searches by itself or, since perf/spd-dc-c1 on one thread, as a task, no debug or trace). The pool threads scan strips of the subject
+  0, a subject masked or not, which the thread searches by itself or, since perf/spd-dc-c1 on one thread, as a task, no debug or trace). The pool threads scan strips of the subject
   with the discontiguous scan kernel (both templates' chains in NCBI's order, the query context of
   each pair), and the owner thread folds the pairs in scan order through a copy of the two-hit
   diagonal-hash code (window test, `s_TypeOfWord`, ungapped extension, every insert;
@@ -5569,7 +5570,7 @@ Scheduling (each value computed by one thread with the original function; order 
   blastn `-task dc-megablast`, one query-subject pair on a pool of 2+ threads (or on one thread, a subject or chunk task of the pool included: `LOSAT_X_BNDCONE`):
   the two-hit seed stage of a subject chunk whose query block has NCBI's diagonal array instead of the hash (`kQueryLenForHashTable`: at most 8000
   letters with both strands, so a query of at most about 4000 bases; `LOSAT_X_PAIRPARDISC` takes the hash only).
-  Same scope otherwise (`scan_range` 0, unmasked subject, a subject the thread searches by itself or as a task on one thread, no debug or trace). The pool threads scan
+  Same scope otherwise (`scan_range` 0, a subject masked or not, which the thread searches by itself or as a task on one thread, no debug or trace). The pool threads scan
   the strips of `LOSAT_X_PAIRPARDISC` (same kernel, same strips), and the owner thread folds the pairs in scan
   order through a statement-for-statement copy of the two-hit diagonal-array branch of `extend_offset_pairs`
   (`s_BlastnDiagTableExtendInitialHit`: the diagonal masked by `diag_mask`, `last_hit` and `flag` in

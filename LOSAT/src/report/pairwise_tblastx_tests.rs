@@ -1749,7 +1749,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             SubjectHeading::Database(DatabaseHeading::loaded(
                 parsed[1].as_deref().unwrap(),
                 false,
-                2,
+                true,
                 true,
             ))
         },

@@ -560,7 +560,7 @@ fn parallel_reports_equal(
 // Line DBID N3: the hits of a subject whose first hit follows a hit of another subject that
 // shows them (a copy of one record, `QuerySections::joins`) are the other's, after its own;
 // the counts of descriptions and alignments count the two as one, and the subject's own HSPs
-// are still told apart (`subject_hsps`).
+// are still told apart (`shows_several`).
 #[test]
 fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     let hits = report_hits();
@@ -575,10 +575,12 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.subject_hsps(HitKey::of_subject(5), 5)
+            group.shows_several(HitKey::of_subject(5), 5)
         ),
-        (4, 3)
+        (4, true)
     );
+    // The hit's one HSP of the subject shown in it.
+    assert!(!group.shows_several(HitKey::of_subject(5), 2));
     assert_eq!(group.aligned(1), [5]);
     assert_eq!(group.described(2), [5, 7]);
     // Only a subject that follows is asked: 7 follows 2, not 5.
@@ -596,9 +598,9 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.subject_hsps(HitKey::of_subject(5), 5)
+            group.shows_several(HitKey::of_subject(5), 5)
         ),
-        (8, 3)
+        (8, true)
     );
 }
 
@@ -644,9 +646,9 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         assert_eq!(
             (
                 group.subject_hits[&key].len(),
-                group.subject_hsps(key, shown)
+                group.shows_several(key, shown)
             ),
-            (2, 1)
+            (2, false)
         );
         assert_eq!(group.description_subject(key), shown);
         assert_eq!(group.described(2), [9, shown]);
@@ -1587,7 +1589,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let group = group_of(&same, |_, _| false);
     assert_eq!(group.subject_order, vec![0, 1]);
     assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
-    assert_eq!(group.subject_hsps(HitKey::of_subject(0), 0), 1);
+    assert!(!group.shows_several(HitKey::of_subject(0), 0));
     assert_eq!(group.aligned(1), &[0]);
     // The model of the reads reads the same hits.
     let scores: Vec<_> = rows
@@ -1733,7 +1735,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!((group.subject(order[0]), group.subject(order[1])), (0, 0));
     assert_eq!(group.subject_hit_indices[&order[0]], vec![0]);
     assert_eq!(group.subject_hit_indices[&order[1]], vec![2, 1]);
-    assert_eq!(group.subject_hsps(order[1], 0), 2);
+    assert!(group.shows_several(order[1], 0));
     assert_eq!(group.aligned(1), &order[..1]);
     assert_eq!(group.described(500), &order[..]);
     // The model of the reads reads the same hits.

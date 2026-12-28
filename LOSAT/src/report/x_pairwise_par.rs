@@ -526,10 +526,10 @@ impl<'h> QueryGroup<'h> {
     /// the hits, for a part of the report that starts there. `same_ids`: whether the Seq-align ids
     /// of two HSPs `Match`; `starts` of a hit and the subject of one of its HSPs. With `ranked`
     /// (`-html`, whose headings' links hold their rank) the headings before are counted: from the
-    /// query's first hit once, then from the last place kept (`HitDisplays`). Without it, only the HSP shown last matters:
-    /// that is the nearest one before whose heading can be made, continued or not, but for those
-    /// after it that throw, which are read from it on. So a part reads the HSP before it, and more
-    /// only where that one is not shown.
+    /// query's first hit once, then from the last place kept (`HitDisplays`). Without it, only
+    /// the HSP shown last matters: that is the nearest one before whose heading can be made,
+    /// continued or not, but for those after it that throw, which are read from it on. So a part
+    /// reads the HSP before it, and more only where that one is not shown.
     pub(crate) fn display_before(
         &self,
         (position, hsp): (usize, usize),
@@ -705,13 +705,15 @@ impl<'h> QueryGroup<'h> {
         true
     }
 
-    /// The number of the HSPs of hit `key` that are those of subject `s_idx`, whose alignment
-    /// heading it tries, not those of the other subjects shown in its hit.
-    pub(crate) fn subject_hsps(&self, key: HitKey, s_idx: u32) -> usize {
+    /// Whether hit `key` shows more than one HSP of subject `s_idx` itself, whose alignment
+    /// heading it tries, not of the other subjects shown in its hit. Read up to the second one,
+    /// since each part of the report that starts inside the hit asks it.
+    pub(crate) fn shows_several(&self, key: HitKey, s_idx: u32) -> bool {
         self.subject_hits[&key]
             .iter()
             .filter(|hit| hit.hit.s_idx == s_idx)
-            .count()
+            .nth(1)
+            .is_some()
     }
 
     /// The hits of the description table (the first `num_descriptions`; psiblast's two-part

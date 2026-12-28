@@ -4706,12 +4706,12 @@ fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
         crate::report::db_subject::ParsedSubject::of_record(&believed, b"s1 subject one");
     assert!(record.shown_as_record());
     assert!(matches!(
-        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::of_parsed(&record, true, || (false, false)),
         SubjectHeading::Record(_)
     ));
     record.set_binary_lines(true);
     assert!(matches!(
-        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::of_parsed(&record, true, || (false, false)),
         SubjectHeading::Database(DatabaseHeading::Parsed(_, false))
     ));
 }

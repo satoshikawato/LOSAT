@@ -1805,7 +1805,7 @@ fn group_heading<'g>(
     let title = group.subject_title(key, s_idx);
     match found.shown(parsed, group_query(group), s_idx) {
         Some(subject) => SubjectHeading::of_parsed(subject, gapped, || {
-            (group.subject_hsps(key, s_idx), thrown(s_idx))
+            (group.shows_several(key, s_idx), thrown(s_idx))
         }),
         None if database => {
             SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
@@ -1820,13 +1820,13 @@ impl<'a> SubjectHeading<'a> {
     /// as one (`ParsedSubject::shown_as_record`, `titled_record`) whose Bioseq holds no binary
     /// definition lines (`ParsedSubject::heading_of_bioseq`) by its first title and its Bioseq's
     /// titles (`RecordTitle::of`), else its definition lines (`DatabaseHeading::loaded` in a
-    /// search that is `gapped` or not, with `loaded`: the number of its HSPs in its hit and
-    /// whether its load throws, asked only there): `x_PrintDefLine` writes the label of a
+    /// search that is `gapped` or not, with `loaded`: whether its hit shows several of its
+    /// HSPs and whether its load throws, asked only there): `x_PrintDefLine` writes the label of a
     /// `lcl|Subject_N` that holds them before the title (`ParsedSubject::heading`).
     fn of_parsed(
         subject: &'a crate::report::db_subject::ParsedSubject,
         gapped: bool,
-        loaded: impl FnOnce() -> (usize, bool),
+        loaded: impl FnOnce() -> (bool, bool),
     ) -> Self {
         if subject.shown_as_record() && subject.heading_of_bioseq() {
             return SubjectHeading::Record(RecordTitle {
@@ -1835,8 +1835,8 @@ impl<'a> SubjectHeading<'a> {
                 headed: subject.heading_shown(true),
             });
         }
-        let (hsps, thrown) = loaded();
-        SubjectHeading::Database(DatabaseHeading::loaded(subject, gapped, hsps, thrown))
+        let (several, thrown) = loaded();
+        SubjectHeading::Database(DatabaseHeading::loaded(subject, gapped, several, thrown))
     }
 }
 
@@ -1857,7 +1857,7 @@ pub(crate) fn parsed_heading_starts(
     protein: bool,
     html_throws: bool,
 ) -> super::x_pairwise_par::HeadingStarts {
-    SubjectHeading::of_parsed(subject, true, || (1, false)).starts(protein, html_throws)
+    SubjectHeading::of_parsed(subject, true, || (false, false)).starts(protein, html_throws)
 }
 
 /// The alignments of the HSPs `part` of hit `key` of `group` (`write_subject_alignments_part`),
@@ -2175,16 +2175,16 @@ impl<'a> DatabaseHeading<'a> {
         }
     }
 
-    /// The heading of a subject with parsed Seq-ids and `hsps` HSPs in a search that is
-    /// `gapped` or not (`ParsedSubject::heading`): the subject's own HSPs, not those of the
-    /// copies shown in its hit (`QueryGroup::subject_hsps`), as the Seq-align of each subject's
-    /// HSPs is split.
+    /// The heading of a subject with parsed Seq-ids, whose hit shows `several` of its HSPs or
+    /// not, in a search that is `gapped` or not (`ParsedSubject::heading`): the subject's own
+    /// HSPs, not those of the copies shown in its hit (`QueryGroup::shows_several`), as the
+    /// Seq-align of each subject's HSPs is split.
     fn parsed(
         subject: &'a crate::report::db_subject::ParsedSubject,
         gapped: bool,
-        hsps: usize,
+        several: bool,
     ) -> Self {
-        DatabaseHeading::Parsed(subject, !gapped && hsps > 1)
+        DatabaseHeading::Parsed(subject, !gapped && several)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
@@ -2195,13 +2195,13 @@ impl<'a> DatabaseHeading<'a> {
     fn loaded(
         subject: &'a crate::report::db_subject::ParsedSubject,
         gapped: bool,
-        hsps: usize,
+        several: bool,
         thrown: bool,
     ) -> Self {
         if thrown || subject.empty_handle() {
             return DatabaseHeading::Skipped(subject.skipped_id());
         }
-        Self::parsed(subject, gapped, hsps)
+        Self::parsed(subject, gapped, several)
     }
 }
 
@@ -9834,7 +9834,7 @@ impl BlastxSections<'_> {
                 (Some(subject), _) => {
                     SubjectHeading::of_parsed(subject, self.options.gapped, || {
                         (
-                            group.subject_hsps(key, s_idx),
+                            group.shows_several(key, s_idx),
                             super::x_pairwise_par::QuerySections::thrown(self, group, s_idx)
                                 .is_some(),
                         )

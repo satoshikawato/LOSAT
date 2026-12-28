@@ -42,9 +42,9 @@ pub const INSTALL_SHIMS_WORDS: [&str; 2] = ["--install-shims", "-install-shims"]
 /// `losat --install-shims [DIR]`: makes the `ENTRY_NAMES` in `DIR` (default: the directory of
 /// this executable) and returns their paths. Each is a symbolic link to this executable, relative
 /// when it lies in `DIR` so that the directory can move. On Windows, where a symbolic link needs a
-/// privilege, each is a hard link, or a copy where the file system makes none. A name made by an
-/// earlier LOSAT (a link to a `losat`, or a copy of one) is replaced. Any other file of that name
-/// is an error and nothing is made: it may be NCBI's program. No NCBI counterpart.
+/// privilege, each is a hard link, or a copy where Windows makes none (`make_shim`). A name made by
+/// an earlier LOSAT (a link to a `losat`, or a copy of one) is replaced. Any other file of that
+/// name is an error and nothing is made: it may be NCBI's program. No NCBI counterpart.
 pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::PathBuf>, String> {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -81,13 +81,21 @@ pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::Pat
             taken.join(" ")
         ));
     }
-    for path in &stale {
-        std::fs::remove_file(path)
-            .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
-    }
-    for path in missing.into_iter().chain(stale) {
-        make_shim(&exe, exe_dir == dir, &path)
+    for path in &missing {
+        make_shim(&exe, exe_dir == dir, path)
             .map_err(|error| format!("cannot make {}: {error}", path.display()))?;
+    }
+    // One name after the other, and on after a failure: Windows does not remove the last name of a
+    // program that runs. That name stays, and all the others are new.
+    let failed: Vec<String> = stale
+        .iter()
+        .filter_map(|path| {
+            let error = replace_shim(&exe, exe_dir == dir, path).err()?;
+            Some(format!("cannot replace {}: {error}", path.display()))
+        })
+        .collect();
+    if !failed.is_empty() {
+        return Err(failed.join("; "));
     }
     Ok(paths)
 }
@@ -113,13 +121,11 @@ fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
     std::fs::canonicalize(path).is_ok_and(|target| target == exe)
 }
 
-/// Whether `path` is a hard link to `exe` or a copy of it.
+/// Whether `path` is a hard link to `exe`, or `exe` itself. A copy is not (a folder copied with its
+/// links holds only copies): `replace_shim` makes it a link where it can.
 #[cfg(windows)]
 fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
-    match (std::fs::read(path), std::fs::read(exe)) {
-        (Ok(shim), Ok(this)) => shim == this,
-        _ => false,
-    }
+    crate::utils::same_file::same_file_target(path, exe)
 }
 
 #[cfg(unix)]
@@ -134,6 +140,41 @@ fn make_shim(exe: &std::path::Path, same_dir: bool, path: &std::path::Path) -> s
 fn make_shim(exe: &std::path::Path, _: bool, path: &std::path::Path) -> std::io::Result<()> {
     // No hard link: another volume, a file system without them (exFAT), no right to change `exe`.
     std::fs::hard_link(exe, path).or_else(|_| std::fs::copy(exe, path).map(|_| ()))
+}
+
+/// Makes `path`, a name that `is_earlier_shim` found, one of this executable.
+#[cfg(not(windows))]
+fn replace_shim(
+    exe: &std::path::Path,
+    same_dir: bool,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::remove_file(path)?;
+    make_shim(exe, same_dir, path)
+}
+
+/// Makes `path`, a name that `is_earlier_shim` found, one of this executable. The link is made
+/// beside `path` first: where Windows makes none, a copy of this executable is kept as it is.
+#[cfg(windows)]
+fn replace_shim(
+    exe: &std::path::Path,
+    same_dir: bool,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    let link = path.with_extension("exe.losat-link");
+    let _ = std::fs::remove_file(&link);
+    if std::fs::hard_link(exe, &link).is_ok() {
+        return std::fs::remove_file(path)
+            .and_then(|()| std::fs::rename(&link, path))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&link);
+            });
+    }
+    if std::fs::read(path)? == std::fs::read(exe)? {
+        return Ok(());
+    }
+    std::fs::remove_file(path)?;
+    make_shim(exe, same_dir, path)
 }
 
 #[cfg(not(any(unix, windows)))]

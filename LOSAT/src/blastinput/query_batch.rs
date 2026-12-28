@@ -1175,7 +1175,7 @@ impl<'a> BatchQueries<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3322-3333
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3305-3318
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Whether a query of a later batch than that of the searched query `query`, and none of its
     /// batch or before it, has the Seq-align id of the reported sequence `subject` itself, in the

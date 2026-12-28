@@ -4528,6 +4528,7 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
 
     for d in v0 v1 w0 w1 x0 x1; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -out $d; done
     makeblastdb -in ../x7d/kcm.fa -dbtype prot -parse_seqids -blastdb_version 4 -out kcm
+    for d in r0 r1 r2; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -title r -out $d; done
 
 - `w0 w1` with `w_q.faa` (three queries), `v0 v1` with `v_q.faa` (two, the byte 0xE9 in the second one's title): the first
   sequence of the second database (`gb|TTT00001.1|`) holds `gb|SSS00001.1|` too, the id of the first sequence of the
@@ -4536,6 +4537,9 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
   a run of `-outfmt 11`, which prefetches nothing.
 - `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
 - `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
+- `r0 r1 r2` with `r_q.faa` (`api/local_blast_tests/archive_after_refused.rs`): `prf||NM1_X` is in two of the databases. With
+  `-num_iterations 3 -inclusion_ethresh 1e-30 -save_pssm_after_last_round` outfmt 18 alone is refused at the PSSM after round 2
+  ("past the last row"), and outfmt 11 alone writes.
 
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 

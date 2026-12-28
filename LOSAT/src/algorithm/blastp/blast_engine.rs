@@ -13133,7 +13133,7 @@ impl report_prep::ReportedPrefetch {
     /// reads it, and a held report's where it is made (`made_titles::TitleTexts`).
     fn place_titles(
         &mut self,
-        mut warnings: Vec<Vec<crate::report::made_titles::TitleWarning>>,
+        warnings: Vec<Vec<crate::report::made_titles::TitleWarning>>,
         outputs: &ReportOutputs<'_>,
         reports: &BlastpReports<'_>,
         lines: &mut [Vec<u8>],
@@ -13141,15 +13141,12 @@ impl report_prep::ReportedPrefetch {
         if warnings.iter().all(Vec::is_empty) {
             return;
         }
-        let mut formats = outputs.formats.iter();
-        let Some(first) = formats.position(|format| !format.refusal.refused()) else {
-            return;
-        };
         let first_subject = reports
             .delta_result
             .map_or(0, |result| result.first_subject);
-        let texts = crate::report::made_titles::TitleTexts::of(
-            std::mem::take(&mut warnings[first]),
+        let texts = crate::report::made_titles::TitleTexts::of_first_live(
+            warnings,
+            &outputs.formats,
             |subject| Some(subject.checked_sub(first_subject)? as u32),
         );
         for (query, text) in texts.queries {

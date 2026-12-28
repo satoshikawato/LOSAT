@@ -480,17 +480,6 @@ impl RunTitles {
     }
 }
 
-/// Whether a format of `formats` makes the titles of the queries themselves
-/// ([`TitledBy::titles_queries`]).
-pub(crate) fn titles_queries(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
-    formats.iter().any(|format| {
-        crate::blastinput::app::parse_formatting_string(format.outfmt)
-            .ok()
-            .and_then(|outfmt| TitledBy::of(outfmt.number))
-            .is_some_and(TitledBy::titles_queries)
-    })
-}
-
 /// A record that a query's report titles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Titled {

@@ -2591,10 +2591,7 @@ fn refuse_parsed_records(
         }
         finds.push(own);
     }
-    let mut warnings: Vec<_> = finds
-        .iter_mut()
-        .map(|format| std::mem::take(&mut format.warnings))
-        .collect();
+    let warnings = made.call_warnings(&mut finds, (epilog, results.len()), "TBLASTN");
     if finds.iter().any(|format| !format.finds.is_empty()) {
         note_call_finds(
             finds,
@@ -2604,16 +2601,9 @@ fn refuse_parsed_records(
             query_bioseqs,
         )?;
     }
-    let mut formats = outputs.formats.iter();
-    let Some(first) = formats.position(|format| !format.refusal.refused()) else {
-        return Ok(Default::default());
-    };
-    let mut warnings = std::mem::take(&mut warnings[first]);
-    if epilog {
-        warnings.extend(made.epilog(first, results.len(), "TBLASTN"));
-    }
-    Ok(crate::report::made_titles::TitleTexts::of(
+    Ok(crate::report::made_titles::TitleTexts::of_first_live(
         warnings,
+        &outputs.formats,
         |subject| u32::try_from(subject).ok(),
     ))
 }

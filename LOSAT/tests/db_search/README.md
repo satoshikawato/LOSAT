@@ -1284,7 +1284,12 @@ of `ids/make_sortjoin_fasta.py`):
   the hit. LOSAT loads neither, so it writes no message NCBI does not, and refuses the two.
 - Rows `db.sortjoin.blastp.found.three.*.reject` (`psort_sp`; `psort_qw.faa`; `-parse_deflines`): `gb|JHT00001|`, found as
   the query, matches `gb|JHT00001.1|` and `gb|JHT00001.2|`, which do not match each other. LOSAT joins by the ids alone
-  only where all ids of the hit match one another, so it refuses these reports after the prolog.
+  only where all ids of the hit match one another, here by the record that the lookup of `gb|JHT00001|` gives, that of
+  `gb|JHT00001.1|`. `gb|JHT00001.2|`, which follows it, is no copy of that record, so LOSAT refuses these reports after
+  the prolog.
+- Rows `db.sortjoin.<program>.found.hs.*` (`psort_hs`; `psort_ql.faa`, `psort_qo.faa`; `-parse_deflines`): the same
+  three ids, where `gb|JHT00001.1|` follows `gb|JHT00001|` in the hits and `gb|JHT00001.2|` is a hit of its own. The
+  lookup's record of `gb|JHT00001|` is that of `gb|JHT00001.1|`, so the two are one hit, as in NCBI's report.
 - Row `db.sortjoin.psiblast.found.parts.it2.0` (`psort_2p`; `psort_qo.faa`; two rounds): one hit has a line in both parts
   of the second round's description table, and each line has the name of its own first alignment's sequence.
 - Rows `db.sortjoin.psiblast.found.apart.it2.0` and `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; two rounds): a

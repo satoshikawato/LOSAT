@@ -149,7 +149,10 @@ fn damaged_archives_never_panic() {
         crate::blast_formatter::exercise_tests::format_archive_as,
     );
     sweep(
-        &[("fixtures/rpsbproc/arch/one.asn", 0)],
+        &[
+            ("fixtures/rpsbproc/arch/one.asn", 0),
+            ("fixtures/rpsbproc/arch/one.xml", 0),
+        ],
         |_, bytes, trace| crate::rpsbproc::exercise_tests::read_archives(bytes, trace),
     );
 }

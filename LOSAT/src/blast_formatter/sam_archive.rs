@@ -331,7 +331,7 @@ pub(super) fn print_object(
         }
         let local: Vec<SamSequence<'_>> = local_slots
             .iter()
-            .map(|&slot| slots.reference(slot))
+            .map(|&slot| slots.reference(slot, &subjects))
             .collect();
         let aligns: Vec<SamAlign<'_>> = records
             .iter()
@@ -614,9 +614,15 @@ impl<'a> Slots<'a> {
     }
 
     /// The reference of the slot `slot` as the records read it: its name, its subject index and
-    /// its length (`subject_reference_length`).
-    fn reference(&self, slot: usize) -> SamSequence<'_> {
+    /// its length (`subject_reference_length`). The record of one that no Bioseq holds has an `N`
+    /// for each letter (row `d75_mb001_17sq`).
+    fn reference(&self, slot: usize, subjects: &Subjects<'_>) -> SamSequence<'_> {
         let length = self.lengths.get(slot);
+        let source = self.sources[slot];
+        let key = match subjects.sources[source] {
+            SubjectSource::NoBioseq(_) => SamKey::Unheld,
+            _ => SamKey::Own(slot as u64),
+        };
         SamSequence {
             record: SamId::Subject(SubjectRecord {
                 id: SeqId::Db(&self.names[slot]),
@@ -625,8 +631,8 @@ impl<'a> Slots<'a> {
                 offset: 0,
                 use_this_seqid: &NO_USE_THIS_SEQID,
             }),
-            key: SamKey::Own(slot as u64),
-            index: self.sources[slot],
+            key,
+            index: source,
             length,
         }
     }
@@ -779,7 +785,7 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::Database { ordinal, .. } => {
                     self.database_letters(ordinal, from, to, out)
                 }
-                // Length 0: no range of it is read (`report::sam`).
+                // An empty handle: no letter of it is read (`report::sam`).
                 SubjectSource::NoBioseq(_) => Ok(()),
             },
         }

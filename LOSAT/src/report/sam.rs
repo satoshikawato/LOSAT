@@ -183,6 +183,9 @@ pub enum SamKey<'a> {
     /// `Found`'s niche: a key keeps dev's 24 bytes and a [`SamSequence`] dev's size (88 on 64-bit
     /// targets).
     Empty(EmptyHandle<'a>),
+    /// A subject of an archive that no Bioseq holds (blast_formatter), an empty handle too: only
+    /// the target of a record, as blast_formatter refuses it as the reference.
+    Unheld,
 }
 
 /// The references that a document has listed in `@SQ` ([`SamKey`]):
@@ -225,6 +228,9 @@ impl Listed {
         match reference.key {
             SamKey::Own(number) => Ok(self.first_own(reference, number, subject_as_reference)),
             SamKey::Empty(empty) => Err(empty),
+            SamKey::Unheld => {
+                Ok(self.first_own(reference, reference.index as u64, subject_as_reference))
+            }
             SamKey::Found { bioseq, own_number } => {
                 if self.call_bioseqs.contains(&bioseq) {
                     return Ok(false);
@@ -1088,8 +1094,8 @@ impl SamDocument {
             (subject, query)
         };
         let target_length = target.length;
-        // An empty handle (`SamKey::Empty`): no clip after the range, `N` letters.
-        let empty_handle = matches!(target.key, SamKey::Empty(_));
+        // An empty handle: no clip after the range, `N` letters.
+        let empty_handle = matches!(target.key, SamKey::Empty(_) | SamKey::Unheld);
         let mut clip_front: Option<i64> = None;
         let mut clip_back: Option<i64> = None;
         if tgt_range.0 > 0 {

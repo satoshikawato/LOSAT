@@ -101,7 +101,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         let spec = SamSpec::parse(spec);
         let mut slots = Slots::default();
         let slot = slots.slot_of(&id, 0, &subjects, &scope, spec).unwrap();
-        let subject = slots.reference(slot);
+        let subject = slots.reference(slot, &subjects);
         assert_eq!(subject.length, 4294967301);
         let query = SamSequence {
             record: SamId::Query(QueryRecord {

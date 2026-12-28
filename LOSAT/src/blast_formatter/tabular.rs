@@ -3928,6 +3928,16 @@ impl SubjectSource {
         matches!(self, SubjectSource::Bioseq(_) | SubjectSource::Query(_)) && !self.held_in(scope)
     }
 
+    /// Whether the id of a subject that LOSAT gives no Bioseq (`NoBioseq`) names `-subject`
+    /// Bioseqs, several (`Subjects::source_for`).
+    pub(super) fn is_one_of_several(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        let SubjectSource::NoBioseq(subject) = self else {
+            return false;
+        };
+        let id = subject.alignment_id();
+        !matches!(scope.subjects_holding(&OwnKeys::of(id), id), Ok(None))
+    }
+
     /// Whether the query Bioseq or `-subject` Bioseq of this source holds binary definition lines
     /// (`ScopeBioseqs::deflines_field`; one whose descriptors LOSAT refuses holds them too: NCBI
     /// reads its descriptors there). Not inlined, so that [`Self::builds_deflines`], which a table
@@ -4175,8 +4185,11 @@ pub(super) enum When {
     /// of a hit at `-outfmt 0`.
     Letters,
     /// Never, or nothing of what it finds is shown: a further id of a hit that only the description
-    /// table shows, a subject that the organism report drops.
+    /// table shows.
     Never,
+    /// Nothing of what it finds is shown, whichever `-subject` Bioseq that is: several are no
+    /// refusal, no Bioseq is one as elsewhere (a subject that the organism report drops).
+    Dropped,
     /// In the order that a sort gives the hits of the query.
     Sorted,
     /// In an order of the report's own, that of the SAM records (`Subjects::record_read`).
@@ -4274,12 +4287,13 @@ pub(super) struct Subjects<'db> {
     /// (`note_joined_in_sort`).
     joined_in_sort: bool,
     /// Whether LOSAT takes for an id found another `-subject` Bioseq than the one that the id's own
-    /// key finds by another handle (`note_copied`, `index_apart`): the better match
+    /// key finds by another handle (`note_copied`; `unread_passes_own_key`): the better match
     /// `gb|AB000013.2|` for `gb|AB000013|LOCN`, not `gb|AB000013|`.
     passed_own_key: bool,
     /// Whether a sort's read of an id, without the prefetch, matches another `-subject` Bioseq than
     /// LOSAT's that the report has looked up too (`matches_found`). Beside an id that several
-    /// `-subject` Bioseqs hold the report is refused, in this query or a later one.
+    /// `-subject` Bioseqs hold, or one of a hit that the report does not read that names none
+    /// (`unread_names_none`), the report is refused, in this query or a later one.
     matched_in_sort: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
@@ -4447,14 +4461,16 @@ impl<'db> Subjects<'db> {
                  -subject Bioseqs hold a subject id of the report",
             ));
         }
-        if self.joined_in_sort && self.passed_own_key {
+        if self.joined_in_sort && (self.passed_own_key || self.unread_passes_own_key(scope)) {
             return Err(refused_in(
                 formats,
                 "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id \
                  of the report matches several -subject Bioseqs",
             ));
         }
-        if self.matched_in_sort && (self.found_copies || !self.copied.is_empty()) {
+        if self.matched_in_sort
+            && (self.found_copies || !self.copied.is_empty() || self.unread_names_none(scope))
+        {
             return Err(loaded_match_refusal(formats));
         }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
@@ -4876,7 +4892,7 @@ impl<'db> Subjects<'db> {
                     self.further.extend(read);
                 }
             }
-            When::Never => {}
+            When::Never | When::Dropped => {}
         }
         if let Ok(at) = self
             .looked
@@ -5090,10 +5106,28 @@ impl<'db> Subjects<'db> {
         };
         self.unread_at.insert(id.clone(), index);
         self.found_copies = self.found_copies || scope.finds_copies(id);
-        if let SubjectSource::Bioseq(at) = self.sources[index] {
-            self.passed_own_key |= passes_own_key(scope, id, at);
-        }
         Ok(index)
+    }
+
+    /// `passed_own_key` of the ids that `index_apart` found.
+    fn unread_passes_own_key(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        self.unread_at
+            .iter()
+            .any(|(id, &index)| match self.sources[index] {
+                SubjectSource::Bioseq(at) => passes_own_key(scope, id, at),
+                _ => false,
+            })
+    }
+
+    /// Whether an id of a hit that the report does not read (`index_apart`) names no Bioseq, and
+    /// NCBI asks its servers for it (`SubjectSource::no_bioseq`).
+    fn unread_names_none(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        self.unread_at.iter().any(|(id, &index)| {
+            let source = &self.sources[index];
+            matches!(source, SubjectSource::NoBioseq(_))
+                && !source.is_one_of_several(scope)
+                && SubjectSource::no_bioseq(id).is_none()
+        })
     }
 
     /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`).
@@ -5533,7 +5567,11 @@ impl<'db> Subjects<'db> {
                         None if shown == Shown::Subject => {
                             SubjectSource::no_bioseq(id).ok_or_else(unheld)?
                         }
-                        Some(Finds::Several) if shown == Shown::Subject => return Err(unheld()),
+                        Some(Finds::Several)
+                            if shown == Shown::Subject && self.when != When::Dropped =>
+                        {
+                            return Err(unheld())
+                        }
                         None | Some(Finds::Several) => {
                             SubjectSource::unheld(id).ok_or_else(unheld)?
                         }
@@ -5605,7 +5643,9 @@ impl<'db> Subjects<'db> {
             When::Alignments | When::Letters => !self.unnoted.contains(&index),
             _ => self.is_loaded(index),
         };
-        if matches!(self.when, When::Unordered | When::Never) || !scope.own_finds.at_reads {
+        if matches!(self.when, When::Unordered | When::Never | When::Dropped)
+            || !scope.own_finds.at_reads
+        {
             return None;
         }
         let Some(Finds::One(held)) = scope.subject_ids.finds_itself(own) else {

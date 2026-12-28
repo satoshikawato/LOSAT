@@ -2,7 +2,8 @@ name: Nightly
 
 # Heavy checks kept off pull requests: every capture case (including the long
 # TBLASTX manifest cases) against the S02 baseline and the frozen hashes, the
-# WASI command/reactor matrix with the NCBI comparison oracle, the known advisories of the
+# WASI command/reactor matrix with the NCBI comparison oracle, the Web application's full random
+# walk (web-walk.yml; a ready pull request runs it, in web.yml, only where it changes the walk), the known advisories of the
 # dependencies (cargo deny, npm audit, pip-audit), CodeQL of dev (no open alert), and the coverage of the cargo test set (a report).
 # A scheduled run also checks dev on the platforms of platform-checks.yml (job `dev-platform`, below).
 #
@@ -223,6 +224,12 @@ jobs:
 
   wasm:
     uses: ./.github/workflows/wasm-threading.yml
+
+  # The Web application's full random walk in Chromium, a new seed each run (Owner 2026-11-20, line
+  # WQA's DECISIONS 29: the full random walk goes into nightly after v0.2.0): web-walk.yml, which has
+  # the reasons.
+  web-walk:
+    uses: ./.github/workflows/web-walk.yml
 
   dev:
     name: start the run of dev

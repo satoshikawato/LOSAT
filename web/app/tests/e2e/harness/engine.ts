@@ -26,6 +26,7 @@ import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.c
 import { EngineSignals, SIGNAL_BYTES } from '../../../../packages/losat/src/infra/engine-worker/signals';
 import { FULL_QUOTA, pageUnavailable, type HighMemoryEvent, type HighMemoryRequest, type HighMemoryResult, type HighMemorySearch, type StrategySearch, type StrategySearchEvent, type StrategySearchResult } from './protocol';
 import { beginSearch, beginWait, EngineSteps, waitFor, type RunProgress } from './watch';
+import { memoryDownloader } from '../../unit/support/memory-downloader';
 
 export { progress } from './watch';
 
@@ -112,7 +113,10 @@ export class SearchSession {
   constructor(options: SessionOptions = {}) {
     if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
     this.app = createApp({
-      downloader: { save: (fileName, bytes) => this.exported.set(fileName, bytes) },
+      downloader: {
+        save: (fileName, bytes) => this.exported.set(fileName, bytes),
+        ...memoryDownloader((file) => this.exported.set(file.name, file.bytes)),
+      },
       ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
       ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
     });

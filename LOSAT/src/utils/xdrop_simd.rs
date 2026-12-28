@@ -4167,7 +4167,12 @@ fn use_8bit() -> bool {
 /// Largest matrix score if the 8-bit lanes can hold this problem. Never inlined, as before
 /// `max_score` had a second caller (`x_drop_bound`): the kernels that call it keep their code.
 #[inline(never)]
-fn fits_8bit(scores: &Scores<'_>, gap_open: i32, gap_extend: i32, x_drop: i32) -> Option<i32> {
+pub(crate) fn fits_8bit(
+    scores: &Scores<'_>,
+    gap_open: i32,
+    gap_extend: i32,
+    x_drop: i32,
+) -> Option<i32> {
     if !use_8bit() {
         return None;
     }

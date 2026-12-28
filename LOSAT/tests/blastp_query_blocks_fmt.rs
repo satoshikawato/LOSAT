@@ -2901,6 +2901,55 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which following hits have ids that
+/// NCBI BLAST+ takes for one sequence, and another query's batch loads the sequence that decides
+/// whether LOSAT writes the report: the call of a block of one batch cannot tell, and the run is
+/// handed to the search of all queries (decision X-166-1).
+const HANDED_OVER_ROWS: [&str; 7] = [
+    "db.sortjoin.blastp.found.b1.sp2.0",
+    "db.sortjoin.blastp.found.first.b1.0",
+    "db.sortjoin.blastp.found.first.b1.6.qcov",
+    "db.sortjoin.blastp.found.hr.b1.0",
+    "db.sortjoin.blastp.found.hr.b1.6.qcov",
+    "db.sortjoin.blastp.found.fl.b1.6",
+    "db.sortjoin.blastp.found.hs.b1.0",
+];
+
+// Review 13 of PR #2201: the rows of `HANDED_OVER_ROWS` in the search of all queries, in blocks of
+// one batch and in the default blocks, at one and four threads: each run writes the frozen stdout
+// and stderr of NCBI BLAST+ 2.17.0 and exits with its status.
+#[test]
+fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
+    let switches: [&[(&str, &str)]; 3] = [&[SWITCH_OFF], &[("LOSAT_X_BPQBLOCK", "1")], &[]];
+    let mut differing = Vec::new();
+    for row_id in HANDED_OVER_ROWS {
+        let row = manifest_row("blastp.sortjoin.tsv", row_id);
+        assert_eq!(row.kind, "ncbi", "{row_id}");
+        for switch in switches {
+            for threads in THREADS {
+                let (rc, stdout, stderr) = row_run(&row, threads as usize, switch);
+                if rc != Some(row.rc)
+                    || stdout != frozen_stdout(&row)
+                    || stderr != frozen_stderr(&row)
+                {
+                    let stderr = String::from_utf8_lossy(&stderr);
+                    differing.push(format!(
+                        "{row_id} {switch:?} threads {threads}: rc {rc:?}, {} bytes of stdout, \
+                         {stderr}",
+                        stdout.len()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "{} runs do not write NCBI's bytes:\n{}",
+        differing.len(),
+        differing.join("\n")
+    );
+}
+
 // The NCBI-frozen rows `db.hr2.bp.f1.big.{0,5,6}` (`tests/db_search_manifest/blastp.hr2.tsv`, PR
 // #2201 review 1 F1): the pcnc case of `db.hr2.bp.f1.*` (`tests/db_search/pcnc/README.md`) at the
 // default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks

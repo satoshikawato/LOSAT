@@ -1,0 +1,335 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "pv7",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 758
+        },
+        {
+          id str "blast_score",
+          value int 758
+        },
+        {
+          id str "e_value",
+          value real { 673042912164344, 10, -124 }
+        },
+        {
+          id str "bit_score",
+          value real { 296589510825398, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 140
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 140
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          genbank {
+            accession "AAA00002"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          140
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "pv7",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 755
+        },
+        {
+          id str "blast_score",
+          value int 755
+        },
+        {
+          id str "e_value",
+          value real { 662220499032533, 10, -122 }
+        },
+        {
+          id str "bit_score",
+          value real { 295433912097646, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 140
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 140
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 641363636363636, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_2",
+          genbank {
+            accession "AAA00002"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          140
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 444
+        },
+        {
+          id str "blast_score",
+          value int 444
+        },
+        {
+          id str "e_value",
+          value real { 306673031432741, 10, -74 }
+        },
+        {
+          id str "bit_score",
+          value real { 175636843987349, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 80
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 80
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 368636363636364, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_2",
+          pdb {
+            mol "1ABC"
+          }
+        },
+        starts {
+          140,
+          0
+        },
+        lens {
+          80
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "pv7",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 439
+        },
+        {
+          id str "blast_score",
+          value int 439
+        },
+        {
+          id str "e_value",
+          value real { 76702429801023, 10, -75 }
+        },
+        {
+          id str "bit_score",
+          value real { 173710846107762, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 80
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 80
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_3",
+          pdb {
+            mol "1ABC"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          80
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

@@ -179,7 +179,8 @@ pub enum SamKey<'a> {
         own_number: Option<u64>,
     },
     /// A database sequence, or an archive's Seq-align id that no Bioseq holds, whose Bioseq
-    /// handle NCBI's formatter gets empty for its Seq-align id ([`EmptyHandle`]): no Bioseq of its own, so never listed in `@SQ`. The variant fits beside
+    /// handle NCBI's formatter gets empty for its Seq-align id ([`EmptyHandle`]): no Bioseq of
+    /// its own, so never listed in `@SQ`. The variant fits beside
     /// `Found`'s niche: a key keeps dev's 24 bytes and a [`SamSequence`] dev's size (88 on 64-bit
     /// targets).
     Empty(EmptyHandle<'a>),
@@ -295,7 +296,8 @@ pub struct SamSequence<'a> {
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
 /// A subject whose Bioseq handle is empty (`ParsedSubject::empty_handle`, line DBID item
 /// pdbblank; `blast_formatter`'s `SubjectSource::NoBioseq`), the key of its reference
-/// (`SamKey::Empty`, made by [`database_reference`] and by `sam_archive`'s `Slots`): as the target, `AddRow` writes no clip after its range (it reads no `GetBioseqLength`) and, with `SQ`,
+/// (`SamKey::Empty`, made by [`database_reference`] and by `sam_archive`'s `Slots`): as the
+/// target, `AddRow` writes no clip after its range (it reads no `GetBioseqLength`) and, with `SQ`,
 /// an `N` for each letter of its range; as the reference (`SR`), NCBI stops with a null pointer
 /// exception where `AddRow` lists it in `@SQ` (`refseq.GetBioseqLength()` of the empty handle),
 /// which LOSAT refuses after the records before it ([`SamDocument::query`],

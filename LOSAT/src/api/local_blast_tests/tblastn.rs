@@ -989,7 +989,7 @@ fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
 // its scope after each query batch, on the same databases (line DBID hlb step 2e-1): where the two
 // scopes give a subject different records (pq_12: the run's scope holds qp1's load at qp2's batch;
 // pq_21: it holds the subject's own record at qp1's), the shared search refuses the call by name
-// (`tblastn::database::refuse_scopes_apart`; it wrote the run's scope's record in the table before)
+// (`common::database::refuse_scopes_apart`; it wrote the run's scope's record in the table before)
 // and the library writes each format's run alone, the NCBI BLAST+ 2.17.0 bytes of the rows
 // `db.hlb.tn.o2.q12.*` and `.q21.6`. Where the scopes agree (pq_11: every batch loads the same
 // record), the one search writes both formats.

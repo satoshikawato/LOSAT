@@ -4179,6 +4179,21 @@ impl FormatBatches {
             .collect()
     }
 
+    /// The index, in the call's prefetch formats `formats`, of the one whose batches the call's
+    /// one walk of its reports' loads takes (BLASTN, BLASTX, TBLASTN and TBLASTX, and what
+    /// follows the walk: what the prefetch reads of a subject, the run's record of the loads): the
+    /// first format whose reports read the subjects, since of outfmt 8, 9, 11 and 12, which NCBI
+    /// writes without the prefetch, no loads are written
+    /// ([`PrefetchFormat::reports_load_no_subject`]); the first where none does. Two formats that
+    /// read the subjects prefetch alike at every limit ([`PrefetchFormat::reads_at`]). The texts on
+    /// standard error are still those of the call's first format.
+    pub(crate) fn loads_index(formats: impl IntoIterator<Item = PrefetchFormat>) -> usize {
+        formats
+            .into_iter()
+            .position(|format| !format.reports_load_no_subject())
+            .unwrap_or(0)
+    }
+
     /// The batches of the other answer, `None` where every format reads as the first.
     pub(crate) fn other(&self) -> Option<&BatchPrefetch> {
         self.other.as_ref()
@@ -5996,6 +6011,56 @@ impl std::error::Error for ParsedRefusal {}
 /// sequence has, `ParsedSubject`).
 pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal::of(refusal_text(oid, reason, program)))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// LOSAT's refusal of a library call of outfmt 5, whose formatter keeps one scope for the run,
+/// beside a format whose formatter empties its scope after each query batch, where the two scopes
+/// give a subject that a query reports different records: `run_loads` are the loads of the one
+/// scope, by which the call's one search writes every format, and `batch_loads` those of the
+/// other formats' run (`report::db_subject::FormatThrow::of_batch_scopes`), of the same reports
+/// (`reported`: the query and the ordinal id of each list with HSPs). Either scope may be the one
+/// that gives a holder: the run's, which holds an earlier batch's load (pq_12 of
+/// `db.hlb.tn.o2.*`), or the batch's, whose own load gives the holder where the run's holds the
+/// subject's own (pq_21). What the reports write of a subject (ids, title, letters, length, taxids
+/// and names) follows its load, so loads that are alike
+/// (`report::db_subject::ScopeLoads::reads_alike`) write the same; the texts of the call's loads
+/// are those of its first format's scope (`TaxdbRun::set_keeps_scope`). The refusal is one of the
+/// shared search, after which the library gives each format its run alone
+/// (`ReportOutputs::search_formats_alone`). A pairwise report cannot be here: beside outfmt 5 the
+/// call's throw answer refuses (`FormatThrow::and`) and tells no scope. The one rule of BLASTN,
+/// BLASTX, TBLASTN and TBLASTX.
+pub(crate) fn refuse_scopes_apart<'p>(
+    db: &SeqDb,
+    reported: impl IntoIterator<Item = (usize, u32)>,
+    (run_loads, batch_loads): (
+        &crate::report::db_subject::HitLoads,
+        &crate::report::db_subject::HitLoads,
+    ),
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+    program: &str,
+) -> Result<()> {
+    for (query, ordinal) in reported {
+        let key = ordinal as usize;
+        let Some(subject) = parsed(key) else {
+            continue;
+        };
+        // A found subject's rows are the found query's in both.
+        if run_loads.found(query, key)
+            || (run_loads.in_report(query)).reads_alike(batch_loads.in_report(query), key)
+        {
+            continue;
+        }
+        return Err(parsed_refusal(
+            db.oid(ordinal),
+            &format!(
+                "has the Seq-align id {}, for which outfmt 5 and another format of the call may write different records",
+                String::from_utf8_lossy(&subject.alignment_fasta()),
+            ),
+            program,
+        ));
+    }
+    Ok(())
 }
 
 /// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each

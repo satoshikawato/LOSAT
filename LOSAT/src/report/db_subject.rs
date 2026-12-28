@@ -9930,8 +9930,8 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
 /// run for all ([`FormatThrow::and`]), whose loads may give a subject another record than the
 /// other format's own run does, whose scope holds no more: another sequence that an earlier batch
-/// loaded, or the subject's own that one loaded before a holder. TBLASTN walks the other formats'
-/// scope too and refuses such a subject (`tblastn::database::refuse_scopes_apart`: the library
+/// loaded, or the subject's own that one loaded before a holder. BLASTN, BLASTX, TBLASTN and
+/// TBLASTX walk the other formats' scope too and refuse such a subject (`common::database::refuse_scopes_apart`: the library
 /// then runs each format alone); BLASTP walks once for each answer ([`FormatAnswers`]). The
 /// call's searches by hit list size each walk with their own formats' answer
 /// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
@@ -10266,6 +10266,18 @@ impl FormatThrow {
             .into_iter()
             .reduce(FormatThrow::and)
             .unwrap_or(FormatThrow::Unread)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The answer of those of a call's formats (`formats`, each format's own answer) that read the
+    /// subjects in a scope that NCBI's formatter empties after each query batch (every one but
+    /// outfmt 5, `RunThrow::keeps_scope`), as a call of them alone has it; `None` without one
+    /// (`common::database::refuse_scopes_apart`).
+    pub fn of_batch_scopes(formats: impl IntoIterator<Item = Self>) -> Option<Self> {
+        formats
+            .into_iter()
+            .filter(|throw| throw.run().is_some_and(|run| !run.keeps_scope))
+            .reduce(FormatThrow::and)
     }
 
     /// Whether NCBI keeps one scope for the run ([`ScopeWalk`], `RunThrow::keeps_scope`: outfmt

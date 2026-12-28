@@ -1109,7 +1109,7 @@ fn subject_finds(
             }
             // Only a text Seq-id with an accession has weak matches beside another handle of its
             // own key (`gb|X|` and `gb|X.1|NAME` for `gb|X|NAME`): NCBI's walk takes one of all.
-            let alone = !id.textseq().is_some_and(|text| text.accession.is_some())
+            let alone = id.textseq().is_none_or(|text| text.accession.is_none())
                 || subjects[at].ids().any(|held| held == id)
                 || match index.found_weakly(id, blockers) {
                     None => true,

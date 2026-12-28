@@ -15,7 +15,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { engineDownloadWords, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { DOWNLOADING_ENGINE, engineDownloadWords, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
 import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
@@ -59,7 +59,7 @@ const engineDownload = computed(() => {
   return status === 'preparing' && progress !== undefined ? engineDownloadWords(progress) : undefined;
 });
 watch([() => props.run.snapshot.runId, () => engineDownload.value !== undefined], ([runId, downloads], [before]) => {
-  if (downloads && runId === before) announce('Downloading the engine');
+  if (downloads && runId === before) announce(DOWNLOADING_ENGINE);
 });
 
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */

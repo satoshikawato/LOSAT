@@ -4050,7 +4050,8 @@ pub(super) enum When {
     /// As `Alignments`, where the report shows of the id's Bioseq only its letters: a further id
     /// of a hit at `-outfmt 0`.
     Letters,
-    /// Never: a further id of a hit that only the description table shows.
+    /// Never, or nothing of what it finds is shown: a further id of a hit that only the description
+    /// table shows, a subject that the organism report drops.
     Never,
     /// In the order that a sort gives the hits of the query.
     Sorted,

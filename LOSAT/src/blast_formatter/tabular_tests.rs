@@ -4001,6 +4001,71 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
     });
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Without the prefetch, a read finds the Bioseq that a read before it loaded and that the id
+/// matches. SAM's reads come in the order of its records (`Subjects::record_read`), whatever the
+/// archive's; an id whose own key finds the loaded one takes it (`loaded_by_own_key`),
+/// refused where the description table loads the better match before the
+/// alignments read the id (`best_match_loaded`).
+#[test]
+fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
+    let seqs = [
+        seq_text(
+            "local str \"a\", genbank { name \"LOCN\", accession \"AB000013\", version 1 }",
+            "MKVL",
+        ),
+        seq_text("genbank { accession \"AB000013\" }", "MKVA"),
+        seq_text("local str \"b\"", "MKVC"),
+    ];
+    let (best, bare, mixed) = ("lcl|a", "gb|AB000013|", "gb|AB000013|LOCN");
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            // Whether the records that read `ids` in the order `order` are written, and whether a
+            // subject is still not read then.
+            let records = |ids: &[&str], order: &[usize], differs: bool| {
+                let mut subjects = Subjects::default();
+                let when = When::Unordered;
+                let ids: Vec<_> = ids.iter().map(|text| seq_id(text)).collect();
+                let of = |id| subjects.index_when(inputs, scope, id, when).unwrap();
+                let slots: Vec<usize> = ids.iter().map(of).collect();
+                subjects.end_query(inputs.formats(), scope).unwrap();
+                assert!(subjects.awaits_reads());
+                let written = order.iter().all(|&at| {
+                    let named = (&ids[at], slots[at]);
+                    let read = subjects.record_read(inputs.formats(), scope, named, |_, _| differs);
+                    read.is_ok()
+                });
+                (written, subjects.awaits_reads())
+            };
+            assert_eq!(records(&["lcl|b", best], &[1, 0, 1], true), (true, false));
+            assert_eq!(records(&[best, bare], &[0], true), (true, true));
+            assert_eq!(records(&[best, bare], &[0, 1], true), (false, true));
+            assert_eq!(records(&[best, bare], &[0, 1], false), (true, true));
+            // The Bioseq of an id that no record reads is still not read.
+            assert_eq!(records(&["lcl|b", best, bare], &[1, 0], true), (true, true));
+
+            let own_key = |ids: &[(&str, When)]| {
+                let mut subjects = Subjects::default();
+                let mut found = Vec::new();
+                for &(text, when) in ids {
+                    let id = seq_id(text);
+                    found.push(subjects.index_when(inputs, scope, &id, when).unwrap());
+                }
+                let decided = subjects.end_query(inputs.formats(), scope).is_ok();
+                (found, decided)
+            };
+            let (table, alignments) = (When::InTurn, When::Alignments);
+            let read = [(bare, table), (mixed, alignments)];
+            assert_eq!(own_key(&read), (vec![0, 0], true));
+            let read = [(bare, table), (mixed, alignments), (best, table)];
+            assert_eq!(own_key(&read), (vec![0, 0, 1], false));
+            // Nothing is loaded before: the best of all matches.
+            let read = [(mixed, table), (best, table)];
+            assert_eq!(own_key(&read), (vec![0, 0], true));
+        });
+    });
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 760-786
 /// Review 16 of PR #2182, M2: an id that no Bioseq holds and that NCBI asks its servers for ends
 /// the prefetch before the scope keeps an answer. The object is refused where the order of the

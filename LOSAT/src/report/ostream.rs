@@ -2305,13 +2305,12 @@ impl ReportHandle {
     /// Where the stream is before a report that may be written again (`leave_out`). Debug builds
     /// keep the report's bytes from here on.
     pub(crate) fn written_mark(&self) -> WrittenMark {
-        let mut core = lock(&self.0);
         #[cfg(debug_assertions)]
         {
-            core.kept = Some(Vec::new());
+            lock(&self.0).kept = Some(Vec::new());
         }
         WrittenMark {
-            inserted: core.inserted,
+            inserted: lock(&self.0).inserted,
         }
     }
 
@@ -2322,8 +2321,9 @@ impl ReportHandle {
     }
 
     /// The report is written again from `mark` (`written_mark`): the bytes that it has inserted
-    /// since are left out of the insertions from here on, until `end_leaving_out`. No object of
-    /// another stream may be among them (`-export_search_strategy -`).
+    /// since are left out of the insertions from here on, until `end_leaving_out`. The objects of
+    /// other streams among them (the requests of `-export_search_strategy -`) are inserted again
+    /// too.
     pub(crate) fn leave_out(&self, mark: WrittenMark) {
         let mut core = lock(&self.0);
         core.skip = core.inserted - mark.inserted;
@@ -4926,6 +4926,11 @@ impl CoutStrategy {
             CoutObject::Own(stream) => stream.failed(),
             CoutObject::Unattached | CoutObject::Report(_) => false,
         }
+    }
+
+    /// Whether the requests go into the report's stream.
+    pub(crate) fn in_report(&self) -> bool {
+        matches!(self.object, CoutObject::Report(_))
     }
 
     /// `cout` of its own where no report stream is attached (`attach`). Every command line run

@@ -8839,7 +8839,8 @@ fn search_after_formatter(
                 ));
             }
             Err(error) => {
-                let handed_over = run_start.filter(|start| start.hands_over(&error, &written));
+                let handed_over =
+                    run_start.filter(|start| start.hands_over(&error, &written, &args, outputs));
                 let Some(start) = handed_over else {
                     return Err(error);
                 };
@@ -9269,22 +9270,6 @@ fn x_query_block_plan(
         || batches.stop.is_some()
         || batches.searched_done != queries.len()
         || batches.input_done != queries.len()
-    {
-        return None;
-    }
-    // The search strategy of a `-db` run (`-export_search_strategy`): its requests are posted
-    // between the blocks' reports, so a block that LOSAT refuses is not handed over
-    // (`x_hand_over`). The search of all queries takes the runs where only the reads of the
-    // subjects' records refuse: a database with parsed Seq-ids, or a field list that reads more
-    // definition lines or the taxonomy (DECISIONS X-167-1).
-    if args.strategy.is_some()
-        && subject_source.database().is_some_and(|database| {
-            database.parsed_seqids()
-                || outputs.formats.iter().any(|format| {
-                    super::tabular::custom_tabular_spec(format.outfmt, args.app)
-                        .is_some_and(|spec| spec.needs().all_deflines || spec.needs().taxonomy)
-                })
-        })
     {
         return None;
     }

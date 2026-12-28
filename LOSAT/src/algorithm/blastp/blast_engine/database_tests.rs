@@ -3655,7 +3655,7 @@ fn a_restarted_run_knows_no_block_calls() {
         generated: true,
         ..ScopeFinds::default()
     };
-    let start = database.run_mark();
+    let start = database.run_start();
     for ordinal in 0..3 {
         database.run_mark();
         assert!(database.finds_after_calls(ordinal, found).generated);

@@ -274,6 +274,16 @@ impl OidListMark {
         }
     }
 
+    /// What built the list, for `restore`.
+    pub(super) fn bits(&self) -> u8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Back to `bits`.
+    pub(super) fn restore(&self, bits: u8) {
+        self.0.store(bits, Ordering::Relaxed);
+    }
+
     /// Whether any reader built the list.
     pub(super) fn is_built(&self) -> bool {
         self.has(Self::BUILT)

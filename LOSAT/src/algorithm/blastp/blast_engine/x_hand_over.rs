@@ -1,5 +1,5 @@
 //! EXPERIMENT (LOSAT_X_BPQBLOCK): the hand-over of a `-db` run from the block search to the search
-//! of all queries (`search_after_formatter`, DECISIONS X-166-1 and X-167-1).
+//! of all queries (`search_after_formatter`, DECISIONS X-166-1 and X-168-1).
 //!
 //! LOSAT refuses a report whose bytes it cannot tell to be NCBI's. A block's call decides that from
 //! the loads of its own batches and the run's records of the blocks before, so it can refuse what
@@ -9,8 +9,9 @@
 //! ones of that search's report and messages, which it leaves out (`XWrittenAgain`; the command
 //! line's stream itself, `ReportHandle::leave_out`).
 //!
-//! Such a run has one output and neither hit records nor an observer (`x_query_block_plan`). Not
-//! handed over: a run with `-export_search_strategy`, a failure that NCBI makes and a failed write
+//! Such a run has one output and neither hit records nor an observer (`x_query_block_plan`). Its
+//! search strategy (`-export_search_strategy`) keeps the requests that the blocks wrote
+//! (`StrategyExport::restart`). Not handed over: a failure that NCBI makes and a failed write
 //! (`hands_over`).
 //! No NCBI counterpart.
 
@@ -25,6 +26,7 @@ use crate::algorithm::blastp::x_query_blocks::XBlockSink;
 use crate::api::local_blast::{FormatOutput, LaterPosts, OutputSink};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::cli::NativeError;
+use crate::report::archive::strategy::{StrategyExport, StrategyMark};
 use crate::report::archive::{ArchiveHandle, ArchiveMark};
 use crate::report::blast_xml2::SideFileSink;
 use crate::report::ostream::{ReportHandle, WrittenMark};
@@ -89,6 +91,7 @@ impl Write for XCounted<'_> {
 /// the blocks wrote (`written`), are left out.
 struct XWrittenAgain<'a> {
     inner: &'a mut (dyn Write + Send),
+    #[cfg(debug_assertions)]
     written: &'a XWritten,
     left: u64,
     /// The archive that saves what `inner` writes (outfmt 11's diagnostics, `archive::DiagTee`):
@@ -104,6 +107,7 @@ impl<'a> XWrittenAgain<'a> {
     ) -> Self {
         Self {
             inner,
+            #[cfg(debug_assertions)]
             written,
             left: written.bytes.load(Ordering::Relaxed),
             archive,
@@ -153,52 +157,56 @@ pub(super) struct XRunWritten {
     pub(super) html_posts: XWritten,
     /// The side files of outfmt 13 and 14 given to the caller's receiver.
     side_files: Arc<AtomicUsize>,
+    /// Whether the receiver failed to take one.
+    side_failed: Arc<AtomicBool>,
 }
 
 impl XRunWritten {
-    /// The caller's receiver `side` of the side files, which counts them. One that fails is asked
-    /// again for the same file by the search of all queries.
+    /// The caller's receiver `side` of the side files, which counts them.
     pub(super) fn side_sink(&self, side: &SideFileSink) -> SideFileSink {
-        side.counting(self.side_files.clone())
+        side.counting(self.side_files.clone(), self.side_failed.clone())
     }
 
     fn failed(&self) -> bool {
         [&self.report, &self.diagnostics, &self.html_posts]
             .iter()
             .any(|written| written.failed.load(Ordering::Relaxed))
+            || self.side_failed.load(Ordering::SeqCst)
     }
 }
 
 /// The state of a run before its first block, to which a hand-over goes back.
 pub(super) struct XRunStart {
-    database: database::RunMark,
+    database: database::RunStart,
     /// The output's stream and its place; `None`: another writer, or an `-out` not made yet.
     report: Option<(ReportHandle, WrittenMark)>,
     archive: Option<ArchiveMark>,
+    strategy: Option<StrategyMark>,
     later_warnings: Option<Vec<LaterPosts>>,
     /// Whether each report has written the posts of the `-html` registry.
     html_reported: Option<Vec<bool>>,
 }
 
 impl XRunStart {
-    /// The start of a run that may be handed over (the module's comment); `None` for the others.
+    /// The start of a `-db` run, which may be handed over; `None` for the others.
     pub(super) fn of_run(
         args: &ResolvedBlastpArgs,
         database: Option<&database::BlastpDatabase>,
         outputs: &ReportOutputs<'_>,
     ) -> Option<Self> {
-        let database = database.filter(|_| args.strategy.is_none())?;
+        let database = database?;
         debug_assert!(
             outputs.formats.len() == 1 && outputs.hits.is_none() && outputs.observer.is_none(),
             "a -db run in blocks has one output alone"
         );
         Some(XRunStart {
-            database: database.run_mark(),
+            database: database.run_start(),
             report: outputs.formats[0].sink.report_handle().map(|handle| {
                 let mark = handle.written_mark();
                 (handle, mark)
             }),
             archive: args.archive.as_ref().map(ArchiveHandle::mark),
+            strategy: args.strategy.as_ref().map(StrategyExport::mark),
             later_warnings: outputs.later_warnings.as_deref().map(<[_]>::to_vec),
             html_reported: args.html.as_ref().map(|html| html.registry.reported()),
         })
@@ -207,13 +215,22 @@ impl XRunStart {
     /// Whether the blocks' end `error` is a refusal of LOSAT, which the search of all queries need
     /// not make: neither a failure of NCBI's (`NativeError`, `ErrorAfterBatchReports`,
     /// `XBlockFailure`) nor a failed write.
-    pub(super) fn hands_over(&self, error: &anyhow::Error, written: &XRunWritten) -> bool {
+    pub(super) fn hands_over(
+        &self,
+        error: &anyhow::Error,
+        written: &XRunWritten,
+        args: &ResolvedBlastpArgs,
+        outputs: &ReportOutputs<'_>,
+    ) -> bool {
+        // The stream as it is now: an `-out` that the blocks made has none at the start.
+        let report = outputs.formats[0].sink.report_handle();
         !(error.is::<XBlockFailure>()
             || error.is::<ErrorAfterBatchReports>()
             || NativeError::caught(error).is_some()
             || crate::report::ostream::ends_at_report_failure(error)
             || written.failed()
-            || (self.report.as_ref()).is_some_and(|(handle, _)| handle.failed()))
+            || report.is_some_and(|handle| handle.failed())
+            || (args.strategy.as_ref()).is_some_and(StrategyExport::write_failed))
     }
 
     /// The blocks wrote the whole run: nothing goes back.
@@ -240,6 +257,9 @@ impl XRunStart {
         args.dropped_queries.restart_batch_loads();
         if let (Some(archive), Some(mark)) = (args.archive.as_ref(), self.archive) {
             archive.restore(mark);
+        }
+        if let (Some(strategy), Some(mark)) = (args.strategy.as_ref(), self.strategy) {
+            strategy.restart(mark);
         }
         if let (Some(warnings), Some(start)) =
             (outputs.later_warnings.as_deref_mut(), self.later_warnings)

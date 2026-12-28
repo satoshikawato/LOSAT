@@ -114,6 +114,13 @@ pub trait StrategySink: Send {
     /// The run's report stream is made (`StrategyExport::attach_report`): the sink of `-`
     /// (`CoutStrategy`) writes into it where it is standard output.
     fn attach(&mut self, _report: &RequestPoint) {}
+
+    /// Whether the requests go into the run's report stream (`-` where the report is standard
+    /// output, `CoutStrategy`), so that a report written again without its first bytes leaves them
+    /// out itself (`ostream::ReportHandle::leave_out`).
+    fn in_report(&self) -> bool {
+        false
+    }
 }
 
 // No NCBI counterpart: sink for refused targets (LOSAT Web's `-` and its other refusals) and
@@ -180,6 +187,10 @@ impl StrategySink for CoutStrategy {
 
     fn failed(&self) -> bool {
         CoutStrategy::failed(self)
+    }
+
+    fn in_report(&self) -> bool {
+        CoutStrategy::in_report(self)
     }
 }
 
@@ -278,14 +289,25 @@ impl StrategySink for ReceivedFile {
     }
 }
 
+// No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
+// search of all queries (`algorithm::blastp` `x_hand_over`), which makes the run's requests again.
+/// The place of a run in its strategy file (`StrategyExport::mark`): the state of its requests,
+/// and the number of those written.
+pub(crate) struct StrategyMark {
+    state: State,
+    written: usize,
+}
+
 // No NCBI counterpart: tracks a batch's pending `Posts` and whether its request carried `803.7`
 // diagnostics so `end_export` can detect untaken posts without storing a flag on `RequestMark`.
+#[derive(Clone)]
 struct PendingBatch {
     first: usize,
     has_posts: bool,
     posts: Posts,
 }
 
+#[derive(Clone)]
 struct State {
     /// What the searches set in the options handle after the batches noted so far
     /// (`note_searched`).
@@ -483,6 +505,10 @@ impl StrategySink for Continued {
 
     fn attach(&mut self, report: &RequestPoint) {
         self.sink.attach(report);
+    }
+
+    fn in_report(&self) -> bool {
+        self.sink.in_report()
     }
 }
 
@@ -860,6 +886,39 @@ impl StrategyExport {
             skip: left.written,
         });
         Ok(())
+    }
+
+    // No NCBI counterpart: see `StrategyMark`.
+    /// Where the run is in its strategy file, for `restart`.
+    pub(crate) fn mark(&self) -> StrategyMark {
+        StrategyMark {
+            state: self.with_state(|state| state.clone()),
+            written: hook_lock(&self.0.held).written,
+        }
+    }
+
+    // No NCBI counterpart: see `StrategyMark`.
+    /// Whether a write of the file failed (`StrategySink::failed`).
+    pub(crate) fn write_failed(&self) -> bool {
+        hook_lock(&self.0.held).sink.failed()
+    }
+
+    // No NCBI counterpart: see `StrategyMark`.
+    /// The run goes back to `mark` and makes its requests from there again: those that it has not
+    /// written are dropped, and those that it has go to the file no more (`Continued`; in the
+    /// report's stream the report leaves them out, `StrategySink::in_report`). Their posts are made
+    /// again, as the reports are.
+    pub(crate) fn restart(&self, mark: StrategyMark) {
+        let dropped = self.with_state(|state| std::mem::replace(state, mark.state));
+        drop(dropped);
+        let mut held = hook_lock(&self.0.held);
+        held.requests.clear();
+        let skip = held.written - mark.written;
+        held.written = mark.written;
+        if skip > 0 && !held.sink.in_report() {
+            let sink = std::mem::replace(&mut held.sink, Box::new(NoSink));
+            held.sink = Box::new(Continued { sink, skip });
+        }
     }
 
     /// The end of the run of a call's shared search whose first format ends in its run alone

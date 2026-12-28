@@ -98,6 +98,12 @@ pub(super) struct RunMark {
     marks: u64,
 }
 
+/// The state of a `-db` run before its first block (`BlastpDatabase::run_start`).
+pub(super) struct RunStart {
+    taxdb: shared::TaxdbMark,
+    reads: crate::seqdb::RunReadsMark,
+}
+
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): a record of the block search's calls by ordinal id, in two
 /// layers: what the calls before the last query block's start wrote (`before`) and what the
 /// calls since wrote (`since`, read first). A block's start (`mark`) moves the second into the
@@ -310,11 +316,20 @@ impl BlastpDatabase {
         }
     }
 
-    /// Back to the state of `mark`, taken before the run's first block (`run_mark`), however many
-    /// blocks ran since: the records of the block calls are empty again (`x_hand_over`).
-    pub(super) fn restart_run(&self, mark: RunMark) {
-        self.taxdb.restore(mark.taxdb);
-        self.db.restore_reads(mark.reads);
+    /// The run's start, before its first block, for `restart_run`.
+    pub(super) fn run_start(&self) -> RunStart {
+        RunStart {
+            taxdb: self.taxdb.mark(),
+            reads: self.db.run_mark(),
+        }
+    }
+
+    /// Back to the run's start `start` (`run_start`), however many blocks ran since: the texts that
+    /// a run writes once are written again, and the records of the block calls are empty again
+    /// (`x_hand_over`).
+    pub(super) fn restart_run(&self, start: RunStart) {
+        self.taxdb.restore(start.taxdb);
+        self.db.restart_run(start.reads);
         *self.finds_before.lock().expect("the finds before") = BlockRecord::default();
         *self.shown_before.lock().expect("the loads before") = BlockRecord::default();
     }

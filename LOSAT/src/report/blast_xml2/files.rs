@@ -213,11 +213,16 @@ impl SideFileSink {
     /// The same side files, each that the receiver takes counted in `given`: the side files of a
     /// format in a call's shared search (`api::alone`), whose run alone, where the format diverges,
     /// gives the receiver only the side files after those (`skipping`).
-    pub(crate) fn counting(&self, given: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+    pub(crate) fn counting(
+        &self,
+        given: Arc<std::sync::atomic::AtomicUsize>,
+        failed: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
         Self {
             receiver: Arc::new(Counted {
                 inner: self.receiver.clone(),
                 count: given,
+                failed,
                 skips: false,
             }),
             ..self.clone()
@@ -232,6 +237,7 @@ impl SideFileSink {
             receiver: Arc::new(Counted {
                 inner: self.receiver.clone(),
                 count: Arc::new(std::sync::atomic::AtomicUsize::new(given)),
+                failed: Default::default(),
                 skips: true,
             }),
             ..self.clone()
@@ -254,6 +260,8 @@ impl SideFileSink {
 struct Counted {
     inner: Arc<dyn FileReceiver>,
     count: Arc<std::sync::atomic::AtomicUsize>,
+    /// Set where the receiver fails to take a file.
+    failed: Arc<std::sync::atomic::AtomicBool>,
     skips: bool,
 }
 
@@ -268,9 +276,12 @@ impl FileReceiver for Counted {
             }
             return self.inner.receive(name, bytes);
         }
-        self.inner.receive(name, bytes)?;
-        self.count.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        let received = self.inner.receive(name, bytes);
+        match &received {
+            Ok(()) => self.count.fetch_add(1, Ordering::SeqCst),
+            Err(_) => usize::from(self.failed.swap(true, Ordering::SeqCst)),
+        };
+        received
     }
 
     fn receive_run_file(

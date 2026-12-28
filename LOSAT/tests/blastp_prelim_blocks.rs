@@ -1044,50 +1044,74 @@ fn random_letters(seed: u64, count: usize) -> String {
         .collect()
 }
 
-/// Input M1 of review 13 of #2201: `gb|JHT00001.1|` and `gb|JHT00001.2|` are definition lines of one
-/// record, which the lookup of `gb|JHT00001|` gives where a query loads it. A block's call knows the
-/// loads of its own batches alone and refuses what the search of all queries writes: the run is
-/// handed over to that search (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before
-/// have written. The query before the refused ones makes a block of its own.
+/// An input that a block's call refuses and the search of all queries writes (`RefusedByBlocks::new`).
+struct RefusedByBlocks {
+    dir: TempPath,
+    /// Three queries, for blocks of one batch of one query (`BATCH_SIZE=1`, blocks of `1`).
+    short: PathBuf,
+    /// The same with 60,000 letters more each, for the default blocks.
+    long: PathBuf,
+    /// The names of the databases, for `-db`.
+    databases: String,
+}
+
+impl RefusedByBlocks {
+    /// Input M1 of review 13 of #2201: `gb|JHT00001.1|` and `gb|JHT00001.2|` are definition lines
+    /// of one record, which the lookup of `gb|JHT00001|` gives where a query loads it. A block's
+    /// call knows the loads of its own batches alone and refuses. The query before the refused ones
+    /// makes a block of its own; its letters begin with `lead`.
+    fn new(tag: &str, lead: &str) -> Self {
+        let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
+        let found: String = text
+            .split('>')
+            .find(|record| record.starts_with("BDT62581.1 "))
+            .expect("the record is in the fixture")
+            .lines()
+            .skip(1)
+            .collect();
+        let subject = |seed: u64, letters: usize| {
+            let (before, after) = (random_letters(seed, 20), random_letters(seed + 50, 20));
+            format!("{before}{}{after}", &found[..letters])
+        };
+        let queries_with = |pad: &str| {
+            [("psq0", lead), ("gb|JHT00001.9|", ""), ("psq1", "")]
+                .map(|(id, lead)| format!(">{id} q\n{lead}{found}{pad}\n"))
+                .concat()
+        };
+        let (short, dir) = queries_of(tag, &queries_with(""));
+        let long = dir.join("long.faa");
+        std::fs::write(&long, queries_with(&random_letters(99, 60_000))).unwrap();
+        let first = parsed_database(
+            &dir,
+            "m2a",
+            &[
+                (&["gb|JHT00001.1|", "gb|JHT00001.2|"], subject(1, 120)),
+                (&["gb|JHT00001|"], subject(2, 90)),
+            ],
+        );
+        let second = parsed_database(&dir, "m2b", &[(&["gb|JHT00001.2|"], subject(3, 60))]);
+        let databases = format!("{} {}", first.display(), second.display());
+        Self {
+            dir,
+            short,
+            long,
+            databases,
+        }
+    }
+}
+
+/// A block that LOSAT refuses hands the run over to the search of all queries
+/// (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before have written.
 #[test]
 fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let found: String = text
-        .split('>')
-        .find(|record| record.starts_with("BDT62581.1 "))
-        .expect("the record is in the fixture")
-        .lines()
-        .skip(1)
-        .collect();
-    let subject = |seed: u64, letters: usize| {
-        let (before, after) = (random_letters(seed, 20), random_letters(seed + 50, 20));
-        format!("{before}{}{after}", &found[..letters])
-    };
-    let queries_with = |pad: &str| {
-        ["psq0", "gb|JHT00001.9|", "psq1"]
-            .map(|id| format!(">{id} q\n{found}{pad}\n"))
-            .concat()
-    };
-    let (short, dir) = queries_of("handover", &queries_with(""));
-    let long = dir.join("long.faa");
-    std::fs::write(&long, queries_with(&random_letters(99, 60_000))).unwrap();
-    let first = parsed_database(
-        &dir,
-        "m2a",
-        &[
-            (&["gb|JHT00001.1|", "gb|JHT00001.2|"], subject(1, 120)),
-            (&["gb|JHT00001|"], subject(2, 90)),
-        ],
-    );
-    let second = parsed_database(&dir, "m2b", &[(&["gb|JHT00001.2|"], subject(3, 60))]);
-    let both = format!("{} {}", first.display(), second.display());
-    let database = [OsStr::new("-db"), OsStr::new(&both)];
+    let input = RefusedByBlocks::new("handover", "");
+    let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
     let mut handed_over = Vec::new();
     for outfmt in ["0", "5", "6", "11", "15"] {
         let extra = ["-parse_deflines", "-outfmt", outfmt];
         for (query, block, batch) in [
-            (&short, Some("1"), Some(("BATCH_SIZE", "1"))),
-            (&long, None, None),
+            (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
+            (&input.long, None, None),
         ] {
             let case = format!("outfmt {outfmt}, blocks {block:?}");
             let vars: Vec<(&str, &str)> = batch.into_iter().collect();
@@ -1105,4 +1129,94 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
         [Some("1"), None].map(|block: Option<&str>| format!("outfmt {outfmt}, blocks {block:?}"))
     });
     assert_eq!(handed_over, refused.concat());
+}
+
+/// What the blocks before the refused one wrote to standard error is not lost and not written
+/// twice, also where NCBI writes it once in a run (review 14 of #2201, P1 and P2): the warning of
+/// a title that is a UTF8String, and the line of an alias file's id list, whose first request of
+/// sequences the first block makes.
+#[test]
+fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
+    let lead = random_letters(7, 120);
+    let input = RefusedByBlocks::new("handovertexts", &lead);
+    let titled = parsed_database(&input.dir, "titled", &[(&["gb|JHU00001.1|"], lead)]);
+    // The title's tag, VisibleString, becomes UTF8String's.
+    let headers = titled.with_extension("phr");
+    let mut bytes = std::fs::read(&headers).unwrap();
+    let at = bytes
+        .windows(3)
+        .position(|bytes| bytes == b"\xa0\x80\x1a")
+        .expect("the title of the record");
+    bytes[at + 2] = 0x0c;
+    std::fs::write(&headers, bytes).unwrap();
+    std::fs::write(input.dir.join("ids.txt"), "gb|JHU00001.1|\n\x0c\x0c\n").unwrap();
+    let alias = "TITLE al\nDBLIST titled\nSEQIDLIST ids.txt\nNSEQ 1\nLENGTH 120\n";
+    std::fs::write(input.dir.join("al.pal"), alias).unwrap();
+    let databases = format!("{} {}", input.dir.join("al").display(), input.databases);
+    let database = [OsStr::new("-db"), OsStr::new(&databases)];
+    for outfmt in ["0", "1", "15"] {
+        let extra = ["-parse_deflines", "-outfmt", outfmt];
+        for (query, block, batch) in [
+            (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
+            (&input.long, None, None),
+        ] {
+            let vars: Vec<(&str, &str)> = batch.into_iter().collect();
+            let (reach, run) = same_as_one_table(query, &database, 1, &vars, block, &extra);
+            let case = format!("outfmt {outfmt}, blocks {block:?}: {}", run.stderr);
+            assert_eq!(run.code, Some(0), "{case}");
+            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "{case}");
+            for text in ["UTF8String", "is not a valid seqid"] {
+                assert_eq!(run.stderr.matches(text).count(), 1, "{case}");
+            }
+        }
+    }
+}
+
+/// The search strategy of a run that its blocks hand over: each batch's request is written once,
+/// in the order of the search of all queries, to a file, to standard output beside an `-out` file
+/// and among the reports on standard output.
+#[test]
+fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
+    let input = RefusedByBlocks::new("handoverstrategy", "");
+    let database = [OsStr::new("-db"), OsStr::new(&input.databases)];
+    let (strategy, out) = (input.dir.join("strategy.asn"), input.dir.join("out.txt"));
+    let (strategy, out) = (strategy.to_str().unwrap(), out.to_str().unwrap());
+    let vars = [("BATCH_SIZE", "1")];
+    for outfmt in ["0", "15"] {
+        for (to, options) in [
+            ("file", vec!["-export_search_strategy", strategy]),
+            ("-", vec!["-export_search_strategy", "-"]),
+            ("- -out", vec!["-export_search_strategy", "-", "-out", out]),
+        ] {
+            let case = format!("outfmt {outfmt}, strategy to {to}");
+            let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
+            extra.extend(options);
+            let files = || {
+                [strategy, out].map(|path| {
+                    let bytes = std::fs::read(path).ok();
+                    let _ = std::fs::remove_file(path);
+                    bytes
+                })
+            };
+            let off = [vars[0], SWITCH_OFF];
+            let reference = blastp(&input.short, &database, 1, &off, &extra);
+            let of_one_search = files();
+            let (reach, run) =
+                same_as_one_table(&input.short, &database, 1, &vars, Some("1"), &extra);
+            // The files of the second of its runs, the one in blocks.
+            assert!(files() == of_one_search, "{case}: the files differ");
+            assert!(run.stdout == reference.stdout, "{case}: the report differs");
+            assert_eq!(run.code, Some(0), "{case}: {}", run.stderr);
+            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "{case}");
+            let written: usize = (of_one_search.iter().flatten())
+                .chain([&run.stdout])
+                .map(|bytes| {
+                    String::from_utf8_lossy(bytes)
+                        .matches("Blast4-request")
+                        .count()
+                })
+                .sum();
+            assert_eq!(written, 3, "{case}: a request a batch");
+        }
+    }
 }

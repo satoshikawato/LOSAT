@@ -2001,6 +2001,24 @@ pub struct ReadsMark {
     title_caches: Option<Box<TitleCaches>>,
 }
 
+// No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
+// search of all queries (`algorithm::blastp` `x_hand_over`), which reads the database from its start.
+/// Everything that a run's reads of a database change, at the run's start ([`SeqDb::run_mark`]):
+/// the reads of [`ReadsMark`], the texts that NCBI writes once in a run, and what the readers noted
+/// of the subjects.
+#[derive(Debug)]
+pub struct RunReadsMark {
+    reads: ReadsMark,
+    utf8_posted: bool,
+    utf8_archive_posted: bool,
+    alias_cerr_taken: bool,
+    oid_list_set_up: u8,
+    scope_utf8: bool,
+    replaced_titles: bool,
+    other_given: bool,
+    version_reads: std::collections::BTreeMap<u32, Vec<u32>>,
+}
+
 /// A load that may read a header record ([`SeqDb::pend_header_loads`]), by ordinal ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeaderLoad {
@@ -6138,6 +6156,42 @@ impl SeqDb {
             .title_caches
             .lock()
             .expect("the title caches are not poisoned") = mark.title_caches;
+    }
+
+    /// The run's start, before its first search ([`RunReadsMark`]), to which
+    /// [`SeqDb::restart_run`] goes back.
+    pub fn run_mark(&self) -> RunReadsMark {
+        use std::sync::atomic::Ordering::Relaxed;
+        RunReadsMark {
+            reads: self.reads_mark(),
+            utf8_posted: self.utf8_post.posted.load(Relaxed),
+            utf8_archive_posted: self.utf8_post.archive_posted.load(Relaxed),
+            alias_cerr_taken: self.alias_cerr_taken.load(Relaxed),
+            oid_list_set_up: self.oid_list_set_up.bits(),
+            scope_utf8: self.scope_utf8.load(Relaxed),
+            replaced_titles: self.replaced_titles.load(Relaxed),
+            other_given: self.other_given.load(Relaxed),
+            version_reads: (self.version_reads.lock())
+                .expect("the version reads are not poisoned")
+                .clone(),
+        }
+    }
+
+    /// Back to the run's start `mark` ([`SeqDb::run_mark`]): a search from here on makes every
+    /// text of the run again, those too that are written once. [`SeqDb::restore_reads`] keeps
+    /// these, as a return to a query block's start does not write the blocks before again.
+    pub fn restart_run(&self, mark: RunReadsMark) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.restore_reads(mark.reads);
+        self.utf8_post.posted.store(mark.utf8_posted, Relaxed);
+        (self.utf8_post.archive_posted).store(mark.utf8_archive_posted, Relaxed);
+        self.alias_cerr_taken.store(mark.alias_cerr_taken, Relaxed);
+        self.oid_list_set_up.restore(mark.oid_list_set_up);
+        self.scope_utf8.store(mark.scope_utf8, Relaxed);
+        self.replaced_titles.store(mark.replaced_titles, Relaxed);
+        self.other_given.store(mark.other_given, Relaxed);
+        *(self.version_reads.lock()).expect("the version reads are not poisoned") =
+            mark.version_reads;
     }
 
     /// What NCBI's read of the header record of the sequence at `at` posts for the bytes outside

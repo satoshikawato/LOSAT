@@ -3400,7 +3400,7 @@ Rebuilding less:
   With `-db` the same: each block's call checks the subjects it reports (their definition lines, Seq-ids, taxids
   and the prefetch's lookups) before its own first byte. Where a check refuses, the blocks end, the run goes back to
   its start and the search of all queries (`=0`) writes the output without the bytes that the blocks wrote (decision
-  X-166-1; not with `-export_search_strategy`, X-167-1), so a run is refused only where `=0` refuses it, with its
+  X-166-1, X-168-1), so a run is refused only where `=0` refuses it, with its
   error, after the rows of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A). NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
   LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for

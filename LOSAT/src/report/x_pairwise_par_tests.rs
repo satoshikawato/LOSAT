@@ -970,19 +970,114 @@ fn the_model_of_the_reads_is_the_writers_group() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
 // Each HSP goes to the part of its subject (found before or new) until `-num_descriptions` HSPs
-// (at least one) are put; an HSP of the subject of the part's last line joins that line.
+// (at least one) are put; an HSP of the subject of the part's last HSP joins that HSP's line.
 #[test]
 fn the_two_part_lines_split_the_first_hsps_by_their_subjects() {
     let hsps = [(5, 5), (5, 6), (2, 2), (5, 5), (7, 7)];
-    let found = |own: &u32| *own == 6 || *own == 7;
-    let [repeated, new] = two_part_lines(hsps, 4, found);
+    let found = [false, false, false, false, false, false, true, true];
+    let lines = |count| two_part_lines(hsps, |&own| own, count, &found, |_, _| false);
+    let [repeated, new] = lines(4);
     assert_eq!(repeated, [(5, vec![6])]);
     assert_eq!(new, [(5, vec![5]), (2, vec![2]), (5, vec![5])]);
-    let [repeated, new] = two_part_lines(hsps, 0, found);
+    let [repeated, new] = lines(0);
     assert!(repeated.is_empty());
     assert_eq!(new, [(5, vec![5])]);
-    let [repeated, _] = two_part_lines(hsps, 500, found);
+    let [repeated, _] = lines(500);
     assert_eq!(repeated, [(5, vec![6]), (7, vec![7])]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// Line WQA I-B7q, cause A: a part's table compares each Seq-align's id with the one before it in
+// the part, not with the hits of the report. Subject 0 is `gb|X|`, 1 `gb|X.1|`, 2 `gb|X.2|` (1 and
+// 2 do not match), 3 another sequence.
+#[test]
+fn the_two_part_lines_join_the_neighbours_of_a_part_whose_ids_match() {
+    let matching = |a: u32, b: u32| matches!((a, b), (0, 1 | 2) | (1 | 2, 0));
+    let lines = |hsps: &[(u32, u32)], found: &[bool]| {
+        two_part_lines(hsps.iter().copied(), |&own| own, 500, found, matching)
+    };
+    let third = [false, false, false, true];
+    // Two hits (each shows its own subject) that only the other part's subject stands between: one
+    // line, of the first.
+    let [repeated, new] = lines(&[(0, 0), (3, 3), (1, 1), (1, 1)], &third);
+    assert_eq!(repeated, [(3, vec![3])]);
+    assert_eq!(new, [(0, vec![0, 1, 1])]);
+    let [repeated, new] = lines(&[(0, 0), (3, 3), (1, 1)], &[true, true]);
+    assert_eq!(repeated, [(0, vec![0, 1])]);
+    assert_eq!(new, [(3, vec![3])]);
+    // One hit of the report, whose middle subject alone is in the other part: the two others are
+    // neighbours that do not match, a line each.
+    let chain = [(1, 1), (1, 0), (1, 2)];
+    let [repeated, new] = lines(&chain, &[true]);
+    assert_eq!(repeated, [(1, vec![0])]);
+    assert_eq!(new, [(1, vec![1]), (1, vec![2])]);
+    // In one part, each matches the one before it: one line (`Match` is asked of the line's last
+    // HSP, not of its first).
+    let [repeated, new] = lines(&chain, &[]);
+    assert!(repeated.is_empty());
+    assert_eq!(new, [(1, vec![1, 0, 2])]);
+}
+
+// As `the_two_part_lines_join_the_neighbours_of_a_part_whose_ids_match`, of the answers made from
+// the rows: the refusals' described subjects, the model of the loads and the writer's group agree,
+// so a subject that only continues a line is not loaded by it, and two lines of one hit load two.
+#[test]
+fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
+    use super::super::hit_sort::{HspScores, ReportSort};
+    let matching = |a: u32, b: u32| matches!((a, b), (0, 1 | 2) | (1 | 2, 0));
+    let read = |subjects: &[u32], found: &[bool]| {
+        let rows: Vec<PairwiseHit> = subjects.iter().map(|&own| hit(0, own, 100)).collect();
+        let reading = crate::report::pairwise::PairwiseReading {
+            sort: ReportSort::default(),
+            joining_sorts: [None; 2],
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 0,
+            },
+        };
+        let model = QueryGroup::read_order(
+            rows.iter().map(|row| (row.hit.s_idx, row)),
+            |row| HspScores::of(row),
+            (matching, matching),
+            SortReread::BY_SUBJECTS,
+            reading,
+            false,
+            Some(found),
+        );
+        let joins = (matching, matching);
+        let writer = writer_reads(&rows, joins, reading, false, Some(found));
+        assert_eq!(model, writer);
+        let none = |_: u32, _: u32| false;
+        // The writer joins no two sequences before a sort that are not copies of one record, and
+        // its lines are the same.
+        for joins in [
+            &matching as &dyn Fn(u32, u32) -> bool,
+            &none as &dyn Fn(u32, u32) -> bool,
+        ] {
+            let described = crate::report::pairwise::blastp_described_subjects(
+                (reading.sort, false),
+                Some(found),
+                500,
+                0,
+                &rows,
+                (joins, matching),
+            );
+            let lines = model.described.iter();
+            let lines: Vec<u32> = lines.map(|&(h, at)| model.hits[h][at] as u32).collect();
+            assert_eq!(described, lines);
+        }
+        (model.described.clone(), model.subjects())
+    };
+    // `gb|X|`, another sequence, `gb|X.1|`: the second and the third are hits 1 and 2.
+    let third = [false, false, false, true];
+    assert_eq!(read(&[0, 3, 1], &third), (vec![(1, 0), (0, 0)], vec![3, 0]));
+    // `gb|X.1|`, `gb|X|` (found before), `gb|X.2|`, one hit: a line of `gb|X|`, then two of the new
+    // part.
+    assert_eq!(
+        read(&[1, 0, 2], &[true]),
+        (vec![(0, 1), (0, 0), (0, 2)], vec![0, 1, 2])
+    );
 }
 
 #[test]

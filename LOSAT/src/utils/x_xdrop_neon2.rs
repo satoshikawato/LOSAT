@@ -1,7 +1,7 @@
 //! LOSAT_X_DPNEON2 (a switch of the strict set: on unless `=0`, which leaves every call to the
-//! 128-bit kernels of `x_xdrop_w128.rs`): the 256-bit kernels of `x_xdrop_avx2.rs` on aarch64 NEON, each
-//! 256-bit vector held in two 128-bit registers: 16 lanes of 16 bits and 32 lanes of 8 bits, with
-//! (`TB`) and without the traceback. aarch64 only (NEON is a baseline feature of the targets).
+//! 128-bit kernels of `x_xdrop_w128.rs`): the 256-bit kernels of `x_xdrop_avx2.rs` on aarch64 NEON,
+//! each 256-bit vector held in two 128-bit registers: 16 lanes of 16 bits and 32 lanes of 8 bits,
+//! with (`TB`) and without the traceback. aarch64 only (NEON is a baseline feature of the targets).
 //! They run the recurrence of NCBI `ALIGN_EX` / `Blast_SemiGappedAlign` row by row, with the value
 //! representation of `xdrop_simd.rs`.
 //!
@@ -81,8 +81,8 @@ static HPM16: [i16; 8] = [-1, 0, 0, 0, 0, 0, 0, 0];
 static HPM8: [u8; 16] = [255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// No NCBI counterpart: LOSAT_X_DPNEON2, a switch of the strict set: on unless `LOSAT_X_DPNEON2=0`,
-/// which leaves the calls to the 128-bit kernels (`x_xdrop_w128.rs`). The two-register kernels run first
-/// on aarch64 (`x_extra_switches` in `xdrop_simd.rs`, which reads this once).
+/// which leaves the calls to the 128-bit kernels (`x_xdrop_w128.rs`). The two-register kernels run
+/// first on aarch64 (`x_extra_switches` in `xdrop_simd.rs`, which reads this once).
 pub(super) fn switch_on() -> bool {
     crate::utils::xswitch::on("LOSAT_X_DPNEON2")
 }

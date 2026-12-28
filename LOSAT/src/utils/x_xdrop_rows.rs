@@ -1,8 +1,8 @@
 //! Row control of the X-drop SIMD kernels, as macros: they expand inside the target-feature
 //! function itself, so that each backend's blocks keep their masks and order of operations.
 //! `xdrop_rows!` is the row loop of every kernel on 8-bit and 16-bit lanes (AVX2, NEON, 128-bit).
-//! `align_body32_rows` of `xdrop_simd.rs` (32-bit lanes) does the same steps in its own code, with a
-//! survivor bitmap, rows of its own and the test of clamped scores: keep the two in step.
+//! `align_body32_rows` of `xdrop_simd.rs` (32-bit lanes) does the same steps in its own code, with
+//! a survivor bitmap, rows of its own and the test of clamped scores: keep the two in step.
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,3095-3114
 // SAFETY: the caller has checked the bias and gap range. ensure reserves row zero

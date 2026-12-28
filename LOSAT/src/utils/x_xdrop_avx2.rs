@@ -677,10 +677,10 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
             let mut lo_surv = usize::MAX;
             let mut hi_surv = 0usize;
             let mut b0 = first;
-            // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single blocks
-            // for the rest of the band and the row-gap extension. The stop test runs on the grid
-            // first + 16k once the band is passed; the lanes a double step runs past that point have
-            // a row gap below the threshold and are dropped (head of this file).
+            // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single
+            // blocks for the rest of the band and the row-gap extension. The stop test runs on the
+            // grid first + 16k once the band is passed; the lanes a double step runs past that
+            // point have a row gap below the threshold and are dropped (head of this file).
             while b0 + 16 < bend {
                 // scores of lanes b0..b0+32 (lane b reads column b-1)
                 let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));

@@ -2170,10 +2170,6 @@ mod arch {
         vreinterpretq_s8_u8(v)
     }
     #[inline(always)]
-    unsafe fn u64(v: V) -> uint64x2_t {
-        vreinterpretq_u64_u8(v)
-    }
-    #[inline(always)]
     pub unsafe fn zero() -> V {
         vdupq_n_u8(0)
     }
@@ -2450,12 +2446,12 @@ mod kernel {
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
     /// One block of 4 cells of one row. `d` is `next_score` of the diagonal, `ep` is
-    /// `score_gap_col` (`best_gap`), `f` is `score_gap_row`, `hh` is `score`. The comparisons set the
-    /// same script bits as the `if`s of the C loop. The cells that fail the X-drop test are returned
-    /// as a mask and stored as 0 (minus infinity). The argument at the head of this file says why
-    /// the kept cells have the C values. The row gap is the decayed prefix maximum over the 4 lanes
-    /// (two steps of shifts by one and two lanes) and the carry of the block before; the running
-    /// best is the prefix maximum over the 4 lanes.
+    /// `score_gap_col` (`best_gap`), `f` is `score_gap_row`, `hh` is `score`. The comparisons set
+    /// the same script bits as the `if`s of the C loop. The cells that fail the X-drop test are
+    /// returned as a mask and stored as 0 (minus infinity). The argument at the head of this file
+    /// says why the kept cells have the C values. The row gap is the decayed prefix maximum over
+    /// the 4 lanes (two steps of shifts by one and two lanes) and the carry of the block before;
+    /// the running best is the prefix maximum over the 4 lanes.
     ///
     /// One block of 4 lanes at `b`. Returns (drop mask, script).
     #[inline(always)]
@@ -3482,14 +3478,14 @@ mod x_neon2;
 mod x_capture;
 
 /// No NCBI counterpart: reads the CPU tests and the LOSAT_X_DPCAPTURE switch once; it does not
-/// change any value NCBI computes. Bit 0: try the 256-bit kernels first (set only when the CPU
-/// has AVX2); bit 1: record a sample of the calls (LOSAT_X_DPCAPTURE).
-/// Bit 2: try the 128-bit kernels of `x_xdrop_w128.rs` after the 256-bit ones (set only when the
-/// CPU runs them; always on wasm32 simd128 and aarch64). Bit 3 (LOSAT_X_DPNEON2, on unless `=0`, aarch64 only): try the two-register NEON
-/// kernels of `x_xdrop_neon2.rs` first, where bit 0 stands on x86_64. Bit 4 (LOSAT_X_DPEMASK, with bit 0):
-/// the 8-bit 256-bit kernel's `EM` instances (no E clearing at the row end, see `x_xdrop_avx2.rs`).
-/// Bit 5 (LOSAT_X_DPEDGE, with bit 0): its `LM` instances (the lane mask of the matrix edge only
-/// on the block that crosses it).
+/// change any value NCBI computes. Bit 0: try the 256-bit kernels first (set only when the CPU has
+/// AVX2); bit 1: record a sample of the calls (LOSAT_X_DPCAPTURE). Bit 2: try the 128-bit kernels
+/// of `x_xdrop_w128.rs` after the 256-bit ones (set only when the CPU runs them; always on wasm32
+/// simd128 and aarch64). Bit 3 (LOSAT_X_DPNEON2, on unless `=0`, aarch64 only): try the
+/// two-register NEON kernels of `x_xdrop_neon2.rs` first, where bit 0 stands on x86_64. Bit 4
+/// (LOSAT_X_DPEMASK, with bit 0): the 8-bit 256-bit kernel's `EM` instances (no E clearing at the
+/// row end, see `x_xdrop_avx2.rs`). Bit 5 (LOSAT_X_DPEDGE, with bit 0): its `LM` instances (the
+/// lane mask of the matrix edge only on the block that crosses it).
 fn x_extra_switches() -> u8 {
     use std::sync::OnceLock;
     static ON: OnceLock<u8> = OnceLock::new();

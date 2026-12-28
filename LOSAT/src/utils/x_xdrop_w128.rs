@@ -15,8 +15,8 @@
 //! `>= thr`; whatever the vector code computes differently from the C loop is `< thr` in both
 //! computations and cannot win the `max` of a surviving cell, change which cells are dropped, or
 //! change a script bit the traceback walk reads. What is left to show is that each lane forms
-//! NCBI's candidates exactly where they are `>= thr`: the diagonal, the column gap, the X-drop test,
-//! the running best and the script bits are NCBI's operations on stored values
+//! NCBI's candidates exactly where they are `>= thr`: the diagonal, the column gap, the X-drop
+//! test, the running best and the script bits are NCBI's operations on stored values
 //! (`score - base + bias`, 0 = minus infinity; the tests of `xdrop_bounds!` keep every value that
 //! can still matter inside the lane), and lookup tables have the bytes of `build_row_table`. The
 //! rest, item by item:
@@ -24,24 +24,24 @@
 //! 1. The band. A row's blocks start at `first_b_index` and run, in steps of 16 lanes, until the
 //!    row gap entering the next step is below the threshold or `B` (or the fence) ends. Lanes past
 //!    `b_size` have no diagonal and no column gap, so their score is the row gap, which only falls:
-//!    they survive exactly as far as NCBI's loop extends the band, and not at all when the last cell
-//!    of the band was dropped. The first and the last lane that passed the X-drop test, kept in two
-//!    scalars while the row runs (`lo_surv`, `hi_surv`), are therefore NCBI's `first_b_index` and
-//!    the end of its next band.
-//! 2. Row gap (`score_gap_row`). The C loop carries `max(score - gap_open_extend, score_gap_row -
-//!    gap_extend)` from cell to cell. Over a block of `L` lanes that is
-//!    `F[i] = max(max_{j<i} (v[j] - (i-1-j)*g), carry - i*g)` with `g` = `gap_extend`,
-//!    `v = max(next_score, score_gap_col) - gap_open_extend` and `carry` the row gap entering the
-//!    block (a cell whose score is its row gap opens no better gap, because `gap_open >= 0`, so `v`
-//!    leaves the row gap out). Here `w[j] = v[j] + (j+1)*g` (no saturation: `v + L*g` fits the
-//!    unsigned lane, `v <= max - gap_open_extend`, which `fits_8bit` and `body16` check), `pw` its
-//!    inclusive prefix maximum, `F[i] = sat(max(pw[i-1], carry) - i*g)` (`pw[-1]` = 0) and the next
-//!    carry `sat(max(carry, pw[L-1]) - L*g)`. Since `sat(max(a, b) - c) = max(sat(a - c),
-//!    sat(b - c))`, `F` is that value (0, minus infinity, where it is below the stored range), and
-//!    the carry is `max(v[L-1], F[L-1] - g)`, the row gap entering the next block. The carry depends
-//!    on the previous one through two operations (a maximum and a subtraction) instead of the whole
-//!    block. A block that is cut by a lane mask (the end of `B` or the fence) is the last of its
-//!    row, so the carry it leaves is never used.
+//!    they survive exactly as far as NCBI's loop extends the band, and not at all when the last
+//!    cell of the band was dropped. The first and the last lane that passed the X-drop test, kept
+//!    in two scalars while the row runs (`lo_surv`, `hi_surv`), are therefore NCBI's
+//!    `first_b_index` and the end of its next band.
+//! 2. Row gap (`score_gap_row`). The C loop carries
+//!    `max(score - gap_open_extend, score_gap_row - gap_extend)` from cell to cell. Over a block of
+//!    `L` lanes that is `F[i] = max(max_{j<i} (v[j] - (i-1-j)*g), carry - i*g)` with `g` =
+//!    `gap_extend`, `v = max(next_score, score_gap_col) - gap_open_extend` and `carry` the row gap
+//!    entering the block (a cell whose score is its row gap opens no better gap, because
+//!    `gap_open >= 0`, so `v` leaves the row gap out). Here `w[j] = v[j] + (j+1)*g` (no saturation:
+//!    `v + L*g` fits the unsigned lane, `v <= max - gap_open_extend`, which `fits_8bit` and
+//!    `body16` check), `pw` its inclusive prefix maximum, `F[i] = sat(max(pw[i-1], carry) - i*g)`
+//!    (`pw[-1]` = 0) and the next carry `sat(max(carry, pw[L-1]) - L*g)`. Since
+//!    `sat(max(a, b) - c) = max(sat(a - c), sat(b - c))`, `F` is that value (0, minus infinity,
+//!    where it is below the stored range), and the carry is `max(v[L-1], F[L-1] - g)`, the row gap
+//!    entering the next block. The carry depends on the previous one through two operations (a
+//!    maximum and a subtraction) instead of the whole block. A block that is cut by a lane mask
+//!    (the end of `B` or the fence) is the last of its row, so the carry it leaves is never used.
 //! 3. The first lane's missing diagonal. `score` is `MININT` at `first_b_index`, so the first block
 //!    of the row clears lane 0 of the loaded `H` with a lane mask (`hpm`). A 0 stored at
 //!    `H[first_b_index - 1]` would do the same, but the block's load over it would wait for that
@@ -55,11 +55,11 @@
 //!    same 96 bytes.
 //! 6. Lane shifts. The byte shifts across the vector (`up1b` .. `up8b`; `up4b` and `up8b` give the
 //!    values of the `bsl*` of `xdrop_simd.rs`) are written for wasm32 as a window of the
-//!    concatenation `v ++ 0`, which V8 compiles to one `palignr`; the form of `bsl*` is compiled as a
-//!    general two-input shuffle (two `pshufb` and two masks built in registers). The exclusive prefix
-//!    maximum of the running best is formed as the inclusive one moved up by a lane (the same
-//!    values), so that no shift is applied to a shifted vector, a pair the compiler merges into one
-//!    general shuffle.
+//!    concatenation `v ++ 0`, which V8 compiles to one `palignr`; the form of `bsl*` is compiled as
+//!    a general two-input shuffle (two `pshufb` and two masks built in registers). The exclusive
+//!    prefix maximum of the running best is formed as the inclusive one moved up by a lane (the
+//!    same values), so that no shift is applied to a shifted vector, a pair the compiler merges
+//!    into one general shuffle.
 //!
 //! Shared with the other lane widths: the 8 / 16-bit choice (`fits_8bit`), row 0, the row loop with
 //! its `sc.fits` / `x_room` and band steps (`x_xdrop_rows.rs`), and the end of the call (`finish`).

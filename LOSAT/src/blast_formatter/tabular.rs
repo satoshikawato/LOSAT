@@ -3386,7 +3386,7 @@ impl<'r> QueryLookups<'r> {
             }
         }
         if !database {
-            let loaded = |at: usize| subjects.index_of_bioseq(scope, at).is_some();
+            let loaded = |at: usize| subjects.subject_of_bioseq(scope, at).is_some();
             let found = found_bioseq(scope, loaded, id)?;
             return Ok(found.map(LoadedSubject::Bioseq));
         }
@@ -4369,7 +4369,7 @@ impl<'db> Subjects<'db> {
         };
         let id_copied = copied(id);
         scope.other_holders(id, at).into_iter().any(|other| {
-            let read = id_copied && self.index_of_bioseq(scope, other).is_some();
+            let read = id_copied && self.subject_of_bioseq(scope, other).is_some();
             let mut held = scope.subjects[other].ids();
             held.any(|held| (read || copied(held)) && matched(held))
         })
@@ -4385,7 +4385,7 @@ impl<'db> Subjects<'db> {
         at: usize,
     ) -> bool {
         match scope.subject_ids.finds_itself(&OwnKeys::of(id)) {
-            Some(Finds::One(held)) => held != at && self.index_of_bioseq(scope, held).is_some(),
+            Some(Finds::One(held)) => held != at && self.subject_of_bioseq(scope, held).is_some(),
             _ => false,
         }
     }
@@ -4420,7 +4420,7 @@ impl<'db> Subjects<'db> {
     }
 
     /// The subject index of the `-subject` Bioseq `at`, where an id found it.
-    fn index_of_bioseq(&self, scope: &ScopeBioseqs<'_, '_>, at: usize) -> Option<usize> {
+    fn subject_of_bioseq(&self, scope: &ScopeBioseqs<'_, '_>, at: usize) -> Option<usize> {
         let sequence = ScopeSequence::Bioseq(scope.subjects[at].place());
         self.by_sequence.get(&sequence).copied()
     }
@@ -5308,7 +5308,7 @@ impl<'db> Subjects<'db> {
         at: usize,
     ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
         let loaded = |at: usize| {
-            let index = self.index_of_bioseq(scope, at);
+            let index = self.subject_of_bioseq(scope, at);
             index.is_some_and(|index| self.is_loaded(index))
         };
         if scope.subjects_matched_weakly(id).is_none() || loaded(at) {

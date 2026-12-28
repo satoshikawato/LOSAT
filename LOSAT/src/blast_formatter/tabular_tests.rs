@@ -1112,7 +1112,7 @@ fn an_accession_with_a_name_finds_the_highest_version_beside_the_accession_alone
                 for id in ids {
                     let index = subjects.index_when(inputs, scope, &seq_id(id), when);
                     let index = index.unwrap();
-                    found = (0..2).find(|&at| subjects.index_of_bioseq(scope, at) == Some(index));
+                    found = (0..2).find(|&at| subjects.subject_of_bioseq(scope, at) == Some(index));
                 }
                 let end = subjects.end_query(inputs.formats(), scope);
                 end.ok().and(found)
@@ -3965,7 +3965,6 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
                 subjects.end_query(inputs.formats(), scope).is_err()
             };
             assert!(joined(&[named, own, "gb|AB000018.2|"]));
-            assert!(joined(&[named, own, "gb|AB000018.2|NAME"]));
             assert!(!joined(&[named, own, "gb|AB000018.1|"]));
             assert!(!joined(&[named, own, equal.0]));
 

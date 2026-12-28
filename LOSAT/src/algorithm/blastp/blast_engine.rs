@@ -6520,7 +6520,8 @@ fn check_pairwise_shown_titles(
                 shown.iter().copied().filter(shows),
                 view.hit_loads,
             )?;
-            titles.refuse_described_lines(view.hit_lists, view.hit_loads, described)
+            titles.refuse_described_lines(view.hit_lists, view.hit_loads, described)?;
+            report_prep::refuse_apart_lines(view, pairwise, rows_of, titles)
         }
         None => {
             check_shown_subject_titles(shown.iter().copied(), view.subject_records)?;

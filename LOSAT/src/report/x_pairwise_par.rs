@@ -413,6 +413,27 @@ impl<'h> QueryGroup<'h> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
+    /// The subjects (the earlier's, the later's) of each two HSPs that follow each other in a part
+    /// of psiblast's two-part table and stand on two lines of it (`two_part_lines`).
+    pub(crate) fn part_neighbours(
+        &self,
+        num_descriptions: usize,
+        found_before: &[bool],
+        joins: impl Fn(u32, u32) -> bool,
+    ) -> Vec<(u32, u32)> {
+        two_part_lines(
+            self.hsps().map(|(shown, hit)| (shown, hit.hit.s_idx)),
+            num_descriptions,
+            |&own| found_before.get(own as usize).copied().unwrap_or(false),
+            |&before, &own| before == own || joins(before, own),
+        )
+        .iter()
+        .flat_map(|part| part.windows(2))
+        .filter_map(|lines| Some((*lines[0].1.last()?, *lines[1].1.first()?)))
+        .collect()
+    }
+
     /// The subjects with alignments (the first `num_alignments`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040

@@ -4902,6 +4902,35 @@ impl ListedTitles<'_> {
         )
     }
 
+    /// Whether any two parsed subjects of the hits `hit_list` have matching Seq-align ids
+    /// (`any_joined_in_reports`).
+    pub(super) fn any_ids_match(&self, hit_list: &BlastpHitList) -> bool {
+        if self.parsed.is_empty() {
+            return false;
+        }
+        let ids: Vec<_> = (hit_list.hsplist_array.iter())
+            .take(hit_list.hsplist_count)
+            .filter_map(|hsp_list| self.parsed_subject(hsp_list.oid as usize))
+            .map(|subject| subject.alignment_id())
+            .collect();
+        crate::report::db_subject::any_joined_in_reports(&ids)
+    }
+
+    /// `shared::refuse_apart_lines` of the subjects `neighbours` (by rank) of query `query`.
+    pub(super) fn refuse_apart_lines(
+        &self,
+        query: usize,
+        neighbours: Vec<(u32, u32)>,
+    ) -> Result<()> {
+        let subject = |rank: u32| {
+            let rank = rank as usize;
+            self.parsed_subject(rank)
+                .map(|subject| (self.listed.ordinals[rank], subject))
+        };
+        let pairs = (neighbours.into_iter()).map(|(before, own)| [subject(before), subject(own)]);
+        shared::refuse_apart_lines(query, pairs, self.oids, self.program)
+    }
+
     /// The stored title of the subject of rank `rank` (empty for a subject in no final hit
     /// list).
     fn title(&self, rank: usize) -> &[u8] {

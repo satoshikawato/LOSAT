@@ -6332,6 +6332,27 @@ fn refuse_sorted_joined_hits<'a, T>(
     )
 }
 
+/// LOSAT's refusal of two parsed subjects of query `query` that follow each other in a part of
+/// psiblast's two-part table alone and whose Seq-align ids match, but that LOSAT does not join
+/// (`joined_apart`): NCBI shows them on one line. `pairs`: the ordinal id and the parsed subject
+/// of each two HSPs that follow each other in a part, on two lines (`QueryGroup::part_neighbours`).
+pub(crate) fn refuse_apart_lines<'a>(
+    query: usize,
+    pairs: impl IntoIterator<Item = [Option<(u32, &'a crate::report::db_subject::ParsedSubject)>; 2]>,
+    oids: crate::seqdb::OidMap<'_>,
+    program: &str,
+) -> Result<()> {
+    match pairs.into_iter().find_map(|[before, own]| joined_apart(before, own)) {
+        Some((before, ordinal)) => Err(anyhow::Error::new(ParsedRefusal::of(format!(
+            "database sequences {} and {} follow each other in a part of the description table of query {} (the sequences found again, or the new ones) and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show them on one line there) but are not copies of one record; this is not supported by LOSAT's {program}",
+            oids.oid(before),
+            oids.oid(ordinal),
+            query + 1
+        )))),
+        None => Ok(()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 /// NCBI's count of a cut to `cut` subjects (`PruneSeqalign`; `TrimSeqAlign` counts so too): the
 /// number of the entries at the start of `entries` (one for each HSP list of a hit list, in its

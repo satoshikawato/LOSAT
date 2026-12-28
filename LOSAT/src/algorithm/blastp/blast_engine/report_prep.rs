@@ -6370,6 +6370,48 @@ pub(super) fn described_in<'r>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-602
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
+/// LOSAT's refusal of two sequences whose HSPs follow each other only in a part of psiblast's
+/// two-part table, in the pairwise view `pairwise` (`ListedTitles::refuse_apart_lines`): NCBI
+/// splits the Seq-aligns before it joins the lines of each part by their ids. The hits that follow
+/// each other in the search's order are refused before (`check_joined_hits`).
+pub(super) fn refuse_apart_lines(
+    view: &super::report_write::ReportView<'_>,
+    pairwise: crate::report::pairwise::PairwiseView,
+    rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
+    titles: &super::database::ListedTitles<'_>,
+) -> Result<()> {
+    let Some(found) = view.psi_found_before else {
+        return Ok(());
+    };
+    for (q_idx, hit_list) in view.hit_lists.iter().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        if !view.hit_loads.reaches(q_idx) || !titles.any_ids_match(hit_list) {
+            continue;
+        }
+        let rows = query_rows(view.pairwise_hits, rows_of, q_idx)?;
+        let neighbours = crate::report::pairwise::blastp_part_neighbours(
+            pairwise.report_sort(view.args.sort),
+            &found.found,
+            view.args.num_descriptions,
+            q_idx,
+            &rows,
+            |previous, s_idx| {
+                crate::report::db_subject::rank_joins_in_hit(
+                    view.listed_parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+        );
+        titles.refuse_apart_lines(view.ranges.searched_base + q_idx, neighbours)?;
+    }
+    Ok(())
+}
+
 // The steps from the final hit lists to the labels of the reports (`ReportSetup`), before the
 // rows of the reports. `hit_list_to_seqalign_order` is `blast_engine`'s import (from `hsp`),
 // which only this module reads.

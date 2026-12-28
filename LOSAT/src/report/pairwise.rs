@@ -5679,6 +5679,28 @@ pub(crate) fn blastp_described_subjects(
     })
 }
 
+/// `QueryGroup::part_neighbours` of the report of query `q_idx` (`blastp_described_subjects`'s
+/// group), in a psiblast round with the previous round's set `found_before`.
+pub(crate) fn blastp_part_neighbours(
+    sort: super::hit_sort::ReportSort,
+    found_before: &[bool],
+    num_descriptions: usize,
+    q_idx: usize,
+    rows: &[PairwiseHit],
+    joins: impl Fn(u32, u32) -> bool,
+) -> Vec<(u32, u32)> {
+    blastp_report_group(
+        sort,
+        q_idx,
+        (rows, super::hit_sort::GivenScores::NONE),
+        &[],
+        &joins,
+    )
+    .map_or_else(Vec::new, |group| {
+        group.part_neighbours(num_descriptions, found_before, &joins)
+    })
+}
+
 impl BlastpSections<'_> {
     /// The gapped Karlin block of query `q_idx`'s footer: the report's, with rpsblast's K of
     /// the query (the first query of a batch has the K that the RPS traceback wrote).

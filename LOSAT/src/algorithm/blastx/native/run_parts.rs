@@ -451,7 +451,9 @@ impl ArchiveBatch<'_> {
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
                         ReportedAsks::of_archive(options),
-                        (&mut *diagnostics, Some(handle)),
+                        (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
+                            read.write(diagnostics, Some(handle))
+                        }),
                     )? {
                         None => ReportedSubjects::default(),
                         Some(titles) => ReportedSubjects::for_batch(

@@ -6078,16 +6078,25 @@ pub(crate) fn refuse_found_apart<'p>(
         else {
             continue;
         };
-        return Err(parsed_refusal(
-            db.oid(ordinal),
-            &format!(
-                "has the Seq-align id {}, by which a query is found, and for which the formats of the call may write different records",
-                String::from_utf8_lossy(&subject.alignment_fasta()),
-            ),
-            program,
-        ));
+        return Err(found_apart_refusal(db.oid(ordinal), subject, program));
     }
     Ok(())
+}
+
+/// The refusal of [`refuse_found_apart`] for the subject `subject` of ordinal id `oid`.
+pub(crate) fn found_apart_refusal(
+    oid: crate::seqdb::Oid,
+    subject: &crate::report::db_subject::ParsedSubject,
+    program: &str,
+) -> anyhow::Error {
+    parsed_refusal(
+        oid,
+        &format!(
+            "has the Seq-align id {}, by which a query is found, and for which the formats of the call may write different records",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+        ),
+        program,
+    )
 }
 
 /// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each

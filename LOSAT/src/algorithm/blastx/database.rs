@@ -1232,12 +1232,19 @@ impl ReportedSubjects {
                 let (subject, load) = (written.record, written.load);
                 // A query of the batch's scope takes the subject's place
                 // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`),
-                // nor where some format's scope may not hold that query (`HitLoads::scopes_apart`).
-                let seen_by_scope = !loads.scopes_apart()
-                    && written.seen_by_scope(
-                        parsed[&oid]
-                            .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
-                    );
+                // nor where some format's scope may not hold that query (`HitLoads::scopes_apart`),
+                // whose report reads the subject itself: an empty handle, which no check below
+                // refuses, is written apart from the query's record.
+                let hidden = written.seen_by_scope(
+                    parsed[&oid]
+                        .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
+                );
+                let apart = loads.scopes_apart();
+                if apart && hidden && subject.empty_handle() {
+                    let oid = database.db.oid(ordinal);
+                    return Err(shared::found_apart_refusal(oid, subject, database.program));
+                }
+                let seen_by_scope = hidden && !apart;
                 if read_here && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)

@@ -13855,11 +13855,14 @@ impl HitLoads {
     /// subject `subject` (`key`), which the scope of the batch of report `report` finds as a query
     /// in some of them, apart from each other: a format whose scope does not hold that query loads
     /// it, and another sequence may answer that load, or the lookup throws or gives what LOSAT
-    /// refuses in that format's run alone ([`ParsedSubject::fetched`]).
+    /// refuses in that format's run alone ([`ParsedSubject::fetched`]), or its handle is empty
+    /// there ([`ParsedSubject::empty_handle`]).
     pub fn found_apart(&self, report: usize, key: usize, subject: &ParsedSubject) -> bool {
         self.scopes_apart()
             && self.found(report, key)
-            && (self.shown.contains_key(&key) || subject.fetched(true, HitLoad::Loaded).is_err())
+            && (self.shown.contains_key(&key)
+                || subject.empty_handle()
+                || subject.fetched(true, HitLoad::Loaded).is_err())
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a

@@ -367,27 +367,35 @@ fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds(
         return;
     }
     let records = read_records("tests/db_search/ids/nlook.fna".as_ref());
-    let letters = records[2].seq().to_vec();
-    let own = "nat|NA000002.1| named annotation track id";
-    let file = TempFasta::new(
-        "no_lookup.fna",
-        &[(own, letters.as_slice()), ("qx", letters.as_slice())],
-    );
-    let query = file.0.display().to_string();
-    for program in ["blastn", "tblastx"] {
-        let argv = [
-            "losat",
-            program,
-            "-query",
-            &query,
-            "-db",
-            "tests/db_search/ids/nlook_v5",
-            "-parse_deflines",
-            "-evalue",
-            "1e-20",
-        ];
-        assert_owned_formats_as_alone(&argv, &[("5", false), ("6", true)]);
-        assert_owned_formats_as_alone(&argv, &[("6", true), ("5", false)]);
+    // The lookup of a version 4 database finds no `nat` id; that of `lcl|300` gives the sequence of
+    // `bbs|300` first, whose Bioseq NCBI's scope does not get for it (an empty handle: rows
+    // `db.id.blastn.look.bbs.v4.6.reject` and `db.id.blastn.look.key.lcl.6.reject`).
+    for (database, record, own) in [
+        ("nlook_v4", 2, "nat|NA000002.1| named annotation track id"),
+        ("nlook_v5", 5, "lcl|300 local integer id after bbs|300"),
+    ] {
+        let letters = records[record].seq().to_vec();
+        let file = TempFasta::new(
+            &format!("no_lookup_{database}.fna"),
+            &[(own, letters.as_slice()), ("qx", letters.as_slice())],
+        );
+        let query = file.0.display().to_string();
+        let database = format!("tests/db_search/ids/{database}");
+        for program in ["blastn", "tblastx"] {
+            let argv = [
+                "losat",
+                program,
+                "-query",
+                &query,
+                "-db",
+                &database,
+                "-parse_deflines",
+                "-evalue",
+                "1e-20",
+            ];
+            assert_owned_formats_as_alone(&argv, &[("5", false), ("6", true)]);
+            assert_owned_formats_as_alone(&argv, &[("6", true), ("5", false)]);
+        }
     }
 }
 

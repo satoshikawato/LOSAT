@@ -2865,7 +2865,9 @@ fn write_tblastx_outputs(
                         let queries = &run.queries[batch.clone()];
                         format.refusal.check(titled.and_then(|titled| {
                             titles.refuse_batch(
-                                queries.iter().map(crate::report::made_titles::ids_and_title),
+                                queries
+                                    .iter()
+                                    .map(crate::report::made_titles::ids_and_title),
                                 loads(batch),
                                 titled,
                                 true,

@@ -12616,7 +12616,9 @@ fn write_reports_untimed(
                 if let (Some(by), Some(titles)) = (
                     crate::report::made_titles::TitledBy::of(number),
                     earlier.titles.format(index, || {
-                        crate::report::made_titles::MadeTitles::of_records(subject_letters.records())
+                        crate::report::made_titles::MadeTitles::of_records(
+                            subject_letters.records(),
+                        )
                     }),
                 ) {
                     for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
@@ -12637,7 +12639,9 @@ fn write_reports_untimed(
                         let queries = &query_records.searched[batch.clone()];
                         format.refusal.check(titled.and_then(|titled| {
                             titles.refuse_batch(
-                                queries.iter().map(crate::report::made_titles::ids_and_title),
+                                queries
+                                    .iter()
+                                    .map(crate::report::made_titles::ids_and_title),
                                 batch_records(batch),
                                 titled,
                                 true,

@@ -15320,7 +15320,9 @@ fn prefetch_call<'a>(
                     let queries = &query_records[batch.clone()];
                     format.refusal.check(titled.and_then(|titled| {
                         titles.refuse_batch(
-                            queries.iter().map(crate::report::made_titles::ids_and_title),
+                            queries
+                                .iter()
+                                .map(crate::report::made_titles::ids_and_title),
                             reads.format_loads(batch, rows),
                             titled,
                             reports.delta_result.is_none_or(|result| result.last),

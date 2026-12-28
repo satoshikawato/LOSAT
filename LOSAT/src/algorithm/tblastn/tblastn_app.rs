@@ -2566,7 +2566,9 @@ fn refuse_parsed_records(
                     let queries = queries.get(batch.clone()).unwrap_or_default();
                     format.refusal.check(titled.and_then(|titled| {
                         titles.refuse_batch(
-                            queries.iter().map(crate::report::made_titles::ids_and_title),
+                            queries
+                                .iter()
+                                .map(crate::report::made_titles::ids_and_title),
                             loads(batch),
                             titled,
                             true,

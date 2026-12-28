@@ -193,6 +193,86 @@ fn a_stopped_round_reaches_no_pssm_file() {
     });
 }
 
+/// One round with `-save_pssm_after_last_round`, whose files the search writes, each query's after
+/// its report over the one before: a stopped call leaves no file, or the whole one of a query.
+#[test]
+fn a_stopped_search_of_one_round_leaves_whole_pssm_files() {
+    watched(
+        "a_stopped_search_of_one_round_leaves_whole_pssm_files",
+        || {
+            let folder = temp_path("psiblast_stop_one_round");
+            std::fs::create_dir_all(&folder).expect("folder");
+            let [asn, ascii] = ["pssm.asn", "pssm.txt"].map(|name| {
+                let path = folder.join(name);
+                path.display().to_string()
+            });
+            let written = |search: &Search, case: &Case, signal: &StopSignal| {
+                for name in files(&folder).keys() {
+                    std::fs::remove_file(folder.join(name)).expect("remove");
+                }
+                let result = run_collect(search, case.inputs().stop(signal), &["6"]);
+                (result, files(&folder))
+            };
+            for (threads, redo) in [(1, "2"), (2, "2"), (2, "0")] {
+                let name = format!("-comp_based_stats {redo} -num_threads {threads}");
+                let argv = [
+                    "-num_threads",
+                    &threads.to_string(),
+                    "-num_iterations",
+                    "1",
+                    "-comp_based_stats",
+                    redo,
+                    "-out_pssm",
+                    &asn,
+                    "-out_ascii_pssm",
+                    &ascii,
+                    "-save_pssm_after_last_round",
+                ];
+                let search = &validate(Program::Psiblast, &argv).expect("argv");
+                // The files of the first query, of the first two, and of all.
+                let versions = [1, 2, 3].map(|queries| {
+                    let mut case = case(3);
+                    case.query.truncate(queries);
+                    let (result, files) = written(search, &case, &StopSignal::new());
+                    assert!(result.is_ok(), "{name}: {result:?}");
+                    assert_eq!(files.len(), 2, "{name}: {:?}", files.keys());
+                    files
+                });
+                assert!(versions[0] != versions[1] && versions[1] != versions[2]);
+                let case = &case(3);
+                let counting = StopSignal::at_look(0);
+                let (result, _) = written(search, case, &counting);
+                assert!(result.is_ok(), "{name}: {result:?}");
+                let n = counting.looks();
+                let pssms = counting.took()["PSSM after the last round"];
+                let mut at: Vec<usize> = (1..=20).map(|part| (part * n / 20).max(1)).collect();
+                at.extend([pssms, pssms + 1, n]);
+                for at in at {
+                    let signal = StopSignal::at_look(at);
+                    let (result, cut) = written(search, case, &signal);
+                    if !signal.is_stopped() {
+                        // The number of looks may differ between two runs of several threads.
+                        assert!(threads > 1, "{name}: no look {at}");
+                        assert_eq!(cut, versions[2], "{name}: no look {at}");
+                        continue;
+                    }
+                    assert_eq!(result, Err(Error::Stopped), "{name}: look {at}");
+                    for (file, bytes) in &cut {
+                        assert!(
+                            versions.iter().any(|whole| whole[file] == *bytes),
+                            "{name}: look {at} of {n}: {file} is no query's whole file"
+                        );
+                    }
+                    if threads == 1 && at <= pssms {
+                        assert!(cut.is_empty(), "{name}: look {at}: {:?}", cut.keys());
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&folder);
+        },
+    );
+}
+
 /// A stop in a round of the second query: the first query's result is whole, then `Stopped`.
 #[test]
 fn a_stopped_query_gives_no_part_of_its_rounds() {

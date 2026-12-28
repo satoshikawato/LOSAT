@@ -4961,7 +4961,9 @@ impl ListedTitles<'_> {
         batch_load: bool,
         scope: impl FnOnce() -> &'q crate::seqid::relation::QueryIndex,
     ) -> bool {
-        catches && subject.found().is_none() && (!batch_load || subject.hidden_by_query(scope))
+        catches
+            && subject.found().is_none()
+            && (!batch_load || subject.hidden_by_query(|keys| scope().surely_finds(keys)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1352-1354

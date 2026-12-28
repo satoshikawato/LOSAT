@@ -2257,6 +2257,9 @@ pub(super) fn print_object(
                 &validated_rows.2.skipped,
                 &|source, listed| {
                     let query = describing_query(listed, &scope, subjects.looked_at(source))?;
+                    if query.is_none() && subjects.display_id_elsewhere(source, listed) {
+                        return Err(refused(DISPLAY_ELSEWHERE));
+                    }
                     let oid = || shown[source].oid.expect("a database subject");
                     describe_listed(listed, query, (protein_subjects, taxdb_found), oid)
                 },

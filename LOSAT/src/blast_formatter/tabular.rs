@@ -3266,6 +3266,22 @@ impl<'db> Subjects<'db> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// Whether the display id of the database subject `index` under its hits' "use this seqid"
+    /// lists (`listed`: its view under them) is one by which the report found another sequence of
+    /// the database: NCBI's second lookup then gives the description line that sequence's title.
+    pub(super) fn display_id_elsewhere(&self, index: usize, listed: &ParsedSubject) -> bool {
+        let sequence = |at: usize| match self.sources[at] {
+            SubjectSource::Database { ordinal, .. } => Some(ordinal),
+            _ => None,
+        };
+        (listed.display_other_id())
+            .and_then(handle_key)
+            .and_then(|handle| self.by_handle.get(&handle))
+            .filter(|held| !self.unnoted.contains(held))
+            .is_some_and(|&held| sequence(held).is_some() && sequence(held) != sequence(index))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4727-4785
     /// The title of the description line of a hit whose Seq-align id is `id` and whose subject is
     /// `index`, by the scope's state now: `GetDisplayIds` gives the display id of the line of the

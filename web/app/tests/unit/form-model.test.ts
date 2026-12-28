@@ -7,7 +7,7 @@ import type { ParameterField } from '../../src/domain/programs';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { DataService } from '../../src/infra/data/data-service';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { searchFormModel, type FormModel } from '../../src/ui/form-model';
 import { REFUSAL_ID } from '../../src/ui/refusal';
 
@@ -18,6 +18,7 @@ function makeDraft() {
     scanner: new FakeScanner(),
     inflater: { open: async () => undefined },
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: async () => '0'.repeat(64),
     newToken: () => crypto.randomUUID(),
   });

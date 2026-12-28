@@ -1361,8 +1361,10 @@ fn write_run(
         // The run's hit list numbers the queries of the run, and a database's sequences in the
         // order that it first names them. A pair whose sequence the scope finds as a query of the
         // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
-        // so in the caller's records (`FormatObserver::found_subjects`).
+        // so in the caller's records (`FormatObserver::found_subjects`). So has a `-subject`
+        // record in whose place the scope finds another Bioseq, that one's (`found`).
         if wants_hits {
+            let batch_found = found.numbered_from(queries_before);
             let finds = reported
                 .as_ref()
                 .is_some_and(ReportedSubjects::finds_queries);
@@ -1386,7 +1388,7 @@ fn write_run(
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
-                if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
+                let bioseq = if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
                     let place = match subject_places.entry(ordinal) {
@@ -1408,14 +1410,17 @@ fn write_run(
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
-                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
-                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
-                        if run_found
-                            .last()
-                            .is_none_or(|last: &FoundSubject| last.pair != pair)
-                        {
-                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
-                        }
+                    finds.then(|| reported.seen_of(q_idx, rank)).flatten()
+                } else {
+                    batch_found.of(q_idx, hit.hit.s_idx)
+                };
+                if let Some(bioseq) = bioseq {
+                    let pair = (hit.hit.q_idx, hit.hit.s_idx);
+                    if run_found
+                        .last()
+                        .is_none_or(|last: &FoundSubject| last.pair != pair)
+                    {
+                        run_found.push(FoundSubject::of_bioseq(pair, bioseq));
                     }
                 }
                 run_hits.push(hit);

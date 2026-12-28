@@ -1,0 +1,186 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "kc12c kcp",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 535
+        },
+        {
+          id str "blast_score",
+          value int 535
+        },
+        {
+          id str "e_value",
+          value real { 441311811496631, 10, -90 }
+        },
+        {
+          id str "bit_score",
+          value real { 210690005395828, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 100
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 100
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "o0",
+          genbank {
+            accession "KCW91010",
+            version 1
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          100
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "kc12c kcp",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 645
+        },
+        {
+          id str "blast_score",
+          value int 645
+        },
+        {
+          id str "e_value",
+          value real { 176893312295541, 10, -106 }
+        },
+        {
+          id str "bit_score",
+          value real { 253061958746737, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 120
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 120
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          gi 5,
+          genbank {
+            accession "KCW91010",
+            version 1
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          120
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

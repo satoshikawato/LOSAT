@@ -1,0 +1,148 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/ppn/s_ty.faa).
+           3 sequences; 610 total letters
+
+
+
+Query= KCW99999.1 t1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+t rec t                                                               444     2e-164
+KCW99999.1 t1                                                         232     5e-81 
+
+
+>t rec t
+Length=210
+
+ Score = 444 bits (1142),  Expect = 2e-164, Method: Compositional matrix adjust.
+ Identities = 210/210 (100%), Positives = 210/210 (100%), Gaps = 0/210 (0%)
+
+Query  91   HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH  150
+            HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH
+Sbjct  1    HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH  60
+
+Query  151  NDEPIFPLLGTTIIMGSTFCVTALEPASEEKHMGAQCEAQANCGHECDPHSIRGSGRISN  210
+            NDEPIFPLLGTTIIMGSTFCVTALEPASEEKHMGAQCEAQANCGHECDPHSIRGSGRISN
+Sbjct  61   NDEPIFPLLGTTIIMGSTFCVTALEPASEEKHMGAQCEAQANCGHECDPHSIRGSGRISN  120
+
+Query  211  PANGVEHFHVPKGKIDVIDNGRAHCWEHWQWFHDHPLATDGDRYRCVLGGGFWCNHNIKV  270
+            PANGVEHFHVPKGKIDVIDNGRAHCWEHWQWFHDHPLATDGDRYRCVLGGGFWCNHNIKV
+Sbjct  121  PANGVEHFHVPKGKIDVIDNGRAHCWEHWQWFHDHPLATDGDRYRCVLGGGFWCNHNIKV  180
+
+Query  271  CKGPINYNIVTSWFDIHCTDYNNMGHTRMM  300
+            CKGPINYNIVTSWFDIHCTDYNNMGHTRMM
+Sbjct  181  CKGPINYNIVTSWFDIHCTDYNNMGHTRMM  210
+
+
+>KCW99999.1 t1
+Length=300
+
+ Score = 232 bits (592),  Expect = 5e-81, Method: Compositional matrix adjust.
+ Identities = 10/199 (5%), Positives = 31/199 (16%), Gaps = 0/199 (0%)
+
+Query  102  IDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYHNDEPIFPLLGT  161
+                   +    ML        ++     +       +    I       +  +      
+Sbjct  2    NHDMGFMDAISGMLRQVWRNPALIRNCHSQYIRIIPVEMCPLINFYLKKANYNMNRQPVP  61
+
+Query  162  TIIMGSTFCVTALEPASEEKHMGAQCEAQANCGHECDPHSIRGSGRISNPANGVEHFHVP  221
+             + +            ++      + + Q +         I            +  +  P
+Sbjct  62   HVNLLDKNYTHNKLQEAQTMKRMFETKFQHDMLQHWGTQEIDQYWPCEPCIWMLIVWGNP  121
+
+Query  222  KGKIDVIDNGRAHCWEHWQWFHDHPLATDGDRYRCVLGGGFWCNHNIKVCKGPINYNIVT  281
+               ++                +        D     L G      +          +   
+Sbjct  122  NTIMNGHFRRGGMGSIAQSSGNIINNTYHNDEPIFPLLGTTIIMGSTFCVTALEPASEEK  181
+
+Query  282  SWFDIHCTDYNNMGHTRMM  300
+                      N        
+Sbjct  182  HMGAQCEAQANCGHECDPH  200
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.138    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 139073
+
+
+Query= KCW99999.1 t1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+t rec t                                                               152     1e-51
+KCW99999.1 t1                                                         67.4    1e-18
+
+
+>t rec t
+Length=210
+
+ Score = 152 bits (385),  Expect = 1e-51, Method: Compositional matrix adjust.
+ Identities = 70/70 (100%), Positives = 70/70 (100%), Gaps = 0/70 (0%)
+
+Query  91   HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH  150
+            HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH
+Sbjct  1    HDMLQHWGTQEIDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYH  60
+
+Query  151  NDEPIFPLLG  160
+            NDEPIFPLLG
+Sbjct  61   NDEPIFPLLG  70
+
+
+>KCW99999.1 t1
+Length=300
+
+ Score = 67.4 bits (163),  Expect = 1e-18, Method: Compositional matrix adjust.
+ Identities = 3/58 (5%), Positives = 10/58 (17%), Gaps = 0/58 (0%)
+
+Query  102  IDQYWPCEPCIWMLIVWGNPNTIMNGHFRRGGMGSIAQSSGNIINNTYHNDEPIFPLL  159
+                   +    ML        ++     +       +    I       +  +    
+Sbjct  2    NHDMGFMDAISGMLRQVWRNPALIRNCHSQYIRIIPVEMCPLINFYLKKANYNMNRQP  59
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.139    0.471    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 71288
+
+
+  Database: User specified sequence set (Input: tests/db_search/ppn/s_ty.faa).
+    Posted date:  Unknown
+  Number of letters in database: 610
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -2951,6 +2951,57 @@ fn a_subject_that_a_report_read_holds_the_ids_of_its_lines() {
     assert!(!subjects.read_holds(|_| true));
 }
 
+/// The display id that a hit's "use this seqid" list gives a description line is one of another
+/// sequence only where a read of the report found another sequence of the database by it
+/// (`Subjects::display_id_elsewhere`): not where no list names another line, where nothing was
+/// found by that id, where the same sequence was, nor where no read noted the subject found.
+#[test]
+fn the_display_id_of_a_list_is_elsewhere_where_it_found_another_sequence() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let parsed = |texts: &[&str]| {
+        let line = |text: &&str| BlastDefline {
+            ids: vec![id(text)],
+            ..BlastDefline::default()
+        };
+        let deflines = texts.iter().map(line).collect();
+        let set = DeflineSet {
+            deflines,
+            utf8: false,
+        };
+        Arc::new(ParsedSubject::new(set).expect("a subject"))
+    };
+    let source = |ordinal, subject: &Arc<ParsedSubject>| SubjectSource::Database {
+        oid: ordinal,
+        ordinal,
+        header: ReportedHeader::Parsed(Arc::clone(subject)),
+    };
+    let subject = parsed(&["gb|A00001.1|", "gb|A00002.1|"]);
+    let mut subjects = Subjects::default();
+    subjects.sources = vec![
+        source(0, &subject),
+        source(1, &parsed(&["gb|A00002.1|"])),
+        source(0, &parsed(&["gb|A00002.1|", "gb|A00001.1|"])),
+    ];
+    let second = subject.under_hit_lists(&[], &[&b"seqid:A00002.1"[..]]);
+    let first = subject.under_hit_lists(&[], &[&b"seqid:A00001.1"[..]]);
+    let handle = handle_key(&id("gb|A00002.1|")).expect("a handle");
+    assert!(!subjects.display_id_elsewhere(0, &second));
+    subjects.by_handle.insert(handle, 1);
+    assert!(subjects.display_id_elsewhere(0, &second));
+    assert!(!subjects.display_id_elsewhere(0, &first));
+    assert!(!subjects.display_id_elsewhere(0, &subject));
+    subjects.unnoted.insert(1);
+    assert!(!subjects.display_id_elsewhere(0, &second));
+    // Another subject of the same sequence.
+    subjects.by_handle.insert(handle, 2);
+    assert!(!subjects.display_id_elsewhere(0, &second));
+}
+
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
 /// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
 /// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the
@@ -3284,7 +3335,8 @@ fn own_lines_under_lists_are_the_bioseqs_or_refused() {
     };
     let bytes = |bytes: Option<LineBytes>| bytes.map(|bytes| (bytes.unlisted, bytes.listed));
     let heading = |own: OwnLines, list: &[&str]| bytes(own.heading(list));
-    let described = |own: OwnLines, list: &[&str]| bytes(own.description(list, &id(gi[1])));
+    let aln_id = id(gi[1]);
+    let described = |own: OwnLines, list: &[&str]| bytes(own.description(list, (&aln_id, &aln_id)));
     let (named, unnamed, throws) = (["seqid:NP_000101.1"], ["seqid:XP_000999.1"], ["gi:abc"]);
     let names_other = ["seqid:AB000009.1"];
     const BOTH: Option<(bool, bool)> = Some((true, true));

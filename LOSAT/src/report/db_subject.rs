@@ -8003,9 +8003,7 @@ impl ParsedSubject {
     /// both found. `None` for a database sequence's record (also a
     /// holder's and one that only writes a query's title, `set_described_as`).
     pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
-        if self.record.is_none() {
-            return None;
-        }
+        self.record?;
         self.set
             .deflines
             .first()

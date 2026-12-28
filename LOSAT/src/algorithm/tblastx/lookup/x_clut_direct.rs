@@ -5850,7 +5850,7 @@ struct XBucketChunks {
 /// The buckets' chunks of BLASTX's bucket fill, those of a group of buckets (`X_BX_GROUPS`) cut
 /// from units of its own (`XBxLayout`). Chunk `slot << X_BX_SLOT_SHIFT | k` is the `k`th of the
 /// slot at `slots[slot].place`. A unit is zeroed when it is cut (`cut`), not before, so that only the
-/// pages the chunks use are touched.
+/// pages of cut units are touched.
 struct XBxChunkStore {
     arena: XBxArena,
     /// The block table.
@@ -5995,14 +5995,12 @@ impl XBucketChunks {
     /// The entries of bucket `b`.
     fn count(&self, b: usize) -> u32 {
         const SIZE: u32 = std::mem::size_of::<u32>() as u32;
+        // Speed only: `next` is read before the test of `chunks`, so that the loops over the buckets
+        // have no branch and are made with vectors. A full chunk's next entry is at its end.
+        let last = (self.next[b] as u32 / SIZE).wrapping_sub(1) % X_BX_CHUNK;
         match self.store.chunks[b] {
             0 => 0,
-            // The address's low bits alone, in 32-bit steps: the fill asks this of each bucket and
-            // part. A full chunk's next entry is at the next chunk's start.
-            n => {
-                let last = (self.next[b] as u32 / SIZE).wrapping_sub(1) % X_BX_CHUNK;
-                (n - 1) * X_BX_CHUNK + last + 1
-            }
+            n => (n - 1) * X_BX_CHUNK + last + 1,
         }
     }
 

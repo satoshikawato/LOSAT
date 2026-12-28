@@ -4480,7 +4480,8 @@ fn a_bucket_fill_maps_its_block_table_once_it_reaches_the_mapped_size() {
         x_is_mapped(last) && last >= X_MAPPED_BYTES,
         "the table past the mapped size: {last} bytes"
     );
-    // Units cut without a chunk opened in them hold no page: this arena is not for the pool.
+    // No chunk is opened in the units, so the pool would count this arena's pages as 0 bytes: it is not
+    // for the pool.
     store.arena = XBxArena::default();
 }
 

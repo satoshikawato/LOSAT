@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 192" width="720" height="192" role="img" aria-label="607 MB for the 20 BLAST+ files, about 40 MB as an estimate with every shared part counted once, 42.9 MB for losat."><style>
+text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:15px;fill:#1d2430}
+.b{font-weight:700}.s{fill:#475569;font-size:14px}.m{text-anchor:middle}.e{text-anchor:end}.w{fill:#fff}.o{fill:#b83c12;font-weight:700}
+.s1{fill:#334155}.s2{fill:#64748b}.s3{fill:#94a3b8}.s4{fill:#cbd5e1}.lo{fill:#c8441a}.wash{fill:#fbe4d8}.bg{fill:#fff}
+.box{fill:none;stroke:#334155;stroke-width:2}.lbox{fill:none;stroke:#c8441a;stroke-width:2.5}.pill{fill:#fff;stroke:#1d2430}.ln{stroke:#1d2430;stroke-width:1.5}.est{fill:none;stroke:#64748b;stroke-width:1.5;stroke-dasharray:5 4}
+@media(prefers-color-scheme:dark){text{fill:#ece9e5}.s{fill:#b3b0ab}.w{fill:#1b1a19}.o{fill:#f58a5d}
+.s1{fill:#dbe2ea}.s2{fill:#9aa8ba}.s3{fill:#596779}.s4{fill:#374150}.lo{fill:#f27441}.wash{fill:#3a1f16}.bg{fill:#1b1a19}
+.box{stroke:#dbe2ea}.lbox{stroke:#f27441}.pill{fill:#1b1a19;stroke:#ece9e5}.ln{stroke:#ece9e5}.est{stroke:#9aa8ba}}
+</style><rect x="0.0" y="0.0" width="720.0" height="192.0" class="bg"/><text x="4.0" y="20.0" class="">BLAST+, the 20 files</text><rect x="4.0" y="28.0" width="606.9" height="26.0" class="s3"/><text x="619.9" y="47.0" class="b">607 MB</text><text x="4.0" y="82.0" class="">BLAST+ with every shared part counted once (estimate)</text><rect x="4.0" y="90.0" width="40.5" height="26.0" class="est"/><text x="53.5" y="109.0" class="b">about 40 MB</text><text x="4.0" y="144.0" class="">LOSAT, its one file</text><rect x="4.0" y="152.0" width="42.9" height="26.0" class="lo"/><text x="55.9" y="171.0" class="o">42.9 MB</text></svg>

@@ -62,7 +62,7 @@ git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo 
 
 Pre-built archives for Linux, macOS, Windows, and WASI—with `SHA256SUMS`, an SBOM, and GitHub attestations—are on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases). Native builds and serial WASI are **Supported**, threaded WASI is **Supported** outside the NCBI comparison, and LOSAT Web is a **Preview** ([Platforms](docs/manual/src/platforms.md); unsigned-binary steps: [Installation](docs/manual/src/installation.md)).
 
-On Linux x86_64, the LOSAT v0.2.0 archive is 17 MB and holds one 43 MB executable with all 22 programs. The NCBI BLAST+ 2.17.0 archive is 296 MB and includes programs that LOSAT does not provide. Its files for 21 of LOSAT's programs (all but `rpsbproc`, which NCBI distributes separately) total 607 MB, and LOSAT's executable is 7.1% (1/14) of that.
+On Linux x86_64, the LOSAT v0.2.0 archive is 17 MB and holds one 43 MB executable with all 22 programs. The NCBI BLAST+ 2.17.0 archive is 296 MB and includes programs that LOSAT does not provide. Its files for 21 of LOSAT's programs (all but `rpsbproc`, which NCBI distributes separately) total 607 MB, and LOSAT's executable is 7.1% (1/14) of that ([why](docs/manual/src/why-compact.md)).
 
 ---
 
@@ -118,7 +118,7 @@ Tests cannot cover every input. If you find a difference from NCBI BLAST+ 2.17.0
   </picture>
 </p>
 
-*With LOSAT in BLAST+'s place (`losat --install-shims`), 21 complete runs of 14 published bioinformatics tools ran faster, from 1.02× for BUSCO (test eukaryota) to 21× for AMRFinderPlus (full E. coli); the gain depends on how much of its time a tool spends in BLAST. Results were the same as with NCBI BLAST+ 2.17.0 in every run, with dates, folder names, version lines and orthogroup numbers masked, and peak memory was 18% (1/5.7) to 100.4% of BLAST+'s. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. In the figure, the grey bar is the run with BLAST+ (100%); in the LOSAT run's bar, the right part (strong orange) is time inside BLAST calls and the left part (muted) the rest of the tool; bold names ran on full-size data. Methods, tables and all six figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*With LOSAT in BLAST+'s place (`losat --install-shims`), 21 complete runs of 14 published bioinformatics tools ran faster, from 1.02× for BUSCO (test eukaryota) to 21× for AMRFinderPlus (full E. coli); the gain depends on how much of its time a tool spends in BLAST. Results were the same as with NCBI BLAST+ 2.17.0 in every run, with dates, folder names, version lines and orthogroup numbers masked, and peak memory was 18% (1/5.7) to 100.4% of BLAST+'s. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. In the figure, the grey bar is the run with BLAST+ (100%); in the LOSAT run's bar, the right part (strong orange) is time inside BLAST calls and the left part (muted) the rest of the tool; bold names ran on full-size data. Methods, tables and all seven figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 
@@ -144,7 +144,7 @@ Full per-program refusals and deliberate output differences: [What LOSAT refuses
 
 ## Documentation
 
-- **[User manual](https://satoshikawato.github.io/LOSAT/)** (`docs/manual/src/`): [Introduction](docs/manual/src/introduction.md) • [Quick start](docs/manual/src/quick-start.md) • [Workflows](docs/manual/src/workflows.md) • [Upgrading from v0.1](docs/manual/src/from-losat-v0-1.md) • [Databases](docs/manual/src/databases.md) • [Performance](docs/manual/src/performance.md) • [Environment](docs/manual/src/environment.md)
+- **[User manual](https://satoshikawato.github.io/LOSAT/)** (`docs/manual/src/`): [Introduction](docs/manual/src/introduction.md) • [Quick start](docs/manual/src/quick-start.md) • [Workflows](docs/manual/src/workflows.md) • [Upgrading from v0.1](docs/manual/src/from-losat-v0-1.md) • [Databases](docs/manual/src/databases.md) • [Performance](docs/manual/src/performance.md) • [Why it is faster](docs/manual/src/why-faster.md) • [Environment](docs/manual/src/environment.md)
 - [v0.2.0 release record](docs/release/v0.2.0.md) • [Contributing](CONTRIBUTING.md)
 
 ## Citation & References

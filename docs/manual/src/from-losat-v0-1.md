@@ -14,7 +14,36 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 | `--db-gencode 11` | `-db_gencode 11` |
 | `--outfmt 6` | `-outfmt 6` |
 
+- **Source copies older than v0.1.0:** Copies of LOSAT's source from before 11 September 2026 (older than the release v0.1.0) had other option spellings that v0.1.0 and later refuse with an error (NCBI BLAST+ has no such options):
+
+| Old | Write |
+|:---|:---|
+| `-q`, `--query` | `-query` |
+| `-s`, `--subject` | `-subject` |
+| `-o`, `--out` | `-out` |
+| `-n`, `--num-threads` | `-num_threads` (for `0`, every core, write the number of cores) |
+| `-w`, `--word-size` | `-word_size` |
+| `-e` (`blastp`, `tblastx`), `--evalue` | `-evalue` |
+| `--gap-open`, `--gap-extend` | `-gapopen`, `-gapextend` |
+| `--percent-identity` | `-perc_identity` |
+| `--max-target-seqs` | `-max_target_seqs` |
+| `--max-hsps-per-subject` | `-max_hsps` (for `0`, no limit, leave it out) |
+
+Other long options that NCBI BLAST+ has change the same way: one dash, and `_` for each `-` inside the name (`--window-size` is `-window_size`; `-t` is `-threshold`). The filters take one value: `--dust-level 20 --dust-window 64 --dust-linker 1` is `-dust "20 64 1"`, and `--seg-window 12 --seg-locut 2.2 --seg-hicut 2.5` is `-seg "12 2.2 2.5"`.
+
+Two defaults of those copies differ from today's, which are NCBI's: without `--outfmt`, `blastn` and `tblastx` wrote tabular rows (`6`); today every search writes the pairwise report (`0`), so write `-outfmt 6`. Without `-n`, `blastn` and `tblastx` used every core; today `-num_threads` is `1`.
+
 - **v0.1.0 commands still work:** Supported v0.1.0 searches produce NCBI BLAST+ 2.17.0 output, keeping `tblastx -subject` translation via `-db_gencode` (NCBI uses code 1; [Differences](differences.md)).
+
+## Results to run again
+
+Some `blastn` searches (every `-task`) of v0.1.0, and of the older source copies above, gave missing or wrong rows without a message. v0.2.0's output for them is NCBI BLAST+ 2.17.0's: run them again with v0.2.0 or later.
+
+- **Lower-case letters in the query:** an all-lower-case query lost every minus-strand hit. A partly lower-case query lost some and had others cut at the lower-case letters, with other coordinates, scores and E-values; with `-max_target_seqs` or `-max_hsps`, weaker plus-strand hits could take their places. In a test of 720 queries with `-task megablast`, v0.1.0 wrote 301 of 604 rows for a lower-case copy of the queries, and for a copy half in lower case 538 rows, whose 237 minus-strand rows were all cut short.
+- **`U` (RNA letters) in the query or the subject:** hits on both strands are missing or wrong, in `tblastx` too (in the same test with `U` for `T` in the queries: 0 of 604 rows).
+- **Ambiguity codes (`N`, `R`, `Y`, ...) in the subject:** some rows differ from BLAST+'s.
+
+With `U` or ambiguity codes in the subject, `-task blastn` could also stop with a crash.
 
 ## What is new
 
@@ -36,8 +65,10 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 
 At 16 threads, v0.1.0's four search modes ran 5.4× (`blastp`) to 45.9× (`blastn`) faster in v0.2.0, with 1.9% (1/53.9) to 37% (1/2.7) of v0.1.0's peak memory. v0.2.0's output was the same as BLAST+'s in all four; v0.1.0's differed in `tblastx`, `megablast`. BLAST+ ran with `-db` (so Figure 6's time and memory comparisons are against BLAST+ `-db`), because with `-subject` it runs on one thread and its `tblastx` translates the subject with genetic code 1. In `tblastx`, v0.2.0 peaked at 556 MiB, below BLAST+ `-db`'s 728 MiB (76%, same output), but above 1-thread BLAST+ `-subject`'s 280 MiB (199%, different output); the other three modes stayed below both BLAST+ forms. `tblastx` ran once, the others three times. [Threads, speed and memory](performance.md) explains the numbers.
 
-<img class="figure-for-light" src="images/fig6_v01_to_v02.png" alt="Wall time and peak memory of LOSAT v0.1.0, LOSAT v0.2.0, and BLAST+" width="100%">
-<img class="figure-for-dark" src="images/fig6_v01_to_v02_dark.png" alt="Wall time and peak memory of LOSAT v0.1.0, LOSAT v0.2.0, and BLAST+" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig6_v01_to_v02_dark.png">
+  <img src="images/fig6_v01_to_v02.png" alt="Wall time and peak memory of LOSAT v0.1.0, LOSAT v0.2.0, and BLAST+" width="100%">
+</picture>
 
 **Figure 6.** Time (**a**) and peak memory (**b**) of LOSAT v0.1.0 (open circles), LOSAT v0.2.0 (`6739af03d`, filled circles) and BLAST+ 2.17.0 (grey squares) in four searches at 16 threads; log scales, better to the left. Both LOSAT versions ran with `-subject` and BLAST+ with `-db`. The numbers are v0.2.0's speedup over v0.1.0 and its share of v0.1.0's memory. Asterisks mark the searches in which v0.1.0's output differed from BLAST+'s (`tblastx`, `megablast`).
 

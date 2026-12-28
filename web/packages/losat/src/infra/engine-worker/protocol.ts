@@ -234,6 +234,8 @@ export interface WorkerRunResult {
     readonly query?: RecordKeys;
     readonly subject?: RecordKeys;
   };
+  /** A run of `-db`: whether its list restricted the database, as the engine said (`RuntimeInfo.databaseListApplied`). */
+  readonly databaseListApplied?: boolean;
 }
 
 /** The end of a tool run that the engine ran to its exit status (`tool-done`). */

@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "kcm",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "kcm.fa",
+  "number-of-letters": 730,
+  "number-of-sequences": 6,
+  "last-updated": "2026-12-27T10:46:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1406,
+  "bytes-to-cache": 857,
+  "files": [
+    "kcm.phr",
+    "kcm.pin",
+    "kcm.pog",
+    "kcm.psd",
+    "kcm.psi",
+    "kcm.psq"
+  ]
+}

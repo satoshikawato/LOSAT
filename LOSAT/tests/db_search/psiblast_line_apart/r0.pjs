@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r0",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "r",
+  "number-of-letters": 181,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T23:55:00",
+  "number-of-volumes": 1,
+  "bytes-total": 520,
+  "bytes-to-cache": 264,
+  "files": [
+    "r0.phr",
+    "r0.pin",
+    "r0.pog",
+    "r0.psd",
+    "r0.psi",
+    "r0.psq"
+  ]
+}

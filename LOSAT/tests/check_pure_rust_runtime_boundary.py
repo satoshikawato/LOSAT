@@ -512,6 +512,14 @@ def _is_reviewed_wasi_crt(path: Path, root: Path) -> bool:
     ).hexdigest() == "8c4040a56422cb6ad580ea29d84b9993852896fe3534153fb8c825a86db1dc51"
 
 
+def _is_reviewed_fuzz_script(path: Path, root: Path) -> bool:
+    """The build script of the fuzz targets (LOSAT/fuzz), a package outside the product: the same
+    argument tables, one cfg and LOSAT's directory, std only, no native code. Pinned like the other."""
+    return path.is_file() and _relative(path, root) == "LOSAT/fuzz/build.rs" and hashlib.sha256(
+        path.read_text(encoding="utf-8").encode("utf-8")
+    ).hexdigest() == "6df2a17470d401e8f498a71b73d0d52debebc98ba6d89c90e097f35ac3bc2144"
+
+
 def _scan_build_scripts(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     excluded = {".git", ".agents", ".tmp", "target", "tests"}
@@ -530,8 +538,7 @@ def _scan_build_scripts(root: Path) -> list[Finding]:
         # embedded `-xmlhelp` XML (`build/ncbi_args.rs`, std only, no native code); and two
         # cfgs read from Cargo's environment (`losat_wasi_threads`, `losat_web_abi_v1`).
         # Pin the complete normalized source; every modification requires review.
-        reviewed_wasi_crt = _is_reviewed_wasi_crt(path, root)
-        if not reviewed_wasi_crt:
+        if not (_is_reviewed_wasi_crt(path, root) or _is_reviewed_fuzz_script(path, root)):
             findings.append(
                 Finding(
                     "build.project_script",

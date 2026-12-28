@@ -585,6 +585,8 @@ function fakeAbi(
     dataLoaders?: () => boolean;
     /** The subjects that the run found as queries (the *found* response, ABI v2 §9; decision D-53-1). */
     found?: readonly FoundSubject[];
+    /** A run of -db: whether its list restricted the database (the *database* response, ABI v2 §9); none where not given. */
+    databaseListApplied?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -648,7 +650,7 @@ function fakeAbi(
         const half = options.printed.length >> 1;
         sink(PRINTED_STREAM, options.printed.subarray(0, half));
         sink(PRINTED_STREAM, options.printed.subarray(half));
-        return [];
+        return { found: [] };
       }
       sink(6, encode('q\ts\n'));
       for (const chunk of options.warnings ?? []) sink(3, chunk);
@@ -667,7 +669,7 @@ function fakeAbi(
         throw stopped;
       }
       if (options.fail !== undefined) throw new EngineCallError(options.fail);
-      return options.found ?? [];
+      return { found: options.found ?? [], ...(options.databaseListApplied === undefined ? {} : { databaseListApplied: options.databaseListApplied }) };
     },
   };
   return { abi: abi as unknown as ReactorAbi, calls };
@@ -742,7 +744,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       'file release 101',
     ]);
     // The Data worker gets the outputs only: one chunk of outfmt 6 and the end.
-    expect(await delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }, { type: 'end', chunks: 1, bytes: 4 }]);
+    expect(await delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }, { type: 'end', chunks: 1, bytes: 4, discards: 0 }]);
     close();
     // A search without the option registers nothing, and one without files gives none.
     const plain = fakeAbi();
@@ -908,7 +910,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
         { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
         { type: 'discard', stream: 6, error },
         { type: 'chunk', stream: 7, bytes: encode('# 0 hits found\n') },
-        { type: 'end', chunks: 2, bytes: 19 },
+        { type: 'end', chunks: 2, bytes: 19, discards: 1 },
       ]);
       close();
     }
@@ -941,7 +943,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(result.printed).toEqual(help);
     expect(result.messages).toBe('diagnostics');
     expect(calls).toEqual(['validate tblastx -query q.fa -subject s.fa -help -num_threads 1', 'run', 'run handles 0 0']);
-    expect(await delivered()).toEqual([{ type: 'end', chunks: 0, bytes: 0 }]);
+    expect(await delivered()).toEqual([{ type: 'end', chunks: 0, bytes: 0, discards: 0 }]);
     close();
     // A search gives no printed text.
     const search = workerRun([]);
@@ -961,7 +963,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       const { abi } = fakeAbi({ messages: placeSignal(place) });
       const { run, sink, delivered, close } = workerRun([]);
       expect((await runtimeWith(abi).run(run, sink, () => undefined)).messages).toBe(messages);
-      expect(await delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }, { type: 'end', chunks: 1, bytes: 4 }]);
+      expect(await delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }, { type: 'end', chunks: 1, bytes: 4, discards: 0 }]);
       close();
     }
     expect(messagesSignal(placeSignal(3))).toBe(3);
@@ -992,7 +994,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     // The chunk written before the failure, then fail, and no end.
     expect(await delivered()).toEqual([
       { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
-      { type: 'fail', chunks: 1, bytes: 4 },
+      { type: 'fail', chunks: 1, bytes: 4, discards: 0 },
     ]);
     close();
   });
@@ -1019,7 +1021,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
       { type: 'chunk', stream: 3, bytes: warnings[0] },
       { type: 'chunk', stream: 3, bytes: warnings[1] },
-      { type: 'fail', chunks: 3, bytes: 4 + text.length },
+      { type: 'fail', chunks: 3, bytes: 4 + text.length, discards: 0 },
     ]);
     close();
     // A failed run without warnings ends with `fail` too; a stop sends nothing after its chunks.
@@ -1030,7 +1032,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(runOutputFailedOf(failed)).toBe(true);
     expect(await silent.delivered()).toEqual([
       { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
-      { type: 'fail', chunks: 1, bytes: 4 },
+      { type: 'fail', chunks: 1, bytes: 4, discards: 0 },
     ]);
     silent.close();
     const stopped = workerRun([]);
@@ -1164,6 +1166,11 @@ describe("the Engine worker's runtime and the files of a run", () => {
       'release 102',
     ]);
     expect(together.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds([]) });
+    // The engine's answer on whether the search's list restricted the database goes with the result; none where it sent none.
+    expect(result).not.toHaveProperty('databaseListApplied');
+    for (const applied of [true, false]) {
+      expect((await runtimeWith(fakeAbi({ databaseListApplied: applied }).abi).run(database, sink, () => undefined)).databaseListApplied).toBe(applied);
+    }
     // A subject with -db, and a run of neither: refused before the inputs are read.
     await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
     await expect(runtime.run({ ...withoutSubject }, sink, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');
@@ -1195,7 +1202,7 @@ describe("the run's archive (stream 13) on the way from the engine to the Data w
       { type: 'chunk', stream: DIAGNOSTICS_STREAM, bytes: encode('Warning: w\n') },
       { type: 'chunk', stream: ARCHIVE_STREAM, bytes: archive[0] },
       { type: 'chunk', stream: ARCHIVE_STREAM, bytes: archive[1] },
-      { type: 'end', chunks: 4, bytes: 4 + 11 + archive[0]!.length + archive[1]!.length },
+      { type: 'end', chunks: 4, bytes: 4 + 11 + archive[0]!.length + archive[1]!.length, discards: 0 },
     ]);
     close();
   });
@@ -1212,7 +1219,7 @@ describe("the run's archive (stream 13) on the way from the engine to the Data w
         { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
         { type: 'discard', stream: ARCHIVE_STREAM, error },
         { type: 'chunk', stream: 7, bytes: encode('# 0 hits found\n') },
-        { type: 'end', chunks: 2, bytes: 19 },
+        { type: 'end', chunks: 2, bytes: 19, discards: 1 },
       ]);
       close();
     }
@@ -1227,7 +1234,7 @@ describe("the run's archive (stream 13) on the way from the engine to the Data w
     );
     receiver.postMessage({ type: 'chunk', stream: ARCHIVE_STREAM, bytes: encode('archive') });
     receiver.postMessage({ type: 'discard', stream: ARCHIVE_STREAM, error: 'run' });
-    receiver.postMessage({ type: 'fail', chunks: 1, bytes: 7 });
+    receiver.postMessage({ type: 'fail', chunks: 1, bytes: 7, discards: 1 });
     expect(await receiver.finished).toEqual({ state: 'failed' });
     expect(chunks).toEqual([[ARCHIVE_STREAM, encode('archive')]]);
     expect(discards).toEqual([[ARCHIVE_STREAM, 'run']]);

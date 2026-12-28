@@ -154,6 +154,14 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
   await search(tab, 1);
   expect(net.take()).toEqual([]);
 
+  // The Download of the hit sequences, whose code loads at its first press.
+  await tab.getByTestId('subject-mark-all').check();
+  for (const item of ['complete', 'aligned']) {
+    await tab.getByTestId('subject-download').click();
+    expect(await downloaded(tab, tab.getByTestId(`subject-download-${item}`))).toContain(`>${MARKER.word}_s1`);
+  }
+  expect(net.take()).toEqual([]);
+
   // Each format of the Outputs, the input file that LOSAT made, and each item of "Download All".
   await showOutput(tab, 1, 6, false);
   const format = tab.getByTestId('output-format');

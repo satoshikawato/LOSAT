@@ -6,6 +6,7 @@
 // module has a loader worker of its own: on one page served from the machine itself, one worker loading both made both
 // ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for, after a loader that is
 // still starting, and ends with its answer.
+import { isUnread } from '../../domain/unread.js';
 import { UnavailableError } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
@@ -52,8 +53,15 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
       worker.onmessageerror = null;
       worker.terminate();
     };
-    worker.onmessage = (event: MessageEvent<LoaderAnswer>) => {
+    const unread = () => {
+      end();
+      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
+      // Engine worker fetches and compiles it.
+      resolve({ asset });
+    };
+    worker.onmessage = (event: MessageEvent<LoaderAnswer | null>) => {
       const answer = event.data;
+      if (isUnread(answer)) return unread();
       if (answer.type === 'started') return started();
       end();
       if (answer.type === 'loaded') resolve({ module: answer.module, artifact: answer.artifact });
@@ -66,12 +74,7 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
       // A script that could not be loaded: an error event without a message (gateway.ts, startGeneration).
       reject(new UnavailableError(notStarted));
     };
-    worker.onmessageerror = () => {
-      end();
-      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
-      // Engine worker fetches and compiles it.
-      resolve({ asset });
-    };
+    worker.onmessageerror = unread;
     const command: LoaderCommand = { asset };
     worker.postMessage(command);
   });

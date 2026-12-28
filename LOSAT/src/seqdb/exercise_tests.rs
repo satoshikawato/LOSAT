@@ -283,6 +283,25 @@ impl ErrorText for TaxError {
     }
 }
 
+/// The header record of each sequence of the database at `path` (its name without an extension),
+/// cut by the offsets of the index. The database is a good one.
+pub(crate) fn header_records(path: &Path, protein: bool) -> Vec<Vec<u8>> {
+    let seqtype = if protein {
+        SeqType::Protein
+    } else {
+        SeqType::Nucleotide
+    };
+    let db =
+        SeqDb::open(path.to_str().expect("a UTF-8 path"), seqtype).expect("the database opens");
+    let mut records = Vec::new();
+    for volume in &db.volumes {
+        for oid in 0..volume.num_oids() {
+            records.push(volume.header_bytes(oid).expect("the record reads"));
+        }
+    }
+    records
+}
+
 /// What the readers of one case gave: how many opened, and a digest (`DefaultHasher::new`, whose
 /// keys are fixed) of every value read and every error text.
 #[derive(Default)]

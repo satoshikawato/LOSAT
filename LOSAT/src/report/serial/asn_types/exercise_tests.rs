@@ -17,7 +17,8 @@ use crate::seqdb::exercise_tests::Trace;
 #[cfg(losat_fuzz)]
 pub(crate) const FORMS: [&str; 3] = ["text", "binary", "XML"];
 
-/// The root types that the programs read, by number.
+/// The root types, by number: those of the files that the programs read, and two that such files
+/// hold (Seq-annot, Bioseq). The two of a search strategy are read by `api::exercise_tests`.
 pub(crate) const ROOTS: [u16; 9] = [
     named::PSSMWITHPARAMETERS,
     named::BLAST4_ARCHIVE,

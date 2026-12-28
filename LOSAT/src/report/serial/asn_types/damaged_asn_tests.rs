@@ -15,7 +15,7 @@ use std::path::Path;
 use super::exercise_tests::{read_values, ROOTS};
 use super::table::named;
 use crate::seqdb::damaged_files_tests::{cases_of, Damage, Rng};
-use crate::seqdb::exercise_tests::Trace;
+use crate::seqdb::exercise_tests::{header_records, Trace};
 
 /// The most cuts of a file, and its seeded rounds of damage.
 const CUTS: usize = 48;
@@ -213,8 +213,24 @@ fn a_makeblastdb_input_does_not_change_the_reading_of_the_next() {
 
 #[test]
 fn damaged_definition_lines_never_panic() {
-    sweep(
-        &[("seqdb/db/prot_v4.phr", 0), ("seqdb/db/nucl_v4.nhr", 0)],
-        |_, bytes, trace| crate::seqid::exercise_tests::read_deflines(bytes, trace),
-    );
+    let mut problems = Vec::new();
+    for (name, protein) in [("prot_v4", true), ("nucl_v4", false)] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/seqdb/db")
+            .join(name);
+        let records = header_records(&path, protein);
+        assert!(!records.is_empty(), "{name} has no record");
+        for (number, record) in records.iter().enumerate() {
+            sweep_input(
+                &format!("{name} record {number}"),
+                0,
+                record,
+                &|_, bytes: &[u8], trace: &mut Trace| {
+                    crate::seqid::exercise_tests::read_deflines(bytes, trace)
+                },
+                &mut problems,
+            );
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

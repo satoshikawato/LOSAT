@@ -21,8 +21,9 @@ Programs (22): `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `
 losat --install-shims ./ncbi-names
 ```
 
-- **Links and copies:** Symbolic links on Linux/macOS (relative in `losat`'s own folder, so that folder can move; the full path of `losat` elsewhere); copies of `losat.exe` on Windows. Run `losat --install-shims DIR` again after you move or replace `losat`.
-- **Re-runs and collisions:** Names that already link to this `losat` are kept; names made by an earlier LOSAT are replaced. If `DIR` already holds a file of one of the 22 names that is not LOSAT's (such as NCBI's `blastn`), the command lists it, changes nothing and exits with status `1`:
+- **Links:** Symbolic links on Linux/macOS (relative in `losat`'s own folder, so that folder can move; the full path of `losat` elsewhere). On Windows, hard links: the names and `losat.exe` are one file that takes its space once, although a folder's properties count it for every name. Windows cannot link to another drive, on an exFAT drive, or to a `losat.exe` that you have no right to change; there, and in v0.2.0, the names are copies of `losat.exe`. Run `losat --install-shims DIR` again after you move or replace `losat`, or copy its folder; on Windows, end running LOSAT programs first.
+- **Another program under one of the names:** delete the name first. Copying a file over a link writes into `losat` itself, and so into every name.
+- **Re-runs and collisions:** Names that already link to this `losat` (or are copies of it where Windows makes no link) are kept; names made by an earlier LOSAT are replaced. If `DIR` already holds a file of one of the 22 names that is not LOSAT's (such as NCBI's `blastn`), the command lists it, changes nothing and exits with status `1`:
 
 <!-- example: from-ncbi-blast-2 -->
 ```bash

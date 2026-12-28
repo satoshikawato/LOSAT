@@ -3119,6 +3119,20 @@ reaches the last letter (`make_dbmaskp_ovatha.py` has the rule); `qova.faa` is t
 their back-translation (seed 20261122). The rows run the default two-hit search, `-evalue 1000`, `-window_size 0` and
 `-ungapped -comp_based_stats 0 -evalue 1000`, outfmt 6 with the long field list, and `ov_atha` also outfmt 0 at the default.
 
+## `dbmask/past/`, `dbmaskp/past/`: database masks past the end of a sequence (line ANONMEM)
+
+Rows `db.maskpast.*` (`<program>.maskpast.tsv` of BLASTN, TBLASTN, TBLASTX, BLASTP and BLASTX: `-db_soft_mask`, BLASTN also
+`-db_hard_mask`). `make_dbmask_past.py` (seed 20261226) writes the sequences, the databases, the queries and the alias
+files, and its docstring lists each sequence's masks. It also writes the smaller databases `dbmask/past_first/`,
+`dbmask/past_onehit/`, `dbmask/past_end/`, `dbmask/past_greedy/`, `dbmask/past_short/`, `dbmask/past_next/`,
+`dbmaskp/past_first/` and `dbmaskp/past_before/`, each with its own seed. makeblastdb refuses such masks, so the script
+changes them in the finished `.nac`, `.nab`, `.pac` and `.pab` files. A new run changes the dates in the `.naa`, `.nin`,
+`.paa` and `.pin` files only. Made with NCBI BLAST+ 2.17.0:
+
+```
+python3 -I LOSAT/tests/db_search/make_dbmask_past.py $NCBI_BIN
+```
+
 ## `dbmaskt/`: database masks of TBLASTN and TBLASTX searches (line NP, series M, M4b PR 2)
 
 Rows `db.tmask.*` (`tblastn.tmask.tsv`, `tblastx.tmask.tsv`: `-db_soft_mask`, `-db_hard_mask`). The inputs are written by
@@ -3452,6 +3466,8 @@ query start is `-1020`.
   -dbtype prot -parse_seqids -blastdb_version 5 -out xpPc` (2026-12-22).
 - `multidb/pq_m1.faa` (line DBID-HLB item b3-db, rows `db.hlb.ps.phi.m1.*`): the first record of `multidb/pq_m12.faa`
   alone (qm1, two occurrences of `tests/fixtures/phi/nglst.pat`) (2026-12-23).
+- `multidb/pq_g12.faa` (line DBID-HLB step 2e-1, row `db.hlb.tn.found.tx`): the two records of `multidb/pq_12.faa`, the
+  first one under the id `gi|5001|ref|NP_100001.1|`, whose GI is that of sequence 1 of `multidb/gnP` (2026-12-27).
 - `xpost/s60*.faa`: written by `make_xpost_inputs.py` (commit be806c7d4, 2026-11-16).
 - `xpost/m2b_*_qm.*`: made by agent4's `m2/probe_m2b.py`, and `xpost/db/{nST,pA,pB,pR3}/*.fa` by the probes of K4h review 2,
   as `make_xpost_inputs.py`'s docstring says (commit 135255760, 2026-11-16); neither script is in this repository, and the

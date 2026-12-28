@@ -7599,7 +7599,7 @@ fn copies_of_one_record_share_the_first_copys_row() {
 }
 
 // Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3`): a call's walk notes the
-// reports whose batch's prefetch loaded the subjects and noted their rows (`RowReads`), so that a
+// reports whose batch's prefetch loaded the subjects and noted their rows (`ReportReads`), so that a
 // subject shown in another subject's hit whose loads note no row is a Bioseq of its own in those
 // reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`), batch by
 // batch; adjacent runs of reports join.
@@ -7656,15 +7656,45 @@ fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it(
         [0, 1, 2, 3].map(|report| mixed.anchored_bioseq_in(report, 0, 1)),
         [1, 0, 1, 1]
     );
-    assert_eq!(mixed.row_reads.first, Some((0, 1)));
-    assert_eq!(mixed.row_reads.more, [(2, 4)]);
+    // The runs of reports read alike, each with its end, its batch and whether its rows are noted:
+    // reports of other batches are other runs.
+    let runs = |loads: &HitLoads| {
+        (loads.reads.first.iter().chain(&loads.reads.more))
+            .map(|run| (run.end, run.batch, run.one_by_one, run.noted))
+            .collect::<Vec<_>>()
+    };
+    let mixed_runs = [
+        (1, 0, false, true),
+        (2, 1, true, false),
+        (3, 2, false, true),
+        (4, 3, false, true),
+    ];
+    assert_eq!(runs(&mixed), mixed_runs);
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|report| {
+            let read = mixed.prefetch_of_report(report)?;
+            Some((read.batch, read.one_by_one))
+        }),
+        [
+            Some((Some(0), false)),
+            Some((Some(1), true)),
+            Some((Some(2), false)),
+            Some((Some(3), false)),
+            None
+        ]
+    );
     // The one report read one by one may come last: the walk's loop over the reports notes it
-    // there (`RowReads::one_by_one`).
+    // there (`ReportReads::one_by_one`).
     let last = walk(&[(0, false), (0, false), (1, true)]);
-    assert!(last.row_reads.one_by_one && mixed.row_reads.one_by_one);
-    assert!(!bulk.row_reads.one_by_one);
-    assert_eq!(last.row_reads.first, Some((0, 2)));
-    assert!(last.row_reads.more.is_empty());
+    assert!(last.reads.one_by_one && mixed.reads.one_by_one);
+    assert!(!bulk.reads.one_by_one);
+    assert_eq!(runs(&last), [(2, 0, false, true), (3, 1, true, false)]);
+    assert_eq!(runs(&bulk), [(2, 0, false, true)]);
+    assert_eq!(
+        bulk.reads.more.capacity(),
+        0,
+        "one batch's reads allocate nothing"
+    );
     assert_eq!(
         [0, 1, 2].map(|report| last.anchored_bioseq_in(report, 0, 1)),
         [1, 1, 0]
@@ -12534,7 +12564,7 @@ fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
 /// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
 /// its second line), in a run that keeps one scope where `keeps_scope`.
 /// The walk of the reports `reports` (batch, keys) of A and B, with the scopes' records
-/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`HitLoads::of_call`, TBLASTN's).
+/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`RunLoads::loads`' form).
 fn walk_of_a_and_b_in(
     reports: &[(usize, &[usize])],
     keeps_scope: bool,
@@ -12646,7 +12676,7 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     // B is its own in each scope.
     assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
     assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
-    // TBLASTN's walk (`HitLoads::of_call`, review rv1 N2) keeps the call's record alone.
+    // A walk without the scopes' records (`RunLoads::loads`, review rv1 N2) keeps the call's alone.
     let call = walk_of_a_and_b_in(&[(0, &[1, 0]), (1, &[0])], false, true);
     assert!(!call.scoped.split && call.scoped.entries.is_empty());
     assert_eq!(call.scoped.scopes.capacity(), 0);

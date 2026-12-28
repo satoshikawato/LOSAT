@@ -113,7 +113,7 @@ const phaseTimes = computed(() => {
       <span class="phase" data-testid="run-status-phase"><LosatLoader v-if="!isTerminal(run.status)" />{{ phase }}</span>
       <!-- What comes beside the time while the run goes on takes a row of its own under a narrow line, without the "·", and
            never moves Cancel (.run-status-more). -->
-      <span v-if="elapsed" class="elapsed muted">
+      <span v-if="elapsed" class="elapsed muted run-status-time">
         <span data-testid="run-status-elapsed">{{ elapsed }}</span>
         <template v-if="more"><span class="run-status-dot"> · </span><span class="run-status-more" :data-testid="more.id">{{ more.words }}</span></template>
       </span>

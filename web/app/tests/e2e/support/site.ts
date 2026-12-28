@@ -181,9 +181,9 @@ export class DeployedSite {
     });
   }
 
-  /** The server goes away, with every connection, and is back after `ms`; what stood still or waited is not held any more. */
+  /** The server goes away, with every connection, and is back after `ms`. What stood still goes on when it is asked again; a `silent` file still waits for `release`. */
   async goneFor(ms: number): Promise<void> {
-    for (const held of [this.stalled, this.stalledOnce, this.silent, this.waiting]) held.clear();
+    for (const held of [this.stalled, this.stalledOnce, this.waiting]) held.clear();
     await this.stop();
     await new Promise((resolve) => setTimeout(resolve, ms));
     await this.start();

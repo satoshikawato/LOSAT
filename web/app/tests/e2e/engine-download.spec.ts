@@ -76,6 +76,14 @@ test('the form and a run say how much of the engine came; a download that stops 
   await page.getByTestId('threads').selectOption('2');
   await submit(page);
   await expect(page.getByTestId('run-status-download')).toHaveText(new RegExp(`^${words(String.raw`[\d.]+\sMB of [\d.]+\sMB`)}(?:, asked again)?$`), { timeout: 20_000 });
+  // On a narrow screen the words stand under Cancel, which stays on the row of the phase.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+  const [phase, cancel, came] = [await box('run-status-phase'), await box('run-status-cancel'), await box('run-status-download')];
+  expect(cancel.y).toBeLessThan(phase.y + phase.height);
+  expect(came.y).toBeGreaterThanOrEqual(cancel.y + cancel.height);
+  await page.setViewportSize(wide);
   site.release(threads.path);
   await waitStatus(page, 1, 'completed');
 });
@@ -154,10 +162,13 @@ test('a server that is gone for three seconds in the middle of the engine file d
   site.stalled.add(serial.path);
   await page.goto(`${site.origin}/`);
   // The half has come before the connection breaks: a browser drops what it had not handed on by then. The page has its own
-  // files by now, and asks for the other module after this one.
+  // files by now.
   await expect(form(page)).toHaveText(half(serial.size), { timeout: 20_000 });
+  // The server that is back holds the rest until the words have been read: they go with the first byte of it.
+  site.silent.add(serial.path);
   await site.goneFor(3000);
   await expect(form(page)).toHaveText(`${half(serial.size)}, asked again`, { timeout: 20_000 });
+  site.release(serial.path);
   await described(page, 'search-panel', 'ready');
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
   expect(site.ranges).toContainEqual({ path: serial.path, range: `bytes=${Math.floor(serial.size / 2) - 1}-` });

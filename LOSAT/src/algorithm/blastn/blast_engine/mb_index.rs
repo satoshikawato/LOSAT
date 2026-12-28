@@ -25,7 +25,7 @@ use super::database::BlastnDatabase;
 use crate::algorithm::blastn::args::BlastnArgs;
 use crate::dbindex::format::{volume_name, Header, LoadedSuperHeader, SuperHeader, VolumeOids};
 use crate::dbindex::search::{IndexedVolume, LoadedIndex};
-use crate::dbindex::volume::IndexVolume;
+use crate::dbindex::volume::{IndexVolume, Unread};
 use crate::ncbi_app::files::LineEnds;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::diag_log::{ERROR, WARNING};
@@ -232,28 +232,48 @@ impl Loaded {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
     /// The index the search uses: its volumes with their first OIDs (`GetNextUnusedOID`; an
     /// old-style one's `seqmap_`, of the span from `StartSeq()` to `StopSeq()` of each header),
-    /// each index volume read as the search reads it (`CDbIndex::Load`, which NCBI runs when the
-    /// search reaches the volume), each database volume without an index kept for the scan (a
-    /// mixed search). `Err`: LOSAT's refusal of a volume that does not read as an index.
+    /// each database volume without an index kept for the scan (a mixed search). A new-style
+    /// volume is not read here: NCBI loads it when the search reaches it
+    /// (`IndexSeeds::search_volumes`). Of an old-style index, a volume whose `CDbIndex::Load`
+    /// throws (a file that does not open, a wrong version, a header whose Nmer length word is over
+    /// 15) ends the volumes there, the first volume too: `CIndexedDb_Old::PreSearch` loads the
+    /// volumes in turn at the first search and throws its `could not load index` for that one
+    /// (`LoadedIndex::load_failure`, which the search raises after the volumes before it).
+    /// `Err`: LOSAT's refusal of an old-style volume that LOSAT does not read as an index.
     fn into_index(self) -> Result<LoadedIndex, String> {
         let mut volumes: Vec<IndexedVolume> = Vec::with_capacity(self.volumes.len());
         let mut next_oid: u32 = 0;
         for entry in self.volumes {
-            let n_oids = if !entry.has_index {
+            let n_oids = if !(entry.has_index && self.old_style) {
                 entry.n_oids
             } else {
-                let volume = IndexVolume::open(&crate::utils::os_bytes::path_of_bytes(&entry.path))
-                    .map_err(|why| {
-                        format!(
-                            "a MegaBLAST index volume that LOSAT does not read ({}: {why})",
-                            String::from_utf8_lossy(&entry.path)
-                        )
-                    })?;
-                if self.old_style {
-                    volume.stop.wrapping_sub(volume.start)
-                } else {
-                    entry.n_oids
-                }
+                let volume =
+                    match IndexVolume::open(&crate::utils::os_bytes::path_of_bytes(&entry.path)) {
+                        Ok(volume) => volume,
+                        Err(Unread {
+                            thrown: Some(thrown),
+                            ..
+                        }) => {
+                            let message = [
+                                b"CIndexedDb: could not load index".as_slice(),
+                                &entry.path,
+                                b": ",
+                                &thrown.what(),
+                            ]
+                            .concat();
+                            let mut index = LoadedIndex::new(self.old_style, volumes);
+                            index.load_failure = Some(NcbiException::new(COULD_NOT_LOAD, message));
+                            return Ok(index);
+                        }
+                        Err(unread) => {
+                            return Err(format!(
+                                "a MegaBLAST index volume that LOSAT does not read ({}: {})",
+                                String::from_utf8_lossy(&entry.path),
+                                unread.why
+                            ))
+                        }
+                    };
+                volume.stop.wrapping_sub(volume.start)
             };
             volumes.push(IndexedVolume {
                 path: entry.path,
@@ -283,6 +303,15 @@ const NO_VOLUME_INDEX: ThrowSite =
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1023-1027
 const NO_INDEX_FILE: ThrowSite =
     dbindex_option(1026, "BLAST::ncbi::blast::CIndexedDb_Old::CIndexedDb_Old");
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1050-1056
+/// `CIndexedDb_Old::PreSearch`'s throw for an index volume that `CDbIndex::Load` does not load
+/// (`eIndexInitError`).
+const COULD_NOT_LOAD: ThrowSite = ThrowSite {
+    file: "src/algo/blast/api/blast_dbindex.cpp",
+    line: 1054,
+    kind: "CIndexedDbException::eIndexInitError",
+    function: Some("BLAST::ncbi::blast::CIndexedDb_Old::PreSearch"),
+};
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:87-93
 /// `CheckStream`'s throw for a stream that ended (`CIndexSuperHeader_Exception::eRead`).
 const READ_FAILURE: ThrowSite = ThrowSite {
@@ -610,7 +639,7 @@ fn min_index_word_size(fname: &Path) -> MinWordSize {
         &mut std::io::Read::take(file, crate::dbindex::format::HEADER_SIZE as u64),
         &mut bytes,
     );
-    match read.ok().and_then(|_| Header::read(&bytes)) {
+    match read.ok().and_then(|_| Header::read(&bytes).ok()) {
         Some(header) => MinWordSize::Read(header.min_word_size()),
         None => MinWordSize::Unreadable,
     }

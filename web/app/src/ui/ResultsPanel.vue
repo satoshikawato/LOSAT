@@ -7,31 +7,39 @@
 // and Run details are tabs beside Hits. A run that has not finished shows its status here
 // (RunStatus) until it completes. Every view follows one selection, held by the HSP's identity
 // (application/results.ts).
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
+import { candidateKey, type Candidates } from '../application/candidates';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import type { HspId, ResultsBrowser } from '../application/results';
-import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
+import { sameHsp, type HspId, type ResultsBrowser } from '../application/results';
+import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
+import { hspLabel } from '../domain/hsp-table';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
+import type { FastaFiles } from './fasta-files';
+import type { SubjectMarks } from './subject-marks';
+import { useOpenList } from './useOpenList';
 import { useStore } from './useStore';
+import { announce } from './announcer';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
+import { filterTexts } from './filter-text';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
+import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
-import { archiveLostParts } from './message-place-text';
+import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
 import QueryPicker from './QueryPicker.vue';
 import ResultFilters from './ResultFilters.vue';
@@ -49,7 +57,14 @@ import { holdFocus } from './useKeepFocus';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
-const props = defineProps<{ coordinator: Coordinator; results: ResultsBrowser; runs: readonly AnyRunView[]; counts?: CountsLoader | undefined }>();
+const props = defineProps<{
+  coordinator: Coordinator;
+  results: ResultsBrowser;
+  candidates: Candidates;
+  files: FastaFiles;
+  runs: readonly AnyRunView[];
+  counts?: CountsLoader | undefined;
+}>();
 /**
  * "Run a search" of the empty results page, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
  * Database (-db)", "Use as Repeats database (-filtering_db)", "Use as -mask_data in makeblastdb").
@@ -66,6 +81,13 @@ const emit = defineEmits<{
 }>();
 /** The tab shown. The main view keeps it, so that another run, or the results shown again, open on the same tab. */
 const view = defineModel<ResultsView>('view', { default: 'hits' });
+/** The subjects marked in the Descriptions, kept by the main view as the tab is. */
+const marks = defineModel<SubjectMarks>('marks', { required: true });
+const candidatesState = useStore(props.candidates.state);
+/** The candidates by themselves: a change of the selection changes their state, not them. */
+const candidatesList = computed(() => candidatesState.value.candidates);
+/** The keys of the HSPs that the candidates have ("In candidates"). */
+const inCandidates = computed<ReadonlySet<string>>(() => new Set(candidatesList.value.map((candidate) => candidateKey(candidate.id))));
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
@@ -145,7 +167,7 @@ const panel = (value: ResultsView) => ({ id: `${ids}-${value}`, role: 'tabpanel'
  * "Download All" lists the formats of the run, as NCBI's lists its formats, by BLAST+'s names of them (its -outfmt help;
  * `downloadFormats`, WUX-3 design §5.4): those that the run wrote are saved at once, the others are made from its archive
  * by blast_formatter in turn (`Coordinator.format`, shown by FormatProgress where the list's messages are); where the
- * archive is lost (`archiveOf`), the formats made from it are disabled and the archive's message is shown once. Then the
+ * archive is lost or blast_formatter cannot read it (`archiveOf`), the formats made from it are disabled and the archive's message is shown once. Then the
  * files that the run made besides its outputs (the file of -logfile; line RG E1w-3b), and the query and subject that are
  * files of LOSAT's, which the command names (pasted, combined, or with records left out; line WQA's D22); the one
  * chosen is saved as one file (WA-RS-05). The list opens in the page's flow, under the run's line,
@@ -159,11 +181,11 @@ type DownloadItem = { readonly key: string; readonly label: string; readonly tes
   | { readonly printed: true }
 );
 const app = useStore(props.coordinator.state);
-/** Why the formats made from the loaded run's archive cannot be had (`archiveOf`'s `lost`), told once under the list. */
-const downloadsLost = computed(() => {
+/** Why the formats made from the loaded run's archive cannot be had (`archiveProblem`), told once under the list. */
+const downloadsProblem = computed(() => {
   const run = loaded.value?.run;
-  const archive = run === undefined || run.snapshot.prints !== undefined ? undefined : archiveOf(run);
-  return run !== undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, run) : undefined;
+  const problem = run === undefined || run.snapshot.prints !== undefined ? undefined : archiveProblem(archiveOf(run));
+  return run !== undefined && problem !== undefined ? archiveProblemParts(problem, run) : undefined;
 });
 const downloads = computed(() => {
   const run = loaded.value?.run;
@@ -179,7 +201,7 @@ const downloads = computed(() => {
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) === undefined ? { disabled: true as const } : {}),
+            ...(formatProblem(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) !== undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
@@ -216,10 +238,10 @@ const madeJob = computed(() => {
 function cancelMade(): void {
   if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
 }
-const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
 const downloadsList = ref<HTMLElement>();
+const downloadsOpen = useOpenList(downloadsButton, downloadsList);
 const saver = new OutputSaver(props.coordinator);
 const downloadProblem = useStore(saver.problem);
 
@@ -239,43 +261,42 @@ function download(item: DownloadItem): void {
   else void saver.saveRunFile(run, item.runFile);
 }
 
-/** Escape closes the list, and the focus goes back to its button (Safari does not focus a clicked button). */
-function onDownloadsKey(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !downloadsOpen.value || event.defaultPrevented) return;
-  event.preventDefault();
-  downloadsOpen.value = false;
-  downloadsButton.value?.focus();
-}
-
-/** A press outside the list and its button closes the list. */
-function onPointerDown(event: PointerEvent): void {
-  const target = event.target as Node | null;
-  if (!downloadsOpen.value || downloadsList.value?.contains(target) || downloadsButton.value?.contains(target)) return;
-  downloadsOpen.value = false;
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('keydown', onDownloadsKey);
-});
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', onPointerDown);
-  document.removeEventListener('keydown', onDownloadsKey);
-  stopDotPlotTriggers();
-});
+onUnmounted(stopDotPlotTriggers);
 
 /**
  * Brings the panel's heading into view and moves the focus to it (a search just started).
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  heading.value?.scrollIntoView({ block: 'start' });
+  if (heading.value !== undefined) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
 function holdHeading(): void {
   if (heading.value !== undefined) holdFocus(heading.value);
 }
-defineExpose({ showHeading });
+
+/** Which view filters were cleared, as they hid the HSP that a candidate's "Show in results" asked for; until another HSP is selected. */
+const filtersCleared = ref<string>();
+/** Selects an HSP of the run shown and brings its Range into view, whatever the filters hide. */
+async function showHsp(id: HspId): Promise<void> {
+  view.value = 'hits';
+  props.results.selectHsp(id);
+  const { ranges, queries, filters } = state.value;
+  // The list of queries has a filter of its own: a query that it hides is brought back too.
+  const hidden = !ranges.some((range) => sameHsp(range.id, id)) || !queries.some((query) => query.qIdx === id.qIdx);
+  if (hidden) {
+    clearFilters();
+    props.results.selectHsp(id);
+  }
+  await toAlignments(id);
+  if (!hidden) return;
+  const round = id.round === 0 ? '' : `, round ${id.round},`;
+  filtersCleared.value = `The view filters hid HSP ${hspLabel(id.qIdx, id.rank)}${round} of run ${loaded.value?.run.snapshot.number}, so these were cleared: ${filterTexts(filters).join(', ')}.`;
+  announce(filtersCleared.value);
+}
+watch([() => state.value.hsp, () => state.value.filters], () => (filtersCleared.value = undefined));
+defineExpose({ showHeading, showHsp });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -283,6 +304,20 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
+// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
+// as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
+// is above it was updated, and measure the plot where that had moved it.
+const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
+onUnmounted(props.results.state.subscribe(keepReadersPlace));
+// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel; the lines
+// under "Download All" come and go with their jobs, and say why a download failed; so do the lines of a FASTA file, in the
+// bands of the Descriptions and of the Alignments (FastaFileStatus). Only the coordinator, the saver and `files` tell
+// these changes; the watch runs before Vue updates the panel and what it holds.
+watch(
+  [madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem, () => props.files.phase.value, () => props.files.asked.value],
+  keepReadersPlace,
+);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 
@@ -354,12 +389,23 @@ const units = computed(() => {
   return program === undefined ? { query: '', subject: '' } : { query: residueUnit(program.query), subject: residueUnit(program.subject) };
 });
 const plural = (count: number, one: string) => `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
-const queryRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'query')));
-const subjectRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'subject')));
-const readDiffOf = (run: RunView, role: 'query' | 'subject'): string | undefined =>
-  readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+/** The record of a role of the selected run when the role has only one (the summary shows its ID and letters). */
+const onlyRecord = (role: 'query' | 'subject') => {
+  const run = selectedSearch.value;
+  return run === undefined || runInputRecords(run, role).count !== 1 ? undefined : runInputRecord(run, role, 0);
+};
+const onlyQuery = computed(() => onlyRecord('query'));
+const onlySubject = computed(() => onlyRecord('subject'));
+const subjectCount = computed(() => (selectedSearch.value === undefined ? 0 : runInputRecords(selectedSearch.value, 'subject').count));
+/** Where the engine read the inputs of the selected run otherwise than their record tables, for each role: a pass over all their records, made once for a run. */
+const readDiffs = computed(() => {
+  const run = selectedSearch.value;
+  const of = (role: 'query' | 'subject') =>
+    run === undefined ? undefined : readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+  return { query: of('query'), subject: of('subject') };
+});
 /** "Results for" (the query list) is for runs of more than one query, as NCBI's. */
-const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').length) > 1);
+const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').count) > 1);
 
 /** "Show alignment" of the Graphic Summary and the Dot Plot: the Alignments, with the HSP's Range in view. */
 async function toAlignments(id: HspId): Promise<void> {
@@ -429,8 +475,8 @@ function clearFilters(): void {
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>
               </li>
             </ul>
-            <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
-              <PlaceWords :parts="downloadsLost" />
+            <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsProblem" class="results-message" data-testid="results-download-archive-problem">
+              <PlaceWords :parts="downloadsProblem" />
             </p>
             <FormatProgress
               v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []"
@@ -473,14 +519,14 @@ function clearFilters(): void {
             </dd>
             <!-- Records that the run's file leaves out, or where reading the assembled input as one file differed from the per-file tables (D22, D17). -->
             <template v-for="role in ['query', 'subject'] as const" :key="role">
-              <template v-if="leavesOut(selectedSearch.snapshot[role].from) || readDiffOf(selectedSearch, role) !== undefined">
+              <template v-if="leavesOut(selectedSearch.snapshot[role].from) || readDiffs[role] !== undefined">
                 <dt>{{ role === 'query' ? 'Query' : 'Subject' }} from</dt>
                 <dd>
                   <template v-if="selectedSearch.snapshot[role].from !== undefined">
                     <span :data-testid="`results-${role}-from`">{{ fromText(selectedSearch.snapshot[role].from!) }}</span>
-                    <br v-if="readDiffOf(selectedSearch, role) !== undefined" />
+                    <br v-if="readDiffs[role] !== undefined" />
                   </template>
-                  <span v-if="readDiffOf(selectedSearch, role) !== undefined" :data-testid="`results-${role}-read-diff`">{{ readDiffOf(selectedSearch, role) }}</span>
+                  <span v-if="readDiffs[role] !== undefined" :data-testid="`results-${role}-read-diff`">{{ readDiffs[role] }}</span>
                 </dd>
               </template>
             </template>
@@ -493,26 +539,26 @@ function clearFilters(): void {
                   {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
                 </dd>
               </template>
-              <template v-else-if="queryRecords.length === 1">
+              <template v-else-if="onlyQuery !== undefined">
                 <dt>Query ID</dt>
-                <dd data-testid="results-query-id">{{ recordName(queryRecords[0]!.id, 'query', 0, selectedSearch.record.shownIds) }}</dd>
+                <dd data-testid="results-query-id">{{ recordName(onlyQuery.id, 'query', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Query Length</dt>
-                <dd data-testid="results-query-length">{{ withUnit(formatCount(queryRecords[0]!.length), units.query) }}</dd>
+                <dd data-testid="results-query-length">{{ withUnit(formatCount(onlyQuery.length), units.query) }}</dd>
               </template>
               <template v-if="selectedSearch.snapshot.database">
                 <dt>Database</dt>
                 <dd data-testid="results-database">{{ selectedSearch.snapshot.database.name }}</dd>
               </template>
-              <template v-else-if="subjectRecords.length === 1">
+              <template v-else-if="onlySubject !== undefined">
                 <dt>Subject ID</dt>
-                <dd data-testid="results-subject-id">{{ recordName(subjectRecords[0]!.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
+                <dd data-testid="results-subject-id">{{ recordName(onlySubject.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Subject Length</dt>
-                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(subjectRecords[0]!.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
+                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(onlySubject.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
               </template>
               <template v-else>
                 <dt>Subjects</dt>
                 <dd data-testid="results-subjects">
-                  {{ inputLabel(selectedSearch.snapshot.subject) }}, {{ plural(subjectRecords.length, 'record') }}
+                  {{ inputLabel(selectedSearch.snapshot.subject) }}, {{ plural(subjectCount, 'record') }}
                 </dd>
               </template>
               <template v-if="state.phase === 'ready' && state.rounds.length > 1">
@@ -613,6 +659,7 @@ function clearFilters(): void {
           @retry="results.retryMade()"
           @focus-lost="viewTabs?.focus({ preventScroll: true })"
         />
+        <p v-if="filtersCleared" class="notice" data-testid="results-filters-cleared">{{ filtersCleared }}</p>
 
         <TabList ref="viewTabs" v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -625,7 +672,29 @@ function clearFilters(): void {
             </section>
             <section class="hits-section" data-testid="section-descriptions">
               <h3 class="section-heading">Descriptions</h3>
-              <SubjectTable :results="results" :state="state" />
+              <!-- PHI-BLAST's round: a table per occurrence of the pattern, as NCBI's outfmt 0 writes them. -->
+              <template v-if="state.occurrences.length > 0">
+                <SubjectTable
+                  v-for="o in state.occurrences"
+                  :key="o.occurrence"
+                  v-model:marks="marks"
+                  :results="results"
+                  :state="state"
+                  :candidates="candidates"
+                  :in-candidates="inCandidates"
+                  :files="files"
+                  :occurrence="o"
+                />
+              </template>
+              <SubjectTable
+                v-else
+                v-model:marks="marks"
+                :results="results"
+                :state="state"
+                :candidates="candidates"
+                :in-candidates="inCandidates"
+                :files="files"
+              />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
@@ -633,6 +702,9 @@ function clearFilters(): void {
                 ref="alignments"
                 :results="results"
                 :state="state"
+                :candidates="candidates"
+                :in-candidates="inCandidates"
+                :files="files"
                 :waiting="madeWaiting"
                 :cancellable="madeJob !== undefined"
                 @cancel="cancelMade"
@@ -646,7 +718,14 @@ function clearFilters(): void {
               data-testid="results-dotplot"
             >
               <h3 class="section-heading">Dot Plot</h3>
-              <DotPlot v-if="dotPlotMounted" :results="results" :state="state" @show-alignment="toAlignments" />
+              <DotPlot
+                v-if="dotPlotMounted"
+                :results="results"
+                :state="state"
+                :candidates="candidates"
+                :in-candidates="inCandidates"
+                @show-alignment="toAlignments"
+              />
             </section>
           </template>
         </div>

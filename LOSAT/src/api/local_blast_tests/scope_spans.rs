@@ -5,11 +5,13 @@
 //! (every format failing the call), in either order, and the later search of the formats of one
 //! batch's scope gives their queries' warnings to their receivers.
 
-use super::support::{search_called, search_refusing, search_refusing_posts, TempFasta};
+use super::support::{
+    assert_later_receivers_as_alone, search_called, search_refusing, search_refusing_posts,
+    TempFasta,
+};
 use crate::api::local_blast::{FormatObserver, HspIndex};
+use crate::lib_child_support;
 use crate::report::blast_xml::XmlStats;
-
-use super::lib_child_support;
 
 /// The formats of LOSAT Web's call of an argv of `-outfmt 5` (the argv's own first, failing the
 /// call; the outfmt 0, 6 and 7 and the archive that LOSAT Web writes for every run failing alone),
@@ -320,6 +322,69 @@ fn the_archive_of_the_later_search_posts_as_alone() {
     }
 }
 
+// Of a call whose second batch repeats an earlier batch's query (`BATCH_SIZE=1`), the first format
+// of the later search too gives what only its own run writes to its receiver and not to the
+// call's diagnostics, whose lines the caller counts as every format's: here a table's warning of
+// a taxonomy database that is not there, the archive's posts of the replaced bytes of a title,
+// and the queries' result warnings. With the lines of every format's run, each receiver is its
+// format's run alone's text, line by line (line WQA's walk F2, review of PR #2426, L3,
+// 2026-12-26: a third format's same warning came twice).
+#[test]
+fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
+    let test = "the_later_search_gives_its_first_formats_own_lines_to_its_receiver";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for (program, db, query) in DUP2 {
+        let records = records_of(&format!("tests/db_search/q1c/{query}"));
+        let mut text = b">lcl|dup2 first x\x81y title\n".to_vec();
+        text.extend_from_slice(&records[0].1);
+        text.extend_from_slice(b"\n>lcl|qempty no letters\n>lcl|dup2 second\n");
+        text.extend_from_slice(&records[1].1);
+        text.push(b'\n');
+        let fasta = TempFasta(super::support::temp_path(&format!(
+            "scope_spans_first_own_{program}.fa"
+        )));
+        std::fs::write(&fasta.0, text).expect("the query file");
+        let query = fasta.0.display().to_string();
+        let argv = argv_of(program, db, &query);
+        let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+        for (formats, own) in [
+            (["5", six, seven, "11"], &b"axonomy"[..]),
+            (["5", "11", six, "0"], b"Bad char"),
+        ] {
+            let later = assert_later_receivers_as_alone(&argv, &formats);
+            assert!(
+                holds(&later[1], own),
+                "{program} {formats:?}: {}",
+                String::from_utf8_lossy(&later[1])
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
+// The formatter that a format's prolog (outfmt 20) or epilog (outfmt 7) makes warns of a taxonomy
+// database that is not there, as each query's does: a line of that format's run alone, which its
+// receiver holds at any place among BLASTX's formats (it went to the diagnostics from the first
+// format and nowhere from a later one; line WQA's walk F2, 2026-12-27).
+#[test]
+fn blastxs_receivers_hold_the_warnings_of_prologs_and_epilogs() {
+    let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+    let twenty = "20 qseqid sscinames";
+    let (program, db, query) = DUP2[2];
+    let query = format!("tests/db_search/q1c/{query}");
+    let argv = ["losat", program, "-db", db, "-query", &query];
+    for formats in [
+        [seven, six, twenty],
+        [twenty, six, seven],
+        ["0", twenty, seven],
+    ] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
 /// An observer that keeps each query's statistics and the formats whose HSPs it is told of.
 #[derive(Default)]
 struct Seen {
@@ -589,8 +654,8 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 // A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
 // the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
 // place 1; every format failing the call, the library's) fails with the error of the lowest place
-// of those with which its searches fail it (a refusal before the round's reports before one after
-// them), also where the first search's error comes in a context. Each search
+// of those with which its searches fail it, also where the first search's error comes in a
+// context. Each search
 // refuses its formats at `refusing` in their order (its first refusal is its error); the later
 // search runs where its format may come before the first search's error. Until then the call
 // failed with the first search's error (review RV-PR2 finding N1 of line RG-XT item X7-2h: place
@@ -599,20 +664,17 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 #[test]
 fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
-    use crate::report::query_bioseq::AfterRoundReport;
-    // (refusing places, after the round's reports, the first search's context, the call's
-    // error, whether the later search runs)
-    let cases: [(&[usize], &[usize], bool, Option<&str>, bool); 8] = [
-        (&[1, 2], &[], false, Some("place 1"), true),
-        (&[1, 2], &[], true, Some("place 1"), true),
-        (&[2], &[], false, Some("place 2"), true),
-        (&[0, 1, 2], &[], false, Some("place 0"), false),
-        (&[0, 1], &[0], false, Some("place 1"), true),
-        (&[1, 2], &[1], false, Some("place 2"), true),
-        (&[1], &[], false, Some("place 1"), true),
-        (&[], &[], false, None, true),
+    // (refusing places, the first search's context, the call's error, whether the later search
+    // runs)
+    let cases: [(&[usize], bool, Option<&str>, bool); 6] = [
+        (&[1, 2], false, Some("place 1"), true),
+        (&[1, 2], true, Some("place 1"), true),
+        (&[2], false, Some("place 2"), true),
+        (&[0, 1, 2], false, Some("place 0"), false),
+        (&[1], false, Some("place 1"), true),
+        (&[], false, None, true),
     ];
-    for (refusing, after_round, context, expected, later_runs) in cases {
+    for (refusing, context, expected, later_runs) in cases {
         let mut sinks = vec![Vec::new(); 3];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
@@ -637,10 +699,9 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
             searches.push(search);
             let places: &[usize] = if search == 0 { &[0, 2] } else { &[1] };
             for (format, place) in view.formats.iter_mut().zip(places) {
-                let checked = match (refusing.contains(place), after_round.contains(place)) {
-                    (false, _) => Ok(()),
-                    (true, false) => Err(anyhow::anyhow!("place {place}")),
-                    (true, true) => Err(AfterRoundReport(anyhow::anyhow!("place {place}")).into()),
+                let checked = match refusing.contains(place) {
+                    false => Ok(()),
+                    true => Err(anyhow::anyhow!("place {place}")),
                 };
                 match format.refusal.check(checked) {
                     Err(error) if context && search == 0 => {
@@ -651,7 +712,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
             }
             Ok(())
         });
-        let case = format!("{refusing:?} after the round {after_round:?}, context {context}");
+        let case = format!("{refusing:?}, context {context}");
         let error = result.err().map(|error| match error.chain().last() {
             Some(cause) if error.chain().count() > 1 => cause.to_string(),
             _ => error.to_string(),
@@ -668,9 +729,10 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
     }
 }
 
-// An error that replaces a format's error in its search (blastp's error of a format's run alone in
-// place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), given to that format's
-// check, fails the call at that format's place, as the replaced error did: the call of
+// An error that replaces a format's error in its search (a format's run alone's error in place of
+// LOSAT's refusal of its stop, as BLASTP's `alone_stop_errors` gave it until line RG-XT X7-2h unit
+// U1b), given to that format's check, fails the call at that format's place, as the replaced error
+// did: the call of
 // `a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place`, whose first search
 // replaces its error of place 0 or 2, fails with the error of the lowest place that fails, and
 // runs its later search where place 1 may come before. Each format of a search fails the call
@@ -750,15 +812,14 @@ fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
     assert!(!alone.fails_call());
 }
 
-// The later search's posts that the call's diagnostics take after the first search's
-// (`new_posts`) are its posts that do not repeat one of the first's, a post of several lines
-// whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one
-// write) that repeats the first search's goes, and one of another title before it, whose header
-// and byte lines are those of the first search's post, stays whole, also where its title starts
-// like a post's header. A write of several one-line posts (`Warning: ` lines) is each line a post, and a line
-// written in pieces is one post. Until then the later search's lines were matched one by one, so
-// the post of another title kept only its title line (review RV-PR2 finding N2 of line RG-XT item
-// X7-2h).
+// The later search's posts that only its formats' runs alone write (`new_posts`) are its posts
+// that do not repeat one of the first's, a post of several lines whole: the title post of a
+// replaced byte (`Error: (803.7)`, its byte's line and the title, one write) that repeats the
+// first search's goes, and one of another title before it, whose header and byte lines are those
+// of the first search's post, stays whole, also where its title starts like a post's header. A
+// write of several one-line posts (`Warning: ` lines) is each line a post, and a line written in
+// pieces is one post. Until then the later search's lines were matched one by one, so the post of
+// another title kept only its title line (review RV-PR2 finding N2 of line RG-XT item X7-2h).
 #[test]
 fn the_later_search_adds_its_new_posts_whole() {
     use crate::api::local_blast::{new_posts, Posted};
@@ -794,4 +855,6 @@ fn the_later_search_adds_its_new_posts_whole() {
             post("Warning: fam#three")
         )
     );
+    // The first search's posts are all in the later one's.
+    assert_eq!(new_posts(&later, &first), b"");
 }

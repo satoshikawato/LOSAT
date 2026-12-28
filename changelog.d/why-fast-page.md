@@ -1,0 +1,1 @@
+- Manual: adds [Why LOSAT is faster and uses less memory](docs/manual/src/why-faster.md), which explains how LOSAT writes the same output as NCBI BLAST+ faster and in less memory and lists the searches where it is not ahead.

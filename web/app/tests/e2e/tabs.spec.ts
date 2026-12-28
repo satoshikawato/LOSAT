@@ -1,4 +1,4 @@
-// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results, the
+// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results / Candidates / Tools, the
 // results' views (Hits, Dot Plot, Run details, Outputs) and the Outputs' formats. A tablist of
 // tabs, the chosen one aria-selected and the only Tab stop of its list, each controlling a
 // tabpanel that the chosen tab labels; Left and Right (around the ends), Home and End choose (the
@@ -8,6 +8,7 @@ import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { focused } from './support/live';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { chooseRun, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
@@ -38,18 +39,21 @@ async function press(page: Page, key: string, chosen: string): Promise<void> {
   expect(await focused(page)).toBe(chosen);
 }
 
-const MAIN = ['tab-search', 'tab-results', 'tab-tools'];
+const MAIN = ['tab-search', 'tab-results', 'tab-candidates', 'tab-tools'];
 const TOOLS = ['tab-windowmasker', 'tab-masking', 'tab-makeblastdb', 'tab-blast-formatter'];
 const VIEWS = ['results-view-hits', 'results-view-outputs', 'results-view-details'];
 const PROTEIN = 'MKLVVLAAGGHHKLMKLVVLAAGGHHKLMSTNPKPQRKTKRNTNRRPQDVKFPGG';
 
-test('Search, Results, Tools and its sub-tabs, and the results views are tabs that the arrow keys reach; the output format is a select', async ({ page }) => {
+test('Search, Results, Candidates, Tools and its sub-tabs, and the results views are tabs that the arrow keys reach; the output format is a select', async ({ page }) => {
   await openSearch(page);
   await expectTabs(page, 'Main', MAIN, 'tab-search');
   await page.getByTestId('tab-search').focus();
   await press(page, 'ArrowRight', 'tab-results');
   await expectTabs(page, 'Main', MAIN, 'tab-results');
   await expect(page.getByTestId('results-panel')).toBeVisible();
+  await press(page, 'ArrowRight', 'tab-candidates');
+  await expectTabs(page, 'Main', MAIN, 'tab-candidates');
+  await expect(page.getByTestId('candidates')).toBeVisible();
   await press(page, 'ArrowRight', 'tab-tools');
   await expectTabs(page, 'Main', MAIN, 'tab-tools');
   await expectTabs(page, 'Tools', TOOLS, 'tab-windowmasker');
@@ -170,8 +174,7 @@ async function pressSearchDuring(page: Page, change: () => Promise<void>, scroll
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-test('a press on the Search tab while a run’s results are read is a click: the page does not move', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a press on the Search tab while a run’s results are read is a click: the page does not move', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await heldRun(page);
   await submit(page);
   await expect(page.getByTestId('run-status')).toBeVisible();
@@ -182,8 +185,7 @@ test('a press on the Search tab while a run’s results are read is a click: the
   });
 });
 
-test('a press on the Search tab while the run is cancelled is a click: its shorter message does not move the page', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a press on the Search tab while the run is cancelled is a click: its shorter message does not move the page', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await heldRun(page);
   await submit(page);
   await expect(page.getByTestId('run-status')).toBeVisible();
@@ -196,8 +198,7 @@ test('a press on the Search tab while the run is cancelled is a click: its short
   });
 });
 
-test('a press on the Search tab while another run is shown is a click: the shorter page does not move', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a press on the Search tab while another run is shown is a click: the shorter page does not move', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await heldRun(page);
   await submit(page);
   await page.getByTestId('run-status-cancel').click();

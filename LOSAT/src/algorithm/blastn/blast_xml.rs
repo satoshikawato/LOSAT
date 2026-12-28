@@ -284,7 +284,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| xml.subjects.joins(previous, s_idx),
+                |first, s_idx| xml.subjects.joins(first, s_idx),
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;

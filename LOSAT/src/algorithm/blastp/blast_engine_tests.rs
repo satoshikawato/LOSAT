@@ -4139,6 +4139,7 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     let (letters, records) = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
         |rank, ordinal, end| {
             reads.push((rank, ordinal, end));
             Ok(encode_protein_sequence(&vec![b'A'; end]))
@@ -4189,6 +4190,34 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+// A query-anchored section shows the subjects of one Bioseq in one row, whose letters are those of
+// one of them (line WQA item D63-sh1, H2 of review r8 of #2271; line WPUB, review 12 B3,
+// `PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a holder's letters reach as far as the
+// HSPs of every subject that shows its Bioseq, the holder's own among them, not to the end of one
+// subject's HSPs, where the row wrote gaps for the others' letters.
+#[test]
+fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
+    let hit_lists = two_batch_hit_lists();
+    // Subjects 2 and 5 of ordinal ids 12 and 15: the holder of each, and the end of its letters in
+    // the reports of query 0 (to residues 4 and 3) and of all (to residues 7 and 3).
+    let own = [10, 11, 12, 13, 14, 15];
+    let ends = |held: &[(usize, u32)], queries: std::ops::Range<usize>| {
+        let reads = report_prep::BioseqReads::new(&own, None, held.iter().copied());
+        let ends = reads.ends(std::iter::once(&hit_lists[queries]));
+        let ends = ends.into_iter().map(|((_, ordinal), end)| (ordinal, end));
+        ends.collect::<Vec<_>>()
+    };
+    // Another sequence for each: each to its own subject's end.
+    assert_eq!(ends(&[(2, 1), (5, 0)], 0..4), [(0, 3), (1, 7)]);
+    // One sequence for both.
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..4), [(1, 7)]);
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..1), [(1, 4)]);
+    // Subject 2's sequence for subject 5.
+    assert_eq!(ends(&[(5, 12)], 0..4), [(12, 7)]);
+    assert_eq!(ends(&[], 0..4), []);
+}
+
 // The tables read the record and length of a holder that the reports of some query batches only
 // write for a subject (line DBID hlb step 2c, `report_prep::HeldLetters::batch_holder`) by the
 // pair of each query of those batches whose list reports the subject, and a found query's pair
@@ -4205,6 +4234,7 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     let pairs = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
         |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
     )
     .unwrap();
@@ -4251,12 +4281,12 @@ fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
     assert_eq!(second[1], (3, b));
 }
 
-// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2)
-// and the tables whose fields look no taxonomy name up (outfmt 6, 7, 10 and the custom ones; step
-// 2c) read a subject's record by the pair of a query and the subject: with any other format the
-// records of some query batches only are refused (`report_prep::refuse_scoped_records`): the
-// organism report (18), a table of a taxonomy name, BLAST XML (5), XML2 and JSON (13 to 16), the
-// Seq-align formats and the archive (8, 9, 11 and 12).
+// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2),
+// the tables (outfmt 6, 7, 10 and the custom ones; step 2c), their taxonomy names and the organism
+// report (18; step 2c-tax) read a subject's record by the pair of a query and the subject, and the
+// Seq-align formats and the archive (8, 9, 11 and 12; step 2c-sa) the subject's own ids: with BLAST
+// XML (5), XML2 and JSON (13 to 16), which read the names of each rank, the records of some query
+// batches only are refused (`report_prep::refuse_scoped_records`).
 #[test]
 fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
     use crate::algorithm::blastp::tabular::custom_tabular_spec;
@@ -4272,13 +4302,10 @@ fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_ran
         BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
     };
     assert!(!reads_records_by_rank(&[]));
-    assert!(!reads_records_by_rank(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Pairwise(anchored),
-    ]));
     for app in [BlastpApp::Blastp, BlastpApp::Psiblast] {
-        assert!(!reads_records_by_rank(&[
+        let by_pair = [
             BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Pairwise(anchored),
             BlastpReport::Text(OutputFormat::Tabular),
             BlastpReport::Text(OutputFormat::TabularWithComments),
             custom("10", app),
@@ -4286,35 +4313,33 @@ fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_ran
                 "6 qseqid sseqid sacc saccver sallseqid stitle salltitles slen sgi staxid staxids",
                 app,
             ),
-        ]));
-        for names in [
-            "18",
-            "6 sseqid sscinames",
-            "7 scomname",
-            "10 sblastnames",
-            "6 sskingdoms",
-        ] {
+            custom("18", app),
+            custom("6 sseqid sscinames", app),
+            custom("7 scomname", app),
+            custom("10 sblastnames", app),
+            custom("6 sskingdoms", app),
+            BlastpReport::Seqalign(SerialFormat::AsnText),
+            BlastpReport::Seqalign(SerialFormat::AsnBinary),
+            BlastpReport::Seqalign(SerialFormat::Json),
+            BlastpReport::Archive,
+        ];
+        for outfmt in &by_pair {
             assert!(
-                reads_records_by_rank(&[
-                    BlastpReport::Text(OutputFormat::Tabular),
-                    custom(names, app)
-                ]),
-                "{names}"
+                !reads_records_by_rank(std::slice::from_ref(outfmt)),
+                "{outfmt:?}"
             );
         }
-    }
-    for by_rank in [
-        BlastpReport::Xml,
-        BlastpReport::Xml2(Xml2Kind::Single16),
-        BlastpReport::Xml2(Xml2Kind::Files13),
-        BlastpReport::Seqalign(SerialFormat::AsnText),
-        BlastpReport::Seqalign(SerialFormat::Json),
-        BlastpReport::Archive,
-    ] {
-        assert!(
-            reads_records_by_rank(&[BlastpReport::Pairwise(PairwiseView::Pairwise), by_rank]),
-            "{by_rank:?}"
-        );
+        assert!(!reads_records_by_rank(&by_pair));
+        for by_rank in [
+            BlastpReport::Xml,
+            BlastpReport::Xml2(Xml2Kind::Single16),
+            BlastpReport::Xml2(Xml2Kind::Files13),
+        ] {
+            assert!(
+                reads_records_by_rank(&[custom("18", app), by_rank]),
+                "{by_rank:?}"
+            );
+        }
     }
 }
 
@@ -4650,6 +4675,7 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
     let section = |prefetch| DomainResults {
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         scope_next: None,
         before_prefetch: prefetch == DomainPrefetch::None,
         db_walk: None,
@@ -4689,6 +4715,7 @@ fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_p
     reports.domain_results = Some(DomainResults {
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         scope_next: None,
         before_prefetch: true,
         db_walk: None,

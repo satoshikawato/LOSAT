@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope, AlonePosts,
     ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
-    ReportOutputs, RunFiles, StrategyFile,
+    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, LaterPosts, OutputSink,
+    PairwiseHit, ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -2082,12 +2082,15 @@ struct Searched {
     /// The formats that failed alone (`FormatRefusal::FailsAlone`): each one's stream and
     /// refusal, in the order of the formats. Their streams stay empty.
     refused: Vec<(u32, Failed)>,
-    /// By format: what the CLI's standard error of a format after the first has of its queries'
-    /// reports where the first format, a structured one, does not write the queries' warnings
-    /// (`ReportOutputs::later_warnings`): each format's own text, up to where its report stopped
-    /// if it failed alone, for stream 3 where the run completes (`search_all`, which keeps each
-    /// line once).
-    later: Vec<Vec<u8>>,
+    /// By format (the first too): what the CLI's run of the format alone writes to its standard
+    /// error with its reports (`ReportOutputs::later_warnings`), up to where its report stopped if
+    /// it failed alone: what the reports of a format wrote to the search's warnings is noted as a
+    /// copy of them (`LaterPosts::copies`, the first written format's lines), the other lines the
+    /// search does not write. For stream 3 where the run completes (`search_all`,
+    /// `Diagnostics::format`), counted on top of the lines that the run of every format of the
+    /// search writes (`Diagnostics::shared`); a format's `alone`, where it has one, in place of
+    /// both (`Diagnostics::alone`).
+    later: Vec<LaterPosts>,
 }
 
 impl Searched {
@@ -2151,7 +2154,7 @@ fn search(
         writers.iter().map(StreamWriter::position).collect(),
     );
     let mut collected: Vec<std::sync::Arc<Vec<PairwiseHit>>> = Vec::new();
-    let mut later = vec![Vec::new(); formats.len()];
+    let mut later = vec![LaterPosts::default(); formats.len()];
     // Outfmt 13 and 14: the master file goes to memory and the side files to a ZIP archive on the
     // format's stream, to which the master file is added after the run (`ArchivedFiles`).
     let mut archives: Vec<Option<(Vec<u8>, Arc<ArchivedFiles>)>> = formats
@@ -2329,9 +2332,10 @@ fn search(
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
     // run alone (`rerun_archives`: of no other format, with the command of the archive's rerun)
-    // writes the rest of it to the same stream. The standard error of that run is the archive's run
-    // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
-    // (`Searched::later`). An error of that run fails the archive alone.
+    // writes the rest of it to the same stream. That run's standard error is the archive's text of
+    // stream 3 in place of what the shared search posted of it (`LaterPosts::alone`), also where the
+    // run fails: its reads may differ from the shared search's. An error of that run fails the
+    // archive alone.
     if let (Ok(()), Some(position)) = (&outcome, joined) {
         let written = writers[position]
             .position()
@@ -2352,7 +2356,7 @@ fn search(
                     refusals[position] = Some(losat::web_adapter::alone_command_error(error))
                 }
                 Ok(rerun) => {
-                    let mut own = Vec::new();
+                    let (mut whole, mut receiver) = (Vec::new(), [LaterPosts::default()]);
                     let archive = (
                         formats[position].outfmt.as_bytes(),
                         &mut writers[position],
@@ -2361,11 +2365,13 @@ fn search(
                     let result = losat::web_adapter::rerun_archives(
                         rerun,
                         vec![archive],
-                        &mut own,
+                        &mut whole,
+                        Some(&mut receiver),
                         None,
                         |command, outputs| run_search(command, outputs).0,
                     );
-                    later[position] = own;
+                    let [LaterPosts { own, .. }] = receiver;
+                    later[position].alone = Some(AlonePosts { whole, own });
                     refusals[position] = result.err();
                 }
             },
@@ -3161,16 +3167,18 @@ fn search_all(
     // where the run's messages go nowhere (`CallerSink::add`), each text once (`Diagnostics`), for
     // the argv's own search and then the other: the lines of the other search's warnings that stream
     // 3 does not hold yet, then, format by format in the search's order, what the CLI's run of
-    // that format adds: the formatting handler's warnings of a format after the first of the
-    // search (which the search does not write: `handler_warnings`), the queries' warnings that it
-    // writes where the search's first format, a structured one, writes none (`Searched::later`),
-    // and its refusal if it failed alone; a search that failed alone (its formats are empty) adds
-    // the handler's warnings and its error (line WQA's sweep, D3 review r2, 2026-11-19; the order by
-    // format: review r1 of the later formats' warnings, L1, 2026-11-20). Each stream that failed,
-    // alone or with its search, is signalled with the place where the sink wrote its error (stream
-    // 9, also where no chunk of it was sent: the host tells which outputs a run could not write,
-    // and where their errors are, from these signals alone; line WQA's sweep, D7, 2026-11-19 and
-    // 2026-11-20).
+    // that format adds (`Diagnostics::format`): beyond the lines that the run of every format of
+    // the search writes (`Diagnostics::shared`), the formatting handler's warnings of a format
+    // after the first of the search (which the search does not write: `handler_warnings`), what
+    // its reports write (`Searched::later`: the queries' warnings where it writes them, its
+    // writer's lines; of a joined archive that its run alone ended, the standard error of that
+    // run, `Diagnostics::alone`), and its refusal if it failed alone; a search that failed alone
+    // (its formats are empty) adds the handler's warnings and its error (line WQA's sweep, D3
+    // review r2, 2026-11-19; the order by format: review r1 of the later formats' warnings, L1,
+    // 2026-11-20). Each stream that failed, alone or with its search, is signalled with the place
+    // where the sink wrote its error (stream 9, also where no chunk of it was sent: the host tells
+    // which outputs a run could not write, and where their errors are, from these signals alone;
+    // line WQA's sweep, D7, 2026-11-19 and 2026-11-20).
     if !streamed {
         let _ = diagnostics.write_all(&outcomes[own].1);
     }
@@ -3193,14 +3201,29 @@ fn search_all(
                 }
             }
             Ok(done) => {
+                let copied = done.later.iter().flat_map(LaterPosts::copies);
+                let shared = Diagnostics::shared(warnings, &handlers[position][0], copied);
                 for (index, output) in groups[position].iter().enumerate() {
-                    if index > 0 {
-                        texts.warnings(&handlers[position][index], diagnostics);
+                    // The CLI's run of the format: the lines of every format's run, its
+                    // formatting handler's (the search writes its first format's) and what its
+                    // reports write, as far as its report went (line WQA's sweep, D3 review r3,
+                    // 2026-11-19: the queries' warnings that a structured first format does not
+                    // write were lost; walk F2, plan C', 2026-12-24: a line that the run of every
+                    // format writes too was dropped).
+                    let handler = match index {
+                        0 => &[][..],
+                        _ => &handlers[position][index],
+                    };
+                    let posts = &done.later[index];
+                    match &posts.alone {
+                        Some(alone) => {
+                            texts.alone(&shared, &handlers[position][index], alone, diagnostics);
+                            // A format that the search served beside a first one that ended in its
+                            // run alone has no handler's line in its text (`LaterPosts::alone`).
+                            texts.warnings(handler, diagnostics);
+                        }
+                        None => texts.format(&shared, [handler, &posts.own], diagnostics),
                     }
-                    // The queries' warnings that a structured first format does not write and
-                    // this format's run writes, as far as its report went (line WQA's sweep, D3
-                    // review r3, 2026-11-19: they were lost).
-                    texts.warnings(&done.later[index], diagnostics);
                     let refused = done
                         .refused
                         .iter()
@@ -3333,23 +3356,27 @@ impl std::io::Write for Kept<'_> {
     }
 }
 
+/// Lines of a text, each with the number of times the text holds it (`Diagnostics`).
+type LineCounts<'t> = std::collections::HashMap<&'t [u8], usize>;
+
 /// Stream 3 of a run that completes (`search_all`, docs/web/abi_v2.md §5): the CLI's standard
 /// error for the argv, then what that of the other formats adds, where each text comes once. The
 /// other search writes only the lines of its warnings that stream 3 does not hold yet: the reader's
 /// and the queries' warnings, which every search of the run writes (up to the place where its
 /// formats end), come with the argv's search, and so does a formatting handler's line that both
-/// searches write (`Examining 5 or more matches`). Each format after the argv's own one then
-/// adds (in the other search, its first format too), in the search's order, its formatting handler's lines, what its run writes with its
-/// queries' reports where the argv's format is a structured one (`Searched::later`: the queries'
-/// warnings; BLASTX: every line of its reports' standard error), and its refusal where it failed
-/// alone (every format of the other search fails alone), each where stream 3 does not hold it;
-/// the error of a search that failed follows that
-/// search's warnings. An error or a refusal comes once as a whole text (streams 6 and 7 of a
+/// searches write (`Examining 5 or more matches`). Each format of a search then adds, in the
+/// search's order, the lines of the CLI's run of it that stream 3 does not hold
+/// (`Diagnostics::format`): the lines that the run of every format of the search writes
+/// (`Diagnostics::shared`), its formatting handler's lines, what its reports write
+/// (`Searched::later`: the queries' warnings where it writes them, its writer's lines; or what the
+/// format's run alone wrote, `Diagnostics::alone`), and then its refusal where it failed
+/// alone (every format of the other search fails alone); the error of a search that failed follows
+/// that search's warnings. An error or a refusal comes once as a whole text (streams 6 and 7 of a
 /// search stop at the same row). What is added goes where the sink writes it (`CallerSink::add`,
 /// `CallerSink::error`).
 struct Diagnostics<'t> {
     /// The lines that stream 3 holds, with the number of times it holds each.
-    lines: std::collections::HashMap<&'t [u8], usize>,
+    lines: LineCounts<'t>,
     /// The errors that the run holds, each with the place where the sink wrote it (`emit::place`).
     errors: Vec<(&'t [u8], u32)>,
 }
@@ -3358,7 +3385,7 @@ impl<'t> Diagnostics<'t> {
     /// Stream 3 after the lines `first` of the argv's own search (`search_all`).
     fn after(first: &'t [u8]) -> Self {
         let mut texts = Diagnostics {
-            lines: std::collections::HashMap::new(),
+            lines: LineCounts::new(),
             errors: Vec::new(),
         };
         texts.hold(first);
@@ -3372,24 +3399,104 @@ impl<'t> Diagnostics<'t> {
         }
     }
 
-    /// The warnings `text` of the other search, or of the formatting handler for a format after
-    /// the first of its search: a line is added by `sink` (`CallerSink::add`) where `text` has it
-    /// more times than stream 3 holds it (its n-th copy of a line repeats the n-th copy that
-    /// stream 3 holds).
+    /// The warnings `text` of the other search, or of the formatting handler for a format of a
+    /// search that failed: a line is added by `sink` (`CallerSink::add`) where `text` has it more
+    /// times than stream 3 holds it (its n-th copy of a line repeats the n-th copy that stream 3
+    /// holds).
     fn warnings(&mut self, text: &'t [u8], sink: &mut CallerSink<'_>) {
-        let mut copies: std::collections::HashMap<&'t [u8], usize> =
-            std::collections::HashMap::new();
-        for line in text.split_inclusive(|&byte| byte == b'\n') {
-            let copy = copies.entry(line).or_default();
+        for line in self.added(&LineCounts::new(), [text, &[]]) {
+            sink.add(line);
+        }
+    }
+
+    /// The lines that the CLI's run of every format of a search writes (`search_all`): the
+    /// search's warnings `warnings` without the lines of its first format's formatting handler,
+    /// `handler`, and those that its formats' reports wrote there, which their receivers note as
+    /// copies (`copied`, `LaterPosts::copies` of every format), each line as many times as `warnings` holds it
+    /// beyond them (`common_lines`, `ReportOutputs::later_warnings`; line WQA's walk F2, plan C', 2026-12-24).
+    fn shared<'c>(
+        warnings: &'t [u8],
+        handler: &'c [u8],
+        copied: impl IntoIterator<Item = &'c [u8]>,
+    ) -> LineCounts<'t> {
+        let mut shared = LineCounts::new();
+        let one_formats = std::iter::once(handler).chain(copied);
+        for line in common_lines(warnings, one_formats) {
+            *shared.entry(line).or_default() += 1;
+        }
+        shared
+    }
+
+    /// What the CLI's run of a format of a search adds to stream 3: its text is the lines `shared`
+    /// that the run of every format of the search writes (`Diagnostics::shared`), which stream 3
+    /// holds as many times already (it holds the search's warnings), and the lines of `texts`
+    /// (the format's formatting handler's where the search does not write them, what its reports
+    /// write, `Searched::later`), whose n-th copy of a line comes after the `shared` copies of it:
+    /// a copy beyond those that stream 3 holds is added by `sink` (`CallerSink::add`).
+    fn format(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2], sink: &mut CallerSink<'_>) {
+        let held = |line: &[u8]| self.lines.get(line).copied().unwrap_or(0);
+        debug_assert!(shared.iter().all(|(line, &count)| held(line) >= count));
+        for line in self.added(shared, texts) {
+            sink.add(line);
+        }
+    }
+
+    /// What the run alone `alone` of a search's format adds to stream 3, `handler` being
+    /// the format's formatting handler's lines: the run's whole text, in its order, counted after
+    /// the lines `shared` that it did not write itself (`Diagnostics::unwritten`).
+    fn alone(
+        &mut self,
+        shared: &LineCounts<'t>,
+        handler: &[u8],
+        alone: &'t AlonePosts,
+        sink: &mut CallerSink<'_>,
+    ) {
+        let unwritten = Self::unwritten(shared, handler, alone);
+        self.format(&unwritten, [&alone.whole, &[]], sink);
+    }
+
+    /// The lines `shared` of a search (`Diagnostics::shared`) beyond those that the run alone
+    /// `alone` of a format wrote itself, its handler's lines `handler` and its reports'
+    /// left out. Counted after them, the run's text holds a line as many times as the archive's
+    /// own lines hold it on top of the most that the search or that run has of it: a warning that
+    /// both wrote comes once, one that the run alone wrote is added, and a line of the archive's
+    /// own that equals one of the search's is a further copy.
+    fn unwritten(shared: &LineCounts<'t>, handler: &[u8], alone: &AlonePosts) -> LineCounts<'t> {
+        let own = Diagnostics::shared(&alone.whole, handler, [alone.own.as_slice()]);
+        shared
+            .iter()
+            .map(|(&line, &count)| {
+                (
+                    line,
+                    count.saturating_sub(own.get(line).copied().unwrap_or(0)),
+                )
+            })
+            .collect()
+    }
+
+    /// The lines of `texts` that stream 3 does not hold yet, in their order, counted after the
+    /// lines `shared` (`Diagnostics::format`); stream 3 holds them after (each line as many times
+    /// as the most that a text of it holds).
+    fn added(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2]) -> Vec<&'t [u8]> {
+        let mut copies = LineCounts::new();
+        let mut added = Vec::new();
+        let lines = texts
+            .into_iter()
+            .flat_map(|text| text.split_inclusive(|&byte| byte == b'\n'));
+        for line in lines {
+            let copy = copies
+                .entry(line)
+                .or_insert_with(|| shared.get(line).copied().unwrap_or(0));
             *copy += 1;
             if *copy > self.lines.get(line).copied().unwrap_or(0) {
-                sink.add(line);
+                added.push(line);
             }
         }
         for (line, copies) in copies {
             let held = self.lines.entry(line).or_default();
             *held = (*held).max(copies);
         }
+        added
     }
 
     /// An error of a search, or a refusal of a format that failed alone, `failed`: written by
@@ -8591,5 +8698,103 @@ pub(crate) mod tests {
             diagnostics_of(&written),
             format!("{warning}{ignored}{tabular}")
         );
+    }
+
+    /// Stream 3's count of a later format's lines (`Diagnostics::shared`, `Diagnostics::format`):
+    /// the CLI's text of a format is the lines that the run of every format of the search writes
+    /// and its own (its formatting handler's, what its reports write), so a line of its own adds
+    /// a copy beyond those that the search's warnings hold of it without the first format's own
+    /// (line WQA's walk F2, plan C', 2026-12-24).
+    #[test]
+    fn a_later_format_counts_its_lines_on_top_of_those_that_every_formats_run_writes() {
+        /// What a format of the texts `texts` adds after the search's warnings `warnings`, whose
+        /// first format's handler wrote `handler` and whose receivers hold the copies `copied`.
+        fn added<'t>(
+            warnings: &'t [u8],
+            handler: &[u8],
+            copied: &[&[u8]],
+            texts: [&'t [u8]; 2],
+        ) -> Vec<u8> {
+            let shared = Diagnostics::shared(warnings, handler, copied.iter().copied());
+            Diagnostics::after(warnings).added(&shared, texts).concat()
+        }
+        // F2: the strategy's posts (every format's run writes them) end with the title's line,
+        // which the archive's post ends with too: the archive adds its post whole.
+        let posts = b"Warning: Bad char\n  in string\nx\xc3\xa9y title\n".repeat(8);
+        let archive: &[u8] = b"Warning: Bad char in archive\nx\xc3\xa9y title\n";
+        assert_eq!(added(&posts, b"", &[b""], [b"", archive]), archive);
+        // The first format's lines are its own, not every format's: BLASTX's `Error pre-fetching
+        // sequence data` of each of 2 batches, written by the reports of a structured first
+        // format and of a later format 0 alike, adds nothing.
+        let prefetch: &[u8] = b"Error pre-fetching sequence data\n";
+        let reader: &[u8] = b"Warning: reader\n";
+        let warnings = [reader, prefetch, prefetch].concat();
+        let twice = prefetch.repeat(2);
+        assert_eq!(added(&warnings, b"", &[&twice], [b"", &twice]), b"");
+        // A third batch of the later format alone adds its third copy.
+        assert_eq!(
+            added(&warnings, b"", &[&twice], [b"", &prefetch.repeat(3)]),
+            prefetch
+        );
+        // The first format's formatting handler's lines are its own too; a later format's line
+        // of its handler and the same line of its reports are two copies.
+        let handler: &[u8] = b"Warning: handler\n";
+        let warnings = [reader, handler].concat();
+        assert_eq!(added(&warnings, handler, &[b""], [b"", handler]), b"");
+        assert_eq!(
+            added(&warnings, handler, &[b""], [handler, handler]),
+            handler
+        );
+        // A receiver's copy of a line that the warnings do not hold takes none of theirs, and
+        // more copies than they hold leave none.
+        assert_eq!(
+            added(reader, b"", &[b"Warning: other\n"], [b"", reader]),
+            reader
+        );
+        assert_eq!(added(reader, b"", &[reader, reader], [b"", reader]), b"");
+    }
+
+    /// Stream 3's count of the run alone of a joined archive (`Diagnostics::alone`): the lines
+    /// that it alone wrote, beside its reports too, are added once, in its order, and its reports'
+    /// lines count on top of the lines of every format's run (review of #2426, L2, 2026-12-27:
+    /// what the run wrote beside its reports was dropped).
+    #[test]
+    fn a_joined_archives_own_run_adds_the_lines_that_the_search_lacks() {
+        /// What the archive's own run adds, which wrote `text`, its handler `handler` and its
+        /// reports `later` of it, after a search that wrote `warnings`, all of them the lines of
+        /// every format's run.
+        fn added(warnings: &[u8], text: &[u8], handler: &[u8], later: &[u8]) -> Vec<u8> {
+            let alone = AlonePosts {
+                whole: text.to_vec(),
+                own: later.to_vec(),
+            };
+            let shared = Diagnostics::shared(warnings, b"", [&b""[..]]);
+            let mut start = start(
+                &["blastp", "-query", "q", "-subject", "s"],
+                &crate::files::registry_files(),
+                &RunFiles::receiver(Arc::new(NoFiles(SearchRunFiles::default()))),
+                &mut std::io::sink(),
+            )
+            .unwrap_or_else(|(message, _)| panic!("{message}"));
+            let mut stream_3 = Vec::new();
+            Diagnostics::after(warnings).alone(
+                &shared,
+                handler,
+                &alone,
+                &mut start.sink(&mut stream_3),
+            );
+            stream_3
+        }
+        // A warning of its reads that the search lacks, and one that the search wrote fewer times.
+        assert_eq!(added(b"a\n", b"a\nb\n", b"", b""), b"b\n");
+        assert_eq!(added(b"a\n", b"a\nb\na\n", b"", b""), b"b\na\n");
+        // One that the search wrote as many times or more adds nothing.
+        assert_eq!(added(b"a\na\n", b"a\n", b"", b""), b"");
+        // Its reports' and its handler's lines count on top of the search's, whether the run
+        // repeats those or not, and come at their places among the run's other lines.
+        assert_eq!(added(b"t\n", b"t\np\nt\n", b"", b"p\nt\n"), b"p\nt\n");
+        assert_eq!(added(b"t\n", b"b\nt\np\n", b"", b"t\np\n"), b"b\nt\np\n");
+        assert_eq!(added(b"t\nt\n", b"t\nt\n", b"", b"t\n"), b"t\n");
+        assert_eq!(added(b"t\n", b"t\nb\n", b"t\n", b""), b"t\nb\n");
     }
 }

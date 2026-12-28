@@ -23,7 +23,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
-use crate::report::x_pairwise_par::{HitKey, QueryGroup, QuerySections};
+use crate::report::x_pairwise_par::{DisplayAt, HitKey, QueryGroup, QuerySections};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -193,11 +193,10 @@ impl<'a> RoundSections<'a> {
         (query, self.found.parsed_of(self.parsed_subjects, query))
     }
 
-    /// The description-table label of the line of subject `s_idx`, one that hit `key` of `group`
-    /// shows (`BlastpSections::head`): the hit's own line's (`QueryGroup::description_subject`), or
-    /// that of a line of the two-part table, which starts with another subject's HSP where a part
-    /// does not hold the hit's first (`x_pairwise_par::two_part_lines`). A found query's record
-    /// stands in its place (`pairwise::FoundRecords::parsed_in_hit`).
+    /// The description-table label of a line of hit `key` of `group` (`BlastpSections::head`), that
+    /// of the line's subject `s_idx` (`QueryGroup::description_subject`; in the two-part table the
+    /// subject of the line's own first HSP): a found query's record in its place
+    /// (`pairwise::FoundRecords::parsed_in_hit`).
     fn label(&self, group: &QueryGroup<'_>, key: HitKey, s_idx: u32) -> super::DescriptionLabel {
         let title = group.subject_title(key, s_idx);
         let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
@@ -221,7 +220,8 @@ impl<'a> RoundSections<'a> {
     /// HSPs, and `-num_descriptions 0` keeps the first: `x_pairwise_par::two_part_lines`, which
     /// also gives the subjects whose description lines the table shows to the refusals and the
     /// loads decided before it, `x_pairwise_par::described_subjects`); each part is a table of its
-    /// own over its HSPs (its own column widths), whose rows are its subjects; then the blank line
+    /// own over its HSPs (its own column widths), whose rows are its subjects, those that follow
+    /// each other in the part and whose ids match in one row; then the blank line
     /// of `x_DisplayDeflines`. `x_ConfigCShowBlastDefline` is called without the number of
     /// descriptions, so neither part leaves its header out.
     fn write_two_part_table<W: Write>(
@@ -233,10 +233,10 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         let [repeated, new] = crate::report::x_pairwise_par::two_part_lines(
             group.hsps(),
+            |hit| hit.hit.s_idx,
             self.report.num_descriptions,
-            |(_, hit): &(HitKey, &PairwiseHit)| hit.hit.s_idx,
-            |own| found_before.get(own as usize).copied().unwrap_or(false),
-            crate::report::db_subject::rank_search_joins(self.parsed_subjects).1,
+            found_before,
+            |previous, s_idx| self.rejoins(previous, s_idx),
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
         writeln!(writer)?;
@@ -261,7 +261,7 @@ impl<'a> RoundSections<'a> {
         &self,
         writer: &mut W,
         group: &QueryGroup<'_>,
-        part: &[(u32, Vec<(HitKey, &PairwiseHit)>)],
+        part: &[(HitKey, Vec<&PairwiseHit>)],
         repeat_pass: bool,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
@@ -273,14 +273,12 @@ impl<'a> RoundSections<'a> {
                 writer,
             )?;
         }
-        // Each line's first HSP's hit, whose titles the line's subject is among.
         let rows: Vec<(HitKey, Option<&PairwiseHit>, f64)> = part
             .iter()
-            .map(|(_, line)| {
-                let hits: Vec<&PairwiseHit> = line.iter().map(|&(_, hit)| hit).collect();
+            .map(|(key, hits)| {
                 (
-                    line[0].0,
-                    shown_hsp(&hits),
+                    *key,
+                    shown_hsp(hits),
                     hits.iter().map(|hit| hit.hit.bit_score).sum(),
                 )
             })
@@ -319,7 +317,16 @@ impl<'a> RoundSections<'a> {
             )?;
         }
         writeln!(writer)?;
-        let subjects: Vec<u32> = part.iter().map(|&(s_idx, _)| s_idx).collect();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:525-548
+        // `x_SplitSeqAlign` puts each Seq-align in a part by its own id, so a line loads, and is
+        // named by, the subject of its own first HSP (`x_pairwise_par::described_subjects`).
+        let subjects: Vec<u32> = part
+            .iter()
+            .map(|(key, hits)| {
+                hits.first()
+                    .map_or_else(|| group.description_subject(*key), |hit| hit.hit.s_idx)
+            })
+            .collect();
         let end = html.and_then(|html| html.end(&subjects));
         for (index, ((key, best, _), &s_idx)) in rows.iter().zip(&subjects).enumerate() {
             // Each line loads its subject (`write_description_table`).
@@ -343,24 +350,25 @@ impl<'a> RoundSections<'a> {
     /// The alignments of hit `key` in a PHI-BLAST round (`phi_round`): all its HSPs, their rows
     /// with the query feature of `decoration` (`phi_round::PatternRow`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2189
+    #[allow(clippy::too_many_arguments)]
     fn phi_subject<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
         key: HitKey,
+        display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
         decoration: &D,
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
-        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            (&parsed, self.found),
+            (self.parsed_subjects, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,
@@ -368,6 +376,7 @@ impl<'a> RoundSections<'a> {
             key,
             0..group.subject_hits[&key].len(),
             HtmlRowMasks::new(None, 0),
+            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
             place,
             decoration,
         )
@@ -459,6 +468,13 @@ impl QuerySections for RoundSections<'_> {
         joins(previous, s_idx)
     }
 
+    /// `BlastpSections::rejoins`: the lines of the two-part table ask it (`write_two_part_table`;
+    /// a search's rounds are not sorted).
+    fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
+        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        rejoins(previous, s_idx)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
     /// `Results from round N`, `\n\n`, the query's header, then "No hits found" and the footer,
     /// or the description table (in two parts after a round whose inclusion set is not empty)
@@ -546,15 +562,15 @@ impl QuerySections for RoundSections<'_> {
         group: &QueryGroup<'_>,
         key: HitKey,
         part: std::ops::Range<usize>,
+        display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            (&parsed, self.found),
+            (self.parsed_subjects, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,
@@ -562,6 +578,7 @@ impl QuerySections for RoundSections<'_> {
             key,
             part,
             HtmlRowMasks::new(None, 0),
+            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
             place,
             &super::PlainRows,
         )

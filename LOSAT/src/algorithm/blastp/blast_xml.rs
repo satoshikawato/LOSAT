@@ -1037,7 +1037,7 @@ fn call_hits<'c>(
     hit_ranges(
         lists,
         |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-        |hit_first, s_idx| subjects.joins(hit_first, s_idx),
+        |first, s_idx| subjects.joins(first, s_idx),
     )
     .into_iter()
     .map(|range| {

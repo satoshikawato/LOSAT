@@ -1737,16 +1737,19 @@ impl Utf8Read {
     /// NCBI's warning of this read, with the post prefix `program` (the lower-case program
     /// name, `[blastp]`; `None`: none), where the run of `db` has not posted it (`SeqDb::take_utf8_post`):
     /// the posts that a program writes there (`Posts::write` makes it a message of a BLAST
-    /// archive), `None` once posted.
+    /// archive), `None` once posted. It comes once per process, so the run alone of a later format
+    /// that posted it at a load before (`SeqDb::utf8_answers`) does not post it here
+    /// (`Posts::once`).
     pub(crate) fn post(
         &self,
         db: &SeqDb,
         program: Option<&str>,
     ) -> Option<crate::report::diag_log::Posts> {
         db.take_utf8_post().then(|| {
-            crate::report::diag_log::Posts::of_lines(crate::seqid::ber::utf8_string_warning(
-                program, &self.path,
-            ))
+            crate::report::diag_log::Posts::once(
+                crate::seqid::ber::utf8_string_warning(program, &self.path),
+                db.utf8_answers(),
+            )
         })
     }
 
@@ -1767,7 +1770,8 @@ impl Utf8Read {
     /// `archive_prefetches`: a run of the archive alone prefetches too,
     /// `PrefetchFormat::reads_at`), the warning of this read for that archive alone
     /// (`Posts::archive_alone`, which shows nothing on the diagnostics: `Posts::has_text` tells
-    /// the post of `post`), once. The one producer of both.
+    /// the post of `post`), once; with the later formats' answers that posted it at a load of
+    /// their own, as `post`'s. The one producer of both.
     pub(crate) fn run_post(
         &self,
         db: &SeqDb,
@@ -1778,6 +1782,7 @@ impl Utf8Read {
             db.take_archive_utf8_post(archive_prefetches).then(|| {
                 crate::report::diag_log::Posts::archive_alone(
                     crate::seqid::ber::utf8_string_warning(program, &self.path),
+                    db.utf8_answers(),
                 )
             })
         })
@@ -4024,17 +4029,19 @@ impl BatchPrefetch {
     /// not fail at a subject that a query of the batch's scope takes ([`PrefetchQueries::hides`]),
     /// so TBLASTN writes no warning there, as NCBI, but its loads still count the batch as failed;
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
+    /// `stops_report`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every
     /// TBLASTN report that would read a found subject's throw is refused (its call spans the
     /// query batches): `report::pairwise`'s
-    /// `TblastnSections::thrown` and `write_blastn_description_table` (with BLASTN's and
-    /// TBLASTX's), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
+    /// `TblastnSections::thrown` and the `-html` rows of `write_blastn_description_table` (its
+    /// lines ask the report's, `describes_thrown_in`), `TblastnDatabase::open_for_rows` and
+    /// `subject_read_texts`,
     /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
     /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
     /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is line RG-KB's item x73-finds, the
     /// pull request after X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead
-    /// of this, passes the finds to `CallReads::found` (BLASTX's and RPSTBLASTN's too) and to
+    /// of this, passes BLASTX's and RPSTBLASTN's finds to `CallReads::found` (TBLASTN's walk has
+    /// them, `tblastn::database::found_keys`; BLASTX's are made after its walk) and TBLASTN's to
     /// [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
     /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
     /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
@@ -4149,6 +4156,26 @@ impl FormatBatches {
         formats
             .iter()
             .map(|format| !format.batches_as(formats[0], limit))
+            .collect()
+    }
+
+    /// The throw answer (`report::db_subject::FormatAnswers`, by the format's index in the call) of
+    /// each of the call's formats `formats` that reads by the other answer than the first
+    /// ([`FormatBatches::formats_by_other`] at the run's limit), `None` for the others: a format
+    /// that is given one makes none of the first format's prefetch reads, so it writes none of
+    /// their texts (`report::diag_log::Posts::write_own`, `led_by`). The one owner of that for the
+    /// programs whose formats each are a throw answer of their own (BLASTN, BLASTX, TBLASTN and
+    /// TBLASTX). A call of one format asks no environment.
+    pub(crate) fn answers_by_other(
+        formats: impl ExactSizeIterator<Item = PrefetchFormat>,
+    ) -> Vec<Option<usize>> {
+        if formats.len() < 2 {
+            return vec![None; formats.len()];
+        }
+        Self::formats_by_other(&formats.collect::<Vec<_>>(), prefetch_seqs_limit())
+            .into_iter()
+            .enumerate()
+            .map(|(index, other)| other.then_some(index))
             .collect()
     }
 
@@ -5762,7 +5789,7 @@ fn display_id_scope_of<'s>(
 /// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
 /// the written ones (`parsed`), with no holders placed after them.
 pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5787,8 +5814,8 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
-/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
-/// of query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
+/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's
+/// query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
 /// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
 /// `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
@@ -5809,7 +5836,7 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// generated id (`ParsedSubject::display_id_is_local`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_display_ids_of_queries<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     (parsed, held): (
@@ -6036,91 +6063,190 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
     Ok(parsed)
 }
 
+/// LOSAT's checks of the hits of query `query` (counted in the run) that NCBI's reports join
+/// because their Seq-align ids match and LOSAT does not: those that follow each other in the
+/// search's order (`refuse_joined_hits`), and those of an empty Bioseq handle that a sort of the
+/// pairwise reports (`-sorthits`, `-sorthsps`) puts next to a hit whose id matches it
+/// (`sorted_empty_handle_join`). Two other sequences that the sort makes neighbours are written as
+/// NCBI writes them, one hit of the reread after it (`report::db_subject::rejoins_in_hit`). The one
+/// rule of which hits of a query are checked, by what NCBI's run writes of its report, number
+/// `report` of those of `loads` (`HitLoads::joining_hits`):
+/// - a query whose report the run does not reach, since a load ended it before, is not checked;
+/// - of the pairwise report whose load ended the run, only the pairs whose first hit is on a
+///   description line that the report had written, since it wrote no alignment (every pair in
+///   PHI-BLAST's, which may have written those of an occurrence before). A sort takes NCBI's
+///   joined hits of the search's order, `-sorthits` by their total score, coverage or identity,
+///   `-sorthsps` with the HSPs of both subjects in one order, which may begin with either. So
+///   there those are checked in full, whatever the lines: LOSAT, which does not join them, does
+///   not know which line shows such a hit, nor which alignment is the first;
+/// - every hit of any other report.
+///
+/// `keys` gives the key of the subject of each HSP list with HSPs of the query's hit list, in its
+/// order (more than the report shows do no harm); `subject` its records ([`ListedRecord`]; `None`
+/// for a sequence without parsed Seq-ids). `reading` is that of the call's pairwise reports (`None`
+/// where it has none), whose sorts (`PairwiseReading::sorts`) are asked each by itself: `reads`
+/// makes the query's reads in the order of one of them, with the subjects named by `keys`, as the
+/// writer reads them (`report::x_pairwise_par::QueryGroup::read_order`), and the hits of it that
+/// show what is joined in them (`JoiningSort::hits`: all in outfmt 0, those of the description
+/// table in outfmt 1 to 4) and that the run wrote are read. `-sorthsps` alone is asked too: a hit
+/// that shows two copies may then end with the other one's HSP, whose id can match the hit beside
+/// it. `reads` is called only where a subject of the hit list has an empty handle
+/// (`ParsedSubject::scope_finds_none_of_other`), the only case in which that join can answer, so
+/// that the other hit lists build no order. `oids` gives the OIDs, by which the refusals name the
+/// subjects.
+pub(crate) fn check_joined_hits<'a>(
+    query: usize,
+    (loads, report, joined): (&crate::report::db_subject::HitLoads, usize, JoinedHits),
+    keys: impl IntoIterator<Item = usize>,
+    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
+    (reading, reads): (
+        Option<crate::report::pairwise::PairwiseReading>,
+        impl Fn(
+            crate::report::pairwise::PairwiseReading,
+        ) -> Result<crate::report::db_subject::PairwiseReads>,
+    ),
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()> {
+    if !loads.reaches(report) {
+        return Ok(());
+    }
+    let shown = loads.joining_hits(report);
+    let sorts = || {
+        reading.into_iter().flat_map(|reading| {
+            (reading.sorts().into_iter().flatten())
+                .filter(|joining| joining.sort.sorts())
+                .map(move |joining| (reading, joining))
+        })
+    };
+    let hits = if sorts().next().is_some() {
+        usize::MAX
+    } else {
+        shown
+    };
+    let subjects = keys.into_iter().map(&subject);
+    if !refuse_joined_hits(query, subjects, (hits, joined), oids, program)? {
+        return Ok(());
+    }
+    for (reading, joining) in sorts() {
+        let hits = joining.hits.min(shown);
+        if hits == 0 {
+            continue;
+        }
+        let reads = reads(crate::report::pairwise::PairwiseReading {
+            sort: joining.sort,
+            ..reading
+        })?;
+        let hits = &reads.hits[..hits.min(reads.hits.len())];
+        if let Some((empty, other)) = sorted_empty_handle_join(hits, &subject) {
+            return Err(parsed_refusal(
+                oids.oid(empty.ordinal),
+                &format!(
+                    "has the Seq-align id {}, {}; the {} order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and the report shows the two as one hit",
+                    String::from_utf8_lossy(&empty.own.alignment_fasta()),
+                    empty.written.empty_handle_cause(),
+                    if joining.sort.sorts_hits() {
+                        "-sorthits"
+                    } else {
+                        "-sorthsps"
+                    },
+                    oids.oid(other),
+                    query + 1
+                ),
+                program,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
-/// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
-/// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
-/// first row (`N/A` on the other), which LOSAT does only for copies. Where a sort of the hits
-/// (`-sorthits`; `-sorthsps` orders HSPs inside a hit and makes no new neighbours) makes two such
-/// sequences neighbours, the pairwise reports (outfmt 0 to 4) join them in the reread after it as
-/// NCBI does (`report::db_subject::rejoins_in_hit`), so only the order before the sort is refused
-/// here, and of the order after it (`sorted`: `-sorthits` 1 to 4 with outfmt 0 to 4,
-/// `ParsedShown::sorted_pairwise`, gives the query's hits as the writer reads them,
-/// `report::x_pairwise_par::QueryGroup::read_order`, or `None`) a hit that the reread makes of an
-/// empty Bioseq handle and another sequence whose Seq-align id matches it
-/// ([`sorted_empty_handle_join`]):
-/// `sorted` is called only where a subject of the hit list has such a handle
-/// (`ParsedSubject::scope_finds_none_of_other`), the only case in which that join can answer, so
-/// that the other hit lists build no order (each caller's order holds subjects of its hit list
-/// alone). `keys` gives the key of the subject of each HSP list of the hit list, in its order, as
-/// `sorted` names the subjects; `subject` the ordinal id and the parsed subject of a key (`None`
-/// for a sequence without parsed Seq-ids), the record that the reports write for it (a holder's
-/// where the loads give one); `own` the key's own parsed subject, whose Seq-align id NCBI compares
-/// whatever its loads give (line WQA item D63-sh1: with the holder's id, two records of one id
-/// passed for copies or for strangers); `oids` the OIDs, by which the refusal names them.
-pub(crate) fn refuse_joined_hits<'a>(
+/// copies of one record (`joins_as_copy`): NCBI's outfmt 0 to 4, XML, XML2 and JSON reports show
+/// their alignments as one hit, and its tabular `qcovs` and BLASTN's `qcovus` the coverage of both
+/// on the first row (`N/A` on the other), which LOSAT does only for copies. Where a sort of the
+/// hits makes two such sequences neighbours, the pairwise reports join them in the reread after it
+/// as NCBI does (`report::db_subject::rejoins_in_hit`), so only the order before the sort is
+/// refused here. `subjects` gives the records of the subject of each HSP list of the hit list, in
+/// its order (`None` for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal
+/// names them. `joined` tells which subject of a hit the call's formats compare the next one with:
+/// - the one before it (`by_previous`, outfmt 0 to 4): only the pairs whose first subject is in one
+///   of the first `hits` hits are read, those with matching ids counted as one hit;
+/// - the hit's first (`by_first`: NCBI's XML, XML2 and JSON reports and the coverage,
+///   `blast_xml::hit_ranges`), in every hit: a subject that matches the first is refused also where
+///   others of the hit stand between them, and one that matches the one before it alone is not.
+///
+/// Returns whether a subject that was read has an empty Bioseq handle where the lookup of its
+/// Seq-align id gives another sequence first (`ParsedSubject::scope_finds_none_of_other`; with
+/// `hits` of `usize::MAX` every subject is read), which `sorted_empty_handle_join` is asked about.
+fn refuse_joined_hits<'a>(
     query: usize,
-    keys: impl IntoIterator<Item = usize>,
-    (subject, own): (
-        impl Fn(usize) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
-        impl Fn(usize) -> Option<&'a crate::report::db_subject::ParsedSubject>,
-    ),
-    sorted: impl FnOnce() -> Result<Option<crate::report::db_subject::PairwiseReads>>,
+    subjects: impl IntoIterator<Item = Option<ListedRecord<'a>>>,
+    (hits, joined): (usize, JoinedHits),
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
-) -> Result<()> {
-    let mut previous: Option<ListedRecord<'a>> = None;
+) -> Result<bool> {
+    let ids_match = |a: Option<ListedRecord<'_>>, b: Option<ListedRecord<'_>>| {
+        a.zip(b).is_some_and(|(a, b)| {
+            crate::report::db_subject::joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
+        })
+    };
+    // The first subject of the hit that the formats of `by_first` show, and whether it is
+    // `previous`: then one comparison answers for both.
+    let mut first: Option<ListedRecord<'_>> = None;
+    let mut previous: Option<ListedRecord<'_>> = None;
+    let mut one = true;
     let mut empty_handle = false;
-    for key in keys {
-        let subject = subject(key).and_then(|(ordinal, written)| {
-            let own = own(key)?;
-            Some(ListedRecord {
-                ordinal,
-                own,
-                written,
-            })
-        });
+    // The number of the hit of `previous`, from 1 (0 before the first).
+    let mut hit = 0;
+    for subject in subjects {
+        if hit > hits && !joined.by_first {
+            break;
+        }
         empty_handle |= subject.is_some_and(|subject| subject.written.scope_finds_none_of_other());
-        if let Some((before, ordinal)) = joined_apart(previous, subject) {
+        let read = hit <= hits;
+        let matches = read && ids_match(previous, subject);
+        hit += usize::from(!matches);
+        let in_hit = match read && one {
+            true => matches,
+            false => ids_match(first, subject),
+        };
+        let before = previous.filter(|_| matches && joined.by_previous);
+        let shown_by = first.filter(|_| in_hit && joined.by_first);
+        let apart = joined_apart(before, subject).or_else(|| joined_apart(shown_by, subject));
+        if let Some((before, ordinal)) = apart {
+            let follows = previous.is_some_and(|previous| previous.ordinal == before);
+            // Only the formats of `by_first` join a subject that matches the hit's first alone, and
+            // only those of `by_previous` one that matches its neighbour alone.
+            let place = match (follows, in_hit) {
+                (true, true) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
+                (true, false) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit)", query + 1),
+                (false, _) => format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
+            };
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its XML and outfmt 0 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
+                "database sequences {} and {} {place} but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
                 oids.oid(ordinal),
-                query + 1
             ))));
         }
         previous = subject;
+        one = !in_hit;
+        if one {
+            first = subject;
+        }
     }
-    if !empty_handle {
-        return Ok(());
-    }
-    let sorted = sorted()?;
-    match sorted.and_then(|sorted| sorted_empty_handle_join(&sorted.hits, &subject)) {
-        Some(((ordinal, subject), other)) => Err(parsed_refusal(
-            oids.oid(ordinal),
-            &format!(
-                "has the Seq-align id {}, {}; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and the report shows the two as one hit",
-                String::from_utf8_lossy(&subject.alignment_fasta()),
-                subject.empty_handle_cause(),
-                oids.oid(other),
-                query + 1
-            ),
-            program,
-        )),
-        None => Ok(()),
-    }
+    Ok(empty_handle)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
 /// The first pair of subjects that one hit of `hits` shows (one query's hits as its pairwise
-/// report reads them after its `-sorthits` sort, each the keys of the subjects that it shows,
-/// `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
+/// report reads them after its `-sorthits` or `-sorthsps` sort, each the keys of the subjects that
+/// it shows, `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
 /// ids match, `report::db_subject::joined_in_reports`, and they are not in one hit before it,
 /// `joins_in_hit`) where one subject's Bioseq handle is empty and the lookup of its Seq-align id
-/// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject (its
-/// ordinal id and parsed subject, by `subject` of its key) and the other's ordinal id. NCBI's sort
+/// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject's
+/// records (by `subject` of its key) and the other's ordinal id. NCBI's sort
 /// of a pairwise report (`SortSeqalignForSortableFormat`) groups the Seq-aligns into hits
 /// (`HspListToHitList`), sorts them with `list::sort` (a merge sort whose `>=` comparators can
 /// reverse ties, which `report::hit_sort::sort_query_hits` models and LOSAT's writer and `hits`
@@ -6135,21 +6261,21 @@ pub(crate) fn refuse_joined_hits<'a>(
 /// in any order, and every report writes it (`ParsedSubject::empty_handle`).
 fn sorted_empty_handle_join<'a>(
     hits: &[Vec<usize>],
-    subject: impl Fn(usize) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
-) -> Option<((u32, &'a crate::report::db_subject::ParsedSubject), u32)> {
+    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
+) -> Option<(ListedRecord<'a>, u32)> {
     use crate::report::db_subject::{joined_in_reports, joins_in_hit};
     hits.iter().find_map(|hit| {
         let subjects = || hit.iter().filter_map(|&key| subject(key));
         subjects().enumerate().find_map(|(at, a)| {
             subjects().skip(at + 1).find_map(|b| {
-                if !joined_in_reports(a.1.alignment_id(), b.1.alignment_id())
-                    || joins_in_hit(a.1, b.1)
+                if !joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
+                    || joins_in_hit(a.written, b.written)
                 {
                     None
-                } else if a.1.scope_finds_none_of_other() {
-                    Some((a, b.0))
-                } else if b.1.scope_finds_none_of_other() {
-                    Some((b, a.0))
+                } else if a.written.scope_finds_none_of_other() {
+                    Some((a, b.ordinal))
+                } else if b.written.scope_finds_none_of_other() {
+                    Some((b, a.ordinal))
                 } else {
                     None
                 }
@@ -6193,11 +6319,13 @@ pub(crate) fn pruned_kept<T, E>(
 }
 
 /// The number of HSP lists of a hit list (query `query`; `subjects` and `oids`, as
-/// `refuse_joined_hits` takes them) that its cut to `max_target_seqs` subjects keeps, as NCBI's
-/// formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count as
-/// those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept with
-/// it; two other parsed subjects that the count reaches with matching Seq-align ids are LOSAT's
-/// refusal. psiblast cuts its traceback hit lists so, which are longer than `-max_target_seqs`.
+/// `refuse_joined_hits` takes them, but each subject with its own record: the cut is counted before
+/// the reports' loads, which give the holders) that its cut to `max_target_seqs` subjects keeps, as
+/// NCBI's formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count
+/// as those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept
+/// with it; two other parsed subjects that the count reaches with matching Seq-align ids are
+/// LOSAT's refusal. psiblast cuts its traceback hit lists so, which are longer than
+/// `-max_target_seqs`.
 pub(crate) fn joined_cut<'a>(
     query: usize,
     max_target_seqs: usize,
@@ -6232,18 +6360,21 @@ pub(crate) fn joined_cut<'a>(
     )
 }
 
-/// A parsed subject of a hit list: its ordinal id, its own record, whose Seq-align id its
-/// Seq-aligns hold, and the record that the reports write for it (its own, or a holder's).
+/// A parsed subject of a hit list, for the checks of the hits that NCBI's reports join
+/// ([`check_joined_hits`]): its ordinal id; its own record, whose Seq-align id its Seq-aligns hold
+/// and NCBI compares whatever its loads give (line WQA item D63-sh1: with the holder's id, two
+/// records of one id passed for copies or for strangers); and the record that the reports write
+/// for it (its own, or a holder's: `report::shown_bioseq::Written`), which tells copies.
 #[derive(Clone, Copy)]
-struct ListedRecord<'a> {
-    ordinal: u32,
-    own: &'a crate::report::db_subject::ParsedSubject,
-    written: &'a crate::report::db_subject::ParsedSubject,
+pub(crate) struct ListedRecord<'a> {
+    pub(crate) ordinal: u32,
+    pub(crate) own: &'a crate::report::db_subject::ParsedSubject,
+    pub(crate) written: &'a crate::report::db_subject::ParsedSubject,
 }
 
-/// The ordinal ids of `previous` and `subject`, parsed subjects that follow each other in a hit
-/// list, where their Seq-align ids match (`report::db_subject::joined_in_reports`) but the records
-/// that the reports write for them are not copies of one record (`joins_as_copy`).
+/// The ordinal ids of `previous` and `subject`, parsed subjects of a hit list, where their Seq-align
+/// ids match (`report::db_subject::joined_in_reports`) but the records that the reports write for
+/// them are not copies of one record (`joins_as_copy`).
 fn joined_apart(
     previous: Option<ListedRecord<'_>>,
     subject: Option<ListedRecord<'_>>,
@@ -6508,6 +6639,35 @@ fn described_refusal(
     Ok(None)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `report::db_subject::joined_in_reports`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+/// How a call's formats show the alignments of following hits whose Seq-align ids match as one hit:
+/// with which alignment of the hit NCBI compares the next one (`check_joined_hits`). A call of
+/// several formats may do both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct JoinedHits {
+    /// The pairwise reports (outfmt 0 to 4): with the one before it.
+    pub(crate) by_previous: bool,
+    /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or BLASTN's
+    /// `qcovus` (`TabularNeeds::joins_subjects`): with the hit's first.
+    pub(crate) by_first: bool,
+}
+
+impl JoinedHits {
+    pub(crate) fn any(self) -> bool {
+        self.by_previous || self.by_first
+    }
+
+    /// Of the formats of either of two calls.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            by_previous: self.by_previous || other.by_previous,
+            by_first: self.by_first || other.by_first,
+        }
+    }
+}
+
 /// What the reports of a run show of their reported database sequences, for LOSAT's refusals of
 /// those with parsed Seq-ids (`check_reported_parsed`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -6520,18 +6680,15 @@ pub(crate) struct ParsedShown {
     pub(crate) tabular: bool,
     /// Outfmt 0 (`check_shown_parsed_subject`).
     pub(crate) pairwise: bool,
-    /// A pairwise report (outfmt 0 to 4) that sorts each query's hits (`-sorthits` 1 to 4,
-    /// `report::hit_sort::ReportSort::sorts_hits`; `refuse_joined_hits`).
-    pub(crate) sorted_pairwise: bool,
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
     /// The formats that show the alignments of following hits whose Seq-align ids match as one
-    /// hit, outfmt 0, 5 and 13 to 16, and the tabular formats that count their coverage as one,
-    /// with `qcovs` or `qcovus` (`TabularNeeds::joins_subjects`; `refuse_joined_hits`). The
+    /// hit, outfmt 0 to 5 and 13 to 16, and the tabular formats that count their coverage as one,
+    /// with `qcovs` or BLASTN's `qcovus` (`TabularNeeds::joins_subjects`; `check_joined_hits`). The
     /// coverage groups the Seq-aligns by their ids without reading a Bioseq
     /// (`CBlastFormatUtil::InsertSubjectScores`).
-    pub(crate) joined: bool,
+    pub(crate) joined: JoinedHits,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).
     pub(crate) sam: bool,
     /// The formats that write the subjects' taxids or their names: outfmt 13 to 16, the
@@ -6848,9 +7005,9 @@ impl<'d> ShownHolders<'d> {
 
     /// The Bioseq that the record writers write for the subject `key` of `loads` (`ordinal`, with
     /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`),
-    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's checks, one
-    /// record per scope of its call's walk, line DBID hlb; `HitLoads::merged`: the call's record,
-    /// the one scope of the other programs' calls, TBLASTN's until that line's step 2e):
+    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's and TBLASTN's
+    /// checks, one record per scope of their call's walk, line DBID hlb; `HitLoads::merged`: the
+    /// call's record, the one scope of the other programs' calls):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
     /// where an earlier query batch or call reported it), loaded by its line, with its length
     /// (the program's rule, `HolderLength`). `tables`: what the tables read of
@@ -6893,7 +7050,7 @@ impl<'d> ShownHolders<'d> {
     /// `description_line_refusal`). Those about another sequence's record (the positive list, the
     /// UTF8String, the taxonomy texts, a generated id) are not asked where the holder is the
     /// subject's own record, whose blob the batch's prefetch reads without a lookup
-    /// ([`PrefetchSubject::own_load`]; TBLASTN and BLASTX give the prefetch the record itself).
+    /// ([`PrefetchSubject::own_load`]; BLASTX gives the prefetch the record itself).
     pub(crate) fn shown(
         &self,
         loads: crate::report::db_subject::ScopeLoads<'_>,
@@ -6916,11 +7073,11 @@ impl<'d> ShownHolders<'d> {
         // (`HitLoad::Placed`). What another sequence's record would change (its Seq-ids under a
         // positive list, the values where a generated id finds a query, the texts of its load) is
         // not asked of it: NCBI loads its own blob without the lookup, and so does LOSAT's
-        // prefetch (`PrefetchSubject::own_load`; TBLASTN and BLASTX give the prefetch the record
-        // itself), so no text of the sequence that the lookup gives is written there; the subject
-        // for whose id it was loaded is checked with this record as its holder. In a batch without
-        // the prefetch, BLASTP, psiblast, BLASTN and TBLASTX still read by the lookup and can write
-        // a text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
+        // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
+        // no text of the sequence that the lookup gives is written there; the subject for whose id
+        // it was loaded is checked with this record as its holder. In a batch without the prefetch,
+        // BLASTP, psiblast, BLASTN, TBLASTN and TBLASTX still read by the lookup and can write a
+        // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
         let record = self.holder_record(holder)?;
@@ -7296,12 +7453,9 @@ pub(crate) fn tabular_subject_ids(
         .enumerate()
         .map(|(rank, (record, &ordinal))| {
             let id = match parsed.get(rank).and_then(Option::as_deref) {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                // An empty handle (`ParsedSubject::empty_handle`): `SetSubjectId` throws.
-                Some(subject) if subject.empty_handle() => Ok(None),
-                Some(subject) => subject.tabular_saccver(protein).map_err(|problem| {
-                    parsed_refusal(oids.oid(ordinal), &format!("has {problem}"), program)
-                }),
+                Some(subject) => {
+                    return parsed_tabular_id(subject, oids.oid(ordinal), protein, reads, program);
+                }
                 None => tabular_subject_id(
                     &record.title,
                     sources
@@ -7322,6 +7476,30 @@ pub(crate) fn tabular_subject_ids(
             }
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// The subject id of the default tabular fields of the record `subject` with parsed Seq-ids that
+/// the reports write for the database sequence `oid` (its own or a holder's,
+/// `ParsedSubject::tabular_saccver`), as `tabular_subject_ids` gives it: `None` where the lookup
+/// fails, LOSAT's refusal of an id it cannot write as NCBI where a tabular report `reads` the
+/// subject, else empty.
+pub(crate) fn parsed_tabular_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    protein: bool,
+    reads: bool,
+    program: &str,
+) -> Result<crate::algorithm::common::tabular::SubjectId> {
+    // An empty handle (`ParsedSubject::empty_handle`): `SetSubjectId` throws.
+    if subject.empty_handle() {
+        return Ok(None);
+    }
+    match subject.tabular_saccver(protein) {
+        Ok(id) => Ok(id),
+        Err(_) if !reads => Ok(Some(std::sync::Arc::from(&b""[..]))),
+        Err(problem) => Err(parsed_refusal(oid, &format!("has {problem}"), program)),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
@@ -7353,29 +7531,42 @@ pub(crate) fn library_subject(
     }
     .map_err(|error| database_error(error, program))?;
     let id = match parsed {
-        // No `saccver`: the lookup throws; the library names it as one without parsed ids.
-        Some(subject) => subject
-            .tabular_saccver(protein)
-            .ok()
-            .flatten()
-            .map(|id| id.to_vec()),
+        Some(subject) => library_parsed_id(subject, title, protein),
         None => tabular_subject_id(title, source, db.oid(ordinal), protein, program)
             .ok()
             .filter(|id| !matches!(id, TabularSubjectId::Unknown(_)))
-            .map(|id| id.accession().into_owned()),
-    }
-    .unwrap_or_else(|| {
-        title
-            .split(|&byte| byte == b' ')
-            .next()
-            .unwrap_or_default()
-            .to_vec()
-    });
+            .map_or_else(|| title_word(title), |id| id.accession().into_owned()),
+    };
     Ok(crate::api::local_blast::ReportedSubject {
         oid: db.oid(ordinal).get(),
         id: crate::api::Id::new(&id),
         length,
     })
+}
+
+/// The id that the library's records give a sequence with the parsed Seq-ids `subject` whose
+/// record's title is `title` (`library_subject`): its `saccver`, else (no `saccver`: the lookup
+/// throws) the first word of the title, as for one without parsed ids.
+pub(crate) fn library_parsed_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    title: &[u8],
+    protein: bool,
+) -> Vec<u8> {
+    subject
+        .tabular_saccver(protein)
+        .ok()
+        .flatten()
+        .map_or_else(|| title_word(title), |id| id.to_vec())
+}
+
+/// The first word of a stored title, the library's id of a sequence whose tabular id LOSAT
+/// refuses (`library_subject`).
+fn title_word(title: &[u8]) -> Vec<u8> {
+    title
+        .split(|&byte| byte == b' ')
+        .next()
+        .unwrap_or_default()
+        .to_vec()
 }
 
 /// `library_subject` of each reported sequence of a nucleotide database, by rank: `records` hold
@@ -8645,6 +8836,24 @@ pub(crate) struct TaxdbRun {
     /// (`TaxdbRun::refuse_cache_collision`); non-collision runs still share the run's taxonomy
     /// handle, open state, volume lookups, and `calls_before`.
     separate_xml2: bool,
+    /// The state of the run alone of the formats of each other answer of NCBI's `s_PreFetchSeqs`
+    /// that the model of the call's loads keeps apart from the run's, by answer
+    /// ([`TaxdbRun::as_answer_run`]).
+    answer_runs: std::sync::Mutex<Vec<(usize, AnswerRun)>>,
+}
+
+/// What of a run's lookups and loads the order of its batches' prefetches decides, for NCBI's run
+/// alone of the formats of another answer than the call's first format's
+/// ([`TaxdbRun::as_answer_run`]): the volume lookups ([`VolumeLookups`]), whether the handle has
+/// handed over the texts of opening (`LazyTaxDb::swap_handed`), the posts of NCBI's warning of
+/// a UTF8String header (`SeqDb::swap_utf8_run`) and the texts of its loads that NCBI does not make
+/// (`TaxdbRun::load_texts`, `LoadTexts::swap`). A new run's looked nothing up.
+#[derive(Default)]
+struct AnswerRun {
+    lookups: VolumeLookups,
+    handed: bool,
+    utf8: crate::seqdb::Utf8RunState,
+    texts: crate::report::query_warnings::LoadTexts,
 }
 
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
@@ -10048,6 +10257,63 @@ impl TaxdbRun {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
+    // `FormatBatches`)
+    /// `model` (the model of the batches' prefetches of the formats of the throw answer `answer`,
+    /// which prefetch by the other answer of `s_PreFetchSeqs` than the call's first format,
+    /// `blastp::report_prep::other_answer_prefetch_posts`) in the state of NCBI's run alone of
+    /// those formats, a process of its own: its volume lookups, its handle's texts of opening, its
+    /// posts of NCBI's warning of a UTF8String header and the texts that its loads left out (the
+    /// reads of its reports one by one, point 4 (a)), as its model of the calls before left
+    /// them (a new run's at the first), the run's own state kept as it was for the call's reports
+    /// and the calls after (line WQA's walk F2, piece (d), open point 2: the model of that answer
+    /// had looked the taxonomy database up and claimed the warning in the call's state, which the
+    /// first format's run, which reads nothing then, posts at its own read of a later batch).
+    /// What a reader met and what the database can write are the search's and stay.
+    /// `keeps_scope`: whether the formatter of that answer's formats keeps its scope across the
+    /// batches ([`TaxdbRun::set_keeps_scope`], of the later format, not of the call's first).
+    pub(crate) fn as_answer_run<T>(
+        &self,
+        db: &SeqDb,
+        (answer, keeps_scope): (usize, bool),
+        model: impl FnOnce() -> T,
+    ) -> T {
+        let mut run = {
+            let mut runs = self.answer_runs.lock().expect("the answers' runs");
+            match runs.iter().position(|(of, _)| *of == answer) {
+                Some(index) => runs.swap_remove(index).1,
+                None => AnswerRun::default(),
+            }
+        };
+        run.lookups.keeps_scope = keeps_scope;
+        self.swap_run(db, &mut run);
+        let modelled = model();
+        self.swap_run(db, &mut run);
+        // The search's read posts the warning for the other formats only (`Utf8Read::post`).
+        db.note_utf8_answer(answer, &run.utf8);
+        self.answer_runs
+            .lock()
+            .expect("the answers' runs")
+            .push((answer, run));
+        modelled
+    }
+
+    /// Swaps the run's state that the order of its prefetches decides with `run`'s
+    /// ([`TaxdbRun::as_answer_run`]); whether the run is sequential stays, as at
+    /// [`TaxdbRun::restart`]; whether its scope is kept across batches is each run's own.
+    fn swap_run(&self, db: &SeqDb, run: &mut AnswerRun) {
+        {
+            let mut lookups = self.volume_lookups.lock().expect("the volume lookups");
+            run.lookups.sequential = lookups.sequential;
+            std::mem::swap(&mut *lookups, &mut run.lookups);
+        }
+        if let Some(lazy) = self.lazy.get() {
+            run.handed = lazy.swap_handed(run.handed);
+        }
+        db.swap_utf8_run(&mut run.utf8);
+        self.load_texts.swap(&run.texts);
+    }
+
     /// Back to the state of a run that has looked nothing up, for a search of the batches before
     /// again (BLASTP's `ErrorAfterBatchReports`: a later batch failed, and the batches before it are
     /// searched again alone): their prefetch and reports write the texts of opening the database
@@ -10055,7 +10321,8 @@ impl TaxdbRun {
     /// What does not depend on the lookups (`found`, the texts the database can write, the
     /// refusal of its cache) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
-    /// (`LazyTaxDb::restart`), as a new handle would.
+    /// (`LazyTaxDb::restart`), as a new handle would. The runs of the other answers' formats
+    /// ([`TaxdbRun::as_answer_run`]) start again too.
     pub(crate) fn restart(&self) {
         if let Some(lazy) = self.lazy.get() {
             lazy.restart();
@@ -10071,6 +10338,7 @@ impl TaxdbRun {
             rows_open.lock().expect("the rows' texts").clear();
         }
         self.load_texts.clear();
+        self.answer_runs.lock().expect("the answers' runs").clear();
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
@@ -10131,8 +10399,9 @@ impl TaxdbRun {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2638-2653
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch (or of a query's
     /// rounds in psiblast, `psiblast_app.cpp:513`): clears live-scope state on recorded blobs
-    /// unless the run keeps its scope (`set_keeps_scope`). Returns without locking when the run
-    /// has not recorded an offset-error taxid.
+    /// unless the run keeps its scope (`set_keeps_scope`), and on those of the other answers' runs
+    /// ([`TaxdbRun::as_answer_run`]), whose batch ends there too, each by its own formatter's
+    /// rule. Returns without locking when the run has not recorded an offset-error taxid.
     pub(crate) fn reset_scope(&self) {
         for record in self.loaded.0.read().expect("the run's records").iter() {
             record.write().expect("the run's record").reset_scope();
@@ -10148,6 +10417,12 @@ impl TaxdbRun {
             .lock()
             .expect("the volume lookups")
             .reset_scope();
+        for (_, run) in (self.answer_runs.lock())
+            .expect("the answers' runs")
+            .iter_mut()
+        {
+            run.lookups.reset_scope();
+        }
     }
 
     /// Keeps the run's record of its lookups ([`VolumeLookups`]: what each volume's slot of the
@@ -12395,8 +12670,9 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops adjacent keys that join the
-///   preceding `Hit` as the same record (`joins_as_copy`, matching `blast_xml::hit_ranges`).
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
+///   before them as the same record as its first (`joins_as_copy`, matching
+///   `blast_xml::hit_ranges`).
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -12415,21 +12691,22 @@ where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
     let mut out = Vec::new();
-    let mut previous: Option<usize> = None;
+    // The first subject of the last `Hit`.
+    let mut first: Option<usize> = None;
     for rank in ranks {
         if joins_copies {
-            let joins = previous.is_some_and(|before| {
-                before == rank
+            let joins = first.is_some_and(|first| {
+                first == rank
                     || matches!(
-                        (parsed(before), parsed(rank)),
+                        (parsed(first), parsed(rank)),
                         (Some(earlier), Some(later))
                             if crate::report::db_subject::joins_as_copy(&earlier, &later)
                     )
             });
-            previous = Some(rank);
             if joins {
                 continue;
             }
+            first = Some(rank);
         }
         if !loads.loads().reached(rank) {
             continue;

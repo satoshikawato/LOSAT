@@ -2644,17 +2644,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Invalid input format for BLAST Archive.",
         losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
     },
-    // One hit of `AAA00001.1`, `AAA00001` and `AAA00001.2` after the sort, of which the display
-    // skips `AAA00001`: NCBI writes a second heading inside the hit, for `AAA00001.2`, whose id does
-    // not match `AAA00001.1` (#2271; line WQA item D63-mid writes it).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "sh1_ids_cut_far_sh1na1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "in which NCBI BLAST+ writes a second heading",
-    },
     // The name that only a sequence of the first query's hit holds, which no table and no alignment
     // loads there (review r8 H1 of #2271).
     RefusedRow {
@@ -3124,42 +3113,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
     },
-    // A subject Bioseq's own one-line set whose outfmt 0 alignment heading NCBI writes from the
-    // lines otherwise than from the Bioseq (a local id Subject_N; an ordinal id gnl|BL_ORD_ID|N
-    // without -html; a versioned accession without a GI under -html), and a set NCBI's reader
-    // throws on where outfmt 0 writes NCBI's catch: NCBI's bytes, LOSAT's refusal.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bl2_0_bdl_def_line",
-        kind: "NotCovered",
-        ncbi_status: 1,
-        ncbi_err: "",
-        losat_err: "with definition lines of its own",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bl2_0h_bdl_def_line",
-        kind: "NotCovered",
-        ncbi_status: 1,
-        ncbi_err: "",
-        losat_err: "with definition lines of its own",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bl2_0_blo_bdl_def_line",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "with definition lines of its own",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bl2_0h_acc_bdl_def_line",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "with definition lines of its own",
-    },
+    // A subject Bioseq's own set of definition lines that NCBI's reader throws on, where outfmt 0
+    // writes NCBI's catch: NCBI's bytes, LOSAT's refusal.
     RefusedRow {
         program: "blast_formatter",
         name: "bl2_0_bad_bdl_def_line",

@@ -872,6 +872,9 @@ pub struct Inputs<'a> {
     /// which the search keeps (`set_id_scope`); none for records that left their reading
     /// (`Inputs::new`, `check_inputs`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// Whether the results carry the values of the description table of each subject
+    /// (`Inputs::subject_rows`, `Outcome::subject_row`).
+    pub(crate) subject_rows: bool,
     /// The options of the reading of the query records (`InputRecords::read_options`), which the
     /// search checks (`run::check_inputs`); none for records without them.
     pub(crate) query_read: Option<&'a ReadOptions>,
@@ -915,6 +918,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
             query_read: None,
             subject_read: None,
         }
@@ -924,6 +928,8 @@ impl<'a> Inputs<'a> {
     /// The query records against the BLAST database `name`: the command line's `-db name`, one
     /// or more space-separated names, resolved as there (the `BLASTDB` search path). The search
     /// opens the database.
+    /// A name may be a path (`/data/db/swissprot`). The names are separated by spaces, so a path
+    /// with a space needs double quotes inside the string (`"\"/data/my db/swissprot\""`).
     pub fn database(query: &'a [FastaRecord], name: &'a str) -> Self {
         Self {
             query,
@@ -936,6 +942,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
             query_read: None,
             subject_read: None,
         }
@@ -1007,6 +1014,7 @@ impl<'a> Inputs<'a> {
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
+            subject_rows: false,
             query_read: None,
             subject_read: None,
         }
@@ -1033,6 +1041,22 @@ impl<'a> Inputs<'a> {
     pub fn phi_pattern(self, pattern: &'a [u8]) -> Self {
         Self {
             phi_pattern: Some(pattern),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+    /// The same inputs, whose results carry, where `ask` is true, the values of each subject's
+    /// row in NCBI's description table (`Outcome::subject_row`, `Batch::subject_row`): the columns
+    /// Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table names them,
+    /// which `-outfmt 0 -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E
+    /// Value" and "Max Ident" (the identity as a whole number), made by the search with its hit
+    /// list. The calls that hand over records ask the search for them (`run_collect`, `run_batches`
+    /// and their `_written` forms); `run` and `run_to_file`, which hand over none, ignore it. Where
+    /// `ask` is false, as without this call, the search makes none.
+    pub fn subject_rows(self, ask: bool) -> Self {
+        Self {
+            subject_rows: ask,
             ..self
         }
     }

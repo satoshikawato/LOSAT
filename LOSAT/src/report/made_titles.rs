@@ -61,8 +61,8 @@ pub struct TitleWarning {
 }
 
 /// The lines of one format's [`TitleWarning`]s as the report writers take them: a program adds
-/// `queries` to the warnings of each query (by the call's number, after its own), and gives
-/// `reads` to `QueryWarnings::with_subject_reads` and `held` to `with_held_arrivals`.
+/// `queries` to the warnings of each query (by the call's number, after its own), and gives the
+/// others to `QueryWarnings::with_titles_of_first`.
 #[derive(Debug, Default)]
 pub(crate) struct TitleTexts {
     pub queries: Vec<(usize, Vec<u8>)>,

@@ -576,6 +576,12 @@ impl BlastnDatabase {
         self.taxdb.reset_scope();
     }
 
+    /// `model`, the reads of one query batch, in the state of the run alone of another answer's
+    /// formats (`shared::TaxdbRun::as_answer_run`), whose lookups `reset_scope` resets too.
+    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+        self.taxdb.as_answer_run(&self.db, answer, model)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with the
@@ -1163,13 +1169,17 @@ impl BlastnDatabase {
     }
 
     /// LOSAT's refusals of the search masked with `mask` (`ResolvedMask::check_losat_limits`),
-    /// whose scan reads words of `scanned_word` letters.
-    pub(super) fn check_mask_limits(&self, mask: &ResolvedMask, scanned_word: usize) -> Result<()> {
-        mask.check_losat_limits(
-            &self.db,
-            self.program,
-            crate::blastinput::db_mask::HardScan::Nucleotide { scanned_word },
-        )
+    /// whose scan is `scan`. The soft ranges of the sequences that the MegaBLAST index `index`
+    /// covers are not scanned (`LoadedIndex::covers`).
+    pub(super) fn check_mask_limits(
+        &self,
+        mask: &ResolvedMask,
+        scan: crate::blastinput::db_mask::HardScan,
+        index: Option<&crate::dbindex::search::LoadedIndex>,
+    ) -> Result<()> {
+        mask.check_losat_limits_where(&self.db, self.program, scan, &|oid| {
+            index.is_none_or(|index| !index.covers(oid))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:197-218 and
@@ -1180,13 +1190,21 @@ impl BlastnDatabase {
     /// block `block` of the preliminary stage (`block_subject`), in a search with `-db_soft_mask`
     /// or `-db_hard_mask` (the algorithm `algo_id`): the complement of its masks, which `masks`
     /// reads with the masks of the whole block (`SeqDb::read_mask_block`, once for all its
-    /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges or, with
-    /// `-db_hard_mask`, its hard ranges (blast_engine.c:165-176).
+    /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges (`kind`
+    /// soft) or, with `-db_hard_mask`, its hard ranges (blast_engine.c:165-176). The soft ranges
+    /// are clamped to the letters of the sequence's packed bytes
+    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans ends there (the search of
+    /// a sequence whose scan reads past them is refused before it starts,
+    /// `blastinput::db_mask::first_past_scan`) and finds no other match before the sequence
+    /// (`core::subject_split::ScanReach::Before`), so the clamp changes no hit, and the scan's
+    /// sums of the ends cannot wrap.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn seq_ranges_into(
         &self,
         block: BlockRange,
         ordinal: u32,
         algo_id: i32,
+        kind: crate::blastinput::db_mask::MaskKind,
         length: usize,
         masks: &mut MaskBlock,
         ranges: &mut Vec<(i32, i32)>,
@@ -1194,6 +1212,11 @@ impl BlastnDatabase {
         let stored =
             self.stored_masks(block, ordinal, algo_id, masks, shared::search_read_error_of)?;
         crate::core::subject_split::complement_masks(stored, length, ranges);
+        if kind == crate::blastinput::db_mask::MaskKind::Soft {
+            for range in ranges.iter_mut() {
+                *range = crate::core::subject_split::clip_to_packed(*range, length);
+            }
+        }
         Ok(())
     }
 
@@ -1251,18 +1274,20 @@ impl BlastnDatabase {
     }
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone
-    /// (a block of one sequence in `masks`), with the reader's errors as the reports' (`stored_masks`):
-    /// those of the letters of the traceback's fetch in a hard-masked search.
-    fn sequence_masks<'m>(
+    /// (a block of one sequence in `masks`), with the reader's errors as `error` reports them
+    /// (`stored_masks`): those of the letters of the traceback's fetch in a hard-masked search, and
+    /// those of the sequence at which the check before the search stopped (`read_db_seq_ranges`).
+    pub(super) fn sequence_masks<'m>(
         &self,
         ordinal: u32,
         algo_id: i32,
         masks: &'m mut MaskBlock,
+        error: fn(&SeqDbError, &str) -> anyhow::Error,
     ) -> Result<&'m [(u32, u32)]> {
         let Some(block) = self.db.x_block_range(ordinal, ordinal.saturating_add(1)) else {
             anyhow::bail!("LOSAT internal error: sequence {ordinal} is not in the database");
         };
-        self.stored_masks(block, ordinal, algo_id, masks, shared::database_error_of)
+        self.stored_masks(block, ordinal, algo_id, masks, error)
     }
 
     /// The stored masks of database sequence `ordinal` of the block `block` for the algorithm
@@ -1751,7 +1776,7 @@ where
     let hard_masks = |ordinal: u32, algo_id: i32| -> Result<Vec<(u32, u32)>> {
         let mut masks = MaskBlock::default();
         Ok(database
-            .sequence_masks(ordinal, algo_id, &mut masks)?
+            .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
@@ -2087,7 +2112,9 @@ impl BlastnDatabase {
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
     /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
     /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
-    /// (`shared::TitlePosts`). The error is `read_titles`'.
+    /// (`shared::TitlePosts`). Returned: that first read of such a header, which the run alone of
+    /// every format makes before the batch's loads (`shared::Utf8Read::reach`), whether this call
+    /// posted its warning or not. The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
@@ -2096,7 +2123,7 @@ impl BlastnDatabase {
         loads: &mut Result<crate::report::diag_log::Posts>,
         prefetch: bool,
         hits_only: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<shared::Utf8Read>> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
         let read = read_titles(self, hit_lists, earlier, titles, hits_only);
@@ -2117,18 +2144,22 @@ impl BlastnDatabase {
                 .iter()
                 .map(|hsp_list| hsp_list.oid)
         });
-        if let Err(error) = read {
-            // A read that NCBI cannot make ends the batch's Seq-aligns: the posts of the reads
-            // before it come before its error.
-            let error =
-                crate::blastinput::app::ErrorAfterBatchReports::after_seq_aligns(error, aligned);
-            if let Some(failure) =
-                error.downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
-            {
-                posts.append(&failure.title_posts(&self.db, utf8_posted, self.program)?);
+        let first = match read {
+            Ok(first) => first,
+            Err(error) => {
+                // A read that NCBI cannot make ends the batch's Seq-aligns: the posts of the reads
+                // before it come before its error.
+                let error = crate::blastinput::app::ErrorAfterBatchReports::after_seq_aligns(
+                    error, aligned,
+                );
+                if let Some(failure) =
+                    error.downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
+                {
+                    posts.append(&failure.title_posts(&self.db, utf8_posted, self.program)?);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
+        };
         // Asked before the batch's prefetch: the run's record as it is.
         let parts = shared::batch_title_parts(
             &self.db,
@@ -2139,7 +2170,7 @@ impl BlastnDatabase {
         )?;
         posts.append(&parts.seq_aligns);
         *loads = parts.loads;
-        Ok(())
+        Ok(first)
     }
 }
 
@@ -2222,14 +2253,10 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the first format's batches prefetch the subjects; a pairwise report sorts the hits by
-/// the run's `sort` (`ParsedShown::sorted_pairwise`). It reads `PRE_FETCH_SEQS_LIMIT` once
+/// taxids; the first format's batches prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
 /// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
 /// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
-pub(super) fn parsed_shown(
-    output_formats: &[BlastnOutputFormat],
-    sort: crate::report::hit_sort::ReportSort,
-) -> ParsedShown {
+pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
     let prefetch = prefetch_format(output_formats);
@@ -2245,17 +2272,19 @@ pub(super) fn parsed_shown(
             .iter()
             .any(|format| format.tabular_reads_subject()),
         pairwise,
-        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
-        joined: pairwise
-            || output_formats.iter().any(|format| {
+        joined: shared::JoinedHits {
+            by_previous: pairwise,
+            by_first: output_formats.iter().any(|format| {
                 format.is_structured_xml()
-                    || format
-                        .tabular_spec()
-                        .is_some_and(|spec| spec.needs().joins_subjects())
+                    || format.tabular_spec().is_some_and(|spec| {
+                        spec.needs()
+                            .joins_subjects(crate::blastinput::app::Program::Blastn)
+                    })
             }),
+        },
         sam: output_formats
             .iter()
             .any(|format| matches!(format, BlastnOutputFormat::Sam(_))),
@@ -2417,10 +2446,10 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
 /// before as NCBI joins it before the sort and in the reread after it,
 /// `db_subject::read_joins`). The rows that the writer reads are these HSPs
-/// (`pairwise::Rows::list`: shifted to the
-/// records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a
-/// negative Seq-align start is lifted by `-query_loc` or stays class N with an unsigned `TSeqPos`
-/// range; the rows name the subjects by rank, in the order of the ordinal ids).
+/// (`pairwise::Rows::list`: shifted to the records of a ranged query by `query_offset`, with the
+/// run's `ungapped` flag deciding whether a negative Seq-align start is lifted by `-query_loc` or
+/// stays class N with an unsigned `TSeqPos` range; the rows name the subjects by rank, in the order
+/// of the ordinal ids).
 pub(super) fn pairwise_read_order<'p>(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
@@ -2429,7 +2458,29 @@ pub(super) fn pairwise_read_order<'p>(
     parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
 ) -> crate::report::db_subject::PairwiseReads {
     crate::report::x_pairwise_par::QueryGroup::read_order(
-        hit_lists.iter().enumerate().flat_map(|(query, hit_list)| {
+        pairwise_hsps(hit_lists, query_offset),
+        |&(hsp, offset)| {
+            crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
+        },
+        crate::report::db_subject::read_joins(&parsed),
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
+        reading,
+        false,
+        None,
+    )
+}
+
+/// The HSPs of the hit lists `hit_lists` that a pairwise report reads, in the order of its rows,
+/// each with the key of its subject and the `-query_loc` offset of its query (`query_offset`):
+/// those of `pairwise_read_order`.
+fn pairwise_hsps(
+    hit_lists: &[Option<BlastnHitList>],
+    query_offset: impl Fn(usize) -> usize,
+) -> impl Iterator<Item = (u32, (&crate::algorithm::blastn::hsp::BlastnHsp, usize))> {
+    hit_lists
+        .iter()
+        .enumerate()
+        .flat_map(move |(query, hit_list)| {
             let offset = query_offset(query);
             shown_lists(hit_list)
                 .iter()
@@ -2440,16 +2491,7 @@ pub(super) fn pairwise_read_order<'p>(
                         .iter()
                         .map(move |hsp| (hsp_list.oid, (hsp, offset)))
                 })
-        }),
-        |&(hsp, offset)| {
-            crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
-        },
-        crate::report::db_subject::read_joins(&parsed),
-        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
-        reading,
-        false,
-        None,
-    )
+        })
 }
 
 /// The subjects of the query report of `hit_list` for `HitLoads::of_call` where the run's formats
@@ -2596,7 +2638,39 @@ pub(super) struct QueryFetches<'a> {
     pub(super) placements: &'a crate::blastinput::seq_range::Placements,
 }
 
-impl QueryFetches<'_> {
+impl<'a> QueryFetches<'a> {
+    /// The fetches whose places and joins are those of the format `report`.
+    pub(super) fn of(
+        (database, titles): (&'a BlastnDatabase, &'a DatabaseTitles),
+        (run, seen): (
+            &'a crate::report::db_subject::RunLoads,
+            crate::report::query_bioseq::FoundFrom<'a>,
+        ),
+        report: Option<crate::blastinput::app::ReportFormat>,
+        (rows, pairwise): (
+            shared::RowLookups,
+            Option<crate::report::pairwise::PairwiseReading>,
+        ),
+        (gapped, placements): (bool, &'a crate::blastinput::seq_range::Placements),
+    ) -> Self {
+        use crate::blastinput::app::ReportFormat;
+        QueryFetches {
+            database,
+            titles,
+            run,
+            seen,
+            places: report.is_some_and(ReportFormat::places_subject_reads),
+            rows,
+            pairwise,
+            pairwise_first: report
+                .and_then(crate::report::pairwise::PairwiseView::of)
+                .is_some(),
+            joins_copies: report.is_some_and(ReportFormat::joins_adjacent_copies),
+            gapped,
+            placements,
+        }
+    }
+
     /// The open of the taxonomy database by the rows of `hit_lists` that look a taxid up
     /// (`rows`, `shared::RowLookups::open_after_prefetch`): rows of a subject that the reports load
     /// (`loaded`: `HitLoads::loaded` of a query's report that loads one by one; where the batch's
@@ -2694,6 +2768,18 @@ impl QueryFetches<'_> {
     }
 }
 
+/// Which rows of `format` read the subjects' Bioseqs where a batch's prefetch is off
+/// (`TabularSpec::subject_fetch`; every row of a format that is not a field list): what the
+/// reports of such a batch load (`shared::batch_loads`).
+pub(super) fn format_rows(format: Option<&BlastnOutputFormat>) -> SubjectFetch {
+    match format {
+        Some(BlastnOutputFormat::CustomTabular(spec)) => {
+            spec.subject_fetch(crate::blastinput::app::Program::Blastn)
+        }
+        _ => SubjectFetch::Every,
+    }
+}
+
 /// What the formats `output_formats` do after a subject whose lookup throws where its batch's
 /// prefetch is off (`FormatThrow::of_formats`, for `hit_loads` and the run's `RunLoads`), with the
 /// call's refusal over the `-outfmt` values of its other searches, `others`
@@ -2721,16 +2807,20 @@ pub(super) fn after_throw(
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
 /// `counts`; the formats of a run whose loads they make share one view's order,
-/// `FormatThrow::and`); `None` without one.
+/// `FormatThrow::and`), with the sort of a later one that reads another
+/// (`PairwiseReading::with_later`); `None` without one.
 pub(super) fn pairwise_reading(
     output_formats: &[BlastnOutputFormat],
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    output_formats.iter().find_map(|format| match format {
-        BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
-        _ => None,
-    })
+    output_formats
+        .iter()
+        .filter_map(|format| match format {
+            BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
+            _ => None,
+        })
+        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// Whether every format of `output_formats` writes the same where every load of a subject with a
@@ -2862,7 +2952,7 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// formats with letters read them; `reported_store`). A reported sequence whose stored title LOSAT
 /// does not report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the
 /// reports `shown` do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
+/// `shown.joined` `check_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
 /// `batches`: the queries of each batch, numbered from `first_query`, whose prefetch, where only
 /// the prefetch reads a subject, is `batches_prefetch`'s, with the Seq-aligns of a `gapped`
 /// search or not; `after`: what the formats do after a subject whose lookup throws
@@ -3155,38 +3245,37 @@ pub(super) fn reported_subjects(
         }
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
-    if shown.joined && !parsed.is_empty() {
-        let subject = |rank: usize| Some((ordinals[rank], parsed[rank].as_deref()?));
-        for (query, listed) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = listed else {
+    if shown.joined.any() && !parsed.is_empty() {
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
                 continue;
             };
-            // Where a pairwise report sorts the hits, their order as its writer reads them (the
-            // loads' `pairwise_read_order`, as `hit_loads` above takes it).
-            let sorted = || -> Result<_> {
-                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
-                    pairwise_read_order(
-                        std::slice::from_ref(listed),
-                        |_| placements.offset(query),
+            let ranks = hit_list
+                .hsplist_array
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(|hsp_list| hsp_list.oid as usize);
+            shared::check_joined_hits(
+                first_query + query,
+                (&loads, query, shown.joined),
+                ranks,
+                |rank| {
+                    Some(shared::ListedRecord {
+                        ordinal: ordinals[rank],
+                        own: titled_parsed(titles, ordinals[rank] as usize)?,
+                        written: parsed[rank].as_deref()?,
+                    })
+                },
+                (pairwise, |reading| {
+                    Ok(pairwise_read_order(
+                        std::slice::from_ref(&hit_lists[query]),
+                        |_| placements.offset(first_query + query),
                         !gapped,
                         reading,
                         |rank| parsed.get(rank as usize).and_then(Option::as_deref),
-                    )
-                }))
-            };
-            shared::refuse_joined_hits(
-                first_query + query,
-                hit_list
-                    .hsplist_array
-                    .iter()
-                    .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| hsp_list.oid as usize),
-                (subject, |rank: usize| {
-                    titled_parsed(titles, ordinals[rank] as usize)
+                    ))
                 }),
-                sorted,
-                db.oid_map(),
-                database.program,
+                (db.oid_map(), database.program),
             )?;
         }
     }

@@ -783,10 +783,8 @@ impl XmlSubjects<'_> {
         }
     }
 
-    /// Whether the HSPs of subject `s_idx`, which follows subject `first` in a hit list, are
-    /// shown in `first`'s `Hit`, where `first` is the first subject of that `Hit` (`hit_ranges`
-    /// asks it of each later subject against the `Hit`'s first, as NCBI's `current_id` is;
-    /// `db_subject::joins_in_hit`): `-subject` records whose
+    /// Whether the HSPs of subject `s_idx`, which follows the `Hit` of subject `first` in a hit
+    /// list, are shown in that `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
     /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
     /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
     /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
@@ -817,9 +815,10 @@ impl XmlSubjects<'_> {
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
 /// `Hit` each, in order (`try_hit_ranges`): ranges of the lists, each of a subject and the
-/// subjects that follow it whose hits it shows (`joins` of the range's first subject and the
-/// later one, `XmlSubjects::joins`; a list of the range's first subject goes on its `Hit`, as an
-/// id matches itself). `subject_of` gives the subject of a list, `None` for a list without HSPs,
+/// subjects that follow it whose hits it shows (`joins(first, subject)`, `XmlSubjects::joins`; a
+/// list of the first subject goes on its `Hit`, as an id matches itself). NCBI compares each
+/// Seq-align's id with that of the `Hit`'s first one (`current_id`), not with the one before it, as
+/// outfmt 0 to 4 do. `subject_of` gives the subject of a list, `None` for a list without HSPs,
 /// which shows nothing (it can lie inside a range).
 pub fn hit_ranges<T>(
     lists: &[T],

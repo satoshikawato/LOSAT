@@ -35,8 +35,8 @@
 //! (`CAlnException`, which `DisplaySeqalign` does not catch) is `MixError::NcbiThrows`, with NCBI's
 //! exception (`X_MERGE_START_ITERATOR`, `BUILD_INFINITE_LOOP`).
 //!
-//! Such a TBLASTX merge can also take a segment length below zero (`MixError::NcbiWrapsLength`, line
-//! WQA item D63-sh1, #2271). The query's row holds the starts of one frame, the group's: every
+//! Such a TBLASTX merge can also take a segment length below zero (`MixError::NcbiWrapsLength`,
+//! line WQA item D63-sh1, #2271). The query's row holds the starts of one frame, the group's: every
 //! match is placed on it at its query start, the cuts step by whole letters, and the walk of the
 //! record's subject positions on it, of any frame, either meets a start that is there or throws
 //! (`X_MERGE_START_ITERATOR`). But where that walk meets a start it puts the HSP's segment in the
@@ -296,8 +296,8 @@ pub(crate) enum MixError {
     /// of the walk stores a segment of length 0 there and never moves (NCBI runs forever), else it
     /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
     /// (found by the random HSP sets of `super::tests_ps15b2`). Two kinds of sections get there
-    /// (module doc): one that mixes the widths, and TBLASTX's with the query's own Bioseq, where the
-    /// distance is of whole letters and NCBI runs forever (fixture row
+    /// (module doc): one that mixes the widths, and TBLASTX's with the query's own Bioseq, where
+    /// the distance is of whole letters and NCBI runs forever (fixture row
     /// `db.sh1ids.tblastx.own.s4.f1.reject`). `super::write_unreadable_section`,
     /// `super::refuse_other_row_merge` and, for a found subject or the query's own Bioseq,
     /// `super::merge_stop` refuse the report there.

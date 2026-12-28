@@ -756,22 +756,25 @@ fn plan_of(
     }
 }
 
-/// What `shown_runs` is given of the display: the Seq-aligns it skips, whether two Seq-aligns' ids
-/// `Match`, and the headings each subject starts.
-type ShownDisplay = (
-    &'static [usize],
-    fn(usize, usize) -> bool,
-    fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
-);
+/// Whether two Seq-aligns' ids `Match`, for `shown_runs`: where their letters in `letters`
+/// (one for each Seq-align) are the same.
+fn letters_match(letters: &str) -> impl Fn(usize, usize) -> bool + '_ {
+    move |a, b| letters.as_bytes()[a] == letters.as_bytes()[b]
+}
 
-/// The display of `shown_runs` where it skips no Seq-align, no hit continues another and every
-/// heading is made at its first try.
-fn shown_plainly() -> ShownDisplay {
-    (
-        &[],
-        |_, _| false,
-        |_| crate::report::x_pairwise_par::HeadingStarts::Once,
-    )
+/// What `shown_runs` is given of the display (the Seq-aligns it skips, whether two Seq-aligns'
+/// ids `Match`, the headings each subject starts) where it skips no Seq-align and every heading is
+/// made at its first try.
+fn shown_plainly(
+    letters: &str,
+) -> (
+    &'static [usize],
+    impl Fn(usize, usize) -> bool + '_,
+    fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
+) {
+    (&[], letters_match(letters), |_| {
+        crate::report::x_pairwise_par::HeadingStarts::Once
+    })
 }
 
 /// `shown_lines`: the parts of an outfmt 0 to 4 report that read a shown subject's definition
@@ -870,11 +873,11 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
     pq.sorted_table = true;
     let sorted = HitOrder::Sorted(vec![vec![0, 2], vec![1]], Vec::new());
     assert_eq!(
-        shown_runs(&pq, &sorted, 3, shown_plainly()),
+        shown_runs(&pq, &sorted, 3, shown_plainly("ABA")),
         vec![(0, true), (2, false), (1, true)]
     );
     assert_eq!(
-        shown_runs(&pq, &sorted, 1, shown_plainly()),
+        shown_runs(&pq, &sorted, 1, shown_plainly("ABA")),
         vec![(0, true), (2, false)]
     );
     assert_eq!(described_runs(&pq, &sorted, 3), vec![0, 1]);
@@ -886,18 +889,18 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
     joined.sorted_table = true;
     let sorted = HitOrder::Sorted(vec![vec![1, 0], vec![2]], Vec::new());
     assert_eq!(
-        shown_runs(&joined, &sorted, 2, shown_plainly()),
+        shown_runs(&joined, &sorted, 2, shown_plainly("AAB")),
         vec![(2, true), (0, false), (1, true)]
     );
     assert_eq!(described_runs(&joined, &sorted, 2), vec![2, 1]);
     // Unsorted, a run's first Seq-align is its own subject's and heads its hit; the joined Bioseq
     // is read at its own Seq-align.
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2, shown_plainly()),
+        shown_runs(&joined, &HitOrder::Runs, 2, shown_plainly("AAB")),
         vec![(0, true), (2, false), (1, true)]
     );
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 1, shown_plainly()),
+        shown_runs(&joined, &HitOrder::Runs, 1, shown_plainly("AAB")),
         vec![(0, true), (2, false)]
     );
     assert_eq!(shown_aligns(&joined, &HitOrder::Runs, 1), vec![0, 1]);
@@ -905,11 +908,11 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
     // does not reach its end, every run is read whatever the count.
     let many = plan_of(vec![0, 0, 0, 1], vec![10, 11], 2, Vec::new());
     assert_eq!(
-        shown_runs(&many, &HitOrder::Runs, 2, shown_plainly()),
+        shown_runs(&many, &HitOrder::Runs, 2, shown_plainly("AAAB")),
         vec![(0, true), (1, true)]
     );
     assert_eq!(
-        shown_runs(&many, &HitOrder::Every, 0, shown_plainly()),
+        shown_runs(&many, &HitOrder::Every, 0, shown_plainly("AAAB")),
         vec![(0, true), (1, true)]
     );
     assert_eq!(shown_aligns(&many, &HitOrder::Every, 0), vec![0, 1, 2, 3]);
@@ -918,34 +921,38 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
 // Review m5r o1 of #2271: NCBI's display extracts a heading's definition lines only at a Seq-align
 // whose per-Seq-align `try` reaches `x_PrintDefLine` (showalign.cpp:1950-1981, 3956-3966) and whose
 // id does not `Match` `previousId`, which a skipped Seq-align does not set: the writer's rule
-// (`x_pairwise_par::DisplayedHits`), which `shown_runs` takes.
+// (`x_pairwise_par::AlignmentDisplay`), which `shown_runs` takes.
 #[test]
 fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothing() {
     use crate::report::x_pairwise_par::HeadingStarts;
     let once = |_: u32| HeadingStarts::Once;
-    let apart = |_: usize, _: usize| false;
     // (a) A hit whose every shown Seq-align is skipped: its Bioseq is loaded, at no heading; with a
     // second Seq-align, the heading is there.
     let one = plan_of(vec![0], vec![10], 1, Vec::new());
     assert_eq!(
-        shown_runs(&one, &HitOrder::Runs, 1, (&[0], apart, once)),
+        shown_runs(&one, &HitOrder::Runs, 1, (&[0], letters_match("A"), once)),
         vec![(0, false)]
     );
     let two = plan_of(vec![0, 0, 1], vec![10, 11], 2, Vec::new());
     assert_eq!(
-        shown_runs(&two, &HitOrder::Runs, 2, (&[0], apart, once)),
+        shown_runs(&two, &HitOrder::Runs, 2, (&[0], letters_match("AAB"), once)),
         vec![(0, false), (0, true), (1, true)]
     );
     // (b) Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2) whose id matches;
     // its first Seq-align skipped, the heading is that Bioseq's, unsorted and sorted.
     let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2, (&[0], apart, once)),
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[0], letters_match("AAB"), once)
+        ),
         vec![(0, false), (2, true), (1, true)]
     );
     let sorted = HitOrder::Sorted(vec![vec![0, 1], vec![2]], Vec::new());
     assert_eq!(
-        shown_runs(&joined, &sorted, 1, (&[0], apart, once)),
+        shown_runs(&joined, &sorted, 1, (&[0], letters_match("AAB"), once)),
         vec![(0, false), (2, true)]
     );
     // (c) The runs A, B, A' (ids of A and A' `Match`), B's one Seq-align skipped: A' continues A's
@@ -970,7 +977,12 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
     // continues nothing. A subject that no Bioseq holds (`Never`) tries none and sets none.
     let each = |_: u32| HeadingStarts::EachAlignment;
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2, (&[], apart, each)),
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[], letters_match("AAB"), each)
+        ),
         vec![(0, true), (2, true), (1, true)]
     );
     assert_eq!(
@@ -996,33 +1008,46 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
 #[test]
 fn a_hit_has_a_second_heading_where_the_align_between_ids_that_differ_is_skipped() {
     use crate::report::x_pairwise_par::HeadingStarts;
-    let ids = |a: usize, b: usize| a % 3 == 1 || b % 3 == 1 || a % 3 == b % 3;
-    let once = |_: usize| HeadingStarts::Once;
+    let of = |hits: &[Vec<usize>], skipped: &[usize], starts: fn(u32) -> HeadingStarts| {
+        let ids = |a: usize, b: usize| a % 3 == 1 || b % 3 == 1 || a % 3 == b % 3;
+        // The Seq-aligns 3 to 5 have the ids and the subjects of 0 to 2 again.
+        let plan = plan_of(vec![0, 1, 2, 0, 1, 2], vec![10, 11, 12], 3, Vec::new());
+        let order = HitOrder::Sorted(hits.to_vec(), Vec::new());
+        shown_runs(&plan, &order, hits.len(), (skipped, ids, starts))
+    };
+    let once = |_: u32| HeadingStarts::Once;
     let one_hit = [vec![0, 1, 2]];
-    assert!(heading_in_hit(&one_hit, &[1], ids, once));
-    // `X` shown, or no second one shown after it: no heading inside the hit.
-    assert!(!heading_in_hit(&one_hit, &[], ids, once));
-    assert!(!heading_in_hit(&one_hit, &[0], ids, once));
-    assert!(!heading_in_hit(&one_hit, &[1, 2], ids, once));
-    // `X.2` first of a hit of its own: its heading is that hit's.
-    assert!(!heading_in_hit(&[vec![0, 1], vec![2]], &[1], ids, once));
-    // The first shown after `X` is `X.1` again (Seq-align 3): it continues the hit.
-    assert!(!heading_in_hit(&[vec![0, 1, 3]], &[1], ids, once));
-    // A hit that continues the one before (`X.1`, then `X.1`, `X`, `X.2`) needs `X.2`'s too.
-    let continued = [vec![0], vec![3, 4, 5]];
-    assert!(heading_in_hit(&continued, &[4], ids, once));
-    // Headings that throw set no `previousId`: each Seq-align tries its own, as LOSAT's writer.
-    let each = |_: usize| HeadingStarts::EachAlignment;
-    assert!(!heading_in_hit(&one_hit, &[1], ids, each));
+    let two = vec![(0, true), (1, false), (2, true)];
+    let one = vec![(0, true), (1, false), (2, false)];
+    assert_eq!(of(&one_hit, &[1], once), two);
+    // `X` shown, or no second one shown after it: no second heading inside the hit.
+    assert_eq!(of(&one_hit, &[], once), one);
+    assert_eq!(
+        of(&one_hit, &[0], once),
+        vec![(0, false), (1, true), (2, false)]
+    );
+    assert_eq!(of(&one_hit, &[1, 2], once), one);
+    // `X.2` first of a hit of its own: the hits do not matter.
+    assert_eq!(of(&[vec![0, 1], vec![2]], &[1], once), two);
+    assert_eq!(of(&[vec![0, 1], vec![2]], &[], once), one);
+    // The first shown after `X` is `X.1` again (Seq-align 3): it has no heading.
+    assert_eq!(
+        of(&[vec![0, 1, 3]], &[1], once),
+        vec![(0, true), (1, false), (0, false)]
+    );
+    // A hit that continues the one before (`X.1`, then `X.1`, `X`, `X.2`) needs `X.2`'s only.
+    assert_eq!(of(&[vec![0], vec![3, 4, 5]], &[4], once), two);
+    // Headings that throw set no `previousId`: each Seq-align tries its own.
+    assert_eq!(of(&one_hit, &[1], |_| HeadingStarts::EachAlignment), two);
     // A subject that no Bioseq holds is not shown: as a skipped Seq-align.
-    let without_x = |i: usize| {
-        if i == 1 {
+    let without_x = |subject: u32| {
+        if subject == 1 {
             HeadingStarts::Never
         } else {
             HeadingStarts::Once
         }
     };
-    assert!(heading_in_hit(&one_hit, &[], ids, without_x));
+    assert_eq!(of(&one_hit, &[], without_x), two);
 }
 
 // I-2271o1b of #2271 (review m5r o1): NCBI's `x_PrintDefLine` extracts the definition lines
@@ -1098,7 +1123,7 @@ fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
             &joined,
             &HitOrder::Runs,
             2,
-            (&[], |_, _| false, first_untitled)
+            (&[], letters_match("AAB"), first_untitled)
         ),
         vec![(0, true), (2, true), (1, true)]
     );
@@ -1328,14 +1353,17 @@ fn seq_align_ids_match_compares_each_hsp_s_own_id() {
         seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
         ..Default::default()
     };
+    let matching = |config: &crate::report::pairwise::PairwiseConfig, a, b| {
+        crate::report::pairwise::seq_align_ids_match(&config.seq_align_ids, a, b)
+    };
     // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`.
-    assert!(config.seq_align_ids_match(0, 1));
-    assert!(config.seq_align_ids_match(1, 2));
-    assert!(config.seq_align_ids_match(2, 5));
-    assert!(!config.seq_align_ids_match(1, 3));
-    assert!(!config.seq_align_ids_match(5, 0));
+    assert!(matching(&config, 0, 1));
+    assert!(matching(&config, 1, 2));
+    assert!(matching(&config, 2, 5));
+    assert!(!matching(&config, 1, 3));
+    assert!(!matching(&config, 5, 0));
     // No ids (every search, and a query whose ids cannot match): no HSP continues another.
-    assert!(!crate::report::pairwise::PairwiseConfig::default().seq_align_ids_match(0, 0));
+    assert!(!matching(&Default::default(), 0, 0));
 }
 
 #[test]
@@ -1512,8 +1540,8 @@ fn a_hit_is_described_by_its_own_id_on_its_subjects_record() {
 // every Seq-align of the display's hits, both in the sorted order (rows i_far .0hs2npnd1 and
 // .0sh1hs2npnd2): `-sorthsps 3` puts `X` before `X.1`. A sort gives the order also where
 // no two ids differ and `Match`: `gi|11|`, the GI of `X.1`'s line, loads the sequence that `X` then
-// finds, so `-sorthits 3`, which puts `X` first, decides which `X` finds (row `sh1_ids_order_npsh1`).
-// Without a sort it is then that of the Seq-aligns (none).
+// finds, so `-sorthits 3`, which puts `X` first, decides which `X` finds (row
+// `sh1_ids_order_npsh1`). Without a sort it is then that of the Seq-aligns (none).
 #[test]
 fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
     use crate::report::serial::asn_types::{table::named, view::V};
@@ -2972,10 +3000,10 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
 
 // Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was
 // `rows_unread`) ends the display before it writes anything (`GroupEnd::Prepare`, with the row)
-// where a row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the exception
-// of NCBI's sequence vector, which the display's `catch` takes) and gives `None` where every row
-// reads, whose letters the writer then reads (`SeqMap::letters`); a row of no Bioseq of the
-// request is not read.
+// where a row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219:
+// the exception of NCBI's sequence vector, which the display's `catch` takes) and gives `None`
+// where every row reads, whose letters the writer then reads (`SeqMap::letters`); a row of no
+// Bioseq of the request is not read.
 #[test]
 fn display_end_is_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;

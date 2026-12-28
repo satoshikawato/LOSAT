@@ -64,9 +64,9 @@ pub(crate) enum PhiFooter {
 pub(crate) struct PatternRow<'a> {
     pub(crate) from: u32,
     pub(crate) to: u32,
-    /// Whether subject `s_idx`'s Seq-id matches the query's (`query_anchored::Sequences::rows_match`
-    /// of the query and the subject), which each HSP's outfmt 0 rows ask for the HSP's own subject
-    /// (`RowDecoration::subject_feature`).
+    /// Whether subject `s_idx`'s Seq-id matches the query's
+    /// (`query_anchored::Sequences::rows_match` of the query and the subject), which each HSP's
+    /// outfmt 0 rows ask for the HSP's own subject (`RowDecoration::subject_feature`).
     pub(crate) subject_matches: &'a dyn Fn(u32) -> bool,
 }
 
@@ -268,6 +268,7 @@ pub(crate) fn write_phi_round_report(
             // every aligned subject before its first byte (none without one, `-num_alignments
             // 0`).
             let mut display = DisplaySeqalign::default();
+            let mut shown_so_far = crate::report::x_pairwise_par::DisplayAt::start();
             let merges = sections.merges_alignments();
             for (position, &key) in aligned.iter().enumerate() {
                 let started = crate::report::x_pairwise_par::alignment_start(
@@ -296,6 +297,7 @@ pub(crate) fn write_phi_round_report(
                         probe.as_deref_mut(),
                         group,
                         key,
+                        &mut shown_so_far,
                         &mut place,
                         &pattern,
                     )?;

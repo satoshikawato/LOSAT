@@ -7949,7 +7949,8 @@ fn a_holder_that_no_report_names_describes_the_line_of_its_display_lookup() {
 // Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
 // joins the row of the subject that loads the same holder by the same line as its own record's;
 // two held subjects of one Bioseq that no subject has as its own, or a holder loaded by another
-// line than its record's, are refused; a key that joins in one query and not in another too.
+// line than its record's, are refused; a key whose load in
+// another query gives another Bioseq has no written holder.
 #[test]
 fn held_rows_join_the_row_of_their_holders_own_bioseq() {
     let a = DbSequence::of_unrestricted(1);
@@ -8004,13 +8005,23 @@ fn held_rows_join_the_row_of_their_holders_own_bioseq() {
         false,
     );
     assert_eq!(loads.anchored_row(23), Some(None));
-    // Another answer for one key in another query: one that names another subject of the row
-    // that the key joined (2 joined 1's row: `row_of` gives 1) is the same row, no conflict;
-    // one that names the row of another Bioseq (3's own) conflicts.
+    // Another query's answer for one key that names another subject of the row that the key joined
+    // (2 joined 1's row: `row_of` gives 1): the same row.
     loads.note_row(2, Some(2));
     assert_eq!(loads.anchored_row(2), Some(Some(1)));
-    loads.note_row(2, Some(3));
-    assert_eq!(loads.anchored_row(2), Some(None));
+    // The rows of a key in two queries are one Bioseq's and join (`HitLoads::note_row`): where the
+    // load of the second gives another Bioseq (here by another line), the key has no written
+    // holder, and the programs refuse it whatever its row.
+    let mut two = HitLoads::writing_holder(2, a, 0);
+    two.note_row(2, Some(1));
+    assert_eq!(two.written_holder(2), Some((a, 0)));
+    two.note_shown(
+        2,
+        ShownInstead::new(Some(a), ShownBy::Holder, 1),
+        &Default::default(),
+    );
+    assert_eq!(two.written_holder(2), None);
+    assert!(matches!(two.load(2), HitLoad::Shown(_)));
     // The prefetch: one Bioseq per Seq-align id handle, whatever the line.
     let mut bulk = HitLoads::default();
     let rows = [

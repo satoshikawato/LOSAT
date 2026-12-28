@@ -11230,7 +11230,7 @@ struct CallScopes {
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
-    /// over it rewrites or tests an entry by its own value (`join_rows`, `renamed`'s keys are
+    /// over it rewrites or tests an entry by its own value (`share_row`, `renamed`'s keys are
     /// distinct, `HitLoads::note_scope_reads`) or collects its keys in a set
     /// (`HitLoads::next_scope`).
     entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
@@ -11344,7 +11344,7 @@ impl CallScopes {
             .get(&(current, key))
             .and_then(|entry| entry.row);
         match (noted, row) {
-            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(Some(_)), Some(row)) => self.share_row(key, row),
             (Some(None), _) => {}
             (_, row) => {
                 let row = row.map(|row| self.row_in(current, row));
@@ -11354,7 +11354,7 @@ impl CallScopes {
     }
 
     /// [`HitLoads::join_rows`] in the current scope's record.
-    fn join_rows(&mut self, key: usize, row: usize) {
+    fn share_row(&mut self, key: usize, row: usize) {
         let current = self.current;
         let refused = |key: usize| {
             self.entries
@@ -14471,11 +14471,11 @@ impl HitLoads {
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
     /// `pairwise::HitRows::row`). So a copy's row is always one that LOSAT names. The
-    /// scope's record joins them apart from the call's ([`CallScopes::join_rows`]): rows that
+    /// scope's record joins them apart from the call's ([`CallScopes::share_row`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
         if self.scoped.split {
-            self.scoped.join_rows(key, row);
+            self.scoped.share_row(key, row);
         }
         self.join_rows(key, row);
     }

@@ -40,10 +40,10 @@ instantiation, then calls the exports below any number of times. The build must 
 the certified command-WASI builds in profile, rustflags, link arguments and shared
 dependency versions (plan TD-6). `web/adapter/tools/check_build_identity.py` checks
 this, and `web/adapter/tools/build_reactors.py` builds both artifacts and records their
-identity. The reactor start-up (`crt1-reactor.o`, `--entry=_initialize`) comes from
-`LOSAT/build.rs` through the `LOSAT` dependency: Cargo passes that build script's
-`rustc-cdylib-link-arg` to the adapter's cdylib as well, so the adapter has no build
-script of its own (a second copy would define `_initialize` twice).
+identity. The reactor start-up (`crt1-reactor.o` of the Rust toolchain, `--entry=_initialize`)
+comes from `build_reactors.py`, which passes both as link arguments of the adapter's cdylib
+(`cargo rustc ... -- -C link-arg=...`). A plain `cargo build` of the adapter makes a module without
+`_initialize`, which no host of this repository accepts.
 
 The reactors' bytes depend on where they are built. `LOSAT` is a path dependency
 outside the adapter's workspace, so rustc gets its sources by absolute path, and every

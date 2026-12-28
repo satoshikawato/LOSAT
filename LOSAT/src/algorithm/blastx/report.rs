@@ -1319,7 +1319,12 @@ fn write_pairwise(
             options.report_sort(),
             options.num_alignments as usize,
             |_| crate::report::pairwise::SectionRows::Blastx,
-            (hits, reported.stored_titles(), reported.parsed()),
+            (
+                hits,
+                reported.stored_titles(),
+                reported.parsed(),
+                Some(reported.loads()),
+            ),
             |q_idx| queries[q_idx].seq_loc_believed(),
             options.app.name(),
         )?;

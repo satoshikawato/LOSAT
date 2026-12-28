@@ -8122,6 +8122,8 @@ Scheduling (each value computed by one thread with the original function; order 
   instructions x0.911), max RSS the same (25,976 -> 25,968 KiB); the other TBLASTX cases x0.990 to
   x1.002 in cycles; blastp and BLASTX, which run the moved walks, the same instructions (cycles
   x0.983 to x1.005). Numbers: `tool-speed-20261115/results/dt19/ab4`.
+  Since BP-C10T (2026-12-29) the left walk is taken up one letter before the word with the word loop's
+  sums, as in `LOSAT_X_BPUNGAPSENT` (one function, `x_key_walk::word_and_left_walk`): the word is read once.
 - `LOSAT_X_TBXHITBF=1` (TBLASTX, speed; in the strict set from the pull request that added it,
   2026-10-19; `=0` turns it off) the hit loop of the unit scan of the unit path (`scan_unit`, the
   batched scan of `LOSAT_X_TBXEXTBATCH`, and, from the next pull request (2026-10-19), the scan in slices

@@ -19,6 +19,20 @@
 //! step `i`, 0 for none), its score `(best + length) >> 32` ([`best_of`]). The walk keeps no offset
 //! of the best beside the key. The walks have no bound test: the callers' buffers end in sentinels
 //! whose keys stop them (each caller's module comment gives the argument for its buffers).
+//!
+//! The left walk does not read the word again ([`word_and_left_walk`]). The reference starts it at
+//! the last letter of the word's best and walks down through the word's first `right_d` letters,
+//! whose scores the word loop has just added. With `F(i)` the word loop's key after `i` letters
+//! (`F(0)` 0, `F(right_d)` its best), the walk's key once it has taken the letters down to letter
+//! `j` is `F(right_d) - F(j)`: the score of letters `j` to `right_d - 1`, less one for each of
+//! them. So its key before the word is `F(right_d)`, and its best there (0 before its first step
+//! included, the first of equal scores) is `F(right_d)` less the smallest `F(j)`, `j <= right_d`,
+//! of equal scores the later: the smaller key. The path takes the walk up there, one letter before
+//! the word, a position that does not depend on `right_d`. That is the reference's walk unless the
+//! walk stops inside the word, which takes a `k < right_d` and a `j < k` with
+//! `F(j) - F(k) >= dropoff << 32`: a word in which a key falls by the X-drop below the best key
+//! before it, at any letter but the last, takes the walk from the word's best down
+//! (`word_and_left`).
 
 /// The number of keys: one for each pair of codes below 32, the key of query code `q` against
 /// subject code `s` at `q << 5 | s`.
@@ -92,7 +106,7 @@ pub(crate) unsafe fn walk<const RIGHT: bool, Q: XQueryCode>(
 /// not stop in the steps before.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 and 886-921 (module comment).
 #[inline(always)]
-pub(crate) unsafe fn walk_from<const RIGHT: bool, Q: XQueryCode>(
+unsafe fn walk_from<const RIGHT: bool, Q: XQueryCode>(
     keys: *const i64,
     qp: *const Q,
     sp: *const u8,
@@ -127,4 +141,82 @@ pub(crate) unsafe fn walk_from<const RIGHT: bool, Q: XQueryCode>(
         step!('w);
     }
     (best, off.unsigned_abs())
+}
+
+/// The word loop of `s_BlastAaExtendTwoHit` over the `word_size` letters from `qw`, `sw`, on keys
+/// from 0, and the reference's left walk from the word's best down, taken up one letter before the
+/// word with the word loop's sums (module comment): the best keys of both ([`best_of`]; the word's
+/// best has the length `right_d`).
+///
+/// SAFETY: `word_size >= 1` and the word is inside both sequences; [`walk`]'s conditions to the
+/// left from the word's last letter; and no sum of the word that a code 0 is part of is above the
+/// best before it (the callers' bound on `word_size` and the largest score).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1106-1135 (the word loop and
+// the left walk of `s_BlastAaExtendTwoHit`).
+#[inline(always)]
+pub(crate) unsafe fn word_and_left_walk<Q: XQueryCode>(
+    keys: *const i64,
+    qw: *const Q,
+    sw: *const u8,
+    word_size: usize,
+    dropoff: i32,
+) -> (i64, i64) {
+    let drop = (dropoff as i64) << 32;
+    let (mut key, mut best) = (0i64, 0i64);
+    // the smallest key so far, and the smallest before the best's step
+    let (mut low, mut low_at_best) = (0i64, 0i64);
+    for i in 0..word_size - 1 {
+        key += *keys.add((*qw.add(i)).row() | *sw.add(i) as usize);
+        if key > best {
+            best = key;
+            low_at_best = low;
+        }
+        low = low.min(key);
+        if key + drop <= best {
+            // the left walk may stop inside the word
+            return word_and_left(keys, qw, sw, word_size, dropoff);
+        }
+    }
+    let last = word_size - 1;
+    key += *keys.add((*qw.add(last)).row() | *sw.add(last) as usize);
+    if key > best {
+        best = key;
+        low_at_best = low;
+    }
+    let (left, _) = walk_from::<false, Q>(
+        keys,
+        qw.sub(1),
+        sw.sub(1),
+        dropoff,
+        best,
+        best - low_at_best,
+    );
+    (best, left)
+}
+
+/// [`word_and_left_walk`] for a word in which the scores drop by the X-drop, where the left walk
+/// may stop inside the word: the walk from the word's best down.
+///
+/// SAFETY: as [`word_and_left_walk`]'s.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1106-1135 (as above).
+#[cold]
+#[inline(never)]
+unsafe fn word_and_left<Q: XQueryCode>(
+    keys: *const i64,
+    qw: *const Q,
+    sw: *const u8,
+    word_size: usize,
+    dropoff: i32,
+) -> (i64, i64) {
+    let (mut key, mut best) = (0i64, 0i64);
+    for i in 0..word_size {
+        key += *keys.add((*qw.add(i)).row() | *sw.add(i) as usize);
+        if key > best {
+            best = key;
+        }
+    }
+    // from the best's last letter; the letter before the word when no step is above 0
+    let from = best_of(best).1 as isize - 1;
+    let (left, _) = walk_from::<false, Q>(keys, qw.offset(from), sw.offset(from), dropoff, 0, 0);
+    (best, left)
 }

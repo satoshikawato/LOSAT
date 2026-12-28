@@ -131,10 +131,9 @@
 //!   batches before (and, with `-out`, after making the file, as [`run_to_file`] makes it where
 //!   the command line makes `-out`). A subject's reader error fails the reading, as the command
 //!   line reads every subject before the first query. What the command line's reader refuses for
-//!   some formats only (under `-parse_deflines`, an id with a range for the archive, and for the
-//!   other formats two subject records of an accession with and without a version, or of a name
-//!   with and without an accession) is read, and the search of such a format refuses it
-//!   ([`Error::Search`]).
+//!   some formats only (under `-parse_deflines`, for the formats other than the archive two subject
+//!   records of an accession with and without a version, or of a name with and without an
+//!   accession) is read, and the search of such a format refuses it ([`Error::Search`]).
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).
@@ -146,7 +145,10 @@
 //!   `-save_pssm_after_last_round` and `-save_each_pssm`) are written where the command line
 //!   writes them, with the argv's names: `-save_each_pssm` numbers them over the call, and over
 //!   the batches of [`run_batches`] as over the command line's run; a call of [`run`](run()) or
-//!   [`run_collect`] whose formats take two searches and that writes them is refused.
+//!   [`run_collect`] whose formats take two searches and that writes them is refused (outfmt 11
+//!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
+//!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
+//!   PSSM or alignment query against subject records).
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:
 //!   [`Inputs::pssm`] and [`Inputs::pssm_database`] name the file, which the search reads; its one
 //!   query is the PSSM's sequence, query 0 of the results, in one batch of [`run_batches`].

@@ -254,6 +254,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         subject_placements: seq_range::Placements::default(),
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         xml2_carries: &carries,
         scope_next: None,
         record_hits: &record_hits,
@@ -348,6 +349,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         parsed: &[],
         reads: &reads,
         held: None,
+        found: FoundReads::Keys,
     };
     let subjects = [EncodedProtein {
         aa_seq: vec![0, 1, 2, 3, 0],
@@ -369,6 +371,96 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         .unwrap();
     assert!(matches!(letters, Cow::Owned(_)));
     assert_eq!(&*letters, &ncbistdaa_letters(b"ACD")[..]);
+}
+
+// Line RG-XT item X7-2d (probe cells `mdb3_6`, `msb3_6`, `gdb3_6` of h/lead99/x7-2d): the next or
+// saved PSSM reads a subject that NCBI's scope finds as a query (`FoundReads::Letters`) from that
+// query's Bioseq, its record's letters in upper case, not the subject's own; a subject that the
+// scope does not find keeps its own letters; the keys alone (`FoundReads::Keys`) read nothing of
+// the find; a find whose letters LOSAT does not hold as NCBI's Bioseq (`FoundReads::Refused`) is
+// refused.
+#[test]
+fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
+    let reads = super::super::database::PssmReads::default();
+    let query = FastaRecord::new("q1", b"q found", b"acdefg");
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    seen.note_generated(
+        (0, 0),
+        Some(crate::report::query_bioseq::QueryRecordRef::of(&query)),
+        true,
+    );
+    let found = seen.numbered_from(0);
+    let keys = |found| SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        reads: &reads,
+        held: None,
+        found,
+    };
+    let records = [
+        FastaRecord::new("s1", b"subject one", b"KLMNPQ"),
+        FastaRecord::new("s2", b"subject two", b"RSTV"),
+    ];
+    let subjects = ShownSubjects::Records(&records);
+    let read = |found, s_idx| {
+        keys(found)
+            .letters(subjects, 0, s_idx)
+            .map(|letters| letters.map(Cow::into_owned))
+    };
+    assert_eq!(
+        read(FoundReads::Letters(found), 0).unwrap(),
+        Some(ncbistdaa_letters(b"ACDEFG"))
+    );
+    assert_eq!(
+        read(FoundReads::Letters(found), 1).unwrap(),
+        Some(ncbistdaa_letters(b"RSTV"))
+    );
+    assert_eq!(
+        read(FoundReads::Keys, 0).unwrap(),
+        Some(ncbistdaa_letters(b"KLMNPQ"))
+    );
+    assert!(read(FoundReads::Refused(found), 0)
+        .unwrap_err()
+        .to_string()
+        .contains("is not supported by LOSAT's PSIBLAST"));
+    assert_eq!(
+        read(FoundReads::Refused(found), 1).unwrap(),
+        Some(ncbistdaa_letters(b"RSTV"))
+    );
+}
+
+// Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,
+// `db.x7d.dl.sb.short.it3.f6`, `db.x7d.ps.sb.gen.short.it2.f6`): a `-subject` record that NCBI's
+// scope finds as a query whose letters end before the Seq-align's range is not read, and NCBI
+// warns with the record's Seq-align id, the best id that `-parse_deflines` read of it, else its
+// generated `lcl|Subject_N` (psi_pssm_input.cpp:445-450, cited at `unread_warnings`).
+#[test]
+fn an_unread_subject_record_is_named_by_its_seq_align_id() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
+    let reads = super::super::database::PssmReads::default();
+    let keys = SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        reads: &reads,
+        held: None,
+        found: FoundReads::Keys,
+    };
+    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(b">lcl|kcs1 s shift\nKLMNPQ\n", config);
+    let parsed = source.next_sequence(&mut |_| Ok(())).expect("a record");
+    let records = [parsed, FastaRecord::new("Subject_2", b"", b"RSTV")];
+    let mut out = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+    keys.unread_warnings(
+        "psiblast",
+        &[0, 1, 2],
+        ShownSubjects::Records(&records),
+        &mut out,
+    );
+    assert_eq!(
+        String::from_utf8(out.bytes()).unwrap(),
+        "Warning: [psiblast] Failed to retrieve sequence lcl|kcs1\n\
+         Warning: [psiblast] Failed to retrieve sequence lcl|Subject_2\n"
+    );
 }
 
 // PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.
@@ -640,11 +732,7 @@ fn an_xml2_format_of_a_line_apart_where_a_line_holds_a_report_fails_as_losats_re
 
 /// The reads of the next PSSM of two included subjects without parsed Seq-ids (ranks 0 and 1 of
 /// `prot_v4`) as `PssmMaking::archive_reads` makes them (the producer of
-/// `RoundOutcome::archive_keys` and `ApartPssm::archive_keys`, through `next_of`), by the walk
-/// whose reads another sequence holds as `held` says: `None` for the call's lead walk, whose
-/// `PssmReads::held` holds nothing here, else the walk of a throw answer apart
-/// (`SubjectKeys::held`; as `PssmReads::letters`, a walk's held reads stand in place of the lead
-/// walk's).
+/// `RoundOutcome::archive_keys`), whose reads another sequence holds as `held` says (`None`: none).
 fn pssm_archive_keys(
     held: Option<&super::super::database::PssmHeld>,
 ) -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
@@ -704,30 +792,29 @@ fn pssm_archive_keys(
         parsed: &parsed,
         reads: &reads,
         held,
+        found: FoundReads::Keys,
     };
     making.archive_reads(&args, &next, Some(&database), keys)
 }
 
-/// The archives (outfmt 11, at positions 1 to 3 of `[6, 11, 11, 11]`, each failing alone) that
-/// one boundary of `lines` stops (`ArchiveLines::boundary`), with the running line's PSSM `keys`,
-/// the PSSMs apart (each with its reads, for the formats `[2]`) `aparts`, the formats of other
-/// lines `masked` and `(go, save_last)`; and the number of the lines apart's reads that it gives.
+/// The archives (outfmt 11, at positions 1 to 3 of `[6, 11, 11, 11]`, each failing alone) that one
+/// boundary stops (`archives_at_boundary`) with the call's `reads`, the PSSM's `keys`, the formats
+/// of a PSSM apart (`apart`, none where empty) and `used`.
 fn archives_stopped(
-    lines: &mut ArchiveLines,
-    keys: Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>,
-    aparts: Vec<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
-    masked: &[usize],
-    go: (bool, bool),
-) -> (Vec<usize>, usize) {
+    reads: &mut crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads,
+    keys: &[crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys],
+    apart: &[usize],
+    used: bool,
+) -> Vec<usize> {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
-    let mut aparts: Vec<crate::algorithm::psiblast::rounds::ApartPssm> = (aparts.into_iter())
-        .map(|keys| crate::algorithm::psiblast::rounds::ApartPssm {
-            formats: vec![2],
+    let aparts: Vec<crate::algorithm::psiblast::rounds::ApartPssm> = (!apart.is_empty())
+        .then(|| crate::algorithm::psiblast::rounds::ApartPssm {
+            formats: apart.to_vec(),
             next: Err(anyhow::anyhow!("not read here")),
             next_warnings: Default::default(),
             last: None,
-            archive_keys: Some(keys),
         })
+        .into_iter()
         .collect();
     let mut sinks: [Vec<u8>; 4] = Default::default();
     let mut diagnostics: Vec<u8> = Vec::new();
@@ -747,86 +834,38 @@ fn archives_stopped(
         other_outfmts: &[],
         html_posts: None,
     };
-    let reads = ArchiveLines::boundary(
-        Some(lines),
-        (Some(keys), &mut aparts[..]),
-        (&mut outputs, masked),
-        go,
-    )
-    .expect("the archives fail alone");
-    let stopped = (0..4)
+    archives_at_boundary(reads, keys, &aparts, used, &mut outputs)
+        .expect("the archives fail alone");
+    (0..4)
         .filter(|&at| outputs.formats[at].refusal.refused())
-        .collect();
-    (stopped, reads.len())
+        .collect()
 }
 
-// ad-RG-XT-88's ruling on row L1 psi_round.rs:2935 (the merge of #2097's archive check at rounds
-// into X7-2h PR 2's lines apart): an archive that shares psiblast's rounds is judged by the reads
-// of the line of the query's rounds that holds it, as its run alone reads (`ArchiveLines`). A
-// line apart arises where a throw answer's walk holds a PSSM read that the lead walk does not, or
-// the reverse (`report_prep::PssmApart`), so its PSSM's reads (`pssm_archive_keys`) are its own
-// walk's: fact (c) of `ArchiveReads`, the read that gave another sequence's letters (review
-// RV-P2D, finding 1: they were the lead walk's for every PSSM apart). At a boundary where some
-// formats leave for a line apart, the archives that stay are judged by the lead walk's PSSM, those
-// that leave by their line's; an archive of another line (masked) is never stopped by this one; a
-// running line apart judges by its own reads, and the first line's verdict stays its own after the
-// line apart joins its reads. The merge as first carried (L1 27b5eedfec) stopped every archive of
-// the call by the running line's verdict, made of one set of reads that every line's rounds added
-// to.
+// An archive that shares psiblast's rounds stops at the first boundary whose PSSM its own run may
+// not make (`archives_at_boundary`): every archive where the lead walk's read gave another
+// sequence's letters, and one whose own run reads other letters than the lead walk (a PSSM apart,
+// `RoundOutcome::apart`), whatever the lead walk's reads say: the messages and the files that
+// follow are the lead PSSM's.
 #[test]
-fn an_archive_is_judged_by_the_reads_of_the_line_that_holds_it() {
+fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     use crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads;
-    let none = super::super::database::PssmHeld::new();
     let rank_1 = super::super::database::PssmHeld::from([((0, 1), None)]);
-    // The lead walk holds no read; the walk apart holds rank 1's: its PSSM's reads differ.
-    let lead = || pssm_archive_keys(None);
-    let apart_holding = || pssm_archive_keys(Some(&rank_1));
-    assert!(lead().iter().all(|read| !read.held));
-    assert!(apart_holding()[1].held && !apart_holding()[0].held);
-    // A lead walk that holds rank 1's read (as its `PssmReads::held` would), and a walk apart
-    // that holds none.
-    let lead_holding = || pssm_archive_keys(Some(&rank_1));
-    let apart = || pssm_archive_keys(Some(&none));
-    assert!(apart().iter().all(|read| !read.held));
-    let go = (true, false);
-    // Outfmt 11 at 2 leaves for a line apart; the one at 3 is of another line.
-    let mut lines = ArchiveLines::new();
-    let (stopped, apart_reads) =
-        archives_stopped(&mut lines, lead(), vec![apart_holding()], &[3], go);
-    assert_eq!(
-        (stopped, apart_reads),
-        (vec![2], 1),
-        "the leaving archive's line read another sequence's letters"
-    );
-    let mut lines = ArchiveLines::new();
-    let (stopped, _) = archives_stopped(&mut lines, lead_holding(), vec![apart()], &[3], go);
-    assert_eq!(
-        stopped,
-        [1],
-        "the first line read another sequence's letters"
-    );
-    // The last round: no line apart; the boundary counts where the last PSSM is saved only.
-    let mut lines = ArchiveLines::new();
-    assert_eq!(
-        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, false)).0,
-        Vec::<usize>::new()
-    );
-    let mut lines = ArchiveLines::new();
-    assert_eq!(
-        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, true)).0,
-        [1, 2]
-    );
-    // A running line apart that holds outfmt 11 at 2: its own reads judge it, and the first
-    // line's verdict stays its own after the line apart joins its reads.
-    let mut lines = ArchiveLines::new();
-    ArchiveLines::start_apart(Some(&mut lines), Some(ArchiveReads::new()));
-    assert_eq!(
-        archives_stopped(&mut lines, apart_holding(), Vec::new(), &[0, 1, 3], go).0,
-        [2]
-    );
-    ArchiveLines::end_apart(Some(&mut lines));
-    assert_eq!(
-        archives_stopped(&mut lines, lead(), Vec::new(), &[2], go).0,
-        Vec::<usize>::new()
-    );
+    let own = pssm_archive_keys(None);
+    let held = pssm_archive_keys(Some(&rank_1));
+    assert!(own.iter().all(|read| !read.held));
+    assert!(held[1].held && !held[0].held);
+    let none = Vec::<usize>::new();
+    // Outfmt 11 at 2 leaves, and outfmt 6 with it, which goes on; the others stay, at the next
+    // boundary too.
+    let mut reads = ArchiveReads::new();
+    assert_eq!(archives_stopped(&mut reads, &own, &[0, 2], true), [2]);
+    assert_eq!(archives_stopped(&mut reads, &own, &[], true), none);
+    // The lead walk's read is of another sequence: all of them, then and later.
+    assert_eq!(archives_stopped(&mut reads, &held, &[], true), [1, 2, 3]);
+    assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
+    // The last round, whose PSSM is not saved: none, but the reads count at the next query's
+    // boundaries.
+    let mut reads = ArchiveReads::new();
+    assert_eq!(archives_stopped(&mut reads, &held, &[2], false), none);
+    assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
 }

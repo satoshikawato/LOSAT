@@ -14,6 +14,7 @@
 import {
   ARCHIVE_STREAM,
   failureText,
+  recordKeys,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
   type DirectoryFile,
@@ -96,7 +97,7 @@ import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredT
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
-import { archiveOf, isToolRun, keptOutputOf, type RunArchive } from './run-kept';
+import { archiveOf, formatSourceOf, isToolRun, keptOutputOf, type ArchiveProblem, type RunArchive } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -259,12 +260,12 @@ export interface ArchiveReads {
   readonly blastdb?: string;
 }
 
-/** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
+/** The archive of `run` as Format Archive's archive: a completed search whose archive blast_formatter can read (`archiveOf`). */
 export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefined {
   if (isToolRun(run)) return undefined;
   const archive = archiveOf(run);
-  // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3).
-  if (archive === undefined || 'lost' in archive) return undefined;
+  // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3), nor one that blast_formatter cannot read.
+  if (archive === undefined || !('output' in archive)) return undefined;
   const { runId, number, program } = run.snapshot;
   return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
 }
@@ -351,12 +352,16 @@ export function madeAlignments(
  */
 export class NotMadeError extends Error {}
 
-/** The stored archive of a run (`archiveOf`), or why it cannot be read (`NotMadeError`): the one check of `getArchiveFile`, `format` and `alignments`. */
-function storedArchive(view: SearchRunView | undefined): Exclude<RunArchive, { readonly lost: unknown }> | NotMadeError {
+/** The stored archive of a run (`of`: `archiveOf`, or `formatSourceOf` a value), or why it cannot be read (`NotMadeError`): the one check of `getArchiveFile`, `format` and `alignments`. */
+function storedArchive(
+  view: SearchRunView | undefined,
+  of: (run: SearchRunView) => RunArchive | undefined = archiveOf,
+): Exclude<RunArchive, ArchiveProblem> | NotMadeError {
   if (view?.result === undefined) return new NotMadeError('run has no outputs');
-  const archive = archiveOf(view);
+  const archive = of(view);
   if (archive === undefined) return new NotMadeError(`run ${view.snapshot.number} keeps no archive`);
   if ('lost' in archive) return new NotMadeError(`the archive of run ${view.snapshot.number} is not stored`);
+  if ('unreadable' in archive) return new NotMadeError(archive.unreadable);
   return archive;
 }
 
@@ -943,7 +948,7 @@ export class Coordinator {
   /** The input of a run that reads none (one that prints the command line's help or version): no bytes, no records. */
   private async noInput(name: string): Promise<InputSnapshot> {
     const bytes = new Uint8Array(0);
-    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: Object.freeze([]) });
+    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: Object.freeze(recordKeys([])) });
   }
 
   /**
@@ -1082,7 +1087,8 @@ export class Coordinator {
 
   /**
    * Reads the archive of a completed search as a `File` named `fileName`, for `blast_formatter`: from the output that
-   * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost.
+   * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost,
+   * or cannot be read by blast_formatter.
    */
   async getArchiveFile(runId: string, fileName: string): Promise<File> {
     const archive = storedArchive(this.findSearch(runId));
@@ -1097,7 +1103,7 @@ export class Coordinator {
    * one tool path of Tools (`runStagedTool`), in the queue of the runs. A value already made, or being made, is served
    * by that one (the same value twice joins the first request); a refusal of blast_formatter rejects with its words, and
    * stays the value's answer. The archive and the made outputs are read only through `archiveOf`: a run whose archive is
-   * lost rejects, and runs no tool. Served or made is decided once the engine's describe of the run's program is read (or
+   * lost, or that blast_formatter cannot read, rejects, and runs no tool. Served or made is decided once the engine's describe of the run's program is read (or
    * could not be read; `programOutfmts`, read already for a run queued in this page): the words of a value are read with
    * its columns (`servedNow`), so a value that is served once they are read is never made (PR #2072 review round 4, R4-1).
    */
@@ -1127,7 +1133,7 @@ export class Coordinator {
    * (line WPUB's DECISIONS 66, Owner 2026-12-22). Made once per run, as `format` makes an output: in the queue of the
    * runs, through the one tool path (`runStagedTool`), kept with the run (`openToolRun`'s `madeFrom`: deleted with it);
    * two requests join the first. It is none of the run's outputs: `format` and `formatted` do not serve it, and
-   * `AppState.formats` marks it (`alignments`). Rejects with the run's answer (`NotMadeError`: no archive, a lost one,
+   * `AppState.formats` marks it (`alignments`). Rejects with the run's answer (`NotMadeError`: no archive, a lost or unreadable one,
    * blast_formatter's refusal in its words), or with a cancel or a failure of the page's side, which a later request
    * tries again.
    */
@@ -1149,7 +1155,7 @@ export class Coordinator {
 
   /**
    * What is known of -outfmt `value` of a run without making it (`format`): the stored output or the archive, the output
-   * made, why it is not served (a lost archive, blast_formatter's refusal), or undefined while it is not made (or being
+   * made, why it is not served (a lost or unreadable archive, blast_formatter's refusal), or undefined while it is not made (or being
    * made). The Outputs show the preview of what is served, and make the rest on Download.
    */
   formatted(runId: string, value: string): FormatKnown | undefined {
@@ -1164,7 +1170,7 @@ export class Coordinator {
   /**
    * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output, the words read with
    * the program's columns once its describe is read, `AppState.outfmts`; 11: the archive), an Error where it cannot be
-   * served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value made from the archive. The one
+   * served (no outputs, no archive, a lost or unreadable archive: no tool runs), or undefined for a value made from the archive. The one
    * rule of `format` and `formatted`.
    */
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
@@ -1173,7 +1179,7 @@ export class Coordinator {
     const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
-    const archive = storedArchive(view);
+    const archive = storedArchive(view, (run) => formatSourceOf(run, value, fields));
     if (archive instanceof Error) return archive;
     // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
     if (storedOutputOf(view.snapshot.argv, value, fields) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
@@ -1254,7 +1260,8 @@ export class Coordinator {
     if (served.kind === 'stored') {
       if (served.output !== ARCHIVE_STREAM) return this.exportOutput(runId, served.output);
       const name = archiveFileName(view.snapshot);
-      return this.saveFile(name, await this.getArchiveFile(runId, name));
+      // Its file as written, also where blast_formatter cannot read it (`getArchiveFile` reads blast_formatter's input).
+      return this.saveFile(name, await this.deps.data.getOutputFile(runId, served.output, name, archiveMediaType()));
     }
     const name = formatFileName(view.snapshot, value);
     if (served.files.length > 1) throw new Error(`blast_formatter wrote ${served.files.length} files for outfmt ${value}, not one`);
@@ -1383,7 +1390,7 @@ export class Coordinator {
       }
       const { bytes, sha256, records, assembled } = await runInput;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
-      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
+      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.count, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
         name,
         ...(plainName === undefined ? {} : { plainName }),
@@ -1572,10 +1579,10 @@ export class Coordinator {
       // A completed run that keeps its archive keeps its registry file and its directory for the outputs made from the
       // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
       // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
-      // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256.
+      // run, a lost one, or one that blast_formatter cannot read). The snapshot keeps the registry's name, size and SHA-256.
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
-      if (archive === undefined || 'lost' in archive) {
+      if (archive === undefined || !('output' in archive)) {
         this.conffiles.delete(runId);
         this.runDirectories.delete(runId);
       }

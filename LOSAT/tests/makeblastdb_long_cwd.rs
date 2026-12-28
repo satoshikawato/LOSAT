@@ -25,14 +25,30 @@
 //! with NCBI's message. NCBI looks for the volumes that the old alias file names through the
 //! working directory that it cannot read (as `/db.01.pin`) and leaves those that the new build
 //! does not write over, which LOSAT removes too (PD-LOSAT-NCBI-DEFECTS exception #2199-2,
-//! Q-DELDB-LONG=A and Q-DELDB-LONG1=A): the tests of `BLASTDB=.` over an old database.
+//! Q-DELDB-LONG=A and Q-DELDB-LONG1=A): the tests of `BLASTDB=.` over an old database. The same
+//! holds of an old database of one volume, whose `-parse_seqids` ID index files NCBI leaves; of
+//! one of version 4 it removes nothing, so it writes no line (Q-DELDB-LONG3=A). A
+//! `[BLAST] BLASTDB` of `.` from `~/.ncbirc` or `NCBI_CONFIG__BLAST__BLASTDB` puts `.` on the
+//! search path too, so the same departures follow (Q-DELDB-LONGCFG=A), and they are the same for
+//! makeprofiledb's databases, nucleotide databases and the `-hash_index` files
+//! (Q-DELDB-LONG3B=A). These tests pin LOSAT's behaviour of today (no fail-before); each names
+//! NCBI's different result.
+//!
+//! Where `BLASTDB` names another folder that holds a database of the name, NCBI takes the working
+//! directory's volume of a name without a path separator, and of each volume that an alias file
+//! names, before the one found (as `/db.pin` on the working directory that it cannot read): its
+//! removal leaves the other folder's volume, and its open of the new database does not take the
+//! other folder's for it. LOSAT does the same (probe of 2026-12-27, line WQA-LOG items L3-O1 and
+//! L3-O2), also for the volumes of a name from the root, as does makeprofiledb in a working
+//! directory `a:b`, which the look-up does not reach.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710 (`CreateAbsolutePath`),
 //! :3708-3716 (`GetCwd`), c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103,
 //! c++/src/app/blastdb/makeblastdb.cpp:1296-1300, c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
-//! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
-//! (`GenerateSearchPath`), c++/src/app/blastdb/makeblastdb.cpp:1300-1310 (the metadata file after
-//! the open), c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:122-128 (`File (...) not found.`).
+//! (`DeleteBlastDb`), c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+//! (`GenerateSearchPath`), c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:255-259,831-859
+//! (the working directory's volume first), c++/src/app/blastdb/makeblastdb.cpp:1300-1310 (the
+//! metadata file after the open), c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:122-128 (`File (...) not found.`).
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -91,15 +107,24 @@ fn db_files(dir: &Path) -> Vec<String> {
     files
 }
 
-/// A command of `losat` without LOSAT's variables, `BLASTDB` and `NCBI`, its home `home`.
+/// A command of `losat` without LOSAT's variables, `BLASTDB`, `NCBI`, the `NCBI_DONT_USE` and the
+/// `NCBI_CONFIG` variables, its home `home`.
 fn losat(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
+        let text = name.to_string_lossy();
+        if text.starts_with("LOSAT_") || text.starts_with("NCBI_CONFIG") {
             command.env_remove(name);
         }
     }
-    command.env_remove("BLASTDB").env_remove("NCBI");
+    for name in [
+        "BLASTDB",
+        "NCBI",
+        "NCBI_DONT_USE_NCBIRC",
+        "NCBI_DONT_USE_LOCAL_CONFIG",
+    ] {
+        command.env_remove(name);
+    }
     empty_home(&mut command, home);
     command
 }
@@ -130,6 +155,22 @@ fn run_in_long_cwd(
     args: &[&str],
     blastdb: Option<&Path>,
 ) -> (Option<i32>, String, String, PathBuf) {
+    run_in_long_cwd_with(base, program, inputs, args, |command, _| {
+        if let Some(blastdb) = blastdb {
+            command.env("BLASTDB", blastdb);
+        }
+    })
+}
+
+/// [`run_in_long_cwd`] whose command `configure` sets up, given the working directory of 4095
+/// bytes.
+fn run_in_long_cwd_with(
+    base: &Path,
+    program: &str,
+    inputs: &[(&str, &[u8])],
+    args: &[&str],
+    configure: impl FnOnce(&mut Command, &Path),
+) -> (Option<i32>, String, String, PathBuf) {
     // Folders of up to 200 bytes until the path has 4095 bytes.
     let mut deep = base.to_path_buf();
     loop {
@@ -156,9 +197,7 @@ fn run_in_long_cwd(
     std::fs::rename(&short, &deep).unwrap();
     let mut command = losat(base);
     command.current_dir(&deep).arg(program).args(args);
-    if let Some(blastdb) = blastdb {
-        command.env("BLASTDB", blastdb);
-    }
+    configure(&mut command, &deep);
     let output = command.output().expect("run losat");
     std::fs::rename(&deep, &short).unwrap();
     (
@@ -1067,5 +1106,707 @@ fn makeblastdb_in_a_long_cwd_with_blastdb_dot_ends_with_its_metadata() {
             metadata.contains("\"description\": \"in.fa\",") && metadata.contains(version),
             "{case}: {metadata}"
         );
+    }
+}
+
+/// The files of the version 5 protein database `db` of one volume that makeblastdb builds with
+/// `-parse_seqids`, with its metadata file `db.pjs`.
+const PROTEIN_V5_IDS: [&str; 10] = [
+    "db.pdb", "db.phr", "db.pin", "db.pjs", "db.pog", "db.pos", "db.pot", "db.psq", "db.ptf",
+    "db.pto",
+];
+
+/// The files of the version 4 protein database `db` of one volume that makeblastdb builds with
+/// `-parse_seqids`, with its metadata file `db.pjs`.
+const PROTEIN_V4_IDS: [&str; 7] = [
+    "db.phr", "db.pin", "db.pjs", "db.pog", "db.psd", "db.psi", "db.psq",
+];
+
+/// Checks a run of `losat makeblastdb` over an old database: exit status 0, the log with the
+/// "Deleted existing" line, nothing on the standard error, the files `names` and no other in the
+/// working directory, a `db.pjs` of the new build and a database that opens.
+fn assert_rebuilt(
+    home: &Path,
+    case: &str,
+    (status, stdout, stderr, run): (Option<i32>, String, String, PathBuf),
+    names: &[&str],
+) {
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(0), STDOUT_DELETED.to_string(), String::new()),
+        "{case}"
+    );
+    assert_eq!(db_files(&run), names, "{case}");
+    let metadata = std::fs::read_to_string(run.join("db.pjs")).unwrap();
+    assert!(
+        metadata.contains("\"description\": \"in.fa\",")
+            && metadata.contains("\"number-of-volumes\": 1,"),
+        "{case}: {metadata}"
+    );
+    let text = info(home, &run, "prot", case);
+    assert!(
+        text.starts_with("Database: in.fa\n\t2 sequences; 60 total residues\n"),
+        "{case}: {text:?}"
+    );
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONG3=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG2=A)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+/// makeblastdb of one volume in a working directory of 4095 bytes over an old protein database
+/// `db` of one volume, `BLASTDB` being `.` (makeblastdb 2.17.0, probes of 2026-12-25, line
+/// WQA-LOG item D41OA-B4-LONG3): with and without `-parse_seqids` in the old database, version 5
+/// built again at version 5 and version 4 at versions 5 and 4. NCBI looks for the volume files
+/// through the working directory that it cannot read, so it leaves the old `-parse_seqids` ID
+/// index files (`db.pog`, and `db.psd` and `db.psi` of version 4) beside the new database, and,
+/// having removed nothing of a version 4 one, writes no "Deleted existing" line. It then ends
+/// with exit status 2 (`File (/db.pin) not found.`), leaving the old `db.pjs`. LOSAT removes the
+/// whole old database, writes the line and ends with exit status 0.
+#[test]
+fn makeblastdb_in_a_long_cwd_removes_the_one_volume_database_that_blastdb_dot_finds() {
+    let base = temp_base("long-cwd-blastdb-dot-single");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let common = ["-in", "in.fa", "-dbtype", "prot", "-out", "db"];
+    let cases: [(&str, &[&str], &[&str], &str, &str); 6] = [
+        ("ids-v5-v5", &["-parse_seqids"], &PROTEIN_V5_IDS, "5", "5"),
+        ("ids-v4-v5", &["-parse_seqids"], &PROTEIN_V4_IDS, "4", "5"),
+        ("ids-v4-v4", &["-parse_seqids"], &PROTEIN_V4_IDS, "4", "4"),
+        ("plain-v5-v5", &[], &PROTEIN_V5, "5", "5"),
+        ("plain-v4-v5", &[], &PROTEIN_V4, "4", "5"),
+        ("plain-v4-v4", &[], &PROTEIN_V4, "4", "4"),
+    ];
+    for (case, extra, old_names, old_version, new_version) in cases {
+        let mut old_args = common.to_vec();
+        old_args.extend(["-blastdb_version", old_version, "-title", "old"]);
+        old_args.extend(extra);
+        let names: Vec<String> = old_names.iter().map(|name| name.to_string()).collect();
+        let files = old_database(&base.0, case, "makeblastdb", &fasta, &old_args, &names);
+        let inputs = with_files(&fasta, &files);
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let mut args = common.to_vec();
+        args.extend(["-blastdb_version", new_version]);
+        let outcome = run_in_long_cwd(&dir, "makeblastdb", &inputs, &args, Some(Path::new(".")));
+        let new_names: &[&str] = if new_version == "5" {
+            &PROTEIN_V5
+        } else {
+            &PROTEIN_V4
+        };
+        // NCBI also leaves the old ID index files of `ids-*`, and writes no line for version 4.
+        assert_rebuilt(&dir, case, outcome, new_names);
+    }
+}
+
+/// The folder `case` below `base`, made with a `.ncbirc` whose `[BLAST] BLASTDB` is `.`: the
+/// home of the case's run.
+fn dot_registry_home(base: &Path, case: &str) -> PathBuf {
+    let dir = base.join(case);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join(".ncbirc"), "[BLAST]\nBLASTDB=.\n").unwrap();
+    dir
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONGCFG=A)
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// The removals over an old database in a working directory of 4095 bytes with `BLASTDB` unset
+/// and `[BLAST] BLASTDB=.` in `~/.ncbirc` (probes of 2026-12-25, line WQA-LOG item
+/// D41OA-B4-LONGCFG): the departures of the tests of `BLASTDB=.`. Of an old database of one
+/// volume built with `-parse_seqids` at version 4 NCBI removes nothing, leaves `db.pog`,
+/// `db.psd` and `db.psi` and writes no line (Q-DELDB-LONG3); of one of two volumes built again
+/// as one it leaves `db.01.phr`, `.pin` and `.psq` (Q-DELDB-LONG1); of a version 4 profile
+/// database of two volumes built again as two it leaves the `.psd` and `.psi` files
+/// (Q-DELDB-LONG). makeblastdb of NCBI ends with exit status 2 in the first two, LOSAT with 0;
+/// makeprofiledb ends with exit status 2 and the same message in both.
+#[test]
+fn a_blastdb_dot_of_the_registry_file_removes_the_databases_that_blastdb_dot_does() {
+    let base = temp_base("long-cwd-registry-old");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let common = ["-in", "in.fa", "-dbtype", "prot", "-out", "db"];
+
+    let case = "one-volume";
+    let mut old_args = common.to_vec();
+    old_args.extend(["-blastdb_version", "4", "-title", "old", "-parse_seqids"]);
+    let names = PROTEIN_V4_IDS.map(String::from);
+    let files = old_database(&base.0, case, "makeblastdb", &fasta, &old_args, &names);
+    let inputs = with_files(&fasta, &files);
+    let dir = dot_registry_home(&base.0, case);
+    let mut args = common.to_vec();
+    args.extend(["-blastdb_version", "4"]);
+    let outcome = run_in_long_cwd(&dir, "makeblastdb", &inputs, &args, None);
+    assert_rebuilt(&dir, case, outcome, &PROTEIN_V4);
+
+    let case = "two-volumes";
+    let mut old_args = common.to_vec();
+    old_args.extend(["-max_file_sz", "40B", "-title", "old"]);
+    let names = two_volumes(
+        &["db.phr", "db.pin", "db.psq"],
+        &["db.pdb", "db.pjs", "db.pot", "db.ptf", "db.pto"],
+    );
+    let files = old_database(&base.0, case, "makeblastdb", &fasta, &old_args, &names);
+    let inputs = with_files(&fasta, &files);
+    let dir = dot_registry_home(&base.0, case);
+    let outcome = run_in_long_cwd(&dir, "makeblastdb", &inputs, &common, None);
+    assert_rebuilt(&dir, case, outcome, &PROTEIN_V5);
+
+    let case = "profile-v4";
+    let list = two_profiles(&base.0);
+    let list_input = [("l.lst", list.as_bytes())];
+    let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
+    let mut old_args = args.to_vec();
+    old_args.extend(["-blastdb_version", "4", "-title", "old"]);
+    let names = two_volumes(&PROFILE_V4, &[]);
+    let files = old_database(
+        &base.0,
+        case,
+        "makeprofiledb",
+        &list_input,
+        &old_args,
+        &names,
+    );
+    let inputs = with_files(&list_input, &files);
+    let dir = dot_registry_home(&base.0, case);
+    let (status, stdout, stderr, run) =
+        run_in_long_cwd(&dir, "makeprofiledb", &inputs, &args, None);
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(2),
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n"
+                .to_string(),
+        ),
+        "{case}"
+    );
+    // NCBI leaves `db.00.psd`, `db.00.psi`, `db.01.psd` and `db.01.psi`.
+    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED, "{case}");
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONGCFG=A)
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1310
+/// A fresh makeblastdb build in a working directory of 4095 bytes whose search path gets `.`
+/// from the registry: `[BLAST] BLASTDB=.` in `~/.ncbirc` with `BLASTDB` naming an empty folder or
+/// the working directory by its absolute path, or `NCBI_CONFIG__BLAST__BLASTDB=.` with `BLASTDB`
+/// unset (probes of 2026-12-25, line WQA-LOG item D41OA-B4-LONGCFG). NCBI ends with "BLAST
+/// Database error: Error: File (/db.pin) not found." and exit status 2 without `db.pjs`
+/// (Q-DELDB-LONG2); LOSAT ends with exit status 0, nothing on the standard error, and writes
+/// `db.pjs`.
+#[test]
+fn a_blastdb_dot_of_the_registry_ends_a_fresh_build_with_its_metadata() {
+    let base = temp_base("long-cwd-registry-fresh");
+    let other = base.0.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let args = ["-in", "in.fa", "-dbtype", "prot", "-out", "db"];
+    for case in ["other-folder", "working-directory", "variable"] {
+        let dir = if case == "variable" {
+            let dir = base.0.join(case);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        } else {
+            dot_registry_home(&base.0, case)
+        };
+        let (status, stdout, stderr, run) =
+            run_in_long_cwd_with(&dir, "makeblastdb", &fasta, &args, |command, cwd| {
+                match case {
+                    "other-folder" => command.env("BLASTDB", &other),
+                    "working-directory" => command.env("BLASTDB", cwd),
+                    _ => command.env("NCBI_CONFIG__BLAST__BLASTDB", "."),
+                };
+            });
+        assert_eq!(
+            (status, stdout, stderr),
+            (Some(0), STDOUT.to_string(), String::new()),
+            "{case}"
+        );
+        assert_eq!(db_files(&run), PROTEIN_V5, "{case}");
+    }
+}
+
+/// The files of a version 5 protein database `db` of several volumes that makeblastdb builds which
+/// are neither a volume's nor the alias file.
+const PROTEIN_V5_TOP: [&str; 5] = ["db.pdb", "db.pjs", "db.pot", "db.ptf", "db.pto"];
+
+/// The files of the folder `dir` that `files` names, with their bytes: a folder that a run left
+/// alone gives `files` back.
+fn still_there(dir: &Path, files: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+    files
+        .iter()
+        .filter_map(|(file, _)| Some((file.clone(), std::fs::read(dir.join(file)).ok()?)))
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:255-259,831-859
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeblastdb of one volume in a working directory of 4095 bytes that holds an old protein
+/// database `db`, `BLASTDB` naming another folder with a database `db` of the same shape
+/// (makeblastdb 2.17.0, probe of 2026-12-27, line WQA-LOG item L3-O1, cases
+/// mb-prot-v4-norc-old1-oth1-new1, mb-prot-v5-norc-old1-oth1-new1 and
+/// mb-prot-v5-norc-old2-oth2-new1). NCBI finds the other folder's `db`, takes the working
+/// directory's volume of each name in its place (`db`, or `db.00` and `db.01`, as `/db` and so
+/// on) and so removes no volume of the other folder: nothing there of one volume, only the alias
+/// file of two. With nothing removed (one volume of version 4) it writes no "Deleted existing"
+/// line. Its open of the new database ends with exit status 2 in all three. LOSAT gives the same
+/// files, messages and exit status.
+#[test]
+fn makeblastdb_in_a_long_cwd_leaves_the_database_of_another_folder() {
+    let base = temp_base("long-cwd-otherdb-kept");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let common = ["-in", "in.fa", "-dbtype", "prot", "-out", "db"];
+    let two = two_volumes(&["db.phr", "db.pin", "db.psq"], &PROTEIN_V5_TOP);
+    let of = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let file_error = "Error: File (/db.pin) not found.";
+    let cases: [(&str, &str, &[&str], Vec<String>, &str, &str); 3] = [
+        ("one-v4", "4", &[], of(&PROTEIN_V4), STDOUT, file_error),
+        (
+            "one-v5",
+            "5",
+            &[],
+            of(&PROTEIN_V5),
+            STDOUT_DELETED,
+            file_error,
+        ),
+        (
+            "two-v5",
+            "5",
+            &["-max_file_sz", "40B"],
+            two,
+            STDOUT_DELETED,
+            "No alias or index file found for protein database [db] in search path [:<other>:]. \
+             Please verify the spelling of the BLAST database and its molecule type.",
+        ),
+    ];
+    for (case, version, split, old_names, expected_stdout, message) in cases {
+        let mut old_args = common.to_vec();
+        old_args.extend(["-blastdb_version", version, "-title", "old"]);
+        old_args.extend(split);
+        let files = old_database(&base.0, case, "makeblastdb", &fasta, &old_args, &old_names);
+        let other = base.0.join(format!("old-{case}"));
+        let inputs = with_files(&fasta, &files);
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let mut args = common.to_vec();
+        args.extend(["-blastdb_version", version]);
+        let (status, stdout, stderr, run) =
+            run_in_long_cwd(&dir, "makeblastdb", &inputs, &args, Some(&other));
+        let message = message.replace("<other>", other.to_str().unwrap());
+        assert_eq!(
+            (status, stdout, stderr),
+            (
+                Some(2),
+                expected_stdout.to_string(),
+                format!("LOSAT database error: {message}\n")
+            ),
+            "{case}"
+        );
+        let mut left = files.clone();
+        left.retain(|(file, _)| file != "db.pal");
+        assert!(still_there(&other, &files) == left, "{case}");
+        // The old metadata file stays as it was: neither program writes one.
+        let metadata = std::fs::read_to_string(run.join("db.pjs")).unwrap();
+        assert!(
+            metadata.contains("\"description\": \"old\","),
+            "{case}: {metadata}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:255-259,831-859
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1310
+/// makeblastdb in a working directory of 4095 bytes without an old database, `BLASTDB` naming
+/// two folders that each hold a database `db` (makeblastdb 2.17.0, probe of 2026-12-27, line
+/// WQA-LOG item L3-O2, cases mb-prot-v5-norc-old0-oth11-new1 and, with an alias file and two
+/// volumes everywhere, mb-prot-v5-norc-old0-oth22-new2). The removal takes the first folder's
+/// database but its LMDB files (and the metadata file of two volumes). NCBI's open of the new
+/// database then finds the second folder's `db`, takes the working directory's new volume in its
+/// place as `/db` (`/db.00`), and ends with exit status 2, without a metadata file; the second
+/// folder keeps its database. LOSAT gives the same: no `db.pjs` that describes the second folder's
+/// database.
+#[test]
+fn makeblastdb_in_a_long_cwd_does_not_describe_the_database_of_another_folder() {
+    let base = temp_base("long-cwd-otherdb-open");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let common = ["-in", "in.fa", "-dbtype", "prot", "-out", "db"];
+    let lmdb = ["db.pdb", "db.pot", "db.ptf", "db.pto"];
+    let two = two_volumes(&["db.phr", "db.pin", "db.psq"], &PROTEIN_V5_TOP);
+    let split: &[&str] = &["-max_file_sz", "40B"];
+    let cases: [(&str, &[&str], Vec<String>, &[&str], &str, &str); 2] = [
+        (
+            "one",
+            &[],
+            PROTEIN_V5.map(String::from).to_vec(),
+            &lmdb,
+            "3000000000B",
+            "/db.pin",
+        ),
+        ("two", split, two, &PROTEIN_V5_TOP, "0B", "/db.00.pin"),
+    ];
+    for (case, split, names, first_left, size, missing) in cases {
+        let build = |folder: &str| {
+            let case = format!("{case}-{folder}");
+            let mut args = common.to_vec();
+            args.extend(["-title", folder]);
+            args.extend(split);
+            let files = old_database(&base.0, &case, "makeblastdb", &fasta, &args, &names);
+            (base.0.join(format!("old-{case}")), files)
+        };
+        let ((first, _), (second, second_files)) = (build("first"), build("second"));
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let args: Vec<&str> = common.iter().chain(split).copied().collect();
+        let blastdb = format!("{}:{}", first.display(), second.display());
+        let (status, stdout, stderr, run) = run_in_long_cwd(
+            &dir,
+            "makeblastdb",
+            &fasta,
+            &args,
+            Some(Path::new(&blastdb)),
+        );
+        assert_eq!(
+            (status, stdout, stderr),
+            (
+                Some(2),
+                STDOUT_DELETED.replace("3000000000B", size),
+                format!("LOSAT database error: Error: File ({missing}) not found.\n")
+            ),
+            "{case}"
+        );
+        let mut new_names = names;
+        new_names.retain(|name| name != "db.pjs");
+        assert_eq!(db_files(&run), new_names, "{case}");
+        assert_eq!(db_files(&first), first_left, "{case}");
+        assert!(
+            still_there(&second, &second_files) == second_files,
+            "{case}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:255-259,831-859
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+/// makeprofiledb in a working directory named `a:b` that holds an old profile database `db`: the
+/// look-up splits the search path at the `:` and does not reach that folder, but takes its volumes
+/// in place of those of the same names of the other folder's `db` that it finds (makeprofiledb
+/// 2.17.0, probes of 2026-12-27, line WQA-LOG). In the cases `blastdb` the other folder is
+/// `BLASTDB`'s; in the cases `spelled` it is `a`, which the working directory's path is searched as,
+/// and `BLASTDB` is unset. NCBI removes the old volumes of the working directory, writes the
+/// "Deleted existing" line, leaves the other folder's volumes and ends with exit status 0.
+///
+/// `blastdb-1-2` (one volume in both folders, a new database of two; colon-totals): the counts of
+/// the new alias file are NCBI's, those of the other folder's database (one sequence of 22
+/// residues), which the look-up finds; the new one has 2 sequences and 40 residues. `spelled-1-1`
+/// (mp-spelled-colon-old1-oth1-new1). `blastdb-2-1` and `spelled-2-1` (two volumes in both folders,
+/// a new database of one; mp-coloncwd-old2-oth2-new1, mp-spelled-colon-old2-oth2-new1): the old
+/// `db.pal` stays in the working directory; NCBI removes the other folder's `db.pal`, LOSAT the one
+/// in `a` only (PD-LOSAT-NCBI-DEFECTS exception #2082). Else LOSAT gives the same files, messages
+/// and exit status.
+#[test]
+fn makeprofiledb_in_a_folder_with_a_colon_rebuilds_its_own_database() {
+    let base = temp_base("colon-cwd-profile");
+    let list = two_profiles(&base.0);
+    let first = format!("{}\n", list.lines().next().unwrap());
+    let list_input = [("l.lst", list.as_bytes())];
+    let common = ["-in", "l.lst", "-out", "db"];
+    let split = &["-max_smp_vol", "2"][..];
+    let one = PROFILE_V5.map(String::from).to_vec();
+    let two = two_volumes(&PROFILE_V5, &[]);
+    let mut one_and_old_alias = one.clone();
+    one_and_old_alias.push("db.pal".to_string());
+    one_and_old_alias.sort();
+    let created = "Created protein BLAST (alias) database db with 1 sequences\n";
+    for (case, old, old_names, other_list, new, stderr, new_names) in [
+        ("blastdb-1-2", &[][..], &one, &first, split, created, &two),
+        ("spelled-1-1", &[][..], &one, &list, &[][..], "", &one),
+        (
+            "blastdb-2-1",
+            split,
+            &two,
+            &list,
+            &[][..],
+            "",
+            &one_and_old_alias,
+        ),
+        (
+            "spelled-2-1",
+            split,
+            &two,
+            &list,
+            &[][..],
+            "",
+            &one_and_old_alias,
+        ),
+    ] {
+        let spelled = case.starts_with("spelled");
+        let old_args = [&common[..], old, &["-title", "old"]].concat();
+        let build = |folder: &str, list: &str| {
+            let case = format!("{case}-{folder}");
+            let input = [("l.lst", list.as_bytes())];
+            let files = old_database(
+                &base.0,
+                &case,
+                "makeprofiledb",
+                &input,
+                &old_args,
+                old_names,
+            );
+            (base.0.join(format!("old-{case}")), files)
+        };
+        let (_, own_files) = build("own", &list);
+        let (built, other_files) = build("other", other_list);
+        let dir = base.0.join(case);
+        let cwd = dir.join("a:b");
+        std::fs::create_dir_all(&cwd).unwrap();
+        for (name, bytes) in with_files(&list_input, &own_files) {
+            std::fs::write(cwd.join(name), bytes).unwrap();
+        }
+        let other = dir.join(if spelled { "a" } else { "other" });
+        std::fs::rename(built, &other).unwrap();
+        let mut command = losat(&dir);
+        if !spelled {
+            command.env("BLASTDB", &other);
+        }
+        let output = command
+            .current_dir(&cwd)
+            .arg("makeprofiledb")
+            .args(common)
+            .args(new)
+            .output()
+            .expect("run losat makeprofiledb");
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                "Deleted existing BLAST database with identical name.\n".to_string(),
+                stderr.to_string(),
+            ),
+            "{case}"
+        );
+        assert_eq!(&db_files(&cwd), new_names, "{case}");
+        let mut left = other_files.clone();
+        left.retain(|(file, _)| !spelled || file != "db.pal");
+        assert!(still_there(&other, &other_files) == left, "{case}");
+        if case == "blastdb-1-2" {
+            let alias = std::fs::read_to_string(cwd.join("db.pal")).unwrap();
+            assert!(alias.ends_with("\nNSEQ 1\nLENGTH 22\n"), "{alias:?}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeblastdb of two volumes with a name from the root, `-out <x>/db`, in a working directory of
+/// 4095 bytes that holds volumes `db.00` and `db.01`, `BLASTDB` naming an empty folder
+/// (makeblastdb 2.17.0, probe of 2026-12-27, line WQA-LOG, cases rooted-long-old0-new2 and
+/// rooted-long-old2-new2): the open of the new database takes the working directory's volumes in
+/// place of those that the new alias file names, as `/db.00`, and ends with exit status 2, without
+/// a new metadata file, whether `x` held an old database of two volumes or none: the removal looks
+/// for the working directory's volumes in the root folder and leaves them. LOSAT gives the same
+/// files, messages and exit status.
+#[test]
+fn makeblastdb_of_a_rooted_name_in_a_long_cwd_takes_the_volumes_there_first() {
+    let base = temp_base("long-cwd-rooted-volumes");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let split = ["-in", "in.fa", "-dbtype", "prot", "-max_file_sz", "40B"];
+    let old_args = [&split[..], &["-out", "db", "-title", "old"]].concat();
+    let two = two_volumes(&["db.phr", "db.pin", "db.psq"], &PROTEIN_V5_TOP);
+    let build = |case: &str| old_database(&base.0, case, "makeblastdb", &fasta, &old_args, &two);
+    let mut volumes = build("volumes");
+    volumes.retain(|(file, _)| file != "db.pal");
+    let empty = base.0.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    for (case, stdout) in [("old0", STDOUT), ("old2", STDOUT_DELETED)] {
+        let x = base.0.join(format!("old-{case}"));
+        let mut names = two.clone();
+        if case == "old2" {
+            build(case);
+        } else {
+            std::fs::create_dir(&x).unwrap();
+            names.retain(|name| name != "db.pjs");
+        }
+        let name = x.join("db").to_str().unwrap().to_string();
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let (status, out, err, run) = run_in_long_cwd(
+            &dir,
+            "makeblastdb",
+            &with_files(&fasta, &volumes),
+            &[&split[..], &["-out", name.as_str()]].concat(),
+            Some(&empty),
+        );
+        let stdout = stdout
+            .replace("New DB name:   db\n", &format!("New DB name:   {name}\n"))
+            .replace("database named db\n", &format!("database named {name}\n"))
+            .replace("3000000000B", "0B");
+        let message = "LOSAT database error: Error: File (/db.00.pin) not found.\n";
+        assert_eq!(
+            (status, out, err),
+            (Some(2), stdout, message.to_string()),
+            "{case}"
+        );
+        assert_eq!(db_files(&x), names, "{case}");
+        assert!(still_there(&run, &volumes) == volumes, "{case}");
+        // The old metadata file stays as it was.
+        if case == "old2" {
+            let metadata = std::fs::read_to_string(x.join("db.pjs")).unwrap();
+            assert!(metadata.contains("\"description\": \"old\","), "{metadata}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeblastdb of a name with a double quote (`-out a"b`) in a working directory of 4095 bytes,
+/// `BLASTDB` naming a folder with a database of that name (makeblastdb 2.17.0, probes of
+/// 2026-12-27, line WQA-LOG, cases quote-long, without an old database, and quote-long-old1, with
+/// one of one volume): NCBI splits the name at the quote and finds nothing, so it leaves that
+/// folder, writes the "Deleted existing" line for the old database's LMDB files only, and ends with
+/// exit status 2 ("No alias or index file found for protein database [a] ..."). LOSAT keeps the
+/// folder's database too and ends with that message of the name as it is typed.
+#[test]
+fn makeblastdb_in_a_long_cwd_keeps_a_database_of_another_folder_with_a_quote_in_its_name() {
+    let base = temp_base("long-cwd-otherdb-quote");
+    let fasta = [("in.fa", PROBE_PROTEINS.as_bytes())];
+    let args = ["-in", "in.fa", "-dbtype", "prot", "-out", "a\"b"];
+    let other = base.0.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("in.fa"), PROBE_PROTEINS).unwrap();
+    let built = losat(&base.0)
+        .current_dir(&other)
+        .arg("makeblastdb")
+        .args(args)
+        .output()
+        .expect("run losat makeblastdb");
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let files = PROTEIN_V5.map(|name| {
+        let file = name.replacen("db", "a\"b", 1);
+        let bytes = std::fs::read(other.join(&file)).unwrap();
+        (file, bytes)
+    });
+    let message = format!(
+        "LOSAT database error: No alias or index file found for protein database [a\"b] in search \
+         path [:{}:]. Please verify the spelling of the BLAST database and its molecule type.\n",
+        other.display()
+    );
+    for (case, old, stdout) in [
+        ("old0", &[][..], STDOUT),
+        ("old1", &files[..], STDOUT_DELETED),
+    ] {
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let inputs = with_files(&fasta, old);
+        let (status, out, err, _run) =
+            run_in_long_cwd(&dir, "makeblastdb", &inputs, &args, Some(&other));
+        let stdout = stdout
+            .replace("New DB name:   db\n", "New DB name:   a\"b\n")
+            .replace("database named db\n", "database named a\"b\n");
+        assert_eq!(
+            (status, out, err),
+            (Some(2), stdout, message.clone()),
+            "{case}"
+        );
+        assert!(still_there(&other, &files) == files, "{case}");
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-27 09:08 JST 「推奨通り」: Q-DELDB-LONG3B=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG2=A)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+/// A build of one volume in a working directory of 4095 bytes over an old database `db` of one
+/// volume, `BLASTDB` being `.`, for the kinds of database that
+/// `makeblastdb_in_a_long_cwd_removes_the_one_volume_database_that_blastdb_dot_finds` does not
+/// have (NCBI 2.17.0, probes of 2026-12-27, line WQA-LOG items L3-O3 and L3-O4, cases
+/// mkp-v4-v5-dot, nucl-v4ids-dot and hash-v5-dot). NCBI removes none of the old volume files: a
+/// profile database of version 4 built again at version 5 keeps `db.psd` and `db.psi`, a
+/// nucleotide one of version 4 with `-parse_seqids` `db.nog`, `db.nsd` and `db.nsi` (both without
+/// the "Deleted existing" line), and a protein one with `-hash_index` `db.phd`, `db.phi` and
+/// `db.pog`; makeblastdb then ends with exit status 2 (`File (/db.nin) not found.`,
+/// `/db.pin`), makeprofiledb with 0. LOSAT removes the whole old database, writes the line and
+/// ends with exit status 0. The test pins LOSAT's behaviour (no fail-before).
+#[test]
+fn an_old_database_of_every_kind_that_blastdb_dot_finds_is_removed_whole() {
+    let base = temp_base("long-cwd-dot-kinds");
+    let list = two_profiles(&base.0);
+    let profiles = ("l.lst", list.as_bytes());
+    let nucleotide_deleted = STDOUT_DELETED
+        .replace("Sequence type: Protein\n", "Sequence type: Nucleotide\n")
+        .replace("existing Protein BLAST", "existing Nucleotide BLAST");
+    let v4: &[&str] = &["-blastdb_version", "4"];
+    for (case, program, input, dbtype, old, old_names, new, new_names, expected_stdout, totals) in [
+        (
+            "profile-v4-v5",
+            "makeprofiledb",
+            profiles,
+            "prot",
+            v4,
+            &PROFILE_V4[..],
+            &[][..],
+            &PROFILE_V5[..],
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            "40 total residues",
+        ),
+        (
+            "nucleotide-ids-v4",
+            "makeblastdb",
+            ("in.fa", PROBE_BASES.as_bytes()),
+            "nucl",
+            &["-blastdb_version", "4", "-parse_seqids"][..],
+            &[
+                "db.nhr", "db.nin", "db.njs", "db.nog", "db.nsd", "db.nsi", "db.nsq",
+            ][..],
+            v4,
+            &["db.nhr", "db.nin", "db.njs", "db.nsq"][..],
+            nucleotide_deleted,
+            "60 total bases",
+        ),
+        (
+            "protein-hash",
+            "makeblastdb",
+            ("in.fa", PROBE_PROTEINS.as_bytes()),
+            "prot",
+            &["-hash_index"][..],
+            &[
+                "db.pdb", "db.phd", "db.phi", "db.phr", "db.pin", "db.pjs", "db.pog", "db.pot",
+                "db.psq", "db.ptf", "db.pto",
+            ][..],
+            &[][..],
+            &PROTEIN_V5[..],
+            STDOUT_DELETED.to_string(),
+            "60 total residues",
+        ),
+    ] {
+        let mut common = vec!["-in", input.0, "-out", "db"];
+        if program == "makeblastdb" {
+            common.extend(["-dbtype", dbtype]);
+        }
+        let old_args = [&common[..], old, &["-title", "old"]].concat();
+        let names: Vec<String> = old_names.iter().map(|name| name.to_string()).collect();
+        let files = old_database(&base.0, case, program, &[input], &old_args, &names);
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let (status, stdout, stderr, run) = run_in_long_cwd(
+            &dir,
+            program,
+            &with_files(&[input], &files),
+            &[&common[..], new].concat(),
+            Some(Path::new(".")),
+        );
+        assert_eq!(
+            (status, stdout, stderr),
+            (Some(0), expected_stdout, String::new()),
+            "{case}"
+        );
+        // NCBI also leaves the old index files named above.
+        assert_eq!(db_files(&run), new_names, "{case}");
+        let text = info(&dir, &run, dbtype, case);
+        let head = format!("Database: {}\n\t2 sequences; {totals}\n", input.0);
+        assert!(text.starts_with(&head), "{case}: {text:?}");
     }
 }

@@ -35,8 +35,8 @@ if (level === 'full' && (!BUILD_HAS_ENGINE || NATIVE === undefined)) {
 }
 const plan = planWalk(seed, { level });
 /**
- * A failing walk is shrunk for at most 3 min at the pull-request level (the CI jobs of web.yml end
- * at 25 and 35 min, and their artifacts are uploaded only if the job ends), 15 min at the full one.
+ * A failing walk is shrunk for at most 3 min at the pull-request level (the browser-engine jobs of
+ * web.yml end at 35 min, and their artifacts are uploaded only if the job ends), 15 min at the full one.
  */
 const SHRINK = shrinkLimits({ replays: level === 'pr' ? 8 : 16, ms: (level === 'pr' ? 3 : 15) * 60_000 });
 /** A walk's time: most steps take well under a second, a run's step some seconds; 4 s a step, and 2 min. */
@@ -72,7 +72,7 @@ if (replay !== undefined) {
 // Recorded walks that the drawn ones rarely reach (walk/recorded/*.json, replays of walk files): an input that is not the user's
 // file as given (a file with records left out, line WQA's D22) must be named by its run and offered as a file of its own, and the CLI must
 // give the stored bytes on the shown command with the offered file. Run in every browser, whatever the seed, but only with the engine
-// and the native CLI: without them (the app jobs) no such case is checked.
+// and the native CLI: without them no such case is checked.
 if (replay === undefined && BUILD_HAS_ENGINE && NATIVE !== undefined) {
   // Beside this file, whatever the directory that the run was started in.
   const directory = fileURLToPath(new URL('./walk/recorded/', import.meta.url));

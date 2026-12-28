@@ -30,7 +30,7 @@ use crate::algorithm::common::database::{self as shared, ReportedHeader};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
+use crate::report::db_subject::{HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
@@ -149,7 +149,16 @@ impl TblastnDatabase {
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, PROGRAM, PROGRAM)?;
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            crate::seqdb::SearchProfiles::None,
+            diagnostics,
+            PROGRAM,
+            PROGRAM,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -449,7 +458,7 @@ impl TblastnDatabase {
             None => shared::one_by_one_query_reads(
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
-                &reported.loads,
+                reported.loads.merged(),
                 joins_copies,
                 ends_on_throw,
             ),
@@ -461,7 +470,9 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        // A subject that the scope finds as a query is read as the others: the reports write the
+        // found query only where that read writes no text (`SeenRun::loads_found` of
+        // `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
@@ -651,10 +662,11 @@ pub(super) struct CallReads<'a> {
     /// after a report whose load ends the run.
     titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
-    /// prefetch stops (`stop_titles`); or LOSAT's refusal of the failed batch's title reads or of
-    /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
-    /// the batch (`take_title_posts`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), all of them where its
+    /// prefetch stops (`stop_titles`), or all of them and its loads' where it fails after they
+    /// were read (`fail_titles`); or LOSAT's refusal of the failed batch's title reads or of
+    /// their posts (`titles`, `fail_titles`), held as `titled` holds a batch's: raised where the
+    /// run reaches the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
@@ -728,6 +740,34 @@ impl<'a> CallReads<'a> {
                 Ok(posts)
             }
         }
+    }
+
+    /// The batch of the queries from `failed` (its first query; `None`: no batch of the run
+    /// failed) failed after its Seq-aligns read their titles (the crash of its loads or of a
+    /// title's source, LOSAT's held refusal, the prefetch environment's error): the posts of those
+    /// titles and of its loads are the failed batch's, written with its messages before its error
+    /// (`write_failed`, the search's `failed_batch_end`), as NCBI makes them after the reports of
+    /// the batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
+    /// reaches it, `take_title_posts`, which the search asks after this). (They went after the
+    /// last reported query's posts, where the BLAST archive of a call of several formats saved
+    /// them as the messages of its last batch's archive, which the archive alone does not: line
+    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
+    /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
+    /// Returns `failed`.
+    pub(super) fn fail_titles(&self, failed: Option<usize>) -> Option<usize> {
+        let first = failed?;
+        let mut titled = self
+            .titled
+            .lock()
+            .expect("the title posts are not poisoned");
+        if let Some(index) = titled.iter().position(|(at, _)| *at == first) {
+            let posts = titled.remove(index).1.and_then(shared::TitlePosts::joined);
+            *self
+                .failed_titled
+                .lock()
+                .expect("the title posts are not poisoned") = Some((first, posts));
+        }
+        failed
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
@@ -938,10 +978,15 @@ impl<'a> CallReads<'a> {
         )
     }
 
-    /// Writes NCBI's warning of that read to `diagnostics` (and the archive's messages) where the
-    /// failed batch of the queries `range` made it with its Seq-aligns, before the failure: after
-    /// the batch's reader messages and request posts; then the posts of the titles that those
-    /// Seq-aligns read before the failure (`titles`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// Writes to `diagnostics` (and the archive's messages), after the failed batch's reader
+    /// messages and request posts: the lines of the database's OID list where the batch of the
+    /// queries `range` built it before its failure, at its search's first request of OIDs
+    /// (`tblastn_app::request_search_oids`) or at a read of a header
+    /// (`common::database::failed_search_posts`; none for a set-up error; probes of line DBID
+    /// dlz-alias-sl); NCBI's warning of that read where the batch made it with its Seq-aligns,
+    /// before the failure; then the posts of the titles that those Seq-aligns read before the
+    /// failure (`titles`).
     pub(super) fn write_failed(
         &self,
         range: &std::ops::Range<usize>,
@@ -949,6 +994,10 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
+        if let Some(db) = db {
+            crate::algorithm::common::database::failed_search_posts(db)
+                .write(diagnostics, archive)?;
+        }
         // tblastn writes its archive without calling the prefetch (`PrefetchFormat::reads_at`).
         if let Some(posts) = self
             .utf8
@@ -1484,13 +1533,15 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
-/// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
+/// the tabular reports of taxonomy fields), whether the first format's batches prefetch the
 /// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
-/// (`RunPrefetch`, which makes both once).
+/// (`RunPrefetch`, which makes both once), and whether a pairwise report sorts the hits by the
+/// run's `sort` (`ParsedShown::sorted_pairwise`).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     format: shared::PrefetchFormat,
     limit: Option<i32>,
+    sort: crate::report::hit_sort::ReportSort,
 ) -> crate::algorithm::common::database::ParsedShown {
     let pairwise = formats
         .iter()
@@ -1522,6 +1573,7 @@ fn parsed_shown(
             )
         }),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
@@ -1608,21 +1660,25 @@ pub(super) struct RunPrefetch {
 }
 
 impl RunPrefetch {
-    /// Of the run's formats `formats`, at the run's `PRE_FETCH_SEQS_LIMIT`.
-    pub(super) fn of(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> Self {
-        Self::at(formats, shared::prefetch_seqs_limit())
+    /// Of the run's formats `formats` and sorts `sort`, at the run's `PRE_FETCH_SEQS_LIMIT`.
+    pub(super) fn of(
+        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
+        Self::at(formats, shared::prefetch_seqs_limit(), sort)
     }
 
-    /// Of the formats `formats`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
+    /// Of the formats `formats` and sorts `sort`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
     pub(super) fn at(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
+        sort: crate::report::hit_sort::ReportSort,
     ) -> Self {
         let format = prefetch_format(formats);
         Self {
             format,
             limit,
-            shown: parsed_shown(formats, format, limit),
+            shown: parsed_shown(formats, format, limit, sort),
         }
     }
 
@@ -1827,25 +1883,23 @@ pub(super) fn reported_subjects(
     // each rank whose holder the reports read (`reported_letters`).
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     let mut holder_parts = Vec::with_capacity(ordinals.len());
-    // What NCBI's run reads of each rank (`rank_reads`), made once where a rank asks and a
-    // subject may be read by no load (`HitLoads::leaves_unread`: also every subject that only the
-    // batches after the run's end report): every subject is loaded otherwise.
-    let asks = loads.leaves_unread();
-    let mut rank_reads_made = None;
-    let mut reads_of = |rank: usize| {
-        if !asks {
-            return RankReads::Loaded;
-        }
-        rank_reads_made.get_or_insert_with(|| {
-            let read = |query: usize, first: usize, rank: usize| {
-                rank_read(
-                    loads.prefetches(first),
-                    prefetch.prefetches(query),
-                    loads.load(ordinals[rank] as usize),
-                )
-            };
-            rank_reads(hitlists, batches, read, ordinals.len())
-        })[rank]
+    // What NCBI's run reads of each rank (`shared::RunReads`, the one form of the programs' checks
+    // of their reported subjects), made once where a rank asks and a subject may be read by no
+    // load: every subject is loaded otherwise.
+    let mut run_reads = shared::RunReads::new(
+        &loads,
+        &prefetch,
+        batches,
+        |rank: usize| ordinals[rank] as usize,
+        ordinals.len(),
+    );
+    let reports = || {
+        hitlists.iter().enumerate().flat_map(|(query, hitlist)| {
+            hitlist
+                .lists()
+                .iter()
+                .filter_map(move |list| Some((query, usize::try_from(list.oid).ok()?)))
+        })
     };
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
@@ -1858,22 +1912,11 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // As NCBI's run reads the subject (`RankReads`; line RG-XT unit U10, K-N, and
-                // U10G's KNOWN 1: no report shows a subject that only its Seq-aligns read).
-                if stored.replaced_bytes || shown.pairwise {
-                    if let Some(read) = reads_of(rank).shown(shown) {
-                        shared::check_reported_title(
-                            &database.db,
-                            ordinal,
-                            stored.replaced_bytes,
-                            read.titles,
-                            PROGRAM,
-                        )?;
-                        if read.pairwise {
-                            stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
-                        }
-                    }
-                }
+                // As NCBI's run reads the subject (`StoredTitle::check_reported`; line RG-XT unit
+                // U10, K-N, and U10G's KNOWN 1: no report shows a subject that only its Seq-aligns
+                // read).
+                let read = || run_reads.of(rank, reports);
+                stored.check_reported(&database.db, ordinal, (shown, read), PROGRAM)?;
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
             }
@@ -1915,10 +1958,10 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                // As NCBI's run reads the subject (`RankReads`; review RV_U10 F1, F2, and U10G's
-                // KNOWN 1): nothing of one that no batch the run reaches reports, and of one that
-                // only its batch's Seq-aligns read, the title they read alone.
-                if let Some(shown) = reads_of(rank).shown(shown) {
+                // As NCBI's run reads the subject (`shared::RankReads`; review RV_U10 F1, F2, and
+                // U10G's KNOWN 1): nothing of one that no batch the run reaches reports, and of one
+                // that only its batch's Seq-aligns read, the title they read alone.
+                if let Some(shown) = run_reads.of(rank, reports).shown(shown) {
                     let facts = (ordinal, taxdb, seen_by_scope);
                     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                     check_parsed(database, written, (shown, lookups), &reads, facts)?;
@@ -2004,16 +2047,33 @@ pub(super) fn reported_subjects(
     };
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
-            shared::refuse_joined_hits(
-                query,
+            let lists = || {
                 hitlist
                     .lists()
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
-                    .map(|list| {
-                        let rank = usize::try_from(list.oid).ok()?;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
+            };
+            // A pairwise report that sorts the hits reads them in the order of its sort
+            // (`pairwise_read_order`, by rank).
+            let sorted = || {
+                reading
+                    .pairwise
+                    .filter(|_| shown.sorted_pairwise)
+                    .map(|pairwise| {
+                        pairwise_read_order(
+                            lists(),
+                            |rank| Ok(lengths[rank]),
+                            |rank| parsed.get(rank).and_then(Option::as_deref),
+                            pairwise,
+                        )
+                    })
+                    .transpose()
+            };
+            shared::refuse_joined_hits(
+                query,
+                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
+                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                sorted,
                 database.db.oid_map(),
                 PROGRAM,
             )?;
@@ -2035,107 +2095,6 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:67-70 (cited at
-// `common::database::TitleReads`)
-/// What NCBI's run reads of a reported subject, for LOSAT's refusals of it (`reported_subjects`;
-/// line RG-XT unit U10, K-N, and review RV_U10 F1, F2: those refusals came where NCBI never read
-/// it). NCBI's application ends at a report's load that throws (`CATCH_ALL`), and the formats that
-/// end a report at a `Hit` that throws load nothing after it there (`HitLoads`, the one answer of
-/// the reports' loads).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum RankReads {
-    /// Nothing: only the batches after the run's end report it, which NCBI never searches. Not
-    /// `SeqAligns`: LOSAT still refuses a title that the Seq-aligns read where the subject's
-    /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: the search's taxid
-    /// or seqid list, an id list of the volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose
-    /// reads by the traceback it does not model (`common::database::check_reported_title`; the
-    /// CLI test `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`
-    /// tells the two apart under a taxid list).
-    Never,
-    /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
-    /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
-    /// run's end or after a `Hit` that threw, or no row reads it and its lookup throws
-    /// (`HitLoad::Unread`).
-    SeqAligns,
-    /// A load too: the batch's prefetch, or a report's.
-    Loaded,
-}
-
-impl RankReads {
-    /// What the run's reports show of the subject, for LOSAT's refusals of it
-    /// (`shared::check_reported_parsed`, `shared::check_reported_title`,
-    /// `StoredTitle::check_shown_source`): the run's `shown` where a load reads it; where its
-    /// batch's Seq-aligns alone read it, their read of its definition line and nothing else (no
-    /// report writes a row, a description, a `Hit` or a name of it: its `Hit`s come after the
-    /// run's end or after a `Hit` that threw, or its rows read nothing of it and its lookup
-    /// throws; U10G's KNOWN 1,
-    /// row `db.tchar.tblastn.u10.titlesrc.0`); `None` where the run reads nothing of the subject,
-    /// of which LOSAT then refuses nothing.
-    fn shown(self, shown: shared::ParsedShown) -> Option<shared::ParsedShown> {
-        match self {
-            RankReads::Never => None,
-            RankReads::SeqAligns => Some(shared::ParsedShown {
-                titles: shared::TitleReads::SeqAligns,
-                ..shared::ParsedShown::default()
-            }),
-            RankReads::Loaded => Some(shown),
-        }
-    }
-}
-
-/// What NCBI's run reads of a subject that a query reports (`rank_reads`' `read`): nothing where
-/// the run does not reach the query's batch (`reached`: `HitLoads::prefetches` of the batch's first
-/// query), a load too where the batch's prefetch reads it (`prefetched`) or a report's load does
-/// (`load`, what the reports do at the subject's `Hit`, not `HitLoad::Unread`), its batch's
-/// Seq-aligns alone otherwise.
-fn rank_read(reached: bool, prefetched: bool, load: HitLoad) -> RankReads {
-    if !reached {
-        RankReads::Never
-    } else if prefetched || load != HitLoad::Unread {
-        RankReads::Loaded
-    } else {
-        RankReads::SeqAligns
-    }
-}
-
-/// What NCBI's run reads of each rank of `hitlists` (subjects named by rank, `ranks` of them;
-/// `batches`, the query ranges of their batches), the most that a query that reports it reads
-/// (`read` of the query, the first query of its batch and the rank: `reported_subjects` asks
-/// whether the run reaches that batch's prefetch, `HitLoads::prefetches`, as
-/// `tblastn_app::search`'s `batch_reached` does, then whether the batch's prefetch or a load reads
-/// the subject; a query in no range asks by itself). Made where a rank asks and a subject may be
-/// read by no load (`HitLoads::leaves_unread`).
-#[cold]
-#[inline(never)]
-fn rank_reads(
-    hitlists: &[KappaResultHitList],
-    batches: &[std::ops::Range<usize>],
-    read: impl Fn(usize, usize, usize) -> RankReads,
-    ranks: usize,
-) -> Vec<RankReads> {
-    let mut reads = vec![RankReads::Never; ranks];
-    for (query, hitlist) in hitlists.iter().enumerate() {
-        // The batches are in query order: the first whose end is past the query holds it.
-        let first = batches
-            .get(batches.partition_point(|batch| batch.end <= query))
-            .filter(|batch| batch.contains(&query))
-            .map_or(query, |batch| batch.start);
-        for list in hitlist.lists() {
-            let Ok(rank) = usize::try_from(list.oid) else {
-                continue;
-            };
-            if let Some(most) = reads.get_mut(rank) {
-                if *most < RankReads::Loaded {
-                    *most = (*most).max(read(query, first, rank));
-                }
-            }
-        }
-    }
-    reads
 }
 
 /// How far the HSPs of a subject reach on its bases (`shared::ShownHolders::check_length`), in a

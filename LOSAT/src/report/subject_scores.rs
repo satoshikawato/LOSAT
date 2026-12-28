@@ -2,19 +2,27 @@
 //! Score, Query Cover, E value, Per. Ident), for a caller that shows a table of its own (LOSAT
 //! Web's, `api::local_blast::FormatObserver::subject_scores`): the values of outfmt 0's
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
-//! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
+//! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are. psiblast's
+//! PHI-BLAST round has a table per pattern occurrence (`report::phi_round`): its values are those
+//! of each occurrence's table, made by the same functions over the occurrence's HSPs.
 
 use super::hit_sort::ReportSort;
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
 use super::x_pairwise_par::{shown_subjects, QueryGroup};
+use crate::api::local_blast::PhiOccurrence;
 
 /// The values of one subject of a query in NCBI's description table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubjectScores {
-    /// The query, as `Hit::q_idx` of the final hit list counts.
+    /// The query, as `Hit::q_idx` of the final hit list counts; in psiblast's PHI-BLAST round,
+    /// the query whose result holds the table (`PhiOccurrence::query`: the first query of the
+    /// batch, which NCBI's reports name).
     pub q_idx: u32,
     /// The subject, as `Hit::s_idx` of the final hit list counts.
     pub s_idx: u32,
+    /// psiblast's PHI-BLAST round: the pattern occurrence (1-based) whose table the row is in;
+    /// `None` outside it.
+    pub occurrence: Option<u32>,
     /// The row's values; `None` where the table's read of the subject's HSPs throws, so that
     /// NCBI has no row for it (`RowReads`).
     pub row: Option<TableRow>,
@@ -28,8 +36,10 @@ pub struct TableRow {
     pub max_score: f64,
     /// The sum of the bit scores of the subject's HSPs.
     pub total_score: f64,
-    /// The part of the query that the subject's HSPs cover together, in percent.
-    pub query_cover: i64,
+    /// The part of the query that the subject's HSPs cover together, in percent; `None` for a
+    /// query of length 0 (psiblast's PHI-BLAST results under a record without letters,
+    /// `SortColumnValues::of`), whose text is `N/A`.
+    pub query_cover: Option<i64>,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     pub e_value: f64,
     /// The identity of that HSP in percent, not rounded.
@@ -50,9 +60,10 @@ impl TableRow {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1533-1541
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1821
-    /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%`, and the
-    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s
-    /// `-sorthits` text rounds the same number to a whole one.
+    /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%` (`N/A`
+    /// without one, `pairwise::query_cover_text`), and the identity as NCBI's Web table does
+    /// (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s `-sorthits` text rounds the same
+    /// number to a whole one.
     pub fn text(&self) -> TableRowText {
         use super::outfmt6::{
             format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,
@@ -60,7 +71,7 @@ impl TableRow {
         TableRowText {
             max_score: format_bitscore_ncbi(self.max_score),
             total_score: format_total_bitscore_ncbi(self.total_score),
-            query_cover: format!("{}%", self.query_cover),
+            query_cover: pairwise::query_cover_text(self.query_cover),
             e_value: format_evalue_ncbi(self.e_value),
             percent_identity: format!("{:.2}%", self.percent_identity),
         }
@@ -104,48 +115,101 @@ impl SubjectScores {
         report: &TableReport<'_>,
         query_length: impl Fn(usize) -> usize,
     ) -> Vec<SubjectScores> {
-        let joins = |previous: u32, s_idx: u32| {
-            super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
-        };
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
-            let indexed: Vec<_> = query.iter().enumerate().collect();
-            let Some(group) = QueryGroup::sorted(
-                &indexed,
-                &[],
-                joins,
-                report.sort,
-                (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
-            ) else {
-                continue;
-            };
-            let columns = SortColumns {
-                query_length: query_length(q_idx as usize),
-                tblastx: report.tblastx,
-            };
-            let rows: std::collections::HashMap<u32, Option<TableRow>> = group
-                .subject_hits
-                .iter()
-                .map(|(&shown, hsps)| {
-                    let throws =
-                        pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
-                    (shown, (!throws).then(|| table_row(hsps, columns)))
-                })
-                .collect();
-            let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
-            let mut listed = std::collections::HashSet::new();
-            for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
-                if listed.insert(s_idx) {
-                    scores.push(SubjectScores {
-                        q_idx,
-                        s_idx,
-                        row: rows[&shown],
-                    });
-                }
-            }
+            push_table(&mut scores, query, (q_idx, None), report, &query_length);
         }
         scores
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+    // Each occurrence's result is made with the first query of the batch
+    // (`PhiBlastResults2SeqAlign_OMF`): its Seq-id and its Bioseq's length.
+    /// psiblast's PHI-BLAST round (`-phi_pattern`): the values of each subject of each pattern
+    /// occurrence's table, as `of_hits` makes those of a query's: `hits` holds the occurrences'
+    /// HSPs one after the other, and `occurrences` the result that reports each by its index
+    /// (`FormatObserver::phi_occurrences`); a table per result (its query and occurrence), in the
+    /// order of its subjects' first HSPs, with the result's query as `q_idx`, whose length
+    /// (`query_length`) the table's Query Cover divides by.
+    pub(crate) fn of_occurrences(
+        hits: &[PairwiseHit],
+        occurrences: &[PhiOccurrence],
+        report: &TableReport<'_>,
+        query_length: impl Fn(usize) -> usize,
+    ) -> Vec<SubjectScores> {
+        debug_assert_eq!(hits.len(), occurrences.len(), "one occurrence per HSP");
+        let mut scores = Vec::new();
+        let results = &occurrences[..hits.len().min(occurrences.len())];
+        let mut start = 0;
+        while start < results.len() {
+            let key = (results[start].query, results[start].number);
+            let end = start
+                + results[start..]
+                    .iter()
+                    .take_while(|result| (result.query, result.number) == key)
+                    .count();
+            push_table(
+                &mut scores,
+                &hits[start..end],
+                (key.0, Some(key.1)),
+                report,
+                &query_length,
+            );
+            start = end;
+        }
+        scores
+    }
+}
+
+/// Appends the values of each subject of the table of `query` (the HSPs of one query, or of one
+/// pattern occurrence's result), in the order of the subjects' first HSPs: the table of the
+/// query `q_idx` (`SubjectScores::q_idx`), whose length the Query Cover divides by, and of the
+/// pattern occurrence `occurrence`.
+fn push_table(
+    scores: &mut Vec<SubjectScores>,
+    query: &[PairwiseHit],
+    (q_idx, occurrence): (u32, Option<u32>),
+    report: &TableReport<'_>,
+    query_length: &impl Fn(usize) -> usize,
+) {
+    let joins = |previous: u32, s_idx: u32| {
+        super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
+    };
+    let indexed: Vec<_> = query.iter().enumerate().collect();
+    let Some(group) = QueryGroup::sorted(
+        &indexed,
+        &[],
+        joins,
+        report.sort,
+        (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
+    ) else {
+        return;
+    };
+    let columns = SortColumns {
+        query_length: query_length(q_idx as usize),
+        tblastx: report.tblastx,
+    };
+    let rows: std::collections::HashMap<u32, Option<TableRow>> = group
+        .subject_hits
+        .iter()
+        .map(|(&shown, hsps)| {
+            let throws = pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
+            (shown, (!throws).then(|| table_row(hsps, columns)))
+        })
+        .collect();
+    let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
+    let mut listed = std::collections::HashSet::new();
+    for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
+        if listed.insert(s_idx) {
+            scores.push(SubjectScores {
+                q_idx,
+                s_idx,
+                occurrence,
+                row: rows[&shown],
+            });
+        }
     }
 }
 

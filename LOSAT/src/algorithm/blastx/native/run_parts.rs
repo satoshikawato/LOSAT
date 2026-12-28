@@ -381,8 +381,7 @@ impl ArchiveBatch<'_> {
     /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
     /// refusal (item qloc-ownid; a ranged format shows no find, `SeenRun::can_show`).
     /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
-    /// Without a range, the run's refusal of a query shown by the ids of another handle
-    /// (`check_archived_finds`).
+    /// Without a range no reported pair is checked.
     pub(super) fn check_finds(
         &self,
         finds: &crate::blastinput::query_batch::SubjectFinds,
@@ -394,14 +393,11 @@ impl ArchiveBatch<'_> {
         queries: &[FastaRecord],
         queries_before: usize,
     ) -> Result<()> {
-        if self.options.query_range.is_none() {
-            let program = self.options.program().refusal;
-            return super::check_archived_finds(finds, found_subjects.1, queries, program);
-        }
+        let ranged = self.options.query_range.is_some();
         super::check_subject_finds(
             finds,
             found_subjects,
-            results,
+            if ranged { results } else { &[] },
             queries,
             self.query_scopes
                 .borrow()

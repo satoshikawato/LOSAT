@@ -1005,18 +1005,19 @@ impl FoundShown {
         }
     }
 
-    /// Notes the searched queries `queries` of a batch with a found `-subject` record (`finds`):
-    /// each the ids that the reports show and its own record's (`FastaRecord::believed`,
-    /// `FastaRecord::seq_loc_believed`), before the batch's check ([`RepeatsShown`]).
-    pub(crate) fn note_queries<'r>(
+    /// Notes the searched queries `queries` of a batch with a found `-subject` record (`finds`),
+    /// before the batch's check ([`RepeatsShown`]): the ids that the reports show of each and its
+    /// own record's (`RecordNames::believed`, `RecordNames::seq_loc`).
+    pub(crate) fn note_queries<R: crate::blastinput::fasta_reader::NamedRecord>(
         &mut self,
         finds: &crate::blastinput::query_batch::SubjectFinds,
-        mut queries: impl Iterator<Item = (Option<&'r BelievedIds>, Option<&'r BelievedIds>)>,
+        queries: &[R],
     ) {
         self.repeats.archived |= finds.archives_several();
         self.repeats.other_handle = self.repeats.other_handle
-            || queries.any(|(shown, own)| {
-                (shown.zip(own)).is_some_and(|(shown, own)| {
+            || queries.iter().any(|query| {
+                let names = query.names();
+                (names.believed.zip(names.seq_loc)).is_some_and(|(shown, own)| {
                     crate::blastinput::query_batch::shown_under_another_handle(shown, own)
                 })
             });
@@ -1045,15 +1046,18 @@ impl FoundShown {
         }
     }
 
-    /// What the run's batches so far showed ([`RepeatsShown`]), which a caller whose batches each
-    /// hold a [`FoundShown`] of their own carries to the next ([`Self::with_repeats_shown`]).
-    pub(crate) fn repeats_shown(&self) -> RepeatsShown {
-        self.repeats
+    /// The finds of one batch, none yet, of a caller whose batches each hold a [`FoundShown`] of
+    /// their own, after batches that showed `repeats` ([`Self::repeats_shown`] of the last).
+    pub(crate) fn of_batch_after(repeats: RepeatsShown) -> Self {
+        FoundShown {
+            repeats,
+            ..Default::default()
+        }
     }
 
-    /// Takes what the batches before showed (`repeats_shown` of the last).
-    pub(crate) fn with_repeats_shown(&mut self, repeats: RepeatsShown) {
-        self.repeats = repeats;
+    /// What the run's batches so far showed ([`RepeatsShown`]).
+    pub(crate) fn repeats_shown(&self) -> RepeatsShown {
+        self.repeats
     }
 
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]

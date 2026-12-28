@@ -10217,11 +10217,7 @@ fn check_batch_subject_finds(
         ranges: &Vec::new,
         minus: false,
     };
-    let batch = searched.iter();
-    query_bioseqs.note_queries(
-        finds,
-        batch.map(|query| (query.believed(), query.seq_loc_believed())),
-    );
+    query_bioseqs.note_queries(finds, searched);
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|

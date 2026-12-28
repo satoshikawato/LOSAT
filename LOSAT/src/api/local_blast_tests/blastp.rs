@@ -3346,8 +3346,8 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
 }
 
 // Line RG-XT item X7-2g-R3 (2026-12-28): a query that repeats the accession of an earlier record
-// under fewer Seq-ids: its warning names it by its own Seq-id (`queries.GetSeqId`,
-// blast_setup_cxx.cpp:533-543), `KCW91077`, and by the title of the earlier record, whose Bioseq
+// under fewer Seq-ids: its warning names it by its own Seq-id (blast_setup_cxx.cpp:533-543),
+// `KCW91077`, and by the title of the earlier record, whose Bioseq
 // the scope finds (it named the earlier record's `91077`). NCBI BLAST+ 2.17.0, rows
 // `db.x72g.*.warn_own.*`.
 #[test]

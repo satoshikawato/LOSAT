@@ -1522,7 +1522,10 @@ fn skipped_records(
 /// run (`records`, `SubjectRecords::writers`; `options`: the search's): the finds that the
 /// reports write (`FoundShown`, empty in a batch without one), else LOSAT's refusal. Each format
 /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h;
-/// `refusals`, 1:1 with the run's formats): it fails the call or the format alone.
+/// `refusals`, 1:1 with the run's formats): it fails the call or the format alone. A batch whose
+/// reports are the archive alone, which writes the finds that `SubjectRecords::resolve` decided,
+/// gives no `results` to check: the run's refusal of a query shown by the ids of another handle
+/// alone is asked (`query_bioseq::RepeatsShown`).
 pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     (parsed, records): (
@@ -1537,12 +1540,12 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     use crate::report::query_bioseq::{
         check, per_format, FormatWalk, FoundWriters, QueryRecordRef, ReportedHsps, SeenRun,
     };
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
     let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
     else {
-        return Ok(seen);
+        return Ok(Default::default());
     };
-    records.note_queries(&mut seen, finds, queries);
+    let mut seen = crate::report::query_bioseq::FoundShown::of_batch_after(records.repeats.get());
+    seen.note_queries(finds, queries);
     let first = scopes.first();
     let record = |query: usize| {
         let record = queries.get(query.checked_sub(first)?)?;
@@ -1618,23 +1621,6 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     per_format(records.writers(), refusals, walk)?;
     records.repeats.set(seen.repeats_shown());
     Ok(seen)
-}
-
-/// [`check_subject_finds`] of a batch whose reports are the archive alone, which writes the finds
-/// that `SubjectRecords::resolve` decided and checks no reported pair: the run's refusal of a query
-/// shown by the ids of another handle (`query_bioseq::RepeatsShown`).
-pub(super) fn check_archived_finds(
-    finds: &crate::blastinput::query_batch::SubjectFinds,
-    records: Option<&SubjectRecords<'_>>,
-    queries: &[FastaRecord],
-    program: &str,
-) -> Result<()> {
-    let Some(records) = records.filter(|_| !finds.finds().is_empty()) else {
-        return Ok(());
-    };
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
-    records.note_queries(&mut seen, finds, queries);
-    seen.refuse_other_handles(finds, records.writers(), program)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
@@ -2525,23 +2511,6 @@ impl<'a> SubjectRecords<'a> {
             archived: std::cell::OnceCell::new(),
             repeats: Default::default(),
         }
-    }
-
-    /// Notes the batch `queries` with the finds `finds` in `seen`, the finds of that batch alone,
-    /// with what the batches before it showed (`repeats`; `FoundShown::note_queries`).
-    fn note_queries(
-        &self,
-        seen: &mut crate::report::query_bioseq::FoundShown,
-        finds: &crate::blastinput::query_batch::SubjectFinds,
-        queries: &[FastaRecord],
-    ) {
-        seen.with_repeats_shown(self.repeats.get());
-        let batch = queries.iter();
-        seen.note_queries(
-            finds,
-            batch.map(|query| (query.believed(), query.seq_loc_believed())),
-        );
-        self.repeats.set(seen.repeats_shown());
     }
 
     /// The found queries whose Bioseqs every batch's `-subject` archive writes in their records'

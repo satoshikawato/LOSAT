@@ -18,7 +18,8 @@ checks are on), a hang, an allocation past the limit and a report of the address
 The targets and the damaged-input tests of `cargo test` call the same functions
 (`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input. An input changes the
 files of a fixture and cannot remove one, so a file that is read only where another is missing is not
-read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`).
+read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`). No fixture has a GI mask
+(`.gni`, `.gno`, `.gnd`, and `.?og`, which only its reader opens).
 
 ## Use (Linux x86-64)
 
@@ -30,16 +31,19 @@ Install cargo-fuzz (0.13.2), then in this directory:
 ./fuzz.sh run seqdb_volume -max_total_time=600 -fork=4
 ```
 
-`run` sets the limits of time and memory that make a hang or an oversized allocation a finding, stops
-at the first finding with a status other than 0, and takes libFuzzer's options; without `-fork` it is
-one process. The files of a run are in `/dev/shm/losat-fuzz-<process>`; the next start removes those of
-ended processes. `corpus/`, `artifacts/` and `target/` are not committed.
+`run` reads every input of the corpus once, then searches. It sets the limits of time and memory that
+make a hang or an oversized allocation a finding, stops at the first finding with a status other than 0,
+and takes libFuzzer's options; without `-fork` it is one process. The time limit is wall time: run a
+reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of a run are in
+`/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
+`artifacts/` and `target/` are not committed.
 
 ## A finding
 
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
-2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>` (it prints the database
-   to open), and run the release binary and NCBI BLAST+ 2.17.0 on them.
+2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the
+   release binary and NCBI BLAST+ 2.17.0 on them. It prints the path to open: a database, except for
+   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files; for `seqdb_lists` it writes `<dir>/list`.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
    (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
-   every pull request that changes code.
+   every pull request that changes Rust code.

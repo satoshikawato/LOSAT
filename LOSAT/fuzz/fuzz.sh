@@ -8,8 +8,10 @@ cd "$fuzz"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fuzz/target}"
 bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/readers"
 targets="seqdb_volume seqdb_lookup seqdb_tax seqdb_lists"
-# A hang, or an allocation that a damaged count sizes, is a finding.
-limits="-timeout=25 -rss_limit_mb=2048 -malloc_limit_mb=512"
+# A hang, or an allocation that a damaged count sizes, is a finding. The time is wall time: the slowest
+# sound input known, an index file whose damaged count is near 2^31 (a bitmap of that many sequences),
+# takes 2 to 5 s alone and passed 25 s on a machine with three busy threads per CPU.
+limits="-timeout=60 -rss_limit_mb=2048 -malloc_limit_mb=512"
 
 usage() {
     cat >&2 <<EOF
@@ -56,8 +58,12 @@ corpus="corpus/$LOSAT_FUZZ_TARGET"
 artifacts="artifacts/$LOSAT_FUZZ_TARGET"
 mkdir -p "$corpus" "$artifacts"
 case "$command:$#" in
-# With -fork libFuzzer goes on after a hang or an oversized allocation, and ends with 0.
-run:*) exec "$bin" "$corpus" $limits -ignore_timeouts=0 -ignore_ooms=0 "-artifact_prefix=$artifacts/" "$@" ;;
+# First every input of the corpus once: with -fork libFuzzer drops an input of the corpus that fails and
+# goes on. It also goes on after a hang or an oversized allocation, and ends with 0.
+run:*)
+    "$bin" "$corpus" $limits -runs=0 "-artifact_prefix=$artifacts/"
+    exec "$bin" "$corpus" $limits -ignore_timeouts=0 -ignore_ooms=0 "-artifact_prefix=$artifacts/" "$@"
+    ;;
 one:0) usage ;;
 one:*) exec "$bin" $limits "-artifact_prefix=$artifacts/" "$@" ;;
 tmin:2) exec "$bin" $limits -minimize_crash=1 -max_total_time=60 "-exact_artifact_path=$2" "$1" ;;

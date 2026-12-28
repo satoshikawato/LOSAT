@@ -9,8 +9,8 @@
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
 //! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
 //! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
-//! ISAM files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB databases of version 5 (`.?db`, `.?tf`,
-//! `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
+//! ISAM files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB
+//! databases of version 5 (`.?db`, `.?tf`, `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
 //! the files are read through the lookups of `-seqidlist`, `-negative_seqidlist`, `-taxids`,
 //! `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`, the search's lookup of the reported
 //! Seq-ids and the taxonomy columns: directly and, where a database is needed, through [`SeqDb`].

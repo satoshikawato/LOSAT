@@ -2415,7 +2415,7 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// What a pairwise report (outfmt 0 to 4) of the hit lists `hit_lists` reads, by the key that
 /// `hit_lists` names the subjects by (`QueryGroup::read_order` of the HSPs as the writer reads
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
-/// before as the writer joins it before the sort and in the reread after it,
+/// before as NCBI joins it before the sort and in the reread after it,
 /// `db_subject::read_joins`). The rows that the writer reads are these HSPs
 /// (`pairwise::Rows::list`: shifted to the
 /// records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a

@@ -1763,7 +1763,7 @@ pub(super) fn after_throw(
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
 /// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
-/// a key, which joins the hit before as the writer joins it before the sort and in the reread
+/// a key, which joins the hit before as NCBI joins it before the sort and in the reread
 /// after it, `db_subject::read_joins`): the one model of those reads, for the loads of a
 /// database's subjects and the reads of the `-subject` records
 /// (`tblastn_app::refuse_parsed_records`).

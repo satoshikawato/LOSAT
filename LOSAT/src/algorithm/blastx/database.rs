@@ -703,7 +703,7 @@ fn shown_records(
 /// rows' hits as the writer reads them, `reading`: each list's HSPs that the reports show in the
 /// reports' order, `HspList::evalue_order`, with the values of their rows, `report::hsp_scores`
 /// of the query of `query_length` letters; `parsed` gives the subject with parsed Seq-ids of a
-/// key, which joins the hit before as the writer joins it before the sort and in the reread after
+/// key, which joins the hit before as NCBI joins it before the sort and in the reread after
 /// it, `db_subject::read_joins`): the one model of those reads, for the loads of a database's
 /// subjects and the reads of the `-subject` records
 /// (`report::db_subject::SeqAlignReads::of_batch`).

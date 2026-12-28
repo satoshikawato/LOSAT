@@ -848,8 +848,8 @@ fn first_pairwise_reading(
 /// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
 /// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
-/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
-/// it before the sort and in the reread after it, `db_subject::rank_search_joins`; psiblast's
+/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as NCBI joins
+/// it before the sort and in the reread after it, `db_subject::read_joins`; psiblast's
 /// later round's two-part table, `found_before`): one result but PHI-BLAST's, whose report shows
 /// the description lines of each pattern occurrence's result in turn, then the alignments of each
 /// in turn (`PhiCall::lookup_results`, `report::phi_round`), each result's lines and alignments

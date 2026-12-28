@@ -1251,7 +1251,7 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
         let (queries, subjects) =
             crate::api::read_inputs(&search, &query, &subjects.concat()).unwrap();
         let outcome = run_collect(&search, Inputs::new(&queries, &subjects), &["0"]).unwrap();
-        let shown: Vec<u32> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
+        let shown: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
         assert_eq!(shown, [0, 1, 2]);
         let report = &outcome.reports[0];
         let skipped = report.spans[1].clone().unwrap();

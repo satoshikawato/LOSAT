@@ -465,7 +465,7 @@ fn a_batch_that_finds_the_sequence_as_a_query_neither_fails_its_prefetch_nor_thr
     let batches = [0..1, 1..2];
     let loads = |seen: crate::report::query_bioseq::FoundFrom<'_>| {
         let reading = ReportReading {
-            formats: RunPrefetch::at(&formats, None, ReportSort::default()).with(&formats),
+            formats: RunPrefetch::at(&formats, None).with(&formats),
             seen,
             ..reading()
         };

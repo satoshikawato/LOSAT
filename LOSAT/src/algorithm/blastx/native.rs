@@ -1198,7 +1198,7 @@ impl ReportedAsks {
     /// NCBI's scope, so that the finds of its queries are checked.
     fn resolves_subjects(&self, fetches: bool) -> bool {
         self.tabular_reads
-            || self.pairwise
+            || self.pairwise.is_some()
             || self.structured
             || self.taxids
             || self.taxonomy

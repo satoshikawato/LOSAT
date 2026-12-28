@@ -985,6 +985,40 @@ fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// Outfmt 5, whose formatter keeps one scope for the run, beside a table, whose formatter empties
+// its scope after each query batch, on the same databases (line DBID hlb step 2e-1): where the two
+// scopes give a subject different records (pq_12: the run's scope holds qp1's load at qp2's batch;
+// pq_21: it holds the subject's own record at qp1's), the shared search refuses the call by name
+// (`tblastn::database::refuse_scopes_apart`; it wrote the run's scope's record in the table before)
+// and the library writes each format's run alone, the NCBI BLAST+ 2.17.0 bytes of the rows
+// `db.hlb.tn.o2.q12.*` and `.q21.6`. Where the scopes agree (pq_11: every batch loads the same
+// record), the one search writes both formats.
+#[test]
+fn tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope() {
+    let test = "tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = "tests/db_search/multidb/xnN tests/db_search/multidb/vnN";
+    for (query, apart) in [("pq_12", true), ("pq_21", true), ("pq_11", false)] {
+        let query = format!("tests/db_search/multidb/{query}.faa");
+        let argv = ["losat", "tblastn", "-query", &query, "-db", database];
+        for formats in [["5", "6"], ["6", "5"], ["5", "7"]] {
+            let formats = formats.map(|outfmt| (outfmt, false));
+            super::support::assert_owned_formats_as_alone(&argv, &formats);
+            let refused = super::support::search_refusing(&argv, &formats).0.err();
+            assert_eq!(refused.is_some(), apart, "{query} {formats:?}: {refused:?}");
+            assert!(
+                refused.is_none_or(|refused| refused
+                    .contains("for which outfmt 5 and another format of the call may write")),
+                "{query} {formats:?}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // The library's records of the same split
 // (`tblastn_tables_write_each_query_batchs_record_of_a_subject`; line DBID hlb step 2e-1, review
 // rv2e1 N6): each HSP record gives the id and length that its row of the table writes, and each

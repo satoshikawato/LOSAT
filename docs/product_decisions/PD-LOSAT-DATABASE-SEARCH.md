@@ -1298,7 +1298,9 @@ that one load of a query batch gives as itself or as a failing lookup and anothe
 the description line's throw above; where two query batches differ in this, only the formats that
 read one record of a subject for the whole call refuse it: BLASTP since pull request #2184 writes it
 in outfmt 0 to 4, 6, 7, 10 and the custom tables without taxonomy names, and TBLASTN since line
-DBID-HLB step 2e in outfmt 0, 6, 7, 10 and the custom tables without taxonomy fields); a load whose
+DBID-HLB step 2e in outfmt 0, 6, 7, 10 and the custom tables without taxonomy fields, where a library
+call of outfmt 5, whose scope is the run's, beside such a table or outfmt 18 runs each format alone if
+the two scopes differ); a load whose
 line is not
 known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String header; taxonomy database
 texts where the subject's or the holder's lines have a tax id that a lookup writes them for (any tax

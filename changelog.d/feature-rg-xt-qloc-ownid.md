@@ -39,8 +39,8 @@
 - With `-parse_deflines`, LOSAT now refuses (exit status 1) these runs, which previously could
   exit with status 0 (in most cases with different results from NCBI BLAST+): `blastn`, `tblastx`
   and `blastx` with `-subject` where two queries in a later batch have the own ID of a record that
-  an earlier batch reported (`-outfmt 8`, `9` and `12` are still written where no query of that
-  later batch reports the record); `-outfmt 0` to `4` and `17` where a display ID matches one of
+  an earlier batch reported, and one of them no other ID that NCBI BLAST+ prefers, such as a GI (`-outfmt 8`, `9` and `12` are still written where no query of that
+  later batch reports the record); `-outfmt 17` where a display ID matches the later one of
   two queries that share the same accession and version under different ID types or names
   (`gb|X.1|` and `ref|X.1|`, or `gb|X.1|` and `gb|X.1|NAME`), which NCBI BLAST+ treats as two
   sequences and LOSAT as one; `blastn -outfmt 17` where DUST filtering (on by default) makes NCBI

@@ -4684,6 +4684,27 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
   letters of `lcl|kcb5`: NCBI's third section is the second query's, LOSAT refuses the run (rows
   `db.qlo.{bp,tx}.apart.loc.f6.reject`, `db.qlo.bn.sub.apart.after.f6.reject`, there after the first batch).
+  `qpp_apart_same.faa`: three such queries (`KCNA`, no name, `KCNB`) of the whole letters of `gb|KCW91010.1|`, whose
+  default table is the same whichever NCBI takes (row `db.qlo.bp.apart.same.f6`); `qpp_apart_record.faa`: the first two with
+  one title (row `db.qlo.bp.apart.record.f0`). `qpn_apart.fna`: `gi|7|gb|KCW91010.1|KCNA first` (bases of 90 random residues),
+  `gi|7|gb|KCW91010.1| second` and `lcl|rep reports` (of residues 21-80 and 1-90): the organism report lists none of them
+  (row `db.qlo.bx.apart.f18`).
+- `sn_ver.fa`: the letters of `sn_sevd.fa` as `>gi|91011|gb|AAQ00004.1| subject with a version`. `qnn_names_bound.fna`:
+  `gb|AAQ00004.1|NMX first` (100 random bases, then bases 1-200 of the record), `lcl|rep reports` and `gb|AAQ00004.1| second`
+  (90 random bases), in query batches of one: the first batch's description line binds the record's display ID to the first
+  query, which NCBI finds for the last too (row `db.qlo.bn.sub.names.bound.f1`). `qnn_names_dust.fna`: `gb|AAQ00004.1| first`
+  (as before, then 60 bases of `AT`) and `gb|AAQ00004.1|NMX second` (90 random bases): DUST binds the ID so (row
+  `db.qlo.bn.sub.names.dust.f0`). In both, LOSAT shows the first for the second, as it does for every such pair; where the
+  second has a hit, that is not NCBI's report. `qnn_dust_unnamed.fna`: `gb|AAQ00004.1|NMX first` and `gb|AAQ00004.1| second`,
+  both masked: no warning in the archive, since NCBI finds the first for the second (row
+  `db.qlo.bn.sub.dust.unnamed.f11`). `qnn_ownidgi.fna`: `lcl|rep reports` (bases 1-300 of
+  the record `gb|KCW91010.1|` of `../x76/kcn.fa`), then `gi|5|gb|KCW91010.1| gi one` and `gb|KCW91010.1|KCNB a name` (260 and
+  200 random bases) in the second query batch: NCBI looks them up by the gi and by the ID with its name, not by the ID that
+  the first batch looked up, and searches them themselves (row `db.qlo.bn.sub.sam.ownidgi.f17`).
+- `qnp_gi_mask.faa`: `>gi|77|gb|KCW91010.1| masked` (residues 1-100 of `gb|KCW91010.1|` of `../x76/kcp.fa`, then 14 `S`,
+  which SEG masks); `qnp_gi_lcase.faa`: residues 41-160, 71-100 of them in lower case. The query's best ID is its gi, the
+  sequence's the accession: one Bioseq, of which NCBI keeps one ID, so that the masks are on the query's row (rows
+  `db.qlo.tn.gi.{mask.f1,lcase.f4}`).
 - `qpp_type.faa`: `>emb|KCW91010.1| other type`, the letters of the record `gb|KCW91010.1|`, whose type NCBI writes for the
   query too (row `db.qlo.bp.sub.type.loc.f8.reject`). `qnn_late_types.fna`, `qpn_late_types.fna`: `gb|KCW91010.1|` and
   `emb|KCW91011.1|` (`AAQ00010`, `AAQ00011`), then a query that the display ID of `sn_sevd.fa` (`sp_sevd.fa`) finds; with

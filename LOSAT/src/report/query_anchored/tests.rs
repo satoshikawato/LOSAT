@@ -2434,3 +2434,55 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
     assert_eq!(row(None, 1, 4), "row KV");
     assert_eq!(row(None, 0, 1), "row ");
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:174-262
+// Line RG-XT item qloc-ownid: the query and a sequence that NCBI's scope finds as it are one Bioseq,
+// of which `CAlnMix` keeps one Seq-id, so a mask of the query is on its row whichever of the
+// Bioseq's ids the two were aligned by (`gi|77|gb|X.1|` and `gb|X.1|`; NCBI BLAST+ 2.17.0, `ordm.py`
+// of h/lead149/QLV: TBLASTN's outfmt 1 to 4 wrote the masked letters in upper case).
+#[test]
+fn the_rows_of_the_querys_own_bioseq_have_its_id() {
+    use crate::report::seqid::SeqId;
+    use crate::seqid::model::ParsedSeqId;
+    struct Section {
+        query: ParsedSeqId,
+        subjects: [ParsedSeqId; 3],
+    }
+    impl ReportSequences for Section {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx == 1
+        }
+        fn query_letters(&self, _: usize, _: u64, _: u64, _: &mut Vec<u8>) {}
+        fn subject_letters(&self, _: usize, _: u32, _: u64, _: u64, _: &mut Vec<u8>) {}
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+        fn query_seq_id(&self, _q_idx: usize) -> SeqId<'_> {
+            SeqId::Db(&self.query)
+        }
+        fn subject_seq_id(&self, s_idx: u32) -> SeqId<'_> {
+            SeqId::Db(&self.subjects[s_idx as usize])
+        }
+    }
+    let id = |text: &str| {
+        let ids = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap();
+        ids.into_iter().flatten().next().unwrap()
+    };
+    let section = Section {
+        query: id("gi|77"),
+        subjects: ["gb|KCW91010.1|", "gb|KCW91010.1|", "gi|77"].map(id),
+    };
+    let section = OfQuery::new(&section, 0);
+    let matched = [0, 1, 2].map(|s_idx| {
+        let subject = SeqKey::Subject(s_idx);
+        assert_eq!(
+            section.rows_match(SeqKey::Query, subject),
+            section.rows_match(subject, SeqKey::Query)
+        );
+        section.rows_match(SeqKey::Query, subject)
+    });
+    assert_eq!(matched, [false, true, true]);
+    assert!(section.rows_match(SeqKey::Subject(0), SeqKey::Subject(1)));
+    assert!(!section.rows_match(SeqKey::Subject(1), SeqKey::Subject(2)));
+}

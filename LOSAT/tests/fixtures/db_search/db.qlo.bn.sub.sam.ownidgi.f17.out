@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:rep	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -subject tests/db_search/x76/kcn.fa -query tests/db_search/qlo/qnn_ownidgi.fna -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+KCW91010.1	0	rep	1	255	300M	*	0	0	*	*	AS:i:300	EV:f:2.08669e-161	NM:i:0	PI:f:100.00	BS:f:555.115

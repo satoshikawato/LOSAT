@@ -8510,7 +8510,8 @@ fn search_after_formatter(
     // another Seq-id (`QueryScopes::xml_failing_query` of the batches' scopes); the
     // search strategy's file then holds the requests up to that
     // batch's (probe 7 of RG-F1, probe K4f of line RG), whichever call writes them. A held report
-    // that fails at the run's end, or a run that stops before, writes every request it makes.
+    // that fails at the run's end, or a run that stops before, writes every request it makes, as a
+    // call's shared search, which goes on for its other formats (`ends_at_xml_failure`).
     let strategy = args.strategy.as_ref();
     if let Some(strategy) = strategy.filter(|_| outputs.ends_at_xml_failure()) {
         if let Some(end) = blastp_xml_matrix_failure(&args, outputs, database.is_some())
@@ -15857,7 +15858,7 @@ fn report_call(
     // The search strategy's requests of the call's batches (`-export_search_strategy`): NCBI has
     // written every one of them before it formats them, so they are written here (`CallRequests`;
     // a matrix name that the XML formats do not know stops them after the batch whose formatting
-    // fails, `search_after_formatter`), or up to the batch whose search throws
+    // fails where that ends the run, `search_after_formatter`), or up to the batch whose search throws
     // `subject_start_exception`.
     if let Some(call) = reports.call_requests {
         call.end_at(subject_start_batch.map_or(query_records.len(), |batch| batch.searched.end))?;

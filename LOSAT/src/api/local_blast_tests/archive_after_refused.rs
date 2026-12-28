@@ -228,7 +228,8 @@ fn assert_archives_have_every_query() {
             warned(&argv, b"(803.7)");
             let alone = std::fs::read(&file).expect("the strategy file");
             let xml = search_called_to(&argv, &[("5", false)], false, None, None, false);
-            assert!(xml.result.is_err(), "{program}: outfmt 5 alone writes");
+            let error = xml.result.expect_err("outfmt 5 alone writes");
+            assert!(error.contains("unsupported score matrix"), "{error}");
             requested.extend(calls_unlike_alone(&argv, &[&["5", "11"], &["11", "5"]]));
             let formats = [("11", false), ("5", true)];
             assert_eq!(

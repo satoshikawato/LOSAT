@@ -1809,8 +1809,9 @@ impl<'a> ReportOutputs<'a> {
         self.formats.iter().any(FormatOutput::is_archive)
     }
 
-    /// Whether an error of a report of the BLAST XML family ends this run. In a call's shared search
-    /// (`FormatRefusal::Diverges`) it ends the format, and the search goes on for the others.
+    /// Whether an error of a report of the BLAST XML family ends this run of blastp or psiblast. In
+    /// a call's shared search (`FormatRefusal::Diverges`) it ends the format, and the search goes on
+    /// for the others.
     pub(crate) fn ends_at_xml_failure(&self) -> bool {
         self.formats.iter().any(|format| {
             format.refusal.fails_call()

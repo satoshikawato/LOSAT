@@ -13522,11 +13522,10 @@ impl HitLoads {
     /// nothing there and is loaded again at its next read; one for which a load gives another
     /// sequence is shown (`HitLoad::Shown`: an alignment of it ends nothing). A subject that a read
     /// gives is `loaded` (its holder noted, or none where it loads itself: `note_shown`,
-    /// `note_own`). One that neither the lines nor the alignments load has the answer of the
-    /// subject before it in the hit where it is a copy of its record (one line describes both, and
-    /// the same id would give the same Bioseq: `counted`, not `loaded`), or where the hit has a
-    /// description line and no alignment (the line is the first one's record, by which the writer
-    /// joins the later ones to it, `rank_search_joins`); else it is passed. A
+    /// `note_own`). One that neither the lines nor the alignments load is passed, but for the later
+    /// subjects of a hit that has a description line and no alignment: NCBI never reads them, and
+    /// the line is the first one's record, which each of them takes (`counted`, not `loaded`), so
+    /// that the writer joins them to the line (`rank_search_joins`). A
     /// subject with parsed Seq-ids that the scope of the report's batch finds as a query (`found`,
     /// [`CallReads::found`]) is read from that query's Bioseq: it loads nothing, throws nothing,
     /// looks no title up and notes no row, and is one of the `found_keys`, as in the walk's other
@@ -13693,10 +13692,6 @@ impl HitLoads {
             );
         }
         let state = state.into_inner();
-        let copies = |earlier: usize, later: usize| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
-            _ => true,
-        };
         // The hits whose description line is written and whose alignments are not: the line is the
         // first subject's, the later ones are never read.
         let lines_alone: std::collections::HashSet<usize> = reads
@@ -13707,8 +13702,6 @@ impl HitLoads {
             .collect();
         let mut next = reads.hits.len();
         for (hit, keys) in reads.hits.iter().enumerate() {
-            // The subject before in the hit and its answer.
-            let mut before: Option<(usize, Option<Read>)> = None;
             for (nth, &key) in keys.iter().enumerate() {
                 let load = if nth == 0 {
                     hit
@@ -13718,26 +13711,32 @@ impl HitLoads {
                 };
                 let read = state[load];
                 let now = read.or_else(|| {
-                    let (earlier, answer) = before?;
-                    if copies(earlier, key) {
-                        return answer;
-                    }
-                    if !lines_alone.contains(&hit) {
+                    if nth == 0 || !lines_alone.contains(&hit) {
                         return None;
                     }
-                    // It takes the record of the hit's first subject, by which the writer joins it
-                    // to the line (`rank_search_joins`); `earlier` may be a copy in another
-                    // database, whose sequence is not the line's.
-                    match answer? {
+                    // No load reads it. The line is the record that the load of the hit's first
+                    // subject gave, by which the writer joins every later one to it
+                    // (`rank_search_joins`), copies too.
+                    match state[hit]? {
                         Read::Shown(shown) => Some(Read::Shown(shown)),
-                        Read::Loads(_) => parsed(keys[0])?
-                            .database_sequence()
-                            .map(|own| ShownInstead::unlined(Some(own), ShownBy::Order))
-                            .map(Read::Shown),
+                        Read::Loads(_) => {
+                            let first = parsed(keys[0])?;
+                            let own = first.database_sequence()?;
+                            let line = first.target;
+                            Some(Read::Shown(ShownInstead::new(
+                                Some(own),
+                                ShownBy::Holder,
+                                line,
+                            )))
+                        }
                         Read::Throws | Read::Found => None,
                     }
+                    .filter(|given| {
+                        // The line's record is this subject's own: nothing to write in its place.
+                        let own = parsed(key).and_then(ParsedSubject::database_sequence);
+                        !matches!(given, Read::Shown(shown) if shown.holder() == own)
+                    })
                 });
-                before = Some((key, now));
                 match now {
                     Some(Read::Throws) => {
                         match parsed(key).and_then(ParsedSubject::lookup_throws) {

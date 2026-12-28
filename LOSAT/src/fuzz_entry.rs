@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::seqdb::exercise_tests::{
-    exercise, file_gis, read_isams, read_lists, read_lmdb_files, read_sqlite, read_taxdb, read_tx,
-    sqlite_taxids, string_keys, IsamQueries, Tally, Trace,
+    exercise, file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_sqlite,
+    read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally, Trace,
 };
 use crate::seqdb::{SeqDb, SeqType};
 
@@ -36,6 +36,8 @@ type Reader = Box<dyn Fn(&Path) -> usize + Send>;
 /// A fixture database: its files on disk, each as the fixture has it or as the last input had it.
 struct Fixture {
     name: &'static str,
+    /// The database (or the file) that `read` opens, under `dir`.
+    open: &'static str,
     dir: PathBuf,
     /// The path under `dir` and the intact bytes of each file.
     files: Vec<(String, Vec<u8>)>,
@@ -46,12 +48,13 @@ struct Fixture {
 
 impl Fixture {
     /// Copies the files of `stems` (`<directory>/<stem>` under `LOSAT/tests/<root>`: the files of
-    /// that name, or whose name is the stem and an extension) to a directory of `work`.
+    /// that name, or whose name is the stem and an extension) to a directory of `work`. The first
+    /// stem is what `read` opens.
     fn new(
         work: &Path,
         name: &'static str,
         root: &str,
-        stems: &[&str],
+        stems: &[&'static str],
         read: impl FnOnce(&Path) -> Reader,
     ) -> Self {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -85,6 +88,7 @@ impl Fixture {
         assert!(files.len() <= 256, "{name}: a chunk names a file in a byte");
         Self {
             name,
+            open: stems[0],
             dir,
             changed: vec![false; files.len()],
             files: files.into_iter().collect(),
@@ -142,8 +146,9 @@ impl Fixture {
         );
         let named: Vec<&str> = chunks.keys().map(|&n| self.files[n].0.as_str()).collect();
         eprintln!(
-            "{}: files of the input: {named:?}; the others are the fixture's",
-            self.name
+            "{}: open {}; files of the input: {named:?}; the others are the fixture's",
+            self.name,
+            to.join(self.open).display()
         );
     }
 }
@@ -245,92 +250,64 @@ fn sqlite(name: &'static str) -> impl FnOnce(&Path) -> Reader {
 /// over volumes and over aliases, and aliases that name a GI, TI, taxid, Seq-id or OID list.
 fn volume_fixtures(work: &Path) -> Vec<Fixture> {
     use SeqType::{Nucleotide, Protein};
-    let db = |name, stems: &[&str], open, seqtype, masks| {
-        Fixture::new(work, name, "seqdb", stems, volumes(open, seqtype, masks))
+    let db = |name, stems: &[&'static str], seqtype, masks| {
+        let read = volumes(stems[0], seqtype, masks);
+        Fixture::new(work, name, "seqdb", stems, read)
     };
-    let list = |name, stems: &[&str], open, seqtype| {
-        Fixture::new(
-            work,
-            name,
-            "db_search",
-            stems,
-            volumes(open, seqtype, false),
-        )
+    let list = |name, stems: &[&'static str], seqtype| {
+        let read = volumes(stems[0], seqtype, false);
+        Fixture::new(work, name, "db_search", stems, read)
     };
     vec![
-        db("prot_v4", &["db/prot_v4"], "db/prot_v4", Protein, false),
-        db("prot_v5", &["db/prot_v5"], "db/prot_v5", Protein, false),
-        db("nucl_v4", &["db/nucl_v4"], "db/nucl_v4", Nucleotide, false),
-        db("nucl_v5", &["db/nucl_v5"], "db/nucl_v5", Nucleotide, false),
-        db(
-            "mask_nucl_v4",
-            &["db/mask_nucl_v4"],
-            "db/mask_nucl_v4",
-            Nucleotide,
-            true,
-        ),
-        db(
-            "mask_nucl_v5",
-            &["db/mask_nucl_v5"],
-            "db/mask_nucl_v5",
-            Nucleotide,
-            true,
-        ),
-        db(
-            "mask_prot_v4",
-            &["db/mask_prot_v4"],
-            "db/mask_prot_v4",
-            Protein,
-            true,
-        ),
-        db("nucl_mv", &["db/nucl_mv"], "db/nucl_mv", Nucleotide, false),
+        db("prot_v4", &["db/prot_v4"], Protein, false),
+        db("prot_v5", &["db/prot_v5"], Protein, false),
+        db("nucl_v4", &["db/nucl_v4"], Nucleotide, false),
+        db("nucl_v5", &["db/nucl_v5"], Nucleotide, false),
+        db("mask_nucl_v4", &["db/mask_nucl_v4"], Nucleotide, true),
+        db("mask_nucl_v5", &["db/mask_nucl_v5"], Nucleotide, true),
+        db("mask_prot_v4", &["db/mask_prot_v4"], Protein, true),
+        db("nucl_mv", &["db/nucl_mv"], Nucleotide, false),
         db(
             "alias_nested",
             &["db/alias_nested", "db/prot_v4", "db/prot_mv", "db/prot_old"],
-            "db/alias_nested",
             Protein,
             false,
         ),
         list(
             "alias_gi",
             &["idlist/g4_gi", "idlist/g4", "idlist/gi_a"],
-            "idlist/g4_gi",
             Protein,
         ),
         list(
             "alias_ti",
             &["idlist/gt_ti", "idlist/gt", "idlist/ti_a"],
-            "idlist/gt_ti",
             Protein,
         ),
         list(
             "alias_taxid",
             &["idlist/g_tx", "idlist/g", "idlist/tx_a"],
-            "idlist/g_tx",
             Protein,
         ),
         list(
             "alias_seqid",
             &["idlist/g4_sqff", "idlist/g4", "idlist/sq_ff"],
-            "idlist/g4_sqff",
             Protein,
         ),
         list(
             "alias_oid_p",
             &["oidlist/p_k", "oidlist/k", "taxfilter/tfp"],
-            "oidlist/p_k",
             Protein,
         ),
         list(
             "alias_oid_n",
             &["oidlist/n_n", "oidlist/n", "taxfilter/tfn"],
-            "oidlist/n_n",
             Nucleotide,
         ),
     ]
 }
 
-/// The databases of `seqdb_lookup`: the ISAM files of version 4 and the LMDB files of version 5.
+/// The databases of `seqdb_lookup`: the ISAM files of version 4, the PIG ISAM and the LMDB files of
+/// version 5.
 fn lookup_fixtures(work: &Path) -> Vec<Fixture> {
     vec![
         Fixture::new(
@@ -353,6 +330,9 @@ fn lookup_fixtures(work: &Path) -> Vec<Fixture> {
         }),
         Fixture::new(work, "lmdb_tx", "seqdb", &["lmdb/tx"], |_| {
             traced(|dir, trace| read_tx(&dir.join("lmdb"), trace))
+        }),
+        Fixture::new(work, "isam_pig", "db_search", &["idlist/gp"], |_| {
+            traced(|dir, trace| read_pigs(&dir.join("idlist"), trace))
         }),
     ]
 }

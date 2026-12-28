@@ -8,15 +8,17 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 
 | target | files |
 | --- | --- |
-| `seqdb_volume` | index, sequence and header files, mask columns, alias files and the lists they name |
-| `seqdb_lookup` | ISAM files (version 4), LMDB, taxid and OID files (version 5) |
+| `seqdb_volume` | index, sequence and header files, mask columns, alias files and the lists they name (the TI ISAM through one) |
+| `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
 
 A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
 checks are on), a hang, an allocation past the limit and a report of the address sanitizer are findings.
 The targets and the damaged-input tests of `cargo test` call the same functions
-(`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input.
+(`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input. An input changes the
+files of a fixture and cannot remove one, so a file that is read only where another is missing is not
+read: the big-endian mask data (`.?ab`) beside the little-endian (`.?ac`).
 
 ## Use (Linux x86-64)
 
@@ -29,15 +31,15 @@ Install cargo-fuzz (0.13.2), then in this directory:
 ```
 
 `run` sets the limits of time and memory that make a hang or an oversized allocation a finding, stops
-at the first finding with a status other than 0, and takes libFuzzer's options; without `-fork` it is one process. The files of a run are in
-`/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
-`artifacts/` and `target/` are not committed.
+at the first finding with a status other than 0, and takes libFuzzer's options; without `-fork` it is
+one process. The files of a run are in `/dev/shm/losat-fuzz-<process>`; the next start removes those of
+ended processes. `corpus/`, `artifacts/` and `target/` are not committed.
 
 ## A finding
 
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
-2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the release
-   binary and NCBI BLAST+ 2.17.0 on them.
+2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>` (it prints the database
+   to open), and run the release binary and NCBI BLAST+ 2.17.0 on them.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
    (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
    every pull request that changes code.

@@ -9,7 +9,7 @@
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
 //! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
 //! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
-//! ISAM files of version 4, the lookup files of two LMDB databases of version 5 (`.?db`, `.?tf`,
+//! ISAM files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB databases of version 5 (`.?db`, `.?tf`,
 //! `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
 //! the files are read through the lookups of `-seqidlist`, `-negative_seqidlist`, `-taxids`,
 //! `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`, the search's lookup of the reported
@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use super::damaged_files_tests::{cases, copy_fixtures, name, Rng};
 use super::exercise_tests::{
-    file_gis, read_isams, read_lists, read_lmdb_files, read_taxdb, read_tx, string_keys,
+    file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_taxdb, read_tx, string_keys,
     taxsqlite_dir, IsamQueries, Trace, ID_LIST_FILES,
 };
 use super::isam::{NegativeOids, SiOid, StringIsam};
@@ -300,6 +300,15 @@ fn sweep_isams(stem: &str, seqtype: SeqType) {
 fn damaged_isam_files_never_panic() {
     sweep_isams("prot_v4", SeqType::Protein);
     sweep_isams("nucl_v4", SeqType::Nucleotide);
+}
+
+#[test]
+fn damaged_pig_isam_files_never_panic() {
+    let dir = TempDir::unique("damaged-ids-gp");
+    let idlist = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    copy_fixtures(&dir, &idlist, &["gp"]);
+    // The PIG ISAM, the database and its lookup.
+    sweep("gp", &dir, &["gp.ppi", "gp.ppd"], 3, read_pigs);
 }
 
 #[test]

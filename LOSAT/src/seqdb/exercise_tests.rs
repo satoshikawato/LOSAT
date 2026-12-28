@@ -12,7 +12,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
-use super::filter::{DbList, SeqidList, TaxidList};
+use super::filter::{DbList, PigList, SeqidList, TaxidList};
 use super::isam::{seqdb_simplify_accession, NegativeOids, SiOid, StringIsam};
 use super::isam_num::NumericIsam;
 use super::lmdb_read::{Env, ReadError};
@@ -486,8 +486,7 @@ fn read_seqid_lookups(db: &SeqDb, ids: &[Vec<u8>], trace: &mut Trace) {
     }
 }
 
-/// `-seqidlist` and `-negative_seqidlist`: the database `name` restricted to a text list of `ids`,
-/// and the OIDs of its first ordinal ids.
+/// `-seqidlist` and `-negative_seqidlist`: the database `name` restricted to a text list of `ids`.
 fn read_seqid_lists(name: &str, seqtype: SeqType, ids: &[Vec<u8>], trace: &mut Trace) {
     let mut text = Vec::new();
     for id in ids {
@@ -498,15 +497,63 @@ fn read_seqid_lists(name: &str, seqtype: SeqType, ids: &[Vec<u8>], trace: &mut T
         let mut warnings = Vec::new();
         let file = read_si_list(&text, &mut warnings).unwrap();
         let list = DbList::Seqids(SeqidList { negative, file });
-        let Ok(mut db) = SeqDb::open(name, seqtype) else {
-            continue;
-        };
-        let mut warnings = Vec::new();
-        trace.read(db.restrict(&list, &mut warnings));
-        trace.note(&warnings);
-        let ordinals = db.num_seqs().min(MAX_OIDS as u32);
-        let oids: Vec<u32> = (0..ordinals).map(|ordinal| db.oid(ordinal).get()).collect();
-        trace.note(&oids);
+        read_restricted(name, seqtype, &list, trace);
+    }
+}
+
+/// The database `name` restricted to `list`, and the OIDs of its first ordinal ids.
+fn read_restricted(name: &str, seqtype: SeqType, list: &DbList, trace: &mut Trace) {
+    let Ok(mut db) = SeqDb::open(name, seqtype) else {
+        return;
+    };
+    let mut warnings = Vec::new();
+    trace.read(db.restrict(list, &mut warnings));
+    trace.note(&warnings);
+    let ordinals = db.num_seqs().min(MAX_OIDS as u32);
+    let oids: Vec<u32> = (0..ordinals).map(|ordinal| db.oid(ordinal).get()).collect();
+    trace.note(&oids);
+}
+
+/// The PIGs of `gp` (1001, 1002, 1005 and 2147483649) and numbers that it does not hold.
+const GP_PIGS: [u32; 10] = [
+    0,
+    1,
+    1000,
+    1001,
+    1002,
+    1003,
+    1005,
+    2_147_483_649,
+    2_147_483_650,
+    u32::MAX,
+];
+
+/// The PIG ISAM of the database `gp` (`tests/db_search/idlist`) in `dir`, read directly and through
+/// [`SeqDb`]: `blastdbcmd -ipg`, and `-ipglist` and `-negative_ipglist` (`restrict`).
+pub(crate) fn read_pigs(dir: &Path, trace: &mut Trace) {
+    let name = dir.join("gp");
+    if let Some(isam) = trace.open_some(NumericIsam::open_pig_volume(&name, SeqType::Protein)) {
+        for pig in GP_PIGS {
+            trace.read(isam.id_to_oid(i64::from(pig)));
+        }
+    }
+    let name = name.to_str().unwrap();
+    let Some(db) = trace.open(SeqDb::open(name, SeqType::Protein)) else {
+        return;
+    };
+    if let Some(lookup) = trace.open(db.id_lookup()) {
+        for pig in GP_PIGS {
+            trace.read(lookup.pig_to_oid(pig as i32));
+        }
+    }
+    for negative in [false, true] {
+        let pigs = GP_PIGS.to_vec();
+        read_restricted(
+            name,
+            SeqType::Protein,
+            &DbList::Pigs(PigList { negative, pigs }),
+            trace,
+        );
     }
 }
 

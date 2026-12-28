@@ -89,4 +89,10 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     assert!(!shown.refuses_batch());
     assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter(), false));
     assert!(shown.refuses_batch());
+
+    // A sequence that NCBI shows for a query that it dropped.
+    let shown = ShownIds::default();
+    assert!(!shown.refuses_find());
+    assert!(!shown.refuses_sequence(query("lcl|a").ids.iter(), false));
+    assert!(shown.refuses_sequence(query("lcl|b").ids.iter(), true));
 }

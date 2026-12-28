@@ -481,7 +481,7 @@ fn dust_binds(
 }
 
 /// Whether NCBI's scope finds a sequence of the ids `ids` for the id `own` of a query that it dropped
-/// (`QueryScopes::finds_own_handles_alone`) by more than the id's own handle, which LOSAT does not
+/// (`QueryScopes::drops_queries`) by more than the id's own handle, which LOSAT does not
 /// follow.
 fn takes_dropped_query<'i>(
     ids: impl Iterator<Item = &'i crate::seqid::model::ParsedSeqId> + Clone,
@@ -1219,7 +1219,8 @@ impl FoundShown {
     /// A query that NCBI's scope holds apart from the earlier one that LOSAT reads it as a repeat of
     /// ([`QueryRecordRef::is_apart`]) is not written, but where the id was bound to a query before:
     /// at the first lookup, in a batch before its own (outfmt 5), or by BLASTN's DUST. NCBI then
-    /// finds that query by the later one's own id too, as LOSAT does.
+    /// finds that query by the later one's own id too, as LOSAT does. So where the range skips the
+    /// later one.
     ///
     /// Gives the query noted, as [`Self::span_holder`] numbers it.
     #[allow(clippy::too_many_arguments)]
@@ -1268,8 +1269,14 @@ impl FoundShown {
             let made = self.holder_bioseq(taken, reported, &of, protein)?;
             Ok((taken.0, made))
         });
-        let bound_before =
-            made.is_err() && several == OfSeveral::FirstAdded && (apart || taken.is_err());
+        // A record that the range skips, beside queries of its accession and version that may have been
+        // there at the first lookup: those take the id then.
+        let skipped_later = matches!(found, Some(Found::Several { weak: false }))
+            && made
+                .as_ref()
+                .is_ok_and(|&(holder, _)| holder >= SKIPPED_HOLDER);
+        let refused = made.is_err() && (apart || taken.is_err());
+        let bound_before = several == OfSeveral::FirstAdded && (skipped_later || refused);
         let mut by_dust = false;
         if bound_before {
             let looked_up = first_lookup(span.clone());
@@ -1282,10 +1289,12 @@ impl FoundShown {
                     (holders.found(keys), reported)
                 })
             };
-            made = bound.and_then(|bound| {
-                let made = self.holder_bioseq(bound, reported, &of, protein)?;
-                Ok((bound.0, made))
-            });
+            if refused || bound.is_ok() {
+                made = bound.and_then(|bound| {
+                    let made = self.holder_bioseq(bound, reported, &of, protein)?;
+                    Ok((bound.0, made))
+                });
+            }
         }
         let (holder, made) = made?;
         // Bound to an earlier query, the id is that query's in the query's own Seq-loc too, and by
@@ -1500,8 +1509,8 @@ impl FoundShown {
         holders.taken(found, (record, skipped), several)
     }
 
-    /// Whether another query of `span` than the one that the Seq-align id of the keys `keys` finds has
-    /// one of its ids in another handle ([`QueryRecordRef::is_apart`]).
+    /// Whether a query of `span` repeats one of the ids of the query that the Seq-align id of the keys
+    /// `keys` finds in another handle ([`QueryRecordRef::is_apart`]).
     #[cold]
     fn repeats_found<'r>(
         &mut self,
@@ -1512,7 +1521,7 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
     ) -> bool {
-        use crate::seqid::relation::{Found, ReportedKeys};
+        use crate::seqid::relation::{Found, OwnKeys, ReportedKeys};
         let first = span.start;
         let Ok(holders) = self.span_holders(span, known, held) else {
             return false;
@@ -1520,19 +1529,27 @@ impl FoundShown {
         let Some(Found::Query { item, .. }) = holders.index.found(keys) else {
             return false;
         };
-        let found = holder_record(holders.holder(item), first, held.0, held.1);
-        let ids = found.map_or(&[][..], QueryRecordRef::bioseq_ids);
-        ids.iter().any(|id| {
+        let record = |holder: usize| holder_record(holder, first, held.0, held.1);
+        let ids = record(holders.holder(item)).map_or(&[][..], QueryRecordRef::bioseq_ids);
+        let several = |id: &&_| {
             let found = holders.index.found(&ReportedKeys::of(id, None));
             matches!(found, Some(Found::Several { weak: false }))
-        })
+        };
+        let shared: Vec<OwnKeys> = ids.iter().filter(several).map(OwnKeys::of).collect();
+        let repeats = |id: &_| {
+            shared
+                .iter()
+                .any(|own| own.keys() == OwnKeys::of(id).keys())
+        };
+        !shared.is_empty()
+            && (holders.holders.iter().filter_map(|&holder| record(holder)))
+                .any(|query| query.is_apart() && query.bioseq_ids().iter().any(repeats))
     }
 
     /// Whether NCBI's scope surely takes the query `holder` of `span` ([`Self::note_found`]) for the
     /// Seq-align id of `subject`, by more than the keys tell: BLASTN's DUST bound the id to no other,
     /// and no other holds the id's own handle or a better weak one where `holder` has the id's key
-    /// alone (`gb|X|NAME` for `gb|X|`, beside a query `gb|X.1|`: [`SpanHolders::first_added`]);
-    /// with `exact`, `holder` has the id's own handle.
+    /// alone (`gb|X|NAME` for `gb|X|`, beside a query `gb|X.1|`: [`SpanHolders::first_added`]).
     fn surely_takes<'r>(
         &mut self,
         holder: usize,
@@ -1542,14 +1559,9 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
         subject: &ParsedSubject,
-        exact: bool,
     ) -> bool {
         use crate::seqid::relation::Found;
         let id = subject.alignment_id();
-        let record = holder_record(holder, span.start, held.0, held.1);
-        if exact && !record.is_some_and(|record| has_handle_of(record.bioseq_ids(), id)) {
-            return false;
-        }
         let dusted = self.dusted.as_deref_mut();
         match dusted.map(|dusted| dusted.bound_to(id, span.end, held.0)) {
             None | Some(Ok(None)) => {}
@@ -4933,12 +4945,18 @@ pub(crate) fn check(
             };
         }
     };
+    // Where NCBI makes reports after it drops their queries from its scope, whether it then finds the
+    // sequence for the query `dropped`, by more than the handle by which LOSAT does.
+    let takes_query = |dropped: Option<QueryRecordRef<'_>>| {
+        let own = dropped
+            .filter(|_| scopes.drops_queries())
+            .and_then(|own| own.believed);
+        let ids = subject.deflines().iter().flat_map(|line| &line.ids);
+        own.is_some_and(|own| takes_dropped_query(ids, &own.best))
+    };
     if let (Named::Database(oid), Some(ranged)) = (named, scopes.ranged()) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
-        let takes_query = scopes.finds_own_handles_alone()
-            && (run.record)(query)
-                .and_then(|own| own.believed)
-                .is_some_and(|own| takes_dropped_query(ids.clone(), &own.best));
+        let takes_query = takes_query((run.record)(query));
         if ranged.refuses_sequence(&mut ids, takes_query) {
             return Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
@@ -5049,9 +5067,11 @@ pub(crate) fn check(
         let Some((ranged, span)) = ranged else {
             return Ok(());
         };
+        let start = span.start;
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
-        let exact = scopes.finds_own_handles_alone();
-        match seen.surely_takes(holder, span, held, subject, exact) && !ranged.refuses_find() {
+        let takes = seen.surely_takes(holder, span, held, subject)
+            && !takes_query(holder_record(holder, start, &record, run.skipped));
+        match takes && !ranged.refuses_find() {
             true => Ok(()),
             false => Err(NotNoted::NoHolder),
         }

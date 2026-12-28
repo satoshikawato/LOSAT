@@ -11194,6 +11194,25 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
     }
 }
 
+// Line RG-XT item qloc-ownid: NCBI's scope finds a reported sequence for the id of a query that it
+// dropped before its report also by a weak match (NCBI BLAST+ 2.17.0 psiblast and deltablast
+// `-outfmt 14`: probe tdeltd 92 of `fz/c.plan` of h/lead148/PPOX), as LOSAT finds it by the handle.
+#[test]
+fn a_dropped_query_takes_a_sequence_by_more_than_its_handle() {
+    for (sequence, query, takes) in [
+        ("pir||KCPIR7", "pir|KCPIR7|", true),
+        ("gb|KCW91010.1|KCNA", "ref|KCW91010.1|", true),
+        ("gb|KCW91010.1|", "gb|KCW91010.1|", false),
+        ("gi|7|gb|KCW91010.1|", "gb|KCW91010.1|", false),
+        ("gb|KCW91010.1|", "gb|KCW91010.2|", false),
+        ("lcl|a", "lcl|b", false),
+    ] {
+        let sequence = subject(sequence);
+        let taken = takes_dropped_query(sequence.bioseq_ids().iter(), &id(query));
+        assert_eq!(taken, takes, "{query}");
+    }
+}
+
 // Line RG-XT item qloc-ownid: a `-subject` record found as a query is refused, as before the item,
 // where another query repeats that one's ids in another handle (NCBI BLAST+ 2.17.0 shows the two
 // apart; probe `z0.plan` deltablast 87 of h/lead149/QLU).
@@ -11205,6 +11224,8 @@ fn a_record_found_as_a_query_that_another_repeats_is_refused() {
         ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.1|KCNA", "!"),
         ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|KCNA", "0!"),
         ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.2|KCNA", "0"),
+        // A repeat in the same handle is one sequence to NCBI too.
+        ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|", "00"),
         // Two other queries' ids.
         (
             "gi|91011|gb|KCW91004.1| gb|KCW91010.1| gb|KCW91010.1|KCNA",

@@ -3212,7 +3212,7 @@ impl QueryScopes {
     }
 
     /// With `drops`: whether the run writes XML2 or JSON reports of queries that NCBI drops from
-    /// its scope before (`report::blast_xml2::queries_dropped`; `finds_own_handles_alone`).
+    /// its scope before (`report::blast_xml2::queries_dropped`; `drops_queries`).
     pub(crate) fn with_dropped_queries(mut self, drops: bool) -> Self {
         self.drops_queries = drops;
         self
@@ -3699,9 +3699,9 @@ impl QueryScopes {
         (self.shown.as_deref()).filter(|_| self.reading.query_range.is_some())
     }
 
-    /// Whether a find of a `-query_loc` search is written only of a query with the reported
-    /// sequence's own handle, by which NCBI's scope finds the sequence for a query that it dropped.
-    pub(crate) fn finds_own_handles_alone(&self) -> bool {
+    /// Whether NCBI makes reports of the run after it drops their query from its scope
+    /// (`with_dropped_queries`), which then finds the query's id among the database's sequences.
+    pub(crate) fn drops_queries(&self) -> bool {
         self.drops_queries
     }
 

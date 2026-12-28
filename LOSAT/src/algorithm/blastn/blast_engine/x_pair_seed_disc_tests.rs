@@ -295,6 +295,7 @@ fn inputs<'a>(
         small_na_word: false,
         diagnostics: false,
         one_subject_owner: true,
+        ranges_can_step_back: false,
         timing: None,
     }
 }
@@ -1605,15 +1606,17 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
             }
             for w in [template_length + 1, 40] {
                 let at = format!("case {case_no} {name} w {w}");
-                let x = inputs(&c, &lookup, diag_offset, w);
+                let x = Inputs {
+                    ranges_can_step_back: steps_back,
+                    ..inputs(&c, &lookup, diag_offset, w)
+                };
                 let lv = super::super::super::x_diag_lv::LvSeeds::new(true, template_length, w);
                 assert_eq!(
                     latest_ranges_ascend(&x, template_length),
                     !steps_back,
                     "{at}"
                 );
-                let decided =
-                    latest_bound(&x).filter(|_| latest_ranges_ascend(&x, template_length));
+                let decided = latest_bound(&x).filter(|_| !x.ranges_can_step_back);
                 assert_eq!(decided.is_none(), steps_back, "{at}: the decision");
                 // the reference: the chains, seed by seed
                 let mut hash = plain_table(w, diag_offset as i32);

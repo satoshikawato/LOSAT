@@ -12,8 +12,7 @@
 use super::blastp::{command_line_error, drawn_protein};
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
-    assert_receivers_as_alone,
-    search_refusing, temp_path, TempFasta,
+    assert_receivers_as_alone, search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -885,6 +884,29 @@ fn refuses_beside_ids_shown_otherwise() {
             assert_eq!(refusals, [refused; 2], "{label} {records:?} {queries:?}");
         }
     }
+    // One query that finds the record by its own ids, and one that the reports show with that one's
+    // (review RVR3J K1).
+    let repeated = [("gi|5|gb|AAQ00002.1|", true), ("gi|5|", true)];
+    let others: [(&(&str, bool), [(&str, bool); 2]); 2] = [
+        (
+            &("emb|AAQ00009|NAMEA", false),
+            [("gb|AAQ00009|", false), ("gb|AAQ00009.1|", false)],
+        ),
+        (
+            &("pir|AB1234|NAM12", false),
+            [("pir|AB1234|", false), ("prf||NAM12", false)],
+        ),
+    ];
+    for at in [0, 1, 4] {
+        let search = &DISPLAY_ID_SEARCHES[at];
+        let refusals = refusals_of(search, [&[own], &repeated], &["6"]);
+        assert_eq!(refusals, [false], "{}", search.program);
+        for (record, queries) in others {
+            let queries = [repeated, queries].concat();
+            let refusals = refusals_of(search, [&[own, *record], &queries], &["6"]);
+            assert_eq!(refusals, [true], "{} {record:?}", search.program);
+        }
+    }
     // (One query that finds the record, and `gi|5|` after it: LOSAT's library writes the find as dev
     // does, line RG-XT item sam-repeat-best-id.)
     let names: [(&str, &[&str], bool); 7] = [
@@ -1575,6 +1597,10 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
                 let later = String::from_utf8_lossy(&later[1]);
                 let found = later.matches("Offset error at end of taxdb file").count();
                 assert_eq!(found, errors, "{program}, outfmt {outfmt}: {later}");
+            }
+            // The call's own prefetch, of outfmt 5 before outfmt 8.
+            if program == "blastp" {
+                assert_receivers_as_alone(argv, &["5", "8"]);
             }
         });
     }

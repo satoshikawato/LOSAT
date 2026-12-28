@@ -1455,10 +1455,12 @@ impl SubjectFinds {
         // another better (`gb|X.1|` beside `gb|X|` for `emb|X|NAMEA`; on dev too, line RG-XT item
         // subj-weak-better-version). Where several queries of a later batch find a record that an
         // earlier batch looked up, NCBI shows the record itself for those queries (on dev too, item
-        // later-batch-repeat-finds-record).
+        // later-batch-repeat-finds-record). Asked where the reports can write one of several queries: the
+        // scope finds several for a record, or the check does by the ids shown (`ShownIds::repeats`).
         let several = |find: &RecordFound| matches!(find.found, Found::Several { .. });
         if resolved.several != OfSeveral::Refused
-            && (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several))
+            && (shown.repeats()
+                || (judged.iter()).any(|(.., found)| found.as_ref().is_some_and(several)))
             && !(judged.iter()).all(|&(_, subject, _, found)| match found {
                 Some(find) => match find.found {
                     Found::Query { item, .. } => taken(subject, find.own) == Some(item),

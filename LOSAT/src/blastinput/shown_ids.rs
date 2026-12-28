@@ -49,6 +49,8 @@ struct Noted {
     /// Whether the `-subject` records are noted, and the scope's number below which the queries are.
     records: bool,
     read: usize,
+    /// Whether a query read repeats an id of an earlier one ([`ShownIds::repeats`]).
+    repeats: bool,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query with it.
     queries: FxHashMap<u64, FirstQuery>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
@@ -127,6 +129,7 @@ impl Noted {
                 }
                 continue;
             };
+            self.repeats = true;
             let other_handle = handle == 0 || first.handle != handle;
             since(&mut self.misread, self.read, other_handle);
             since(&mut self.aligns, self.read, otherwise);
@@ -222,6 +225,13 @@ impl ShownIds {
             }
         }
         noted.several(end)
+    }
+
+    /// Whether a query read so far has an id of an earlier one by the scopes' keys: the reports show
+    /// it with that one's ids, so their check can find several queries for a record of which the
+    /// scope finds one.
+    pub(crate) fn repeats(&self) -> bool {
+        self.noted().repeats
     }
 
     /// The query, by its number in the scope `queries` of the queries read, below `end`, that

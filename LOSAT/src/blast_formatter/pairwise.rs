@@ -2620,7 +2620,7 @@ pub(super) fn print_object(
 /// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
 /// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`
 /// where a subject of the object has one (decided once for the object by its sources: no other
-/// source's loads throw, `load_given_elsewhere`; every other object's reports read its
+/// source's loads throw, `tabular::load_given`; every other object's reports read its
 /// `HitLoads::default`): the writers
 /// end the run where the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's
 /// skipped line in its place, as the search programs do where the prefetch fails (`AfterThrow`).

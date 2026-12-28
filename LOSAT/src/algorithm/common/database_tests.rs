@@ -1090,7 +1090,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
             "database sequences 1 and 2 are in the hits of query 1 with only sequences between \
              them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it \
              takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as \
-             one hit, its tabular qcovs and qcovus count them as one) but are not copies"
+             one hit, its tabular qcovs and BLASTN's qcovus count them as one) but are not copies"
         ),
         "{error}"
     );
@@ -1113,8 +1113,8 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
         error.contains(
             "database sequences 0 and 1 follow each other in the hits of query 1 and have \
              Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 \
-             reports show their alignments as one hit, its tabular qcovs and qcovus count them as \
-             one) but are not copies"
+             reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count \
+             them as one) but are not copies"
         ),
         "{error}"
     );

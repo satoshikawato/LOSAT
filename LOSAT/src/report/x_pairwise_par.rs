@@ -1656,8 +1656,9 @@ fn joined_subjects<'g, 'h, S: QuerySections>(
 /// (outfmt 1 to 4), before its first byte: NCBI's merge asks the scope for each Seq-align's own
 /// subject id, in order, outside any `catch`, so the first that throws ends the run, as a hit's
 /// first subject does (`alignment_end`). The model of the loads reads them alike
-/// (`report::db_subject::PairwiseReads::loads`). Only a sort joins subjects that load apart, so a
-/// PHI-BLAST round, which NCBI does not sort, has none here.
+/// (`report::db_subject::PairwiseReads::loads`). Subjects that load apart are in one hit where a
+/// sort joined them, or as copies of one id in two databases, each of which loads by its own id
+/// without the prefetch: those are joined before any sort, also in a PHI-BLAST round.
 fn joined_loads<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,

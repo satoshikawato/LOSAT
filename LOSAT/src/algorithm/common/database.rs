@@ -6216,9 +6216,9 @@ fn refuse_joined_hits<'a>(
             // Only the formats of `by_first` join a subject that matches the hit's first alone, and
             // only those of `by_previous` one that matches its neighbour alone.
             let place = match (follows, in_hit) {
-                (true, true) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one)", query + 1),
+                (true, true) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
                 (true, false) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit)", query + 1),
-                (false, _) => format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one)", query + 1),
+                (false, _) => format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
             };
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} {place} but are not copies of one record; this is not supported by LOSAT's {program}",
@@ -6239,8 +6239,8 @@ fn refuse_joined_hits<'a>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
 /// The first pair of subjects that one hit of `hits` shows (one query's hits as its pairwise
-/// report reads them after its `-sorthits` sort, each the keys of the subjects that it shows,
-/// `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
+/// report reads them after its `-sorthits` or `-sorthsps` sort, each the keys of the subjects that
+/// it shows, `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
 /// ids match, `report::db_subject::joined_in_reports`, and they are not in one hit before it,
 /// `joins_in_hit`) where one subject's Bioseq handle is empty and the lookup of its Seq-align id
 /// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject's

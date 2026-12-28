@@ -12187,9 +12187,9 @@ impl HitLoads {
     /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
     /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
     /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
-    /// alone, as `of_call`'s: the reports of a `RunLoads` walk are those of one batch (BLASTN's
-    /// and TBLASTX's `report_loads` give each the batch of their `LoadsBefore`), whose readers
-    /// read that one scope's record ([`HitLoads::merged`]).
+    /// alone, not each scope's as `of_call`'s: the reports of a `RunLoads` walk are those of one
+    /// batch (BLASTN's and TBLASTX's `report_loads` give each the batch of their `LoadsBefore`),
+    /// whose readers read that one scope's record ([`HitLoads::merged`]).
     fn after<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -12215,9 +12215,8 @@ impl HitLoads {
 
     /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
     /// `Some`, whose subjects are those whose own loads the scopes after the first record
-    /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
-    /// [`HitLoads::merged`], `HitLoads::of_call`, or the one scope of a `RunLoads` walk,
-    /// `HitLoads::after`).
+    /// (`CallScopes::watched`), else the call's record alone (the one scope of a `RunLoads`
+    /// walk, `HitLoads::after`).
     fn after_in<'p>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -13784,7 +13783,7 @@ impl HitLoads {
                         }
                     }
                     Some(Read::Loads(answer)) => {
-                        if let Some(subject) = read.and_then(|_| parsed(key)) {
+                        if let Some(subject) = parsed(key) {
                             self.note_own(key, answer, subject);
                         }
                     }

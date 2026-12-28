@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
 use crate::core::blast_encoding::{
-    encode_iupac_to_blastna, encode_iupac_to_blastna_into, encode_subject_ncbi2na_packed,
-    COMPRESSION_RATIO,
+    encode_iupac_to_blastna, encode_iupac_to_blastna_into, COMPRESSION_RATIO,
 };
 
 // Import from parent blastn module (super::super:: because we're in blast_engine/)
@@ -70,7 +69,7 @@ use super::super::lookup::{x_dc_csr, x_mb_lut_keep};
 use super::super::pairwise::{pairwise_hits, pairwise_windows, DisplayMasks, Rows as PairwiseRows};
 use super::super::query_split::{
     masked_before_part, restrict_masks, restrict_masks_with_letter_before, split_query_batch,
-    splits, ChunkQuery, ChunkStep, QueryChunk, SplitBatchSteps, SplitSizes,
+    splits, ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
 };
 use super::super::repeat_filter::MasksOutside;
 use super::super::scoring::{check_losat_limits, check_scoring_options, ContextKarlin};
@@ -82,7 +81,8 @@ use crate::core::blast_hits::reap_by_query_coverage;
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
-    x_blastna_into_pool, x_bnstore, x_read_subject_stores, SubjectLetters,
+    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
+    SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -8335,17 +8335,22 @@ fn search_after_formatter(
         });
     }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
-        Some(prolog) => run_in_pool(
-            args,
-            queries,
-            reading,
-            &query_input,
-            prolog,
-            ranges.subjects,
-            outputs,
-            output_formats,
-            pool,
-        ),
+        Some(prolog) => {
+            if let SubjectSource::Prepared(prepared) = prolog.source {
+                prepared.pack_letters(pool);
+            }
+            run_in_pool(
+                args,
+                queries,
+                reading,
+                &query_input,
+                prolog,
+                ranges.subjects,
+                outputs,
+                output_formats,
+                pool,
+            )
+        }
         // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
         None => queries.write_input_warnings(outputs.diagnostics),
     };
@@ -8710,14 +8715,15 @@ struct PreparedSubjects<'a> {
     /// none); the preliminary stage reads their packed bytes.
     stores: Option<&'a [PackedNucleotide]>,
     metadata: SubjectMetadata,
-    /// The packed letters of each record; empty when `stores` holds them.
-    packed: Vec<Vec<u8>>,
+    /// The packed letters of each record, made at the start of the search
+    /// (`pack_letters`); empty when `stores` holds them.
+    packed: std::sync::OnceLock<PackedRecords>,
 }
 
 impl<'a> PreparedSubjects<'a> {
-    /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
-    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
-    /// each record. `None` for a set without records, whose run writes no more.
+    /// The subject set `subject_set` prepared once for the run's query batches: its metadata,
+    /// which the prolog shows (`write_run_prolog`). `pack_letters` packs its letters for the
+    /// search. `None` for a set without records, whose run writes no more.
     fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
         let subject_records = subject_set.records();
         let metadata =
@@ -8725,25 +8731,34 @@ impl<'a> PreparedSubjects<'a> {
         if metadata.db_num_seqs == 0 {
             return None;
         }
-        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
-        // (utils/xtiming.rs). No NCBI counterpart.
-        let t_encode = crate::utils::xtiming::clock();
-        // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-        let packed = if subject_set.stores().is_some() {
-            Vec::new()
-        } else {
-            subject_records
-                .iter()
-                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                .collect()
-        };
-        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
         Some(PreparedSubjects {
             records: subject_records,
             stores: subject_set.stores(),
-            packed,
+            packed: std::sync::OnceLock::new(),
             metadata,
         })
+    }
+
+    /// Packs the letters of each record, unless they are stored packed, on the threads of the
+    /// run's search pool `pool` (EXPERIMENT, LOSAT_X_BNPACKPAR; `x_pack_records`): once for the
+    /// run, before its first query batch (`search_after_formatter`).
+    fn pack_letters(&self, pool: &crate::utils::threading::SearchPool<'_>) {
+        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
+        // (utils/xtiming.rs). No NCBI counterpart.
+        let t_encode = crate::utils::xtiming::clock();
+        self.packed.get_or_init(|| match self.stores {
+            // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
+            Some(_) => PackedRecords::default(),
+            None => x_pack_records(self.records, pool),
+        });
+        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
+    }
+
+    /// The packed letters that `pack_letters` made.
+    fn packed(&self) -> &PackedRecords {
+        self.packed
+            .get()
+            .expect("pack_letters ran before the batches")
     }
 
     /// The records and their letters.
@@ -8755,7 +8770,7 @@ impl<'a> PreparedSubjects<'a> {
     fn subject(&self, index: usize) -> BlastnSubjectRef<'_> {
         match self.stores {
             Some(stores) => BlastnSubjectRef::packed_record(&stores[index]),
-            None => BlastnSubjectRef::record(&self.records[index], &self.packed[index]),
+            None => BlastnSubjectRef::record(&self.records[index], self.packed().get(index)),
         }
     }
 }
@@ -9265,7 +9280,8 @@ impl BatchStage<'_> {
     /// batch (`Search`'s `last`; a split one builds none of its own, after its chunks') or the last
     /// chunk of a split last batch (`ChunkPrelim`'s `x_last`). The one test of it for the loop's
     /// keep: it closes the keep to `qs` once these tables are built and frees its table after the
-    /// last batch's preliminary stage.
+    /// last batch's preliminary stage, and before it the megablast table's prefault round advises
+    /// nothing on a fresh table the keep may give a later build (`LookupInputs`'s `x_kept_later`).
     fn x_last_tables(self) -> bool {
         matches!(
             self,
@@ -9547,17 +9563,54 @@ fn add_batch_to_scopes<'a>(
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+/// where its search made the request, `request_search_oids`; none after;
+/// `common::database::batch_search_start`). None for a prepared subject set.
 fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
     match source {
         SubjectSource::Database(database) => {
-            crate::algorithm::common::database::batch_search_start(
-                &database.db,
-                searched.as_ref().map_or(true, |batch| batch.searched),
-            )
+            use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+            match searched {
+                Ok(batch) => batch_search_start(&database.db, batch.searched),
+                Err(_) => failed_search_posts(&database.db),
+            }
         }
         SubjectSource::Prepared(_) => Posts::new(),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
+/// The search's first request of the database's OIDs (`GetNextOIDChunk`), after the batch's
+/// set-up, where the search reads its first subject: NCBI builds its OID list there
+/// (`SeqDb::set_up_search_oid_list`), so a batch that fails from there on has the lines of the
+/// alias files' id lists before its error (`batch_search_start`), and one whose set-up fails
+/// has none (NCBI 2.17.0, probe `bn.nsh` of line DBID dlz-alias-sl: the average subject length).
+/// Nothing for a prepared subject set. Out of line: a call per batch, and no code of it in the
+/// very large functions that search a batch.
+#[inline(never)]
+fn request_search_oids(subjects: SubjectSource<'_>) {
+    if let SubjectSource::Database(database) = subjects {
+        database.db.set_up_search_oid_list();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171
+/// Whether the search of a chunk of a negative CHUNK_SIZE (`search_query_batch_inner`) would read
+/// its first subject: a subject in hand and a sequence file that can be read. The search's first
+/// request of OIDs (`request_search_oids`) is made then, before LOSAT's refusal
+/// (`query_split::negative_split_refusal`, decision D13 of PD-LOSAT-NCBI-DEFECTS). Out of line, as
+/// that request.
+#[cold]
+#[inline(never)]
+fn negative_split_reads(subjects: SubjectSource<'_>) -> bool {
+    let reads = subjects.num_subjects() > 0
+        && match subjects {
+            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
+            SubjectSource::Prepared(_) => true,
+        };
+    if reads {
+        request_search_oids(subjects);
+    }
+    reads
 }
 
 /// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
@@ -11977,7 +12030,8 @@ fn blastn_intro(args: &BlastnArgs) -> BlastnIntro {
 
 /// Writes and flushes the outfmt 0 to 4 prolog and outfmt 20's line of the field names of every
 /// sink before the search (`before_search`) or, for a run that stops before any report, the
-/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16).
+/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16). A format that
+/// failed alone before (the `-db` list's sums) has none, as its run alone ended there.
 fn write_pairwise_prologs(
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
@@ -11986,6 +12040,9 @@ fn write_pairwise_prologs(
     before_search: bool,
 ) -> Result<()> {
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+        if format.refusal.refused() {
+            continue;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
         // Outfmt 20: the warning of its formatter, then the line of the field names, flushed.
         if let (Some(spec), true) = (output_format.tabular_spec(), before_search) {
@@ -13229,6 +13286,11 @@ fn run_chunk_split_steps(
             Ok(false)
         }
         Ok(ChunkStep::End) => {
+            // The search's first read of a sequence fails after its request of OIDs; the
+            // setup's read of OID 0's length before it.
+            if context_statistics::split_read_fails(subjects) == Some(ReadFails::Search) {
+                request_search_oids(subjects);
+            }
             let error = context_statistics::split_read_error(subjects)
                 .expect("ChunkStep::End is returned only when a database read fails");
             Err(database_search_error(
@@ -13243,6 +13305,7 @@ fn run_chunk_split_steps(
             if setup_only {
                 return Err(SetUpOnly(true).into());
             }
+            request_search_oids(subjects);
             steps.before_search(subjects.num_subjects() > 0)?;
             Ok(true)
         }
@@ -13360,7 +13423,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let subject_packed_cache_ref = subjects
         .prepared()
         .filter(|prepared| prepared.stores.is_none())
-        .map(|prepared| prepared.packed.as_slice());
+        .map(PreparedSubjects::packed);
 
     // Prepare sequence data (including DUST masking)
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1405
@@ -13677,14 +13740,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // a sequence file that cannot be read fails the search at its first read
     // (`SubjectPasses::prelim_pass`): NCBI's report or error stays.
     if let BatchStage::ChunkPrelim { .. } = stage {
-        let readable = |subjects: SubjectSource<'_>| match subjects {
-            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
-            SubjectSource::Prepared(_) => true,
-        };
         if batching.split.negative_chunk_size()
             && any_valid_context
-            && subjects.num_subjects() > 0
-            && readable(subjects)
+            && negative_split_reads(subjects)
         {
             return Err(after_batch_reports(anyhow::Error::msg(
                 crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),
@@ -13764,6 +13822,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             subject_packed_cache: subject_packed_cache_ref,
             approx_table_entries,
             x_keep,
+            x_kept_later: x_keep.is_some() && !stage.x_last_tables(),
             subjects,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:110-163
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:460-462

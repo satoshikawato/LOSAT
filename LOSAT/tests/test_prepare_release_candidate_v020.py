@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -746,6 +747,113 @@ class SmokeTests(unittest.TestCase):
                             release.version_output(["losat"], REPO_ROOT, contract)
 
 
+def elf_with_names() -> bytes:
+    """An x86-64 ELF file of one loaded segment, a compilers' note and a symbol table."""
+    strings, symbols = b"\0losat::a_function\0", bytes(24) + struct.pack("<IBBHQQ", 1, 2, 0, 1, 0x1000, 4)
+    names = b"\0.text\0.comment\0.symtab\0.strtab\0.shstrtab\0"
+    code = b"\x90\x90\x90\xc3"
+    # name, type, flags, address, content, link, info, alignment, entry size
+    sections = [
+        (b".text", 1, 6, 0x1000, code, 0, 0, 16, 0),
+        (b".comment", 1, 0, 0, b"rustc version 1.92.0\0", 0, 0, 1, 0),
+        (b".symtab", 2, 0, 0, symbols, 4, 1, 8, 24),
+        (b".strtab", 3, 0, 0, strings, 0, 0, 1, 0),
+        (b".shstrtab", 3, 0, 0, names, 0, 0, 1, 0),
+    ]
+    body, headers = bytearray(0x1000), [bytes(64)]
+    for name, kind, flags, address, content, link, info, align, entry in sections:
+        body += bytes(-len(body) % align)
+        headers.append(struct.pack("<IIQQQQIIQQ", names.index(name), kind, flags, address, len(body),
+                                   len(content), link, info, align, entry))
+        body += content
+    body += bytes(-len(body) % 8)
+    body[:64] = b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack(
+        "<HHIQQQIHHHHHH", 3, 62, 1, 0x1000, 64, len(body), 0, 64, 56, 1, 64, len(headers), len(headers) - 1
+    )
+    body[64:120] = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0x1000 + len(code), 0x1000 + len(code), 0x1000)
+    return bytes(body) + b"".join(headers)
+
+
+def macho_file(code: bytes = b"code", names: int = 1) -> bytes:
+    """A signed arm64 Mach-O file with one text segment, `names` local symbols and one that dyld binds."""
+    text = 4096
+    symbols = struct.pack("<IBBHQ", 1, 0x0E, 1, 0, text) * names + struct.pack("<IBBHQ", 1, 0x01, 0, 0, 0)
+    strings = b"\0_name\0\0"
+    signature = text + 4096 + len(symbols) + len(strings)
+    pages = -(-signature // 4096)
+    directory = struct.pack(">IIIIIIIIIBBBB", 0xFADE0C02, 40 + 32 * pages, 0x20001, 2, 40, 0, 0, pages,
+                            signature, 32, 2, 0, 12)
+    size = 20 + len(directory) + 32 * pages
+    commands = [
+        struct.pack("<II16sQQQQIIII", 0x19, 72, b"__TEXT", 0, 8192, 0, 8192, 5, 5, 0, 0),
+        struct.pack("<II16sQQQQIIII", 0x19, 72, b"__LINKEDIT", 8192, 4096, 8192, signature + size - 8192, 1, 1, 0, 0),
+        struct.pack("<IIIIII", 0x2, 24, 8192, names + 1, 8192 + len(symbols), len(strings)),
+        struct.pack("<IIII", 0x1D, 16, signature, size),
+    ]
+    head = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, len(commands), sum(map(len, commands)), 0, 0)
+    image = (head + b"".join(commands)).ljust(text, b"\0") + code.ljust(4096, b"\0") + symbols + strings
+    hashes = b"".join(hashlib.sha256(image[at : at + 4096]).digest() for at in range(0, signature, 4096))
+    return image + struct.pack(">IIIII", 0xFADE0CC0, size, 1, 0, 20) + directory + hashes
+
+
+class StripTests(unittest.TestCase):
+    """scripts/strip_release_binary.py"""
+
+    def strip(self, data: bytes) -> tuple[bytes, dict]:
+        with tempfile.TemporaryDirectory() as folder:
+            built, output = Path(folder) / "built", Path(folder) / "losat"
+            built.write_bytes(data)
+            record = release._strip.strip(built, output)
+            self.assertEqual(built.read_bytes(), data)
+            return output.read_bytes(), record
+
+    def test_the_names_go_and_the_loaded_bytes_stay(self) -> None:
+        note = b"\x09producers\x00"
+        wasm = _FILL_MODULE + _section(0, b"\x04name\x01\x05\x01\x00\x02fn") + _section(0, note)
+        for data, name, kept in (
+            (elf_with_names(), b"a_function", b"rustc version 1.92.0"),
+            (wasm, b"\x02fn", note),
+        ):
+            with self.subTest(data[:4]):
+                output, record = self.strip(data)
+                self.assertIn(name, data)
+                self.assertNotIn(name, output)
+                self.assertIn(kept, output)
+                self.assertEqual(record["input_sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(record["sha256"], hashlib.sha256(output).hexdigest())
+                self.assertEqual((record["input_size"], record["size"]), (len(data), len(output)))
+                self.assertTrue(record["command"].startswith("rust-objcopy --strip-all"))
+
+    def test_an_exe_is_copied(self) -> None:
+        data = b"MZ" + bytes(62)
+        output, record = self.strip(data)
+        self.assertEqual(output, data)
+        self.assertIsNone(record["command"])
+
+    def test_another_change_or_a_name_left_is_refused(self) -> None:
+        check, failure = release._strip.check, release._strip.StripFailure
+        elf = elf_with_names()
+        stripped, _ = self.strip(elf)
+        changed = bytearray(stripped)
+        changed[0x1000] ^= 1
+        with self.assertRaisesRegex(failure, "more than the names changed: segment 0"):
+            check(elf, bytes(changed))
+        with self.assertRaisesRegex(failure, "still there"):
+            check(elf, elf)
+
+        check(macho_file(), macho_file(names=0))
+        with self.assertRaisesRegex(failure, "still there"):
+            check(macho_file(), macho_file())
+        with self.assertRaisesRegex(failure, "more than the names changed: __TEXT"):
+            check(macho_file(), macho_file(b"cods", names=0))
+        unsigned = bytearray(macho_file(names=0))
+        unsigned[4096] ^= 1
+        with self.assertRaisesRegex(failure, "signature does not fit page 1"):
+            check(macho_file(), bytes(unsigned))
+        with self.assertRaisesRegex(failure, "not an ELF, Mach-O, PE or Wasm file"):
+            self.strip(b"#!/bin/sh\n")
+
+
 class AssemblyTests(unittest.TestCase):
     def assemble(self, lineage_checked: bool, *, kind: str = "native") -> tuple[dict, Path]:
         contract = deepcopy(release.load_contract(REPO_ROOT))
@@ -756,10 +864,7 @@ class AssemblyTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         binary = root / "losat"
-        image = bytearray(64)
-        image[:6] = b"\x7fELF\x02\x01"
-        image[18:20] = (62).to_bytes(2, "little")
-        binary.write_bytes(image)
+        binary.write_bytes(elf_with_names())
         output_dir = root / "output"
         args = argparse.Namespace(
             repo_root=REPO_ROOT,
@@ -809,6 +914,12 @@ class AssemblyTests(unittest.TestCase):
         with tarfile.open(archive) as handle:
             for name in release.LICENSE_DOCUMENTS:
                 self.assertEqual(handle.extractfile(f"{root}/{name}").read(), (REPO_ROOT / name).read_bytes())
+            shipped = handle.extractfile(f"{root}/losat").read()
+        self.assertNotIn(b"a_function", shipped)
+        self.assertEqual(sidecar["binary"]["sha256"], hashlib.sha256(shipped).hexdigest())
+        self.assertEqual(
+            sidecar["binary"]["names_removed"]["input_sha256"], hashlib.sha256(elf_with_names()).hexdigest()
+        )
 
     def test_dry_run_assembly_is_marked_unchecked(self) -> None:
         sidecar, _ = self.assemble(False)

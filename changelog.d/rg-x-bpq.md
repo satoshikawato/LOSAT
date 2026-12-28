@@ -11,10 +11,6 @@
   database made without `-parse_seqids` no longer ends with "the held report keeps 1 Hits where NCBI
   makes 0 with 0 answers" when its last query has a hit: the report is written whole, as NCBI BLAST+
   writes it.
-- blastp, psiblast and deltablast with `-parse_deflines`: a hit of two database sequences whose
-  Seq-ids match, of which one is the query itself, is written as one hit, as NCBI BLAST+ writes it;
-  before, LOSAT refused most such searches. It still refuses some of them, such as where a query
-  of another batch reports the sequence, and in psiblast's and deltablast's `-outfmt` 13 to 16.
 - psiblast and deltablast, `-outfmt` 0 to 4, two rounds or more: in the two-part table of a later round each line has
   the name of its own first alignment's sequence, and two sequences with matching Seq-ids that follow
   each other in one part are one line, as in NCBI BLAST+; where LOSAT cannot write that line it now

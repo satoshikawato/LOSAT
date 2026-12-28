@@ -105,8 +105,11 @@ describe('the downloads that a server without the engine file is asked for', () 
       const changes =
         draft instanceof SearchDraft
           ? [
+              () => draft.setPaste('query', '>q\nAC'),
               () => draft.setPaste('query', '>q\nACGT\n'),
               () => draft.setPaste('subject', '>s\nACGT\n'),
+              () => draft.setProgram('blastp'),
+              () => draft.setProgram('blastx'),
               () => draft.setExtra('-searchsp 70'),
               () => draft.setExtra('-searchsp 80'),
             ]

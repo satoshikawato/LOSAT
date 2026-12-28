@@ -111,7 +111,7 @@ const TOOLS: ReadonlyArray<readonly [ToolTabName, DescribedPanel]> = [
 ];
 
 test('each tool tab says how much of the engine came', async ({ page, site }) => {
-  // The limit as it is: the page shows one half for 90 seconds, and the server sends the rest when all tabs were read.
+  // The limit as it is: the page shows one half for two minutes, and the server sends the rest when all tabs were read.
   const serial = engineFile('serial');
   site.stalledOnce.add(serial.path);
   await page.goto(`${site.origin}/`);

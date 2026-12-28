@@ -2435,11 +2435,13 @@ export class SearchDraft {
       this.recheckReaderErrors(role, key);
       void this.askAgain();
     } catch (error) {
+      // Also of a read that a newer one took the place of: it schedules no check (`finally`).
+      unavailable = isUnavailable(error);
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
       const overLimit = isInputOverLimit(error);
-      unavailable = isUnavailable(error);
-      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      // Nor is a source read again for another reader here: askAgain reads it with the reader then in force.
+      if (!overLimit && !unavailable && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
@@ -2451,7 +2453,7 @@ export class SearchDraft {
         ...source,
         status: 'failed',
         error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
-        ...(isUnavailable(error) ? { unavailable: true } : {}),
+        ...(unavailable ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),

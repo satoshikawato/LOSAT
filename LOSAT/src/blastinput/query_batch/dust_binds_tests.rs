@@ -1,5 +1,6 @@
 use super::super::{BatchCount, DustAsks, QueryScopeSpan, QueryScopes, RepeatQuery};
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::query_bioseq::HolderRecord;
 
 fn nucleotides(fasta: &[u8]) -> Vec<FastaRecord> {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -11,6 +12,11 @@ fn nucleotides(fasta: &[u8]) -> Vec<FastaRecord> {
 /// DUST's stand-in: it masks a run of four A.
 fn masks(letters: &[u8]) -> bool {
     letters.windows(4).any(|four| four == b"AAAA")
+}
+
+/// Whether the range of a run skips the record `record`: one of the title `skipped`.
+fn skips(record: &FastaRecord) -> bool {
+    record.title == b"skipped"
 }
 
 /// Reads the batches `batches` as BLASTN's loop does: the letters that its reader counts of each
@@ -34,19 +40,19 @@ fn read_batches(
     };
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
-    let mut first = 0;
+    let (mut first, mut input) = (0, 0);
     for batch in batches {
         for record in batch {
             letters.push(count.count(
                 record.believed(),
                 record.seq().len(),
-                false,
+                skips(record),
                 scopes.run_scope(),
             ));
         }
         let mut counted = count.take_counted();
         count.end_batch();
-        let skipped = vec![false; batch.len()];
+        let skipped: Vec<bool> = batch.iter().map(skips).collect();
         let asks = DustAsks {
             masks: &masks,
             requested,
@@ -58,12 +64,18 @@ fn read_batches(
             let warnings = String::from_utf8(warnings).unwrap();
             return (letters, Some(refusal.to_string()), warnings);
         }
-        for (at, record) in batch.iter().enumerate() {
-            if QueryScopes::repeat(Some(&*scopes), first + at).is_none() {
-                scopes.note_dusted(first + at, record, |_| masks(record.seq()));
+        for (record, _) in batch.iter().zip(&skipped).filter(|&(_, &skips)| !skips) {
+            let input = input
+                + batch
+                    .iter()
+                    .position(|own| std::ptr::eq(own, record))
+                    .unwrap();
+            if QueryScopes::repeat(Some(&*scopes), first).is_none() {
+                scopes.note_dusted(input, record, |_| masks(record.seq()));
             }
+            first += 1;
         }
-        first += batch.len();
+        input += batch.len();
     }
     (letters, None, String::from_utf8(warnings).unwrap())
 }
@@ -177,8 +189,36 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
             } else {
                 (dusted[1] && !second.ends_with(".2|")).then_some(1)
             };
+            let bound = bound.map(HolderRecord::Searched);
             assert_eq!(scopes.dust_bound((1, 1), &id(second)), bound, "{second}");
         }
+    }
+}
+
+// #2186 joined with #2244: DUST's bind is of a record of the scope, the reports ask for the searched
+// query, which the records that a `-query_loc` range skips before it leave behind: in the batch that
+// binds the id, by the batch's scope and by the run's, and for a later batch.
+#[test]
+fn a_query_that_dust_bound_an_id_to_goes_by_its_number_among_the_searched_ones() {
+    let first = b">lcl|s0 skipped\nAC\n>lcl|o o\nACGT\n>lcl|s1 skipped\nAC\n\
+        >gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>gb|ZZZ91010.1|KCNB b\nACGTACGTC\n";
+    let batches = [
+        nucleotides(b">lcl|s2 skipped\nAC\n>lcl|p p\nACGT\n"),
+        nucleotides(first),
+        nucleotides(b">lcl|s3 skipped\nAC\n>lcl|q q\nACGT\n"),
+    ];
+    let bare = id("gb|ZZZ91010.1|");
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut scopes = QueryScopes::new(span, "BLASTN").with_batch_starts(true);
+        assert_eq!(read(&mut scopes, &batches).1, None);
+        let bound = Some(HolderRecord::Searched(2));
+        for query in 1..4 {
+            assert_eq!(scopes.dust_bound((query, query), &bare), bound, "{span:?}");
+        }
+        assert_eq!(scopes.dust_bound((0, 0), &bare), None, "{span:?}");
+        // By the run's scope alone, for the later batch's report.
+        let later = bound.filter(|_| span == QueryScopeSpan::Run);
+        assert_eq!(scopes.dust_bound((4, 4), &bare), later, "{span:?}");
     }
 }
 
@@ -225,7 +265,8 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
         let bare = id("gb|ZZZ91010.1|");
         // The id without a name is the masked query's, whatever the later one is.
         let masked = letters == "ACGTAAAACG";
-        assert_eq!(scopes.dust_bound((2, 2), &bare), masked.then_some(0));
+        let bound = masked.then_some(HolderRecord::Searched(0));
+        assert_eq!(scopes.dust_bound((2, 2), &bare), bound);
         // A scope of one batch forgets the first query.
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
         let (counted, refusal) = read(&mut scopes, &batches(second, letters));

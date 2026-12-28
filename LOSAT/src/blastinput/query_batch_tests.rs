@@ -1,5 +1,6 @@
 use super::{get_query_batch_size, BatchSizeMixer};
 use crate::blastinput::seq_range::next_ranged_batch_end;
+use crate::report::query_bioseq::HolderRecord;
 
 /// The end of the batch that starts at `start` when no record is skipped. The batch size
 /// is a `TSeqPos` (32-bit unsigned): an `Int4` batch size converts to it.
@@ -88,6 +89,11 @@ fn parsed_records(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
     let mut source = FastaInputSource::from_bytes(fasta, config);
     read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+/// The searched query `query` as the finds name it.
+fn searched(query: usize) -> HolderRecord {
+    HolderRecord::Searched(query)
 }
 
 /// `error` is NCBI's set-up failure (`cli::NativeError`, exit 3) with exactly the bytes
@@ -3046,13 +3052,13 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     // The report of the first batch finds query 0 for the id: a scope that follows no find tells
     // none, nor does one that did not hold the query found at that lookup.
     assert!(none.later_batch_holds(0, id));
-    let find = none.find_to_keep(0, id, 0).expect("the find of query 0");
+    let find = (none.find_to_keep(0, id, searched(0))).expect("the find of query 0");
     assert_eq!(find.query, 0);
-    assert_eq!(none.find_to_keep(0, id, 1), None);
+    assert_eq!(none.find_to_keep(0, id, searched(1)), None);
     let mut unfollowed = scopes(false);
     read(&mut unfollowed, 0, 5);
     assert!(!unfollowed.may_keep_finds());
-    assert_eq!(unfollowed.find_to_keep(0, id, 0), None);
+    assert_eq!(unfollowed.find_to_keep(0, id, searched(0)), None);
     // As the `-subject` records ask (`SubjectFinds::resolve`): the later query whose Seq-loc id has
     // the handle (not query 2, whose gi is that), not a query of the first batch, nor an id whose
     // handle the first query of its own key holds.
@@ -3149,12 +3155,12 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     // that id up.
     let gi = &of_record(b">gi|5|gb|KCW91010.1| s\nMK\n");
     assert!(base.record_finds_to_expect([(4, gi)], &best).is_empty());
-    assert_eq!(base.display_find_to_keep(id, 0), None);
+    assert_eq!(base.display_find_to_keep(id, searched(0)), None);
     let described = read_described(None, Vec::new(), false, true);
     let of_display = described.record_finds_to_expect([(4, gi)], &best);
     assert_eq!((of_display.len(), &of_display[0].find), (1, &expected[0]));
     assert_eq!(
-        described.display_find_to_keep(id, 0),
+        described.display_find_to_keep(id, searched(0)),
         Some(expected[0].clone())
     );
     let described = read_described(None, expected.clone(), true, true);
@@ -3168,7 +3174,7 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     let run = read(None, expected.clone(), true);
     assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
     assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
-    let told = run.record_find_to_keep(id, 0).expect("told again");
+    let told = (run.record_find_to_keep(id, searched(0))).expect("told again");
     assert_eq!(told, expected[0]);
     assert!(!run.record_find_untold(subject, &[(told.clone(), 1)], &best));
     // The later query is not at hand where its batch is not searched (review RVPPOJ N4).
@@ -3240,7 +3246,7 @@ fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
         let scopes = read(finds);
         let resolved = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(0),
+            scopes.read_finds(0, false),
             [(0, subject)],
             &|item| records.get(item).map(QueryRecordRef::of),
             &writers,
@@ -3622,7 +3628,8 @@ fn sam_of_a_subject_record_asks_the_repeats_of_its_own_ids_alone() {
 // Fact check RVPPNDOC C3: a record that a report before showed as a query is that query in SAM's
 // lines too, whichever query joins it by that find. Not where a query of the batch has another id
 // for which the scope keeps that query (`gi|5|gb|X.1|`, itself by the gi, which NCBI's SAM looks up
-// again by the accession).
+// again by the accession). A record that a `-query_loc` range skips before them changes nothing
+// (review RVPPOR S2: the scope numbers it, the run's searched queries do not).
 #[test]
 fn sam_follows_a_record_that_a_report_before_showed() {
     use super::{KeptFind, QueryScopeSpan, QueryScopes};
@@ -3633,18 +3640,26 @@ fn sam_follows_a_record_that_a_report_before_showed() {
     };
     let subject = subject_of("gb|KCW91010.1|");
     let unsure = |first: &str, later: &str, told: bool| {
-        let queries = parsed_records(format!(">{first} a\nMKV\n>{later} b\nMK\n").as_bytes());
-        let mut scopes =
-            QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_record_finds(true, true, false);
-        for (at, query) in queries.iter().enumerate() {
-            if at == 1 && told {
-                let find = scopes.record_find_to_keep(subject.alignment_id(), 0);
+        let of_skipped = |skips: bool| {
+            let fasta = format!(">lcl|skipped s\nM\n>{first} a\nMKV\n>{later} b\nMK\n");
+            let queries = &parsed_records(fasta.as_bytes())[usize::from(!skips)..];
+            let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+                .with_record_finds(true, true, false);
+            // The first batch holds the skipped record and the first query.
+            let (batch, later) = queries.split_at(queries.len() - 1);
+            let skipped = &[true, false][usize::from(!skips)..];
+            scopes.add_batch(batch, skipped, 0).unwrap();
+            if told {
+                let find = scopes.record_find_to_keep(subject.alignment_id(), searched(0));
                 let find: KeptFind = find.expect("a find of a query's accession");
                 scopes.keep_finds(vec![find]);
             }
-            (scopes.add_batch(std::slice::from_ref(query), &[false], at)).unwrap();
-        }
-        scopes.sam_unsure(&subject, &|item| queries.get(item)?.believed())
+            scopes.add_batch(later, &[false], 1).unwrap();
+            scopes.sam_unsure(&subject, &|item| queries.get(item)?.believed())
+        };
+        let unsure = of_skipped(false);
+        assert_eq!(of_skipped(true), unsure, "{first} {later}");
+        unsure
     };
     for (first, later) in [
         ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|"),
@@ -3686,6 +3701,52 @@ fn a_repeated_query_s_view_holds_its_own_bioseq_where_only_the_ids_differ() {
     assert_eq!(own_ids("t\nMKV"), (false, [true, false, false]));
     assert_eq!(own_ids("t\nMKVI"), (false, [true, true, false]));
     assert_eq!(own_ids("u\nMKVL"), (false, [false, true, true]));
+}
+
+// #2186 joined with #2244: a scope numbers its records by input record, those that a `-query_loc`
+// range skips too, and the reports number the searched queries: the one place that turns the one
+// number into the other (`QueryScopes::holder_of`, `item_of`), and the batch of a record.
+#[test]
+fn a_scope_s_record_is_the_searched_query_after_those_skipped_before_it() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let batches: [&[bool]; 4] = [
+        &[true, true, false],
+        &[false],
+        &[false, true, false],
+        &[true, false],
+    ];
+    for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
+        let mut scopes = QueryScopes::new(span, "BLASTN").with_batch_starts(true);
+        let (mut holders, mut batch_of, mut query) = (Vec::new(), Vec::new(), 0);
+        for (batch, skipped) in batches.iter().enumerate() {
+            let first = holders.len();
+            let fasta: String = (0..skipped.len())
+                .map(|place| format!(">lcl|r{} r\nMK\n", first + place))
+                .collect();
+            (scopes.add_batch(&parsed_records(fasta.as_bytes()), skipped, query)).unwrap();
+            for &skips in *skipped {
+                holders.push(if skips {
+                    HolderRecord::Skipped(holders.len())
+                } else {
+                    query += 1;
+                    searched(query - 1)
+                });
+                batch_of.push(batch);
+            }
+        }
+        for (item, &holder) in holders.iter().enumerate() {
+            assert_eq!(scopes.holder_of(item), holder, "{span:?} {item}");
+            assert_eq!(scopes.item_of(holder), item, "{span:?} {item}");
+            for (other, &reports) in holders.iter().enumerate() {
+                let HolderRecord::Searched(reports) = reports else {
+                    continue;
+                };
+                // A scope of one batch does not tell the batches apart.
+                let same = span == QueryScopeSpan::Batch || batch_of[item] == batch_of[other];
+                assert_eq!(scopes.in_batch_of(reports, holder), same, "{item} {other}");
+            }
+        }
+    }
 }
 
 // Reviews RVPPOE E3 and RVPPOC N4: the records that an input read once keeps for the later ones.

@@ -11111,7 +11111,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
         };
         let resolved = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(start),
+            scopes.read_finds(start, false),
             [(4, &reported)],
             &record,
             &writers,
@@ -11488,7 +11488,7 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         };
         let finds = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(1),
+            scopes.read_finds(1, false),
             [(4, &reported)],
             &record,
             &writers,

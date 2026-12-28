@@ -163,6 +163,29 @@ pub enum Collision {
     /// weakly): the ids of the record from `id` on (`id`: the index in its ids of the first such
     /// id, the one LOSAT's refusal names, `subject_find_refusal`).
     Differs { id: usize },
+    /// A query that is one record with a subject (`shared`), by whose id `id` (its index) the
+    /// scope also finds it for another subject, weakly: the query `gb|X.1|` beside the subjects
+    /// `gb|X.1|`, its copy, and `gb|X|`.
+    SharedAndFound { id: usize, shared: SharedRecord },
+}
+
+impl Collision {
+    /// The index of the record's first id by which the scope finds another record for it, or it
+    /// for another record.
+    pub fn other(self) -> Option<usize> {
+        match self {
+            Collision::Differs { id } | Collision::SharedAndFound { id, .. } => Some(id),
+            Collision::None | Collision::Shared(_) => None,
+        }
+    }
+
+    /// The mark of a record that a reader of the other role has read too.
+    pub fn shared(self) -> Option<SharedRecord> {
+        match self {
+            Collision::Shared(shared) | Collision::SharedAndFound { shared, .. } => Some(shared),
+            Collision::None | Collision::Differs { .. } => None,
+        }
+    }
 }
 
 /// LOSAT's refusal of a query and a subject record with the Seq-id `id` under `-parse_deflines`
@@ -211,7 +234,7 @@ struct Records {
     /// The queries', the subjects'.
     roles: [RoleIds; 2],
     /// Whether a record was added that the scope finds as another record of the other role
-    /// (`Collision::Differs`), so the search resolves its finds (`IdScope::differs`). Sticky.
+    /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
 }
 
@@ -292,15 +315,13 @@ impl IdScope {
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for (index, id) in ids.iter().enumerate() {
             Self::keys_of(id, query, (&mut keys, &mut weak));
-            collision = Self::met(collision, index, other, (&keys, &weak), Some(mark));
-            if let Collision::Differs { .. } = collision {
-                *differs = true;
-            }
+            collision = Self::met(collision, (index, query), other, (&keys, &weak), Some(mark));
             for &key in &keys {
                 own.own.entry(key).or_insert(mark);
             }
             own.weak.extend(weak.iter().copied());
         }
+        *differs |= collision.other().is_some();
         collision
     }
 
@@ -323,7 +344,7 @@ impl IdScope {
         for (index, id) in ids.iter().enumerate() {
             Self::keys_of(id, query, (&mut keys, &mut weak));
             let mark = keys.iter().find_map(|key| own.own.get(key)).copied();
-            collision = Self::met(collision, index, other, (&keys, &weak), mark);
+            collision = Self::met(collision, (index, query), other, (&keys, &weak), mark);
         }
         collision
     }
@@ -343,10 +364,10 @@ impl IdScope {
 
     /// `collision` after the record's id `index`, whose keys are `keys` and `weak`, is looked up
     /// among the records of the other role (`other`), for a record with the mark `mark` (`None`:
-    /// unknown, a record that differs).
+    /// unknown, a record that differs) of a query (`query`) or a subject.
     fn met(
         collision: Collision,
-        index: usize,
+        (index, query): (usize, bool),
         other: &RoleIds,
         (keys, weak): (&[u64], &[u64]),
         mark: Option<Option<RecordMark>>,
@@ -363,8 +384,19 @@ impl IdScope {
                     .flatten()
                     .zip(mark.flatten())
                     .is_some_and(|(theirs, mine)| theirs == mine);
-                if copy {
-                    Collision::Shared(SharedRecord)
+                // A subject is looked up by its own id first; a query is what each subject's
+                // lookup may find: its copy's, and weakly that of another subject.
+                let another = query && weak.iter().any(|key| other.weak.contains(key));
+                if copy && another {
+                    Collision::SharedAndFound {
+                        id: index,
+                        shared: SharedRecord,
+                    }
+                } else if copy {
+                    match collision {
+                        Collision::SharedAndFound { .. } => collision,
+                        _ => Collision::Shared(SharedRecord),
+                    }
                 } else {
                     Collision::Differs { id: index }
                 }

@@ -1381,7 +1381,6 @@ impl SubjectFinds {
         program: &str,
     ) -> Result<Self, RefusedFind> {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
-        use crate::seqid::id_scope::Collision;
         use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
         if !scope.differs() {
@@ -1413,7 +1412,7 @@ impl SubjectFinds {
                 continue;
             }
             let ids = subject.bioseq_ids();
-            let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
+            let Some(met) = scope.collision(ids, "subject").other() else {
                 continue;
             };
             let own = found.is_some_and(|find| find.own);
@@ -1424,13 +1423,12 @@ impl SubjectFinds {
                 }) => (Some(item), record(item).and_then(|record| record.believed)),
                 _ => (None, None),
             };
-            let met_id =
-                |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| match scope
+            let met_id = |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| {
+                scope
                     .collision(&query.ids, "query")
-                {
-                    Collision::Differs { id } => query.ids.get(id),
-                    _ => None,
-                };
+                    .other()
+                    .and_then(|id| query.ids.get(id))
+            };
             let named = match (item, found) {
                 (Some(_), _) => query.and_then(met_id),
                 // The first query read that the record's lookup finds as `found` does (a scope

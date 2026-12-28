@@ -812,13 +812,10 @@ pub(super) fn subject_find_end(
     program: &str,
     query: &[FastaRecord],
 ) -> Option<(usize, QueryEnd)> {
-    use crate::seqid::id_scope::Collision;
     let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
         let believed = record.believed()?;
-        match scope.collision(&believed.ids, "query") {
-            Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
-            Collision::None | Collision::Shared(_) => None,
-        }
+        let id = scope.collision(&believed.ids, "query").other()?;
+        Some((at, believed.ids.get(id)?))
     })?;
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
     let warnings = query[at].warnings.clone();

@@ -2396,6 +2396,67 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
     assert!(!scope.differs());
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Line DBID item s7v (`R/ad158/s7v/f15/b2/q/a.txt` 1, 2 and 10): the query `gb|X.1|` is one record
+// with the subject `gb|X.1|` and also what the lookup of the subject `gb|X|` finds, in both orders
+// of the readers; a copy alone marks nothing.
+#[test]
+fn a_query_that_copies_one_subject_is_found_for_another() {
+    use super::id_scope::{Collision, IdScope, RecordMark, SharedRecord};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let copy = |id, others: &[&str]| {
+        let scope = IdScope::new();
+        for other in others {
+            scope.add_record(&ids(other), mark(b"MKW"), "subject");
+        }
+        scope.add_record(&ids(id), mark(b"MKV"), "subject");
+        (scope.add_record(&ids(id), mark(b"MKV"), "query"), scope)
+    };
+    let (query, version) = ("gb|AAA00001.1|", "gb|AAA00001|");
+    let (found, scope) = copy(query, &[version]);
+    let shared = SharedRecord;
+    assert_eq!(found, Collision::SharedAndFound { id: 0, shared });
+    assert_eq!((found.other(), found.shared()), (Some(0), Some(shared)));
+    assert!(scope.differs());
+    assert_eq!(scope.collision(&ids(query), "query"), found);
+    let subject = |id| scope.collision(&ids(id), "subject");
+    assert_eq!(subject(query), Collision::Shared(shared));
+    assert_eq!(subject(version), Collision::Differs { id: 0 });
+
+    let scope = IdScope::new();
+    scope.add_record(&ids(query), mark(b"MKV"), "query");
+    scope.add_record(&ids(query), mark(b"MKV"), "subject");
+    assert!(!scope.differs());
+    scope.add_record(&ids(version), mark(b"MKW"), "subject");
+    assert!(scope.differs());
+
+    for id in [
+        "gb|AAA00001.1|",
+        "gb|AAA00001|",
+        "gb|AAA00001.1|LOCN",
+        "gb||LOCN",
+        "sp|P12345|NAME_HUMAN",
+        "sp|P12345.2|NAME_HUMAN",
+        "pir||KCPIR7",
+        "prf||KCPRF7",
+        "ref|NP_000001.1|",
+        "gi|6|gb|AAA00001.1|",
+        "lcl|a",
+    ] {
+        let (found, scope) = copy(id, &["gb|AAA00009.1|"]);
+        assert_eq!(found, Collision::Shared(shared), "{id}");
+        assert!(!scope.differs(), "{id}");
+    }
+}
+
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a
 /// Textseq-id by what it has (accession A, version v, name N, release r), in its own alternative;
 /// a PDB id without its release date; a local or `general` tag as the other kind of tag.

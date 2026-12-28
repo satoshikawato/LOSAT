@@ -13703,8 +13703,12 @@ impl HitLoads {
         }
         let state = state.into_inner();
         // The hits with one description line and no alignment: the line's place in its hit and its
-        // load. No load reads their other subjects. A hit with a line in both parts of psiblast's
-        // table (`None`) gives them no record: which part shows such a subject is not known here.
+        // load. No load reads their other subjects. A hit with two lines in psiblast's table (one in
+        // each part, or two in one part around an HSP of the other: `two_part_lines`) gives them no
+        // record (`None`): which line such a subject continues is not known here. A search sorts no
+        // round with that table, so its hits are those of the hit list, and where such a subject's
+        // own record is no copy of its neighbour's there, the search refuses the two
+        // (`common::database::refuse_joined_hits`).
         let mut lines_alone: std::collections::HashMap<usize, Option<(usize, usize)>> =
             std::collections::HashMap::new();
         for (&(hit, nth), &load) in reads.described.iter().zip(&described) {

@@ -527,7 +527,7 @@ pub(crate) fn x_emission_position(k: u32, n: u32) -> u32 {
 /// the cell is made (the unit test `scan_order_in_place_is_the_emission_positions` compares it with
 /// `x_emission_position` for 0 to 300 offsets).
 #[inline(always)]
-pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
+pub(crate) fn x_to_scan_order<T>(cell: &mut [T]) {
     // `x_emission_position`'s `cells`: with one group (n <= 7, the cells of 5 or fewer offsets
     // among them) the order is the order of the appends.
     let groups = cell.len() >> 2;
@@ -535,35 +535,12 @@ pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
         return;
     }
     let tail = &mut cell[3..];
-    let m = groups - 1;
-    let last_len = tail.len() - 4 * m;
-    // One-pass 4-element chunk permutation: `[G_0, ..., G_{m-1}, L]` -> `[L, G_{m-1}, ..., G_0]`.
-    // SAFETY: `tail.len() == 4 * m + last_len`, with `m >= 1` and `1 <= last_len <= 4`. Every
-    // destination write overlaps only chunks already saved into `last`, `lo`, `hi`, or `next_lo`.
-    unsafe {
-        let ptr = tail.as_mut_ptr();
-        let mut last = [std::mem::MaybeUninit::<T>::uninit(); 4];
-        std::ptr::copy_nonoverlapping(ptr.add(4 * m), last.as_mut_ptr().cast::<T>(), last_len);
-        let mut lo = ptr.cast::<[T; 4]>().read_unaligned();
-        let half = m / 2;
-        for i in 0..half {
-            let j = m - 1 - i;
-            let hi = ptr.add(4 * j).cast::<[T; 4]>().read_unaligned();
-            let next_lo = ptr.add(4 * (i + 1)).cast::<[T; 4]>().read_unaligned();
-            ptr.add(last_len + 4 * j)
-                .cast::<[T; 4]>()
-                .write_unaligned(lo);
-            ptr.add(last_len + 4 * i)
-                .cast::<[T; 4]>()
-                .write_unaligned(hi);
-            lo = next_lo;
-        }
-        if m & 1 != 0 {
-            ptr.add(last_len + 4 * half)
-                .cast::<[T; 4]>()
-                .write_unaligned(lo);
-        }
-        std::ptr::copy_nonoverlapping(last.as_ptr().cast::<T>(), ptr, last_len);
+    tail.reverse();
+    let last_len = tail.len() - 4 * (groups - 1);
+    let (last, full) = tail.split_at_mut(last_len);
+    last.reverse();
+    for group in full.chunks_exact_mut(4) {
+        group.reverse();
     }
 }
 
@@ -976,6 +953,12 @@ impl XWordStart {
     const NO_CELL: u32 = u32::MAX;
 }
 
+/// PROTOTYPE (D5B2): the suffix counts of `XWords::words_from`'s right halves, kept between offsets.
+#[derive(Default)]
+struct XWordsScratch {
+    at_least: Vec<u32>,
+}
+
 impl<'a> XWords<'a> {
     /// No NCBI counterpart: the word length of a word of type `Q` (`XQueryWord`): the type's, or
     /// the table's.
@@ -1304,6 +1287,127 @@ impl<'a> XWords<'a> {
                 }
             }
         }
+    }
+
+    /// PROTOTYPE (D5B2): the cells that `for_each_word_from` gives the word of `start` over all last
+    /// letters (every wave's): its own cell, and the compressed words c with sum_i
+    /// matrix[w_i][c_i] >= threshold, counted by halves. Right half = positions w-4..=w-2, left
+    /// half = the last position and 0..w-4; every left half that can reach the threshold adds the
+    /// right halves whose sum reaches what it leaves (`at_least`, suffix counts).
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    fn words_from<Q: XQueryWord + ?Sized>(
+        &self,
+        start: &XWordStart,
+        query_word: &Q,
+        scratch: &mut XWordsScratch,
+    ) -> usize {
+        let own = usize::from(start.own != XWordStart::NO_CELL);
+        let threshold = self.threshold;
+        if threshold == 0 {
+            return own;
+        }
+        let word = query_word.letters();
+        let len = self.length_of::<Q>();
+        let last = len - 1;
+        let alphabet = self.alphabet;
+        let info = self.info;
+        let right = [
+            usize::from(word[len - 4]),
+            usize::from(word[len - 3]),
+            usize::from(word[len - 2]),
+        ];
+        let max_r: i32 = right.iter().map(|&c| info.row_max[c]).sum();
+        let min_r: i32 = right
+            .iter()
+            .map(|&c| info.matrix_sorted[c][alphabet - 1])
+            .sum();
+        let max_l = start.bound - max_r + info.row_max[usize::from(word[last])];
+        if max_l + max_r < threshold {
+            return own;
+        }
+        let low = (threshold - max_l).max(min_r);
+        let span = (max_r - low) as usize + 1;
+        let at_least = &mut scratch.at_least;
+        at_least.clear();
+        at_least.resize(span + 1, 0);
+        let rows = right.map(|c| &info.matrix_sorted[c][..alphabet]);
+        let (m1, m2) = (info.row_max[right[1]], info.row_max[right[2]]);
+        for &s0 in rows[0] {
+            if s0 + m1 + m2 < low {
+                break;
+            }
+            for &s1 in rows[1] {
+                let s01 = s0 + s1;
+                if s01 + m2 < low {
+                    break;
+                }
+                for &s2 in rows[2] {
+                    let sum = s01 + s2;
+                    if sum < low {
+                        break;
+                    }
+                    at_least[(sum - low) as usize] += 1;
+                }
+            }
+        }
+        for k in (0..span).rev() {
+            at_least[k] += at_least[k + 1];
+        }
+        let mut positions = [0usize; 4];
+        positions[0] = last;
+        for (i, slot) in positions.iter_mut().enumerate().take(len - 3).skip(1) {
+            *slot = i - 1;
+        }
+        own + self.left_halves(
+            word,
+            &positions[..len - 3],
+            max_l + max_r,
+            max_r,
+            low,
+            at_least,
+        )
+    }
+
+    /// PROTOTYPE (D5B2): `words_from`'s left halves from `positions` on (`bound`: the letters
+    /// chosen, `row_max` of the left positions left and `max_r`).
+    fn left_halves(
+        &self,
+        word: &[u8],
+        positions: &[usize],
+        bound: i32,
+        max_r: i32,
+        low: i32,
+        at_least: &[u32],
+    ) -> usize {
+        let threshold = self.threshold;
+        let (&pos, rest) = positions.split_first().expect("a left position");
+        let c = usize::from(word[pos]);
+        let bound = bound - self.info.row_max[c];
+        let row = &self.info.matrix_sorted[c][..self.alphabet];
+        let mut words = 0usize;
+        if rest.is_empty() {
+            for &s in row {
+                if bound + s < threshold {
+                    break;
+                }
+                let key = threshold - (bound + s - max_r);
+                words += at_least[(key - low).max(0) as usize] as usize;
+            }
+            return words;
+        }
+        for &s in row {
+            if bound + s < threshold {
+                break;
+            }
+            words += self.left_halves(word, rest, bound + s, max_r, low, at_least);
+        }
+        words
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053 (`neighbors`)

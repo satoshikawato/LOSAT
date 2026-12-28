@@ -16,7 +16,7 @@
 //!   batch, searched apart where a later batch reads a record that meets an earlier batch's (line
 //!   RG-XT item X7-2h V1), the call failing with the error of the formats' lowest place
 //!   (`SpanCalls`, `CallPlace`, by which `api::run` also orders the errors of its searches);
-//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
+//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search
 //!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
 //!
 //! The joined search writes the archive round by round and stops it at the first round boundary
@@ -24,7 +24,9 @@
 //! raised by the round driver, `blast_engine::psi_round::run_queries`). What it wrote until then is
 //! the archive's own run's (the boundary's verdict is made before the next round's archive, whose
 //! messages carry the boundary's reads), so the caller runs the archive alone and drops the bytes
-//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`).
+//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`). Where
+//! the rule refuses an archive after the organism report (`ArchiveShare::Alone`), at rounds or at one
+//! round that saves its PSSM, the engine stops it before the search, with nothing written.
 //!
 //! The rerun is the archive's call alone, a call of `-outfmt 11` with the call's options, as the
 //! command line runs each format in a run of its own:
@@ -48,8 +50,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::local_blast::{
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
-    PhiOccurrence, ReportOutputs, ReportedSubject,
+    common_lines, AlonePosts, FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink,
+    HspIndex, LaterPosts, OutputSink, PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
@@ -372,6 +374,8 @@ struct HeldPosts<'d> {
     inner: &'d mut (dyn Write + Send),
     call: &'d CallDiverging,
     streamed: Streamed,
+    /// The bytes of `streamed`, where the caller has receivers (`common_lines` reads them).
+    through: Option<Vec<u8>>,
     held: Posted,
 }
 
@@ -384,6 +388,10 @@ impl Write for HeldPosts<'_> {
             self.streamed.note(&held.bytes);
             self.inner.write_all(buf)?;
             self.streamed.note(buf);
+            if let Some(through) = &mut self.through {
+                through.extend_from_slice(&held.bytes);
+                through.extend_from_slice(buf);
+            }
         } else {
             self.held.note(buf);
         }
@@ -408,6 +416,8 @@ struct FirstPosts<'d> {
     prefix: Streamed,
     matched: Streamed,
     unlike: bool,
+    /// All that the run wrote, where the caller has receivers (`AlonePosts::whole`).
+    whole: Option<Vec<u8>>,
 }
 
 impl FirstPosts<'_> {
@@ -419,6 +429,9 @@ impl FirstPosts<'_> {
 
 impl Write for FirstPosts<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(whole) = &mut self.whole {
+            whole.extend_from_slice(buf);
+        }
         if self.unlike {
             return Ok(buf.len());
         }
@@ -440,9 +453,11 @@ impl Write for FirstPosts<'_> {
 }
 
 /// The posts of the call's shared search after it (`HeldPosts`): those written through
-/// (`streamed`) and those held after them (`held`).
+/// (`streamed`, whose bytes are `through` where the caller has receivers) and those held after
+/// them (`held`).
 struct SharedPosts {
     streamed: Streamed,
+    through: Option<Vec<u8>>,
     held: Posted,
 }
 
@@ -503,9 +518,9 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
         self.shared += 1;
-        self.observer.database_subjects(subjects);
+        self.observer.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
@@ -638,9 +653,9 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
         if self.after_given() {
-            self.observer.database_subjects(subjects);
+            self.observer.database_subjects(subjects, listed);
         }
     }
 
@@ -821,12 +836,14 @@ struct SharedEnd {
 }
 
 /// The run alone of a diverged format (`ReportOutputs::search_formats_alone`): its result and its
-/// posts, but for the call's first format, whose posts went to the call's diagnostics as the run
-/// made them (`FirstPosts`): whether they did not begin with those that the shared search wrote
-/// through (`unlike`).
+/// posts for the format's receiver; and of the call's first format, whose posts went to the call's
+/// diagnostics as the run made them (`FirstPosts`), whether they did not begin with those that the
+/// shared search wrote through (`unlike`).
 struct AloneRun {
     result: anyhow::Result<()>,
-    posts: Posted,
+    posts: AlonePosts,
+    /// The parts of `posts.own` that the run's diagnostics hold (`LaterPosts::copied`).
+    copied: Vec<std::ops::Range<usize>>,
     unlike: bool,
 }
 
@@ -1081,6 +1098,7 @@ impl<'a> ReportOutputs<'a> {
             inner: &mut **diagnostics,
             call: &call_state,
             streamed: Streamed::default(),
+            through: later_warnings.is_some().then(Vec::new),
             held: Posted::default(),
         };
         let mut counted = observer.as_deref_mut().map(|observer| CountedObserver {
@@ -1162,11 +1180,20 @@ impl<'a> ReportOutputs<'a> {
                 }
             })
             .collect();
-        let HeldPosts { streamed, held, .. } = posts;
+        let HeldPosts {
+            streamed,
+            through,
+            held,
+            ..
+        } = posts;
         SharedEnd {
             result,
             shared,
-            posts: SharedPosts { streamed, held },
+            posts: SharedPosts {
+                streamed,
+                through,
+                held,
+            },
             failed_at: call_state.failed_at(),
             given: Given {
                 lists,
@@ -1378,23 +1405,55 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// The posts of step 3 of `search_formats_alone`: the call's diagnostics (`call_posts`) and
-    /// each later format's receiver, of the runs alone `posts` (by place) and the shared search's
-    /// posts `held`.
+    /// the formats' receivers, of the runs alone `posts` (by place) and the shared search's posts
+    /// `held`.
+    ///
+    /// A format that ended in its run alone has that run's standard error as its text
+    /// (`LaterPosts::alone`). Where the call's first format did, the diagnostics are its run's, and
+    /// the lines that the shared search wrote for every format's run are in nothing that the caller
+    /// has: each format that the shared search served gets them with its own lines so too. The
+    /// diagnostics then hold none of the copies that the shared search noted, but those of the first
+    /// format's run (`LaterPosts::copied`).
     fn alone_posts(
         &mut self,
-        mut posts: Vec<Option<AloneRun>>,
+        posts: Vec<Option<AloneRun>>,
         held: SharedPosts,
     ) -> anyhow::Result<()> {
-        let first = posts.first_mut().and_then(Option::take);
-        self.call_posts(first.as_ref(), &held)?;
-        if self.later_search() {
+        let first = posts.first().and_then(Option::as_ref);
+        self.call_posts(first, &held)?;
+        let first_alone = first.is_some();
+        let Some(receivers) = self.later_warnings.as_deref_mut() else {
             return Ok(());
-        }
-        if let Some(receivers) = self.later_warnings.as_deref_mut() {
-            for (receiver, alone) in receivers.iter_mut().zip(posts) {
-                if let Some(alone) = alone {
-                    *receiver = alone.posts.bytes;
+        };
+        let common = if first_alone {
+            let written = [
+                held.through.as_deref().unwrap_or_default(),
+                &held.held.bytes,
+            ]
+            .concat();
+            common_lines(&written, receivers.iter().flat_map(LaterPosts::copies)).concat()
+        } else {
+            Vec::new()
+        };
+        for (place, (receiver, alone)) in receivers.iter_mut().zip(posts).enumerate() {
+            if first_alone {
+                receiver.copied.clear();
+            }
+            match alone {
+                Some(alone) => {
+                    if place == 0 {
+                        receiver.own.clone_from(&alone.posts.own);
+                        receiver.copied = alone.copied;
+                    }
+                    receiver.alone = Some(alone.posts);
                 }
+                None if first_alone => {
+                    receiver.alone = Some(AlonePosts {
+                        whole: [common.as_slice(), &receiver.own].concat(),
+                        own: receiver.own.clone(),
+                    });
+                }
+                None => {}
             }
         }
         Ok(())
@@ -1409,9 +1468,10 @@ impl<'a> ReportOutputs<'a> {
     /// but the call's first format's, which go to the call's diagnostics as the run makes them,
     /// after those that the shared search wrote through (`prefix`, `FirstPosts`), while the run
     /// writes the call's strategy file after the shared search (`strategy::CallStrategy`).
-    /// In a later search of the call (`later_search`) it runs as a later format (its queries'
-    /// warnings to its receiver, which it writes anew, or nowhere) with its `-html` posts given to
-    /// the call's.
+    /// In a later search of the call (`later_search`) it runs as a later format (what its reports
+    /// write goes to its receiver alone, or nowhere) with its `-html` posts given to the call's.
+    /// Where the caller has receivers the run has one, which tells its reports' lines from the
+    /// others of its standard error (`AlonePosts::own`).
     fn run_alone(
         &mut self,
         place: usize,
@@ -1464,16 +1524,8 @@ impl<'a> ReportOutputs<'a> {
             skip: given.lists,
             passed: 0,
         };
-        // A later search's format writes its queries' warnings to its receiver anew.
-        let mut receiver = match later_search {
-            true => later_warnings
-                .as_deref_mut()
-                .and_then(|receivers| receivers.get_mut(place..=place)),
-            false => None,
-        };
-        if let Some(receiver) = receiver.as_deref_mut() {
-            receiver[0].clear();
-        }
+        let mut receiver = [LaterPosts::default()];
+        let receives = later_warnings.is_some();
         let mut alone_posts = Posted::default();
         // The call's first format's posts are the call's diagnostics (`FirstPosts`).
         let mut first_posts = match place {
@@ -1482,6 +1534,7 @@ impl<'a> ReportOutputs<'a> {
                 prefix,
                 matched: Streamed::default(),
                 unlike: false,
+                whole: receives.then(Vec::new),
             }),
             _ => None,
         };
@@ -1502,7 +1555,7 @@ impl<'a> ReportOutputs<'a> {
                     Some(first) => first as &mut (dyn Write + Send),
                     None => &mut alone_posts,
                 },
-                later_warnings: receiver,
+                later_warnings: receives.then_some(&mut receiver[..]),
                 hits: on_hits.as_mut().map(|hits| hits as &mut HitsSink<'_>),
                 observer: placed
                     .as_mut()
@@ -1518,9 +1571,19 @@ impl<'a> ReportOutputs<'a> {
             Some(posts) if !later_posts.is_empty() => posts.write_all(&later_posts),
             _ => Ok(()),
         };
+        let [LaterPosts { own, copied, .. }] = receiver;
+        let mut whole = match first_posts {
+            Some(first) => first.whole.unwrap_or_default(),
+            None => alone_posts.bytes,
+        };
+        if later_search {
+            // The run's reports wrote them to its receiver alone (`ReportStderr::Apart`).
+            whole.extend_from_slice(&own);
+        }
         AloneRun {
             result: result.and(posted.map_err(anyhow::Error::from)),
-            posts: alone_posts,
+            posts: AlonePosts { whole, own },
+            copied,
             unlike,
         }
     }
@@ -1590,18 +1653,18 @@ fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
     (error as *const dyn std::error::Error).cast::<()>() as usize
 }
 
-/// The posts of `later` (a later search's diagnostics, `ReportOutputs::search_apart`) that do
-/// not repeat a post of `first` (the first search's), whole (`Posted::posts`: a post of several
-/// lines is one): each post of `first` matches one repeat of it, so a post that the later search
-/// makes more often than the first keeps the rest, and a post that shares lines with one of the
-/// first's but is not it (the title post of another title) stays whole.
-pub(super) fn new_posts(first: &Posted, later: &Posted) -> Vec<u8> {
+/// The posts of `search` (one search's diagnostics, `ReportOutputs::search_apart`) that do not
+/// repeat a post of `other` (the other search's), whole (`Posted::posts`: a post of several lines
+/// is one): each post of `other` matches one repeat of it, so a post that `search` makes more often
+/// than `other` keeps the rest, and a post that shares lines with one of the other's but is not it
+/// (the title post of another title) stays whole.
+pub(super) fn new_posts(other: &Posted, search: &Posted) -> Vec<u8> {
     let mut repeats: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
-    for post in first.posts() {
+    for post in other.posts() {
         *repeats.entry(post).or_default() += 1;
     }
     let mut posts = Vec::new();
-    for post in later.posts() {
+    for post in search.posts() {
         match repeats.get_mut(post).filter(|count| **count > 0) {
             Some(count) => *count -= 1,
             None => posts.extend_from_slice(post),
@@ -1626,6 +1689,38 @@ impl Posted {
         if written.ends_with(b"\n") {
             self.ends.push(self.bytes.len());
         }
+    }
+
+    /// Leaves out the posts whose lines are those of `copies`, each line as many times as they hold
+    /// it: what one format's run writes there (`LaterPosts::copies`), which no post of the later
+    /// search repeats, since those are lines of the run of every format of that search.
+    fn leave_out<'c>(&mut self, copies: impl Iterator<Item = &'c [u8]>) {
+        let mut copied: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
+        for line in copies.flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\n')) {
+            *copied.entry(line).or_default() += 1;
+        }
+        if copied.is_empty() {
+            return;
+        }
+        let mut kept = Self::default();
+        for post in self.posts() {
+            let lines = || post.split_inclusive(|&byte| byte == b'\n');
+            let mut taken = 0;
+            for line in lines() {
+                match copied.get_mut(line).filter(|count| **count > 0) {
+                    Some(count) => *count -= 1,
+                    None => break,
+                }
+                taken += 1;
+            }
+            if taken < lines().count() {
+                for line in lines().take(taken) {
+                    *copied.entry(line).or_default() += 1;
+                }
+                kept.note(post);
+            }
+        }
+        *self = kept;
     }
 
     /// The posts, in their order: a write that ends a line ends a post, and a line that starts
@@ -1873,8 +1968,8 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.observer.database_subjects(subjects);
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
+        self.observer.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
@@ -1956,21 +2051,34 @@ impl ReportOutputs<'_> {
     /// call's first format has the call's diagnostics; the other is a later search of the call
     /// (`later_search`: its `-html` posts kept apart, `html_posts`, and its formats' queries'
     /// warnings going to their receivers, `later_warnings`, or nowhere), whose diagnostics repeat
-    /// the first's but for the posts that only its formats make (a later format's writer's own
-    /// lines, the archive's posts where it has no receiver): those follow the first search's in
-    /// the call's diagnostics, each post of the first search's matching one repeat (`new_posts`),
-    /// then its `-html` posts. The hit list and the observer's events, each query's statistics
-    /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one
-    /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
-    /// of the call's first format runs first. Of the errors with which its two searches fail the
-    /// call, each at its own first check that refuses one of its formats, the call fails with the
-    /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the
-    /// later one that fails the call comes before it (the later search does not run then), else
-    /// the later search runs too and its error is the call's where it comes before; an error that
-    /// no format's check gave (the run's) is that of its search's first format that fails the call
-    /// (`SpanCalls::after_step`). In a call's shared search (`FormatRefusal::Diverges`) an error of
-    /// the first search ends both, and the formats' runs alone after it decide the call's error
-    /// (`end_alone`).
+    /// the first's but for the posts that only its formats make, each post of the one search
+    /// matching one repeat in the other (`new_posts`). The posts of either search without a match
+    /// go to the receiver of each of that search's formats, whose runs alone all write them, and
+    /// the other's formats' do not; the first search's, which the call's diagnostics hold, are a
+    /// copy in its first format's (`LaterPosts::copy`). Not where the other search's first written
+    /// format (`FormatRefusal::first_written`) stopped in it: that search can then lack the lines
+    /// that every format's run writes at the queries after the stop (not in BLASTX, whose reader
+    /// writes them, nor where the format is refused before its first report). The posts without a
+    /// match are then in the call's diagnostics, as lines of every format's run, so the other
+    /// search's formats lack none of those lines, but would have a post of this search's formats
+    /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote
+    /// in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's
+    /// warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
+    /// post at its read); the later search's diagnostics hold no such line where the caller has receivers
+    /// (`later_receivers`). Where it has none the later search's posts without a match (also a
+    /// later format's writer's own lines and the archive's posts) follow the first search's in the
+    /// call's diagnostics. Its `-html` posts come after them. The hit list and the observer's
+    /// events, each query's statistics among them (`FormatObserver::query_stats`), are those of the
+    /// search of the formats of one batch's scope, whose rows they mark. Each format's refusal is
+    /// its own search's. The search of the call's first format runs first. Of the errors with which
+    /// its two searches fail the call, each at its own first check that refuses one of its formats,
+    /// the call fails with the one of the lowest place (`SpanCalls`): an error of the first search
+    /// where no format of the later one that fails the call comes before it (the later search does
+    /// not run then), else the later search runs too and its error is the call's where it comes
+    /// before; an error that no format's check gave (the run's) is that of its search's first
+    /// format that fails the call (`SpanCalls::after_step`). In a call's shared search
+    /// (`FormatRefusal::Diverges`) an error of the first search ends both, and the formats' runs
+    /// alone after it decide the call's error (`end_alone`).
     pub(super) fn search_apart(
         &mut self,
         search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
@@ -1996,6 +2104,8 @@ impl ReportOutputs<'_> {
         let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
         // The first search's error, which a format of the later search may come before.
         let mut held: Option<(usize, anyhow::Error)> = None;
+        // Whether the first written format of the first search, and of the later one, stopped.
+        let mut stopped = [false; 2];
         for later in [false, true] {
             // The formats of this search: those of the first format's span, then the others.
             let span = run_span[0] != later;
@@ -2016,7 +2126,10 @@ impl ReportOutputs<'_> {
                         .filter_map(|(format, _)| std::str::from_utf8(format.outfmt).ok()),
                 )
                 .collect();
-            let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); places.len()];
+            let lead = FormatRefusal::first_written(places.iter().map(|&at| &formats[at].refusal));
+            // What the search gives the receivers: its formats' own lines (`LaterPosts::own`; the
+            // formats' runs alone come after the call's searches, `search_formats_alone`).
+            let mut warnings = vec![LaterPosts::default(); places.len()];
             let mut copied = Copied {
                 inner: &mut **diagnostics,
                 copy: &mut first_copy,
@@ -2074,40 +2187,62 @@ impl ReportOutputs<'_> {
             for (&at, refusal) in places.iter().zip(refusals) {
                 formats[at].refusal = SpanCalls::given_back(calls.as_ref(), refusal);
             }
+            stopped[usize::from(later)] =
+                lead.is_some_and(|lead| formats[places[lead]].refusal.refused());
+            let [first_stopped, later_stopped] = stopped;
+            // The later search's lines, after its search and before its error.
+            let mut new = match later {
+                false => Vec::new(),
+                true => new_posts(&first_copy, &later_lines),
+            };
             if let Some(receivers) = later_warnings.as_deref_mut() {
-                for (&at, text) in places.iter().zip(warnings) {
+                for (&at, posts) in places.iter().zip(&warnings) {
                     if let Some(receiver) = receivers.get_mut(at) {
-                        receiver.extend_from_slice(&text);
+                        if !first_stopped {
+                            receiver.own.extend_from_slice(&new);
+                        }
+                        receiver.append(posts);
+                    }
+                }
+                if !first_stopped {
+                    new.clear();
+                }
+                if later && !later_stopped {
+                    let of_first = new_posts(&later_lines, &first_copy);
+                    for (at, receiver) in receivers.iter_mut().enumerate().take(run_span.len()) {
+                        match at {
+                            // The call's first format, whose search is the first.
+                            0 => receiver.copy(&of_first),
+                            _ if run_span[at] == run_span[0] => {
+                                receiver.own.extend_from_slice(&of_first);
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
-            // The later search's lines, after its search and before its error.
-            if later {
-                Self::later_lines(
-                    &mut **diagnostics,
-                    html_posts,
-                    &first_copy,
-                    &later_lines,
-                    &later_posts,
-                )?;
+            match later {
+                false => first_copy.leave_out(warnings.iter().flat_map(LaterPosts::copies)),
+                true => {
+                    Self::later_lines(&mut **diagnostics, html_posts, &new, &later_posts)?;
+                }
             }
             SpanCalls::after_step(calls.as_ref(), usize::from(later), &mut held, result)?;
         }
         Ok(())
     }
 
-    /// The later search's posts that the call's diagnostics take after the first search's
-    /// (`first`, what it wrote there): those of `later` that do not repeat one of the first's
-    /// (`new_posts`), then its `-html` posts `posts`, which go to the call's receiver of them
-    /// where it has one (`html_posts`).
+    /// The later search's posts that the call's diagnostics take after the first search's: `new`,
+    /// those that do not repeat one of the first's (`new_posts`; none where its formats' receivers
+    /// have them, `search_apart`), then its `-html` posts `posts`, which go to the call's receiver
+    /// of them where it has one (`html_posts`).
     fn later_lines(
         diagnostics: &mut (dyn Write + Send),
         html_posts: &mut Option<&mut (dyn Write + Send)>,
-        first: &Posted,
-        later: &Posted,
+        new: &[u8],
         posts: &[u8],
     ) -> anyhow::Result<()> {
-        diagnostics.write_all(&new_posts(first, later))?;
+        diagnostics.write_all(new)?;
         if !posts.is_empty() {
             match html_posts.as_deref_mut() {
                 Some(earlier) => earlier.write_all(posts)?,
@@ -2120,7 +2255,7 @@ impl ReportOutputs<'_> {
 
 // The rerun of a joined archive.
 
-/// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`
+/// The error of a joined archive that the engine stopped (`FormatRefusal::FailsAlone`
 /// stores it as the format's refusal; for one that fails the call, `FailsCall`, it is the call's
 /// error): the archive's own run may differ from the shared search, so the caller runs the
 /// archive alone (`archive_end`).
@@ -2255,7 +2390,7 @@ impl<W: Write> Write for SkippingWriter<W> {
 pub enum ArchiveEnd {
     /// The archive is whole: the shared search wrote all of it.
     Whole,
-    /// The round driver stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
+    /// The engine stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
     /// alone into a `SkippingWriter` of that many bytes.
     Diverged {
         /// The bytes the joined search wrote to the archive's writer.
@@ -2284,8 +2419,7 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
 /// is kept, as the options of the PSSM files change the archive (`-out_ascii_pssm` the PSSM it
 /// saves, the saves their posts in its messages), but the run keeps none of its PSSM files
 /// (`RunFiles::unkept`) and numbers them in streams of its own (`PssmVersions`). The call's PSSM
-/// files are those that the search before the rerun wrote, as with `LOSAT_X_PSIARCH=0`, whose
-/// call writes them in its one search: the rerun neither writes them again nor moves on the
+/// files are those that the search before the rerun wrote, its first format's: the rerun neither writes them again nor moves on the
 /// numbers of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
 /// command shares with its other searches.
 pub fn rerun_command(command: Commands) -> Commands {
@@ -2307,8 +2441,9 @@ pub fn rerun_command(command: Commands) -> Commands {
 
 /// The places in `numbers` (the `-outfmt` numbers of a psiblast search's formats, in the order in
 /// which the search writes them) of the archives (`-outfmt 11`) that share that search with the
-/// formats before them, where it has rounds: psiblast's search of `-num_iterations` other than 1
-/// (`BlastpArgs::archive_has_rounds`) whose first format, which decides the search's reads of the
+/// formats before them, where it makes a PSSM of its subjects: psiblast's search of
+/// `-num_iterations` other than 1, or of one round that saves its PSSM
+/// (`BlastpArgs::makes_subjects_pssm`), whose first format, which decides the search's reads of the
 /// subjects, is not an archive, under the LOSAT_X_PSIARCH (`BlastpArgs::archive_share`, which the
 /// engine reads too, `args` being blastp's arguments of the search): the archives that joined a
 /// format that cuts a copy of the lists after the round's PSSM under the rule of
@@ -2320,7 +2455,7 @@ pub fn rerun_command(command: Commands) -> Commands {
 /// fails on its own (`-subject`'s second round), so each fails alone: the other formats of the
 /// search are written whole, and the archive ends with `joined_ends`. Every archive of the search
 /// is treated alike: a repeated archive is one more run of `-outfmt 11` alone. The archive of a
-/// search of one round keeps its failing the call (`FormatRefusal::FailsCall`). The one rule of
+/// search of one round that saves no PSSM keeps its failing the call (`FormatRefusal::FailsCall`). The one rule of
 /// the library's calls (`joined_archives`) and of LOSAT Web's (`web/adapter` `search`).
 pub fn joined_archives_of(
     args: &crate::algorithm::blastp::BlastpArgs,
@@ -2343,9 +2478,9 @@ pub fn joined_archives_of(
 }
 
 /// The positions in `formats` of the archives that share the search of `group` (a group of
-/// `api::run::search_groups`) with the formats before them, where the search has rounds
-/// (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
-/// search has an archive). None where a format's value does not parse (the search fails).
+/// `api::run::search_groups`) with the formats before them, where the search makes a PSSM
+/// of its subjects (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only
+/// where the search has an archive). None where a format's value does not parse (the search fails).
 pub(super) fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let Commands::Psiblast(args) = command else {
@@ -2435,14 +2570,18 @@ pub(super) fn archive_end_group(
 /// archives (`ReportOutputs::alone`) of the call's `command` as the rerun takes it
 /// (`rerun_command`), which `run` searches, each archive written to its writer after those bytes
 /// (`SkippingWriter`), as the archives' own search of `LOSAT_X_PSIARCH=0` writes them; its posts
-/// go to `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The result
-/// is that run's. The one run alone of a joined archive of the library's calls (`api::run`, whose
+/// go to `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). Where
+/// `receivers` are given, one for each archive, what the run's reports write of an archive goes to
+/// its receiver too (`ReportOutputs::later_warnings`): `diagnostics` alone does not tell it from
+/// the posts that the run of every format makes. The library's caller gives none. The result is
+/// that run's. The one run alone of a joined archive of the library's calls (`api::run`, whose
 /// `run` gives each archive its place in the call, `SpanCalls::refusal`, by which the call orders
 /// the errors of its searches) and of LOSAT Web's (`web/adapter` `search`).
 pub fn rerun_archives<W: Write + Send>(
     command: Commands,
     archives: Vec<(&[u8], W, u64)>,
     diagnostics: &mut (dyn Write + Send),
+    receivers: Option<&mut [LaterPosts]>,
     html_posts: Option<&mut (dyn Write + Send)>,
     run: impl FnOnce(Commands, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -2458,6 +2597,7 @@ pub fn rerun_archives<W: Write + Send>(
         diagnostics,
         html_posts.map(|posts| posts as &mut (dyn Write + Send)),
     );
+    outputs.later_warnings = receivers;
     run(rerun_command(command), &mut outputs)
 }
 

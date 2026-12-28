@@ -204,6 +204,34 @@ export function subjectLength(length: number, index: number, shown?: ShownIds): 
   return shown?.subjectLengths?.[index] ?? length;
 }
 
+/**
+ * Tells, of each subject record of a run, the query record whose letters the results show for it: undefined where the
+ * run did not find the subject as a query, null where it did and its queries do not tell which one (none, or several,
+ * of the shown ID and length), so that the subject's letters cannot be extracted. The queries are looked through once.
+ */
+export function foundQueries(queries: RecordKeys, shown: ShownIds | undefined): (subject: number) => number | null | undefined {
+  const lengths = shown?.subjectLengths;
+  if (shown === undefined || lengths === undefined) return () => undefined;
+  const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
+  let found: Map<string, number | null> | undefined;
+  return (subject) => {
+    const length = lengths[subject];
+    if (length === undefined) return undefined;
+    if (found === undefined) {
+      found = new Map();
+      // The ID of a query of another length than the found subjects' is not decoded.
+      const wanted = new Set(Object.values(lengths));
+      for (let q = 0; q < shown.query.count; q++) {
+        const length = queries.lengths[q];
+        if (length === undefined || !wanted.has(length)) continue;
+        const name = nameOf(recordId(shown.query, q), length);
+        found.set(name, found.has(name) ? null : q);
+      }
+    }
+    return found.get(nameOf(shownId(shown, 'subject', subject), length)) ?? null;
+  };
+}
+
 export function recordKey(record: RecordKey): RecordKey {
   return { id: record.id, length: record.length };
 }

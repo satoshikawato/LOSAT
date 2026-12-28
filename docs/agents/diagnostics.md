@@ -479,6 +479,7 @@ export LOSAT_X_DPEDGE=1
 export LOSAT_X_DPEMASK=1
 export LOSAT_X_DPNEON2=1
 export LOSAT_X_DPNIBBLE=1
+export LOSAT_X_DPNTSO=1
 export LOSAT_X_DUSTREG=1
 export LOSAT_X_FOLDLEAN=1
 export LOSAT_X_GREEDYROWFUSE=1
@@ -790,7 +791,7 @@ keep the batch order, so no value changes. Timings are in its entry below.
 What runs per target:
 
 - x86_64: the vector X-drop DP (SSE4.1 or AVX 128-bit; the 256-bit kernels with AVX2;
-  the `DPW128` kernels), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
+  the `DPW128` kernels; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
   the delayed megablast lookup fill (`MBDELAY`) with the prefetch instruction.
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels replace the first kernel),
   the batched megablast lookup fill (`MBBATCH`) instead of `MBDELAY`, the Dekker product in
@@ -929,6 +930,25 @@ Same values, faster computation:
   (8; user x0.838), 4 threads x0.985 (6); D. melanogaster cDNAs x genome `-db` dc-megablast 16 threads
   x1.011 (4 pairs, 0.993-1.015; user x1.000, instructions x0.9995); blastp sp4 `-subject` x1.000 (6),
   yeast `-db` x1.001 (4); user-space instructions x0.970-0.9995 in every cell.
+- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1, speed; in the strict set from the pull request that
+  added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
+  runs the score-only extension of a packed subject (`s_BlastAlignPackedNucl`) on its own 8-bit
+  kernel (`utils/x_xdrop_ntso.rs`) in every task that extends by dynamic programming (blastn,
+  blastn-short, rmblastn, dc-megablast, megablast with `-no_greedy`). The shared kernel sets up for
+  tracebacks, fences and any alphabet: it copies the query letters, keeps two H rows and clears its
+  buffers around each call, and one hit of this stage is two calls of a few dozen rows. This one
+  updates one H row in place, loads the letters from the query, and leaves every lane outside the band
+  0, so nothing is cleared. The lanes compute the same values (the argument is at the head of the
+  file); a unit test compares it with the scalar NCBI loop on both instances (SSE4.1, AVX2), and
+  `tests/blastn_dp_ntso.rs` compares whole reports with `=0`. `LOSAT_X_STATS=1` prints
+  `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
+  after it began (none in a search). A call whose X-drop, gap costs or reward the 8-bit lanes cannot
+  hold is refused before by a test of a few instructions and not counted. `LOSAT_X_DPNO8=1` turns
+  it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
+  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`.
+  Instructions against `=0` (same binary, one thread, reports equal): rmblastn of 800 queries against a
+  synthetic nucleotide database x0.583; LvMJNV x MeenMJNV rmblastn x0.973, blastn x0.863, blastn 1/-2 x0.790,
+  megablast (greedy, does not run it) x0.998.
 - `LOSAT_X_DPNIBBLE=1` (every program's vector X-drop traceback, memory; in the strict set from the
   pull request that added it, 2026-10-24; from 2026-11-03 (the fold of line SF S3 family dp-trace) to
   2026-11-06 (line EB P2', next entry) it also governed the pool of long traces, folded from `LOSAT_X_DPTRACEPOOL` (entry below): a trace past the four-bit
@@ -3625,10 +3645,11 @@ Rebuilding less:
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
   before the archive and outfmt 18 is not asked, and at rounds where outfmt 18 comes before the archive, in a search,
   at any number of rounds since #2097 (the Owner's answer of
-  2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that writes no PSSM
-  file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
-  or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
-  4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
+  2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that has no `-phi_pattern` and is
+  not one round of a FASTA query with `-save_pssm_after_last_round` (its PSSM is made after the round with no
+  boundary check; the PSSM files of rounds were a term too until 2026-12-26), not of `-subject` with `-in_pssm` or
+  `-in_msa` (after outfmt 18 a search that the rule refuses, one round that saves its PSSM too, stops its archive,
+  which runs alone: below), and also after formats 0 to 4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
   archive's own search there, the Owner's answer of 2026-12-10); `algorithm/blastp/args.rs`
   `BlastpArgs::archive_joins` (the rule and its `x_reach!` mark, asked once per call where the archive follows such a
   format) and `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's formats other than
@@ -3640,12 +3661,13 @@ Rebuilding less:
   recounts and shifts it as it does the cut lists, and the archive writes the copy; the copy is dropped when the
   round's reports are written. The search's first format decides its reads of the subjects (the prefetch, the reads
   of the PSSM), so the archive keeps a search of its own where they can change what it writes: where it is the call's
-  first format; with a PSSM file; with `-phi_pattern` (the PHI-BLAST round is written of the lists that the first
+  first format; with one round that saves its PSSM; with `-phi_pattern` (the PHI-BLAST round is written of the lists that the first
   format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the joined search
   would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps the lists whole
-  already). At more than one round (#2097) an archive after outfmt 18 in its search is treated as a joined archive:
-  the next rounds' PSSMs are made of the report's reads, so it takes the same check at each round boundary under the
-  rule, and where the rule refuses (a PSSM file, `-phi_pattern`, `-subject` with `-in_pssm` or `-in_msa`) it stays in
+  already). At more than one round (#2097), and at one round that saves its PSSM (#2437), an archive after
+  outfmt 18 in its search is treated as a joined archive: the PSSMs that follow are made of the
+  report's reads, so it takes the same check at each round boundary under the rule, and where the rule refuses (one round that saves its PSSM, `-phi_pattern`, `-subject` with `-in_pssm` or
+  `-in_msa`) it stays in
   the report's search (the one grouping of the library's `api::run::search_groups`, the Web adapter's and the
   engine's check) but is stopped before round 1, writing nothing (`BlastpArgs::archive_share`,
   `ArchiveShare::Alone`), and the archive's run alone below writes it whole: the report is written whole before the
@@ -3662,7 +3684,10 @@ Rebuilding less:
   the reads the PSSM makes and without a search,
   decides whether the archive-alone run would read the same subjects and make the same PSSM; it says "same" only where
   that is proven (it errs towards "may differ"), and it does for the common databases (with and without
-  `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's
+  `-parse_seqids`, with taxids, nr, swissprot). An archive whose own run reads other letters for that PSSM than the
+  first format's (`RoundOutcome::apart`, whose other formats search the later rounds apart) "may differ" at that boundary
+  whatever the check says, before the messages and the files of the first format's PSSM
+  (`psi_round::archives_at_boundary`; #2437, before which it went on and took them). The check runs for every archive that shares the reads of its search's
   first format at rounds under the rule (`BlastpArgs::archive_share`, the one owner of that fact for
   `api::alone::joined_archives_of`, which the library's calls and LOSAT Web's ask, and the round driver), whatever
   the archive's refusal, and for no other archive (one
@@ -3682,10 +3707,16 @@ Rebuilding less:
   own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
   `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
   JSON between them still runs; `api::alone::archive_end_group`); the archive's run alone after a boundary goes there
-  too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
-  archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). A PSSM file written,
-  `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as before (after outfmt 18
-  at rounds, its run alone after the report's search). The CLI writes
+  too. An error of the shared search ends the call before the archive's run alone, unless the archive stands before the
+  failing format in the call (`SpanCalls::after_step`): a stopped archive then keeps the first bytes of its own run
+  (`api::run::Failed`). A PSSM file that cannot be written always ends it so, `-out_ascii_pssm` after the other
+  reports, `-out_pssm` where NCBI stops or, for a file that fails only at its close, at the run's end (LOSAT Web's
+  run fails whole).
+  Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). One round of a FASTA
+  query that saves its PSSM, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as
+  before (after outfmt 18, its run alone after the report's search: at rounds, and since #2437 at one round that saves
+  its PSSM, `BlastpArgs::makes_subjects_pssm`). The CLI writes
   one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive
   reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
@@ -3698,9 +3729,10 @@ Rebuilding less:
   on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). At
   rounds it also runs [0, 18, 11] and [1, 18, 11] on two small lists of databases whose sequences share a Seq-align id,
   where the archive stops at round 1's boundary and runs alone (each format as alone, through `run` and
-  `run_collect`), and [18, 11] with `-out_pssm` and with
-  `-out_ascii_pssm -save_pssm_after_last_round` (the report and its PSSM file as the report alone writes them, once;
-  the archive as alone). The
+  `run_collect`), and the archive after outfmt 6, 0
+  and 18 with `-out_pssm`, `-out_ascii_pssm` or both, with `-save_each_pssm` and `-save_pssm_after_last_round`, at one to
+  three rounds, whole or stopped at a boundary (the first format and the PSSM files as that format alone writes them,
+  once; the archive as alone). The
   library's unit tests (`api/run_tests.rs`) compare each report of such calls with its format's alone with
   `-line_length` and `-sorthits` after formats 0 and 6, with `-line_length`, `-sorthits`, `-sorthsps` and
   `-num_descriptions` after each format 0 to 4 (the archive is the one of `-outfmt 11` alone), at two rounds, with
@@ -3711,9 +3743,10 @@ Rebuilding less:
   of `run` that fails keeps in its writers what was written before the error: where the joined search fails at a
   later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
-  `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
-  searches that writes one is refused, as before (`api::run`, `pssm_file_option`); after outfmt 18 at rounds such a
-  call is one search, whose PSSM file is the report's, and the archive's run alone writes none.
+  `run_collect` returns no report on either side. A call that writes a PSSM file is refused where its formats take two
+  searches (`api::run`, `pssm_file_option`: with `=0`, and where the rule refuses the archive); where the archive
+  joins, and after outfmt 18, it is one search, whose PSSM files are the first format's, and the archive's
+  run alone writes none.
   Gain at the pull request that added the switch (one round only then): a call at one round that asks the archive
   after format 0, 6 or 7 runs one search instead of two: about half the instructions and wall time; the calls that did
   not join (more rounds, no archive) took dev's instructions:u (within 0.005 %) and wall time (within 1 %); the
@@ -4619,7 +4652,7 @@ Scheduling (each value computed by one thread with the original function; order 
   added it (feature/manyq-reads): on unless it is `0`) the preliminary stage's collector (`blastn/blast_engine/run.rs`
   `PrelimHitCollector::x_add_grouped`) keeps one list per query, made at the first subject with an HSP, and visits only
   the queries of a subject's HSPs. `=0` runs `add_per_query`, which made those lists anew for every subject with an HSP
-  and visited them all, as NCBI's `hsp_list_array` (`hspfilter_collector.c:116-161`): a 24-byte cell and a visit per
+  and visited them all, as NCBI's `hsp_list_array` (`hspfilter_collector.c:105-153`): a 24-byte cell and a visit per
   query x subject, on the thread that takes the subjects in OID order. With reads against a database of many subjects
   (1e6 x 150 nt x 16S, 28,036 subjects, about 33,000 queries per batch) that was 53 % of the cycles at 8 threads and held
   the search's wall time. A query's hit list does not read another's and the HSPs of a query keep their order, so that the
@@ -4633,6 +4666,25 @@ Scheduling (each value computed by one thread with the original function; order 
   (blastn, megablast, dc-megablast, `-subject`) and one query against a genome at one thread instructions:u x0.99997-1.00003.
   The one control with a VmHWM above dev past 0.5 %: 5,000 cDNAs, blastn at 16 threads x1.010 (`=0` x1.007, the binary's placement);
   16 pairs with `MALLOC_MMAP_THRESHOLD_=131072` x0.9997.
+  From the pull request of perf/paud-d1b-qvola1 on, it also covers the final hit lists:
+  `update_hitlists_with_subject_hits` puts a subject's final HSPs (one list of every query, `SubjectHits::Mixed`) in
+  lists for the queries of its HSPs alone (`x_update_grouped`). Both sites split a subject's hits with one owner,
+  `XQuerySlots::split`, on the batch's scratch (the collector's, and the one that `traceback_pass` keeps): O(h + t) for
+  h HSPs over t queries. NCBI's traceback likewise puts a subject's lists into the hit lists one list at a time, a list
+  per query of the subject (`blast_traceback.c:1632-1708`). `=0` runs `update_per_query`, LOSAT's former split of the
+  joined list: a count and a list per query of the batch, each visited, for every listed subject with a final HSP, on
+  the thread that adds them (1e6 reads x 16S `-db` at 16 threads: 36,577 listed subjects x about 33,000 queries). Each
+  query's list holds the same HSPs in the same order with the same reservation; the queries are visited in the order of
+  their first HSP, which changes no list, as a query's hit list takes its own HSP lists alone (lib test
+  `hit_lists_of_a_subject_s_queries_equal_the_lists_per_query` compares every field of the hit lists).
+  `=0` reverts both sites, the collector and the final hit lists: from that pull request on, no setting runs the path of
+  the dev before it (the collector grouped, the final hit lists per query).
+  Evidence 2026-12-26 (workstation, 16 threads, A/B qvab5: dev 0589cb9b55 against the branch at aa28755d96, medians of
+  3 rounds, one sha per case): megablast of 1e6 150 nt reads against 16S `-db` (`16s_all`) 8.95 -> 5.02 s (x0.561)
+  with max RSS 382.2 -> 368.7 MiB, `=0` 32.68 s; 1e7 reads (one round) 86.2 -> 47.9 s (x0.556) with max RSS 827.8 ->
+  849.7 MiB.
+  The switch graduates no earlier than this site's own lifetime: 7 days on `dev` after that pull request merges, and
+  two full-set platform-checks runs after it reaches `main` (AGENTS.md, Speed-up switches, Lifetime).
 - `LOSAT_X_BNHLGROW=1` (BLASTN, memory, every task, `-subject` and `-db`; in the strict set from the pull request that
   added it (perf/bn-hl-grow): on unless it is `0`) a hit list's array (`blastn/hsp.rs` `HitList`, the preliminary
   stage's lists per query and the final ones) is no longer reserved to NCBI's array size when a list comes

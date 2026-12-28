@@ -4539,7 +4539,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
 // A hit that the reread after a sort joined of several records: its description line loads its
 // first subject alone, its alignments each subject, copies too, in their order; one that throws is
 // skipped (outfmt 0) or ends the run (outfmt 1 to 4), whatever its place in the hit; the copies of
-// a subject that throws throw as well.
+// a subject that throws throw as well where they are read (outfmt 0).
 #[test]
 fn a_joined_hit_loads_each_of_its_subjects() {
     let throws = || {
@@ -4583,15 +4583,17 @@ fn a_joined_hit_loads_each_of_its_subjects() {
         loads(skips, &joined, 2, 2),
         (vec![L, L, L, T, T, L], vec![0, 5, 1, 2, 3, 4])
     );
-    // The description lines alone: the first subject of each hit (its copy counts as it).
+    // The description lines alone: the first subject of each hit. NCBI takes a line from the
+    // Seq-align that comes first in the hit's order and reads no later one, a copy (1) neither.
     assert_eq!(
         loads(skips, &joined, 2, 0),
-        (vec![L, L, U, U, U, L], vec![0, 5])
+        (vec![L, U, U, U, U, L], vec![0, 5])
     );
-    // Outfmt 1 to 4: the later subject that throws ends the run, before the next hit loads.
+    // Outfmt 1 to 4: the later subject that throws ends the run, before its copy (4) and the next
+    // hit load.
     assert_eq!(
         loads(ends, &joined, 0, 2),
-        (vec![L, L, L, T, T, U], vec![0, 1, 2, 3, 4, 5])
+        (vec![L, L, L, T, U, U], vec![0, 1, 2, 3, 4, 5])
     );
     // A first subject that throws: the later ones of its hit load in outfmt 0 where it is not the
     // report's first alignment, and not after the end of outfmt 1 to 4. NCBI cuts the Seq-aligns to
@@ -4599,7 +4601,7 @@ fn a_joined_hit_loads_each_of_its_subjects() {
     // align_format_util.cpp:1014-1040): 1 and 2, in hits after those, are not read.
     let first_throws: [&[usize]; 4] = [&[5], &[3, 4, 0], &[1], &[2]];
     assert_eq!(loads(skips, &first_throws, 0, 2).0, [L, U, U, T, T, L]);
-    assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, T, L]);
+    assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, U, L]);
     // Subjects of one record that another parts are two loads; a hit not shown throws nothing.
     let parted: [&[usize]; 3] = [&[0, 2, 1], &[3, 4], &[5]];
     assert_eq!(loads(skips, &parted, 1, 1).0, [L, L, L, U, U, U]);
@@ -4697,11 +4699,52 @@ fn an_id_of_two_databases_in_one_hit_shows_the_first_databases_record_for_each()
             }
         }
     }
-    // The description line alone: the first subject's record, also after a copy that no load
-    // reads: the later subject joins the line's record, not the copy's own.
+    // The description line alone (`db.sh1ids.*.line.*`): NCBI reads the first subject only. Every
+    // later one, a copy too, is shown as the line's record; the record itself, where the line is
+    // the copy's, is read by nothing and needs nothing in its place.
     let line = loads(skips, &[0, 1, 2], 1, 0);
     assert_eq!(line.load(0), HitLoad::Loaded);
-    assert_eq!(shown_as(line.load(2)), Some(holder));
+    assert_eq!(
+        [1, 2].map(|key| shown_as(line.load(key))),
+        [Some(holder); 2]
+    );
+    let line = loads(skips, &[1, 0, 2], 1, 0);
+    assert_eq!(
+        [1, 2].map(|key| shown_as(line.load(key))),
+        [Some(holder); 2]
+    );
+    assert_eq!(line.load(0), HitLoad::Unread);
+    // The line's record is that of the line's own subject, whatever its place in the hit; a hit
+    // with a line in both parts of psiblast's table gives none, and one that a sort parted gives
+    // each subject that of its own hit's line.
+    let lines = |hits: Vec<Vec<usize>>, described: Vec<(usize, usize)>| {
+        let reads = PairwiseReads {
+            hits,
+            described,
+            aligned: 0,
+        };
+        let loads = HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(skips)),
+            [(true, ReportKeys::Pairwise(reads))],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+        );
+        [0, 1, 2].map(|key| shown_as(loads.load(key)))
+    };
+    let other = DbSequence::of_unrestricted(2);
+    assert_eq!(
+        lines(vec![vec![0, 1, 2]], vec![(0, 2)]),
+        [Some(other), Some(other), None]
+    );
+    assert_eq!(
+        lines(vec![vec![0, 1, 2]], vec![(0, 0), (0, 1)]),
+        [None, Some(holder), None]
+    );
+    assert_eq!(
+        lines(vec![vec![2], vec![0, 1]], vec![(0, 0), (1, 0)]),
+        [None, Some(holder), None]
+    );
 }
 
 // Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with
@@ -8109,7 +8152,9 @@ fn a_subject_joins_a_row_only_in_the_batches_whose_loads_give_that_bioseq() {
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
 // in each query; where two queries or batches give it two rows (another first copy in each),
 // both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT
-// does not name (`HitLoads::join_copies`). A held subject's two answers stay refused.
+// does not name (`HitLoads::join_copies`). A held subject's too (`HitLoads::note_row`, line WQA item
+// D63-sh1: a query that shows the holder names the row by it, one that does not by its first held
+// subject), but for a row that LOSAT does not name, which stays so.
 #[test]
 fn a_copy_s_rows_of_two_queries_join() {
     let a = DbSequence::of_unrestricted(1);
@@ -8135,7 +8180,28 @@ fn a_copy_s_rows_of_two_queries_join() {
     let held = AnchoredRow::Shown(Some((a, 0)));
     loads.note_rows([(7, Some(41), held), (9, Some(41), held)].into_iter(), true);
     loads.note_rows([(8, Some(41), held), (9, Some(41), held)].into_iter(), true);
-    assert_eq!(loads.anchored_row(9), Some(None));
+    for key in [7, 8, 9] {
+        assert_eq!(loads.anchored_row(key), Some(Some(7)), "{key}");
+    }
+    let noted = |notes: &[(usize, Option<usize>)]| {
+        let mut loads = HitLoads::default();
+        loads.next_scope(1);
+        for &(key, row) in notes {
+            loads.note_row(key, row);
+        }
+        loads.scoped.end = 2;
+        [1, 2, 5].map(|key| {
+            let row = loads.anchored_row(key);
+            assert_eq!(loads.anchored_row_in(1, key), row, "{notes:?} {key}");
+            row
+        })
+    };
+    // 5 holds 1 and 2: the first query shows 5 and 2, the second 1 and 2.
+    let joined = [(2, Some(5)), (1, Some(1)), (2, Some(1))];
+    assert_eq!(noted(&joined), [Some(Some(1)); 3]);
+    for notes in [[(2, None), (2, Some(5))], [(2, Some(5)), (2, None)]] {
+        assert_eq!(noted(&notes), [None, Some(None), None]);
+    }
 }
 
 // Review 1 of line DBID hr-2b, M-1 (review 4 of pfoff-4, `pq.zr1.V.U1.b1.0`): a subject whose

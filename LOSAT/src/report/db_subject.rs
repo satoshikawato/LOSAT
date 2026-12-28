@@ -11230,7 +11230,7 @@ struct CallScopes {
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
-    /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
+    /// over it rewrites or tests an entry by its own value (`join_rows`, `renamed`'s keys are
     /// distinct, `HitLoads::note_scope_reads`) or collects its keys in a set
     /// (`HitLoads::next_scope`).
     entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
@@ -11336,8 +11336,25 @@ impl CallScopes {
         }
     }
 
-    /// [`HitLoads::join_copies`] in the current scope's record.
-    fn join_copies(&mut self, key: usize, row: usize) {
+    /// [`HitLoads::note_row`] in the current scope's record.
+    fn note_row(&mut self, key: usize, row: Option<usize>) {
+        let current = self.current;
+        let noted = self
+            .entries
+            .get(&(current, key))
+            .and_then(|entry| entry.row);
+        match (noted, row) {
+            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_in(current, row));
+                self.entry(key).row = Some(row);
+            }
+        }
+    }
+
+    /// [`HitLoads::join_rows`] in the current scope's record.
+    fn join_rows(&mut self, key: usize, row: usize) {
         let current = self.current;
         let refused = |key: usize| {
             self.entries
@@ -11523,7 +11540,7 @@ pub struct HitLoads {
     /// The subject whose row of outfmt 1 to 4 a subject's HSPs join where its loads give a Bioseq
     /// that another row has (another sequence's, or a copy's of its record), by key
     /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does. Its order
-    /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
+    /// reaches nothing: each walk over it rewrites a row by its own value (`join_rows`), fills
     /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
     rows: rustc_hash::FxHashMap<usize, Option<usize>>,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
@@ -13505,11 +13522,10 @@ impl HitLoads {
     /// nothing there and is loaded again at its next read; one for which a load gives another
     /// sequence is shown (`HitLoad::Shown`: an alignment of it ends nothing). A subject that a read
     /// gives is `loaded` (its holder noted, or none where it loads itself: `note_shown`,
-    /// `note_own`). One that neither the lines nor the alignments load has the answer of the
-    /// subject before it in the hit where it is a copy of its record (one line describes both, and
-    /// the same id would give the same Bioseq: `counted`, not `loaded`), or where the hit has a
-    /// description line and no alignment (the line is the first one's record, by which the writer
-    /// joins the later ones to it, `rank_search_joins`); else it is passed. A
+    /// `note_own`). One that neither the lines nor the alignments load is passed, but for the other
+    /// subjects of a hit that has one description line and no alignment: NCBI never reads them, and
+    /// the line is the record of its own subject, which each of them takes (`counted`, not
+    /// `loaded`), so that the writer joins them to the line (`rank_search_joins`). A
     /// subject with parsed Seq-ids that the scope of the report's batch finds as a query (`found`,
     /// [`CallReads::found`]) is read from that query's Bioseq: it loads nothing, throws nothing,
     /// looks no title up and notes no row, and is one of the `found_keys`, as in the walk's other
@@ -13683,22 +13699,20 @@ impl HitLoads {
             );
         }
         let state = state.into_inner();
-        let copies = |earlier: usize, later: usize| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
-            _ => true,
-        };
-        // The hits whose description line is written and whose alignments are not: the line is the
-        // first subject's, the later ones are never read.
-        let lines_alone: std::collections::HashSet<usize> = reads
-            .described
-            .iter()
-            .map(|&(hit, _)| hit)
-            .filter(|&hit| hit >= reads.aligned)
-            .collect();
+        // The hits with one description line and no alignment: the line's place in its hit and its
+        // load. No load reads their other subjects. A hit with a line in both parts of psiblast's
+        // table (`None`) gives them no record: which part shows such a subject is not known here.
+        let mut lines_alone: std::collections::HashMap<usize, Option<(usize, usize)>> =
+            std::collections::HashMap::new();
+        for (&(hit, nth), &load) in reads.described.iter().zip(&described) {
+            if hit >= reads.aligned {
+                (lines_alone.entry(hit))
+                    .and_modify(|line| *line = None)
+                    .or_insert(Some((nth, load)));
+            }
+        }
         let mut next = reads.hits.len();
         for (hit, keys) in reads.hits.iter().enumerate() {
-            // The subject before in the hit and its answer.
-            let mut before: Option<(usize, Option<Read>)> = None;
             for (nth, &key) in keys.iter().enumerate() {
                 let load = if nth == 0 {
                     hit
@@ -13708,26 +13722,30 @@ impl HitLoads {
                 };
                 let read = state[load];
                 let now = read.or_else(|| {
-                    let (earlier, answer) = before?;
-                    if copies(earlier, key) {
-                        return answer;
-                    }
-                    if !lines_alone.contains(&hit) {
-                        return None;
-                    }
-                    // It takes the record of the hit's first subject, by which the writer joins it
-                    // to the line (`rank_search_joins`); `earlier` may be a copy in another
-                    // database, whose sequence is not the line's.
-                    match answer? {
+                    // No load reads it. The line is the record that the load of its own subject
+                    // gave, by which the writer joins every other one to it
+                    // (`rank_search_joins`), copies too.
+                    let (line_nth, line_load) = (*lines_alone.get(&hit)?)?;
+                    match state[line_load]? {
                         Read::Shown(shown) => Some(Read::Shown(shown)),
-                        Read::Loads(_) => parsed(keys[0])?
-                            .database_sequence()
-                            .map(|own| ShownInstead::unlined(Some(own), ShownBy::Order))
-                            .map(Read::Shown),
+                        Read::Loads(_) => {
+                            let described = parsed(keys[line_nth])?;
+                            let own = described.database_sequence()?;
+                            let line = described.target;
+                            Some(Read::Shown(ShownInstead::new(
+                                Some(own),
+                                ShownBy::Holder,
+                                line,
+                            )))
+                        }
                         Read::Throws | Read::Found => None,
                     }
+                    .filter(|given| {
+                        // The line's record is this subject's own: nothing to write in its place.
+                        let own = parsed(key).and_then(ParsedSubject::database_sequence);
+                        !matches!(given, Read::Shown(shown) if shown.holder() == own)
+                    })
                 });
-                before = Some((key, now));
                 match now {
                     Some(Read::Throws) => {
                         match parsed(key).and_then(ParsedSubject::lookup_throws) {
@@ -14286,11 +14304,11 @@ impl HitLoads {
     /// loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one `other` for
     /// every subject of that Bioseq, whose first in a section holds the row there,
     /// `pairwise::HitRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI does (no
-    /// one row of that Bioseq, or a subject that joins another row in one query or batch than in
-    /// another): only a subject whose loads give another sequence (its own record, which an earlier
+    /// one row of that Bioseq): only a subject whose loads give another sequence (its own record, which an earlier
     /// load of the run holds, is an own row, [`AnchoredRow::of_shown`]), which the programs refuse
     /// before any report (`common::database::ShownHolders::shown`, `ParsedSubject::shown_reason`);
-    /// a copy that loads its own record joins its rows of every query ([`HitLoads::note_row`]).
+    /// the rows that a subject takes in several queries are one Bioseq's and join
+    /// ([`HitLoads::note_row`], [`HitLoads::join_copies`]).
     pub fn anchored_row(&self, key: usize) -> Option<Option<usize>> {
         self.rows.get(&key).copied()
     }
@@ -14424,29 +14442,25 @@ impl HitLoads {
         (one_handle && by_line).then_some(first)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
     /// One query's answer `row` for the subject `key` whose load gives another sequence
-    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it): where two
-    /// queries give other rows, `None`.
+    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it). Where
+    /// another query gave it another row, both are of one Bioseq, the holder's: a query that shows
+    /// the holder names the row by it, one that does not by its first held subject, so the two
+    /// join as a copy's do ([`HitLoads::join_rows`]). A subject for which two loads give two
+    /// Bioseqs has no written holder ([`HitLoads::note_shown`]) and is refused whatever its row.
+    /// `None`, a row that LOSAT does not name, stays.
     fn note_row(&mut self, key: usize, row: Option<usize>) {
-        let scope_row = row
-            .filter(|_| self.scoped.split)
-            .map(|row| self.scoped.row_in(self.scoped.current, row));
-        let row = row.map(|row| self.row_of(row));
-        self.rows
-            .entry(key)
-            .and_modify(|rows| {
-                if *rows != row {
-                    *rows = None;
-                }
-            })
-            .or_insert(row);
         if self.scoped.split {
-            let entry = self.scoped.entry(key);
-            entry.row = Some(match entry.row {
-                Some(rows) if rows != scope_row => None,
-                Some(rows) => rows,
-                None => scope_row,
-            });
+            self.scoped.note_row(key, row);
+        }
+        match (self.rows.get(&key), row) {
+            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_of(row));
+                self.rows.insert(key, row);
+            }
         }
     }
 
@@ -14457,12 +14471,18 @@ impl HitLoads {
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
     /// `pairwise::HitRows::row`). So a copy's row is always one that LOSAT names. The
-    /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
+    /// scope's record joins them apart from the call's ([`CallScopes::join_rows`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
         if self.scoped.split {
-            self.scoped.join_copies(key, row);
+            self.scoped.join_rows(key, row);
         }
+        self.join_rows(key, row);
+    }
+
+    /// The call's record of the rows of the subjects `key` and `row`, which are of one Bioseq,
+    /// joined: every subject of the later of the two takes the earlier.
+    fn join_rows(&mut self, key: usize, row: usize) {
         if [key, row]
             .iter()
             .any(|key| self.rows.get(key) == Some(&None))

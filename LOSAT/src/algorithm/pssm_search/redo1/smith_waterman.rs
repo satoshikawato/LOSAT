@@ -665,7 +665,7 @@ impl RedoMatch<'_> {
             // The window's letters after a zero byte: NCBI's `seqData->data` after the fit, whose
             // byte before `ALIGN_EX` reads.
             let rows = &run.matrix.rows;
-            let window_letters = SwWindow {
+            let sw_window = SwWindow {
                 subject_from_sentinel: subject_data.bytes(),
                 subject_length: (window.end - window.begin) as usize,
                 query_length,
@@ -687,14 +687,14 @@ impl RedoMatch<'_> {
             let (matrix, gap, x_dropoff) = (&run.matrix, &mut run.scratch, run.x_dropoff);
             let (gap_open, gap_extend) = (run.gap_open, run.gap_extend);
             let redone = smith_waterman_redo_window(
-                &window_letters,
+                &sw_window,
                 significance,
                 query_had_none,
                 |evalue, score| heap.would_insert(evalue, score, oid),
                 |query, subject_span, score| {
                     pssm_sw_xdrop_traceback(
                         matrix,
-                        window_letters.subject_from_sentinel,
+                        sw_window.subject_from_sentinel,
                         query,
                         subject_span,
                         gap_open,

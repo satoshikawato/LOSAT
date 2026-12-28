@@ -3,13 +3,15 @@
 //! `pssm_search/redo1/x_frame_seg.rs`) as with `LOSAT_X_RPSSEGONCE=0` (SEG on the whole frame for
 //! each window of the composition-based redo), for the X-drop redo and `-use_sw_tback`, each
 //! `-strand`, one and two threads, on a database of one volume and on the same profiles in three.
-//! With LOSAT_X_STATS the default prints `[X_STATS] RPSSEGONCE seg_runs=N windows=M`: no more SEG
-//! runs than frames, fewer than windows, and as many for three volumes as for one; `=0` prints no
-//! such line.
+//! With LOSAT_X_STATS the default prints `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M`: no more
+//! SEG runs than frames, fewer than window copies, and as many for three volumes as for one; `=0`
+//! prints no such line.
 //!
-//! The query is made here (`write_query`): in one frame of each strand, copies of the profiles of
-//! `rps_mini` far enough apart to be windows of their own, some with every fourth residue replaced
+//! The queries are made here (`write_queries`). The first has, in one frame of each strand, copies
+//! of the profiles of `rps_mini` far enough apart to be windows of their own, some with every fourth residue replaced
 //! and a run of Q inside (SEG masks it), one of each strand unchanged (near identical: no SEG).
+//! The second has one masked copy in frame +1 at another place, where the first's intervals would
+//! not mask it.
 
 use std::fs;
 use std::io::Read as _;
@@ -67,8 +69,9 @@ fn diverged(profile: &str) -> Vec<u8> {
     residues
 }
 
-/// `q.fna`: four copies in frame +1, then three on the other strand.
-fn write_query(dir: &Path) {
+/// `q.fna`: `q1` with four copies in frame +1, then three on the other strand, and `q2` with one
+/// copy in frame +1, 100 residues from its start.
+fn write_queries(dir: &Path) {
     let mut prng = Prng(7);
     let mut query = Vec::new();
     for copy in [
@@ -96,7 +99,10 @@ fn write_query(dir: &Path) {
         b'G' => b'C',
         _ => b'A',
     }));
-    let fasta = [b">q1\n", query.as_slice(), b"\n"].concat();
+    let mut second = prng.spacer();
+    second.truncate(300);
+    second.extend(back_translated(&diverged(PROFILES[2])));
+    let fasta = [b">q1\n", query.as_slice(), b"\n>q2\n", &second, b"\n"].concat();
     fs::write(dir.join("q.fna"), fasta).unwrap();
 }
 
@@ -149,15 +155,15 @@ fn rpstblastn(dir: &Path, switch: Option<&str>, args: &[&str]) -> (Option<i32>, 
     )
 }
 
-/// The `[X_STATS] RPSSEGONCE seg_runs=N windows=M` lines of `stderr` as (N, M), and `stderr`
+/// The `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M` lines of `stderr` as (N, M), and `stderr`
 /// without the `[X_STATS]` lines (the counters differ between the arms by design).
 fn split_stats(stderr: &str) -> (Vec<(u64, u64)>, String) {
     let mut counts = Vec::new();
     let mut rest = String::new();
     for line in stderr.lines() {
         if let Some(line) = line.strip_prefix("[X_STATS] RPSSEGONCE seg_runs=") {
-            let (runs, windows) = line.split_once(" windows=").expect("two counts");
-            counts.push((runs.parse().unwrap(), windows.trim().parse().unwrap()));
+            let (runs, copies) = line.split_once(" window_copies=").expect("two counts");
+            counts.push((runs.parse().unwrap(), copies.trim().parse().unwrap()));
         } else if !line.starts_with("[X_STATS]") {
             rest.push_str(line);
             rest.push('\n');
@@ -177,7 +183,7 @@ fn check(name: &str, extra: &[&str]) {
         std::process::id()
     )));
     fs::create_dir_all(&dir).unwrap();
-    write_query(&dir);
+    write_queries(&dir);
     inflate_databases(&dir);
     for (strand, threads) in [("both", "1"), ("both", "2"), ("plus", "2"), ("minus", "1")] {
         let mut seg_runs = Vec::new();
@@ -195,12 +201,12 @@ fn check(name: &str, extra: &[&str]) {
             let (counts_off, rest_off) = split_stats(&err_off);
             assert_eq!(rest_on, rest_off, "{case}: messages");
             assert!(counts_off.is_empty(), "{case} =0: {counts_off:?}");
-            let [(runs, windows)] = counts_on[..] else {
+            let [(runs, copies)] = counts_on[..] else {
                 panic!("{case}: the default's RPSSEGONCE line {counts_on:?}");
             };
             assert!(
-                (1..=6).contains(&runs) && runs < windows,
-                "{case}: {runs} SEG runs for {windows} windows"
+                (1..=12).contains(&runs) && runs < copies,
+                "{case}: {runs} SEG runs for {copies} window copies"
             );
             seg_runs.push(runs);
         }

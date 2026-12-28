@@ -105,7 +105,7 @@ pub(super) fn window_letters<'h, C: RedoInstance>(
             sentinel: window.begin as usize,
         };
     }
-    count(&WINDOWS);
+    count(&WINDOW_COPIES);
     let frame = WindowFrame {
         letters: frame_letters_in_buffer(subject, window_align.frame),
         buffer_length: subject.len(),
@@ -204,10 +204,10 @@ pub(super) fn window_range(
     buffer
 }
 
-// No NCBI counterpart: the counters of the SEG runs and of the windows, for the line at exit; they
-// change no value.
+// No NCBI counterpart: the counters of the SEG runs and of the window copies, for the line at
+// exit; they change no value.
 static SEG_RUNS: AtomicU64 = AtomicU64::new(0);
-static WINDOWS: AtomicU64 = AtomicU64::new(0);
+static WINDOW_COPIES: AtomicU64 = AtomicU64::new(0);
 
 /// LOSAT_X_RPSSEGONCE: one more in `counter`, with LOSAT_X_STATS.
 fn count(counter: &AtomicU64) {
@@ -216,19 +216,20 @@ fn count(counter: &AtomicU64) {
     }
 }
 
-/// LOSAT_X_RPSSEGONCE: with LOSAT_X_STATS, the `[X_STATS] RPSSEGONCE seg_runs=N windows=M` line at
-/// exit (only when M is not zero): the frames that SEG ran on and the windows made from them; none
-/// with `LOSAT_X_RPSSEGONCE=0`.
+/// LOSAT_X_RPSSEGONCE: with LOSAT_X_STATS, the `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M`
+/// line at exit (only when M is not zero): the frames that SEG ran on and the copies that
+/// `window_range` made (one more each time `RedoMatch::redo_window` makes a window's range again);
+/// none with `LOSAT_X_RPSSEGONCE=0`.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_rpssegonce_print_summary() {
     if !crate::utils::xstats::on() {
         return;
     }
-    let windows = WINDOWS.load(Relaxed);
-    if windows > 0 {
+    let copies = WINDOW_COPIES.load(Relaxed);
+    if copies > 0 {
         let runs = SEG_RUNS.load(Relaxed);
         crate::report::ostream::diag_line!(
-            "[X_STATS] RPSSEGONCE seg_runs={runs} windows={windows}"
+            "[X_STATS] RPSSEGONCE seg_runs={runs} window_copies={copies}"
         );
     }
 }

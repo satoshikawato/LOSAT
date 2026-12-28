@@ -893,6 +893,94 @@ fn an_index_without_kind_keys_finds_nothing_weakly() {
     );
 }
 
+/// Two ids of which the scope finds one by the other, by an own key or weakly, share a value
+/// (`SharedValues`), so a Bioseq of other ids can be left out of a scope's index; ids of other
+/// values share none.
+#[test]
+fn an_id_that_finds_another_shares_a_value_with_it() {
+    let tag = |text: &str| ObjectId::Str(text.as_bytes().to_vec());
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    let patent = |country: &[u8], id: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: country.to_vec(),
+                id,
+                doc_type: None,
+            },
+        })
+    };
+    let mut ids: Vec<ParsedSeqId> = [
+        "gb|AB000011.1|NAMEQ",
+        "emb|ab000011.1|",
+        "gb|AB000011.2|",
+        "gb|AB000011|",
+        "gb||NAMEQ",
+        "gb||nameq",
+        "gb|AB000012.1|NAMEQ",
+        "sp|P12345.1|NAME_HUMAN",
+        "sp||NAME_HUMAN",
+        "tr|P12345|name_human",
+        "pir|AB12|",
+        "prf|AB12|",
+        "gb||AB12",
+        "pir||AB12",
+        "lcl|Query_1",
+        "lcl|QUERY_1",
+        "lcl|Query_2",
+        "lcl|a_local_id_of_24_letters",
+        "lcl|A_LOCAL_ID_OF_24_LETTERS",
+        "lcl|a_local_id_of_24_letter5",
+        "lcl|",
+        "gi|5",
+        "gi|6",
+        "bbs|5",
+        "bbm|5",
+        "pdb|1ABC|A",
+        "pdb|1abc|A",
+        "pdb|1ABC|",
+    ]
+    .iter()
+    .filter_map(|text| seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}))
+    .collect();
+    for number in [5, -5, 0, 1_234_567_890, i32::MIN] {
+        let text = number.to_string();
+        ids.extend([
+            ParsedSeqId::Local(ObjectId::Id(number)),
+            ParsedSeqId::Local(tag(&text)),
+            general(ObjectId::Id(number)),
+            general(tag(&text)),
+        ]);
+    }
+    ids.extend(["05", "+5", "99999999999", "abc", "ABC"].map(|text| general(tag(text))));
+    for number in [b"123".to_vec(), b"a123".to_vec(), b"A123".to_vec()] {
+        ids.push(patent(b"US", PatentNumber::Number(number.clone())));
+        ids.push(patent(b"us", PatentNumber::AppNumber(number)));
+    }
+    let (mut found, mut apart) = (0, 0);
+    for held in &ids {
+        let mut index = ScopeIndex::default();
+        index.add(0, held);
+        for sought in &ids {
+            let shared = SharedValues::of([held, sought].into_iter());
+            assert_eq!(shared.is_empty(), !shared.holds(held));
+            assert_eq!(shared.holds(held), shared.holds(sought));
+            if index.finds(sought).is_some() {
+                assert!(shared.holds(sought), "{held:?} {sought:?}");
+                found += 1;
+            } else if shared.is_empty() {
+                apart += 1;
+            }
+        }
+    }
+    assert!(found > ids.len() && apart > 2 * found, "{found} {apart}");
+}
+
 // Fix 18 of PR #1936 (line DBID): the test of a repeated Bioseq (now
 // `ScopeIndex::add_first_unless_repeated`) asks an earlier Bioseq equal to an added one by the own
 // keys of its first id alone (`ScopeIndex::finds_itself`),

@@ -1486,12 +1486,110 @@ fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
         believe: false,
         format: super::super::refusals::ARCHIVE_FORMATS,
     };
-    // Each best id is its Bioseq's first id, whose keys the index made: none is made again.
-    let (_, best) = archive_subject_index(&subjects);
-    assert!(best.iter().all(|(id, kept)| id.is_some() && kept.is_some()));
-    let archived = archived_request_subjects(&inputs, &query_bioseqs, &subjects).unwrap();
+    // The first place's id is no other's: it is left out of the index and not looked up. Each other
+    // best id is its Bioseq's first id, whose keys the index made: none is made again.
+    let request = query_bioseqs.iter().chain(&subjects);
+    let shared = SharedValues::of(request.flat_map(|bioseq| bioseq.ids()));
+    let (_, best) = archive_subject_index(&subjects, &shared);
+    let made = |(id, kept): &(Option<_>, Option<_>)| (id.is_some(), kept.is_some());
+    assert_eq!(
+        best.iter().map(made).collect::<Vec<_>>(),
+        [(false, false), (true, true), (true, true)]
+    );
+    let archived = archived_request_subjects(&inputs, &query_bioseqs, subjects.clone()).unwrap();
     let places = |found: &[Bioseq<'_>]| found.iter().map(|b| b.place()).collect::<Vec<_>>();
     assert_eq!(places(&archived), places(&[subjects[0], query, query]));
+}
+
+/// The archive's places are the same whether the scope indexes the `-subject` Bioseqs that share an
+/// id's value alone (`SharedValues`, `archived_request_subjects`) or all of them: for every query
+/// Bioseq and pair of `-subject` Bioseqs of ids that find each other by an own key, weakly, by a
+/// name alone or not at all, some of two ids.
+#[test]
+fn the_archive_places_need_only_the_bioseqs_that_share_a_value() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let ids = [
+        "local str \"s1\"",
+        "local str \"S1\"",
+        "local str \"5\"",
+        "local id 5",
+        "gi 5",
+        "genbank { accession \"AB000011\", version 1 }",
+        "embl { accession \"ab000011\", version 2 }",
+        "genbank { accession \"AB000011\" }",
+        "genbank { name \"NAMEQ\" }",
+        "genbank { name \"NAMEQ\", accession \"AB000011\", version 1 }",
+        "genbank { name \"AB12\" }",
+        "pir { accession \"AB12\" }",
+        "patent { seqid 1, cit { country \"US\", id number \"7\" } }",
+        "patent { seqid 1, cit { country \"US\", id app-number \"7\" } }",
+        "local str \"s1\", genbank { accession \"AB000011\", version 1 }",
+        "local str \"s2\", gi 5",
+    ];
+    let set = |letters: &str| {
+        let seqs = ids.map(|id| {
+            format!(
+                "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \
+                 \"{letters}\" }} }}"
+            )
+        });
+        let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        Queries::BioseqSet(value.unwrap())
+    };
+    let sets = ["MKVW", "MKVL", "MKVA"].map(set);
+    let [queries, first, second] = [0, 1, 2].map(|at: usize| sets[at].bioseqs());
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format: super::super::refusals::ARCHIVE_FORMATS,
+    };
+    let places = |found: Result<Vec<Bioseq<'_>>>| {
+        let found = found.map_err(|refusal| refusal.to_string())?;
+        Ok::<_, String>(found.iter().map(|b| b.place()).collect::<Vec<_>>())
+    };
+    let (mut as_read, mut moved, mut refused) = (0, 0, 0);
+    for &query in &queries {
+        for &one in &first {
+            // The copy after it is another Bioseq, or the first one again.
+            for &two in second.iter().chain([&one]) {
+                let subjects = vec![one, two];
+                // Every value twice: no Bioseq is left out.
+                let request = [query, one, two, query, one, two];
+                let all = SharedValues::of(request.iter().flat_map(|bioseq| bioseq.ids()));
+                let (index, best) = archive_subject_index(&subjects, &all);
+                assert!(best.iter().all(|(id, _)| id.is_some()));
+                let entries = [QueryEntry::in_scope(query, false)];
+                let scope = ScopeBioseqs::with_query_ids(
+                    &entries,
+                    &subjects,
+                    index,
+                    &loaders,
+                    false,
+                    |_| [None; 2],
+                );
+                let whole = places(scope.archived_subjects(best, inputs.format));
+                let read = places(Ok(subjects.clone()));
+                let found = places(archived_request_subjects(&inputs, &[query], subjects));
+                assert_eq!(found, whole);
+                match found {
+                    Err(_) => refused += 1,
+                    found if found == read => as_read += 1,
+                    Ok(_) => moved += 1,
+                }
+            }
+        }
+    }
+    assert!(
+        as_read > 100 && moved > 100 && refused > 0,
+        "{as_read} {moved} {refused}"
+    );
 }
 
 /// A query Bioseq of the archive's scope (`QueryEntry::in_scope`, `archived_request_subjects`) is

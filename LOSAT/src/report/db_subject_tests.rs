@@ -4500,12 +4500,15 @@ fn a_joined_hit_loads_each_of_its_subjects_that_is_no_copy() {
         (vec![L, L, L, T, T, U], vec![0, 1, 2, 3, 4, 5])
     );
     // A first subject that throws: the later ones of its hit load in outfmt 0 where it is not the
-    // report's first alignment, and not after the end of outfmt 1 to 4.
-    let first_throws: [&[usize]; 2] = [&[5], &[3, 4, 0]];
+    // report's first alignment, and not after the end of outfmt 1 to 4. NCBI cuts the Seq-aligns to
+    // the hits whose alignments it shows before it loads any (`PruneSeqalign`,
+    // align_format_util.cpp:1014-1040): 1 and 2, in hits after those, are not read.
+    let first_throws: [&[usize]; 4] = [&[5], &[3, 4, 0], &[1], &[2]];
     assert_eq!(loads(skips, &first_throws, 0, 2).0, [L, U, U, T, T, L]);
     assert_eq!(loads(ends, &first_throws, 0, 2).0, [U, U, U, T, T, L]);
-    // Subjects of one record that another parts are two loads.
-    assert_eq!(loads(skips, &[&[0, 2, 1]], 1, 1).0, [L, L, L, U, U, U]);
+    // Subjects of one record that another parts are two loads; a hit not shown throws nothing.
+    let parted: [&[usize]; 3] = [&[0, 2, 1], &[3, 4], &[5]];
+    assert_eq!(loads(skips, &parted, 1, 1).0, [L, L, L, U, U, U]);
 }
 
 // Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with
@@ -4524,12 +4527,13 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
         ))
     };
     let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
-    // 0 and 2 throw on their ids; 3 is a copy shown in 0's hit.
+    // 0 and 2 throw on their ids; 3 is a copy of 0 shown in its hit (its Seq-align has 0's id, for
+    // which the scope gives the same query).
     let parsed: Vec<ParsedSubject> = vec![
         plain("AAA00001").found_instead(throws()),
         plain("AAA00002"),
         plain("AAA00003").found_instead(throws()),
-        plain("AAA00004"),
+        plain("AAA00001").found_instead(throws()),
     ];
     let subject = |key: usize| parsed.get(key);
     let report = |hits: Vec<Vec<usize>>| {
@@ -13182,7 +13186,9 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
 // sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
 // `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
 // (`rank_search_joins`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
-// `HspListToHitList`): the hit reads its records in turn wherever the sort puts it. Joined as
+// `HspListToHitList`): the hit reads the first at its description line, which loads its hit's first
+// Seq-align id alone (showdefline.cpp:1096-1127), and the second at its alignments, after every
+// line, wherever the sort puts the hit. Joined as
 // copies only (`rank_joins_as_copy`, before the sort and in the reread), the two would be two
 // hits that `-sorthits 3` puts apart.
 #[test]
@@ -13276,9 +13282,9 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
             "-sorthits {hits}"
         );
-        // The hit of the two records reads them in turn, the first one's first.
-        let at = reads.iter().position(|&s| s == 0).unwrap();
-        assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
+        // The two hits' lines read 0 and 2, then the alignments the joined hit's other record.
+        assert_eq!(reads.len(), 3, "-sorthits {hits}");
+        assert_eq!(reads[2], 1, "-sorthits {hits}");
         if hits == 3 {
             assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
         }

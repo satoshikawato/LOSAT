@@ -302,7 +302,10 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     crate::report::x_pairwise_par::writer_reads(&rows, in_hit, reading, true, None),
                     "{reading:?}"
                 );
-                assert!(joined.hits.contains(&vec![0, 1]), "{reading:?}");
+                // One hit, its subjects in the order of its HSPs, in which the alignments load
+                // their ids: `-sorthsps 1` (NCBI's SortHspByScoreDescending) puts 1's best first.
+                let hit = if hsps == Some(1) { [1, 0] } else { [0, 1] };
+                assert!(joined.hits.iter().any(|s| s[..] == hit), "{reading:?}");
             }
         }
     }

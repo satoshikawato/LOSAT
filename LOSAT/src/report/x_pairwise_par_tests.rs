@@ -757,14 +757,12 @@ fn the_model_of_the_reads_is_the_writers_group() {
                         let writer =
                             writer_reads(&rows, (joins, joins), reading, tblastx, found_before);
                         assert_eq!(model, writer, "{reading:?} {found_before:?} {tblastx}");
-                        // The subjects that the reads load are those the writer shows.
-                        let mut shown: Vec<usize> = writer
-                            .described
-                            .iter()
-                            .copied()
-                            .chain(0..writer.aligned)
-                            .flat_map(|hit| writer.hits[hit].clone())
-                            .collect();
+                        // The subjects that the reads load are those the writer shows: a line its
+                        // hit's first alone (NCBI's line loads the id of the hit's first Seq-align,
+                        // showdefline.cpp:1096-1127), the alignments each of the hit's.
+                        let lines = writer.described.iter().map(|&hit| writer.hits[hit][0]);
+                        let alignments = writer.hits[..writer.aligned].iter().flatten();
+                        let mut shown: Vec<usize> = lines.chain(alignments.copied()).collect();
                         shown.sort_unstable();
                         shown.dedup();
                         let mut read = model.subjects();

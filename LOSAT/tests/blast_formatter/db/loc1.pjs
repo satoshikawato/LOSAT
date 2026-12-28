@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "loc1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "local id Loc1",
+  "number-of-letters": 105,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-29T00:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49501,
+  "bytes-to-cache": 211,
+  "files": [
+    "loc1.pdb",
+    "loc1.phr",
+    "loc1.pin",
+    "loc1.pog",
+    "loc1.pos",
+    "loc1.pot",
+    "loc1.psq",
+    "loc1.ptf",
+    "loc1.pto"
+  ]
+}

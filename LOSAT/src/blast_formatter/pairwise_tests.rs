@@ -1926,7 +1926,7 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, 1),
+            sorted_read_hits(aligns.into_iter(), sort, false, 1).map(|(read, _)| read),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
@@ -1969,7 +1969,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+            sorted_read_hits(aligns.iter().copied(), sort, false, 1).map(|(read, _)| read),
             read,
             "{sort:?}"
         );
@@ -3054,7 +3054,9 @@ fn sorted_hits_are_named_and_counted_as_the_report_shows_them() {
     assert_eq!(shown_aligns(&pq, (sort, false, 1)), [0, 2]);
     let reads = HitReads::of(&pq, (sort, false, 1), display(1));
     assert_eq!((reads.shown, reads.loaded), (vec![0], vec![2]));
-    let read = |count| sorted_read_hits(pq.aligns.iter().copied(), sort, false, count);
+    let read = |count| {
+        sorted_read_hits(pq.aligns.iter().copied(), sort, false, count).map(|(read, _)| read)
+    };
     assert_eq!(read(1), Some(vec![true, false, true]));
     assert_eq!(read(2), Some(vec![true; 3]));
 }

@@ -328,6 +328,35 @@ fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
     assert!(UnresolvedKey::of(&nameless).is_none());
 }
 
+/// Review 19 H-1 of line RG-F3 item WKF-L3: of the local ids that come in several letter cases,
+/// the first spelling of each; no other id, though its handle joins two spellings.
+#[test]
+fn first_spellings_are_of_local_ids_in_several_letter_cases() {
+    let string = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let gb = |accession: &str| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let ids = [
+        string("loc1"),
+        string("a"),
+        gb("AB000011"),
+        string("Loc1"),
+        string("a"),
+        string("LOC1"),
+        gb("ab000011"),
+        string("x"),
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        string("5"),
+        string("X"),
+    ];
+    assert_eq!(first_spellings(ids.iter()), [&ids[0], &ids[7]]);
+    assert!(first_spellings(ids[..3].iter()).is_empty());
+}
+
 /// Review round 9 M-5 of line RG-F3 item WKF-L3 (cell `c10`): what the scope found for a row's
 /// query id is kept by the id's handle, so of the query Bioseqs `lcl|5` and `lcl|"5"` the rows of
 /// each id find its own, whichever a row asked before; and a database loader's map keeps the OID
@@ -2184,6 +2213,57 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         gated.lookup(held, &gated.id_entry(s2), s2, NameBlockers::Unknown),
         one(1)
     );
+}
+
+/// Review 19 H-2 of line RG-F3 item WKF-L3 (cells `r19_x5_c` and `r19_x5_d`): the XML and JSON
+/// reports look up the first subject id of a hit, and those of its other Seq-aligns only where the
+/// lookup of the query's id found a Bioseq: `gb|ABCDE1.1|NAMEX` then takes the handle's family.
+#[test]
+fn a_query_without_a_bioseq_leaves_the_later_subject_ids_of_a_hit_unasked() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let ids = [
+        "genbank { accession \"ABCDE1\" }",
+        "genbank { name \"NAMEX\", accession \"ABCDE1\", version 1 }",
+        "genbank { accession \"ABCDE1\", version 1 }",
+    ];
+    let seqs = ids.map(|id| {
+        format!(
+            "seq {{ id {{ {id} }}, descr {{ title \"t\" }}, inst {{ repr raw, mol aa, length 3, \
+             seq-data ncbieaa \"MKV\" }} }}"
+        )
+    });
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value).field(member::bioseq_set::SEQ_SET);
+    let subjects = [0, 1, 2].map(|n| Bioseq::of(set.item(n).unwrap().choice().1));
+    let [bare, named, last] = [0, 1, 2].map(|n: usize| subjects[n].ids().next().unwrap());
+    let query = ParsedSeqId::Local(ObjectId::Str(b"q9".to_vec()));
+    let holds = |_: &IdEntry, id: &ParsedSeqId, _: NameBlockers<'_>| {
+        std::ptr::eq(id, &query).then_some(Finds::One(0))
+    };
+    for (held_query, found) in [(false, 2), (true, 1)] {
+        let held = ScopeHeld {
+            subjects: &subjects,
+            queries: &[],
+            queries_hold: if held_query { Some(&holds) } else { None },
+            deflines: &RefCell::default(),
+        };
+        let index = scope_index(&subjects, OwnKeys::of);
+        let mut scope =
+            SubjectScope::with_handles(None, (index, Handles::default()), subjects.len(), None);
+        let rows = [bare, named, last].map(|subject| Some([(None, &query), (None, subject)]));
+        assert!(scope.hit_rows(held, rows.into_iter()));
+        assert_eq!(
+            scope.find_after_queries(held, last),
+            Ok(Ok(Some(Finds::One(found)))),
+            "a query Bioseq: {held_query}"
+        );
+        // A Seq-align that does not read ends the lookups.
+        assert!(!scope.hit_rows(held, [None].into_iter()));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588

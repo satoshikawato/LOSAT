@@ -813,13 +813,13 @@ fn an_error_that_replaces_a_formats_error_fails_the_call_at_its_place() {
 }
 
 // The later search's posts that only its formats' runs alone write (`new_posts`) are its posts
-// that do not repeat one of the first's, a post of several lines whole: the title post of a replaced byte (`Error: (803.7)`, its byte's line and the title, one
-// write) that repeats the first search's goes, and one of another title before it, whose header
-// and byte lines are those of the first search's post, stays whole, also where its title starts
-// like a post's header. A write of several one-line posts (`Warning: ` lines) is each line a post, and a line
-// written in pieces is one post. Until then the later search's lines were matched one by one, so
-// the post of another title kept only its title line (review RV-PR2 finding N2 of line RG-XT item
-// X7-2h).
+// that do not repeat one of the first's, a post of several lines whole: the title post of a
+// replaced byte (`Error: (803.7)`, its byte's line and the title, one write) that repeats the
+// first search's goes, and one of another title before it, whose header and byte lines are those
+// of the first search's post, stays whole, also where its title starts like a post's header. A
+// write of several one-line posts (`Warning: ` lines) is each line a post, and a line written in
+// pieces is one post. Until then the later search's lines were matched one by one, so the post of
+// another title kept only its title line (review RV-PR2 finding N2 of line RG-XT item X7-2h).
 #[test]
 fn the_later_search_adds_its_new_posts_whole() {
     use crate::api::local_blast::{new_posts, Posted};

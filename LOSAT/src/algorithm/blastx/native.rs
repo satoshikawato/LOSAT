@@ -717,12 +717,10 @@ fn run_inner(
             reported: &no_reported,
         },
         // An imported strategy's subjects have no input file (an empty tag).
-        _ => ShownSubjects::Fasta {
-            path: subject_path.unwrap_or(std::path::Path::new("")),
-            parsed: &records_parsed,
-            // Each batch's finds: `check_subject_finds`.
-            seen: Default::default(),
-        },
+        _ => ShownSubjects::of_records(
+            subject_path.unwrap_or(std::path::Path::new("")),
+            &records_parsed,
+        ),
     };
     super::x_timing::run(XRun::Startup, x_t_run);
     let x_t = super::x_timing::lap();
@@ -1039,7 +1037,7 @@ fn run_inner(
                 let numbered_scopes = held_scopes
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before));
-                let found = check_run_finds(
+                let (found, titles) = check_run_finds(
                     &subject_finds,
                     (&records_parsed, subject_records.as_ref()),
                     results,
@@ -1054,7 +1052,9 @@ fn run_inner(
                     &options,
                     queries,
                     &subjects,
-                    &shown_run.with_seen(found.numbered_from(queries_before)),
+                    &shown_run
+                        .with_seen(found.numbered_from(queries_before))
+                        .with_titles(Some(&titles)),
                     results,
                     queries_before,
                     stops,
@@ -1133,6 +1133,7 @@ fn run_inner(
         ),
     }?;
     let x_t = super::x_timing::lap();
+    records_parsed.arrive_at_epilog(0, options.app.name(), xml2.borrow_mut().as_mut());
     report::write_epilog(
         &mut *writer,
         &mut *stderr,
@@ -1507,7 +1508,8 @@ fn skipped_records(
 /// What the scope finds in the place of the `-subject` records that the batch `results` of a run
 /// of the one format `options` reports: the queries ([`check_subject_finds`]), and the records
 /// whose titles the earlier batches' reports made (`RecordsParsed::made_title_finds`, of the lists
-/// in the report's order). `queries`: the batch's, of which `before` are read before it.
+/// in the report's order), and the warnings of the titles that the batch's reports make.
+/// `queries`: the batch's, of which `before` are read before it.
 fn check_run_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     (parsed, records): (&report::RecordsParsed, Option<&SubjectRecords<'_>>),
@@ -1515,7 +1517,10 @@ fn check_run_finds(
     (queries, before, subjects): (&[FastaRecord], usize, &[FastaRecord]),
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     options: &super::args::ResolvedOptions,
-) -> Result<crate::report::query_bioseq::FoundShown> {
+) -> Result<(
+    crate::report::query_bioseq::FoundShown,
+    crate::report::made_titles::TitleTexts,
+)> {
     let refusals = &mut [crate::api::local_blast::FormatRefusal::FailsCall][..];
     let of_records = (&parsed.subjects[..], records);
     let mut found = check_subject_finds(
@@ -1529,8 +1534,8 @@ fn check_run_finds(
     report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
     let formats = std::slice::from_ref(options);
     let of_call = (queries, before, subjects);
-    parsed.made_title_finds(&mut found, of_call, results, formats, refusals)?;
-    Ok(found)
+    let titles = parsed.made_title_finds(&mut found, of_call, results, formats, refusals, None)?;
+    Ok((found, titles))
 }
 
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch

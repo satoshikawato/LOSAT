@@ -259,6 +259,7 @@ fn search_records(
         parsed: &records_parsed,
         // Each batch's finds (`write_run`).
         seen: Default::default(),
+        titles: None,
     };
     // The errors of a `-subject` search (`native::run_inner`).
     let search_error = |error: anyhow::Error| -> anyhow::Error {
@@ -1115,14 +1116,17 @@ fn write_run(
             }
             _ => Default::default(),
         };
-        // The records in whose place the scope gives one whose title was made before.
+        // The records in whose place the scope gives one whose title was made before, and the
+        // warnings of the titles that the first format's reports make.
+        let mut made_titles = crate::report::made_titles::TitleTexts::default();
         if let (ShownSubjects::Fasta { parsed, .. }, None) = (shown, database) {
-            parsed.made_title_finds(
+            made_titles = parsed.made_title_finds(
                 &mut found,
                 (queries, queries_before, subjects),
                 results,
                 resolved,
                 &mut *refusals,
+                Some(query_records),
             )?;
         }
         let shown = shown.with_seen(found.numbered_from(queries_before));
@@ -1205,6 +1209,7 @@ fn write_run(
                 .and_then(crate::report::serial::SerialFormat::of)
                 .is_some();
             let warns = !warned;
+            let shown = shown.with_titles(warns.then_some(&made_titles));
             // A later format that writes the queries' warnings where the first, a structured
             // one, does not, writes its standard error of the batch's reports to its own
             // receiver (`later`): one whose report stops has given what it wrote until then, and
@@ -1486,6 +1491,9 @@ fn write_run(
         } else {
             &mut quiet
         };
+        if let ShownSubjects::Fasta { parsed, .. } = &shown {
+            parsed.arrive_at_epilog(index, options.app.name(), documents[index].as_mut());
+        }
         let ended = report::write_epilog(
             writer,
             warnings,

@@ -1,1 +1,0 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a hit that shows several Bioseqs, of which the sort of -sorthits or -sorthsps (1 to 4) puts another first than the archive does, where NCBI BLAST+ names the hit by the first after the sort are not supported by LOSAT's BLAST_FORMATTER

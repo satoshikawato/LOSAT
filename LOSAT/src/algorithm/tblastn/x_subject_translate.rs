@@ -1134,7 +1134,7 @@ pub(super) fn x_packed_lean_plan(
     Ok(Arc::new(XSubjectPlan {
         frames,
         buffers,
-        home: XPlanHome::Once,
+        own: true,
     }))
 }
 

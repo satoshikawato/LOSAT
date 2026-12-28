@@ -36,7 +36,7 @@
 //! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread
 //! is LOSAT's at any `-num_threads`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
 
 use super::prelim_subject::{chunk_hsp_list, PrelimSubject, ScanBatch};
@@ -54,12 +54,12 @@ use crate::utils::threading::SearchPool;
 /// The index's seeds of one query batch or query chunk (`CIndexedDb_New` after `DoPreSearch`, or
 /// `CIndexedDb_Old`): the index, the OIDs of the database's ordinal ids, the batch's
 /// concatenated query and lookup segments, the search options, the number of the search among
-/// the index's searches (from 1; 0 for a batch or query chunk without a valid context: NCBI does
-/// not search such a batch, see `IndexSeeds::new` for a chunk), whether the search reaches each
-/// volume (a database sequence of it is searched), each index volume's seeds once searched for
-/// this search (or the refusal of its search, which is kept when a reader reaches the volume),
-/// LOSAT's refusal of the search, the first by volume and kind, and where NCBI's search throws:
-/// the ordinal id of the first searched sequence that it does not reach, and the exception.
+/// the index's searches (from 1; 0 for a batch without a valid context, which NCBI does not
+/// search; a query chunk without one has its number), whether the search reaches each volume (a
+/// database sequence of it is searched), each index volume's seeds once searched for this search
+/// (or the refusal of its search, which is kept when a reader reaches the volume), LOSAT's refusal
+/// of the search, the first by volume and kind, and where NCBI's search throws: the ordinal id of
+/// the first searched sequence that it does not reach, and the exception.
 pub(super) struct IndexSeeds<'a> {
     index: &'a LoadedIndex,
     oids: OidMap<'a>,
@@ -201,7 +201,7 @@ impl<'a> IndexSeeds<'a> {
                 Err(Unread {
                     thrown: Some(thrown),
                     ..
-                }) => {
+                }) if !self.index.old_style => {
                     let reached = self.oids.ordinals_in(
                         volume.start_oid,
                         volume.start_oid.saturating_add(volume.n_oids),

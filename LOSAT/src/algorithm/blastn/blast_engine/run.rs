@@ -14580,7 +14580,11 @@ fn search_query_chunks(
     // failures, D13 negative-pair gap refusal, and post-loop traceback setup checks; BLASTN
     // disables the re-split stop (approved exception 1 of PD-LOSAT-NCBI-DEFECTS).
     let program = args.app().name();
-    let read_fails = context_statistics::split_read_fails(subjects);
+    let read_fails = context_statistics::split_search_read_fails(
+        args,
+        subjects,
+        batching.split.negative_chunk_size(),
+    );
     let setup_checks = context_statistics::gap_align_setup_checks(args, subjects, false);
     let mut steps = SplitBatchSteps::new(
         program,

@@ -405,6 +405,21 @@ pub(super) fn split_read_fails(subjects: SubjectSource<'_>) -> Option<ReadFails>
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1425
+/// `split_read_fails` for the search of the chunks: with a MegaBLAST database index, a sequence
+/// file that cannot be opened is left to the chunk's own search, because NCBI asks the index about
+/// a sequence before it reads it, and the index's exception may come first (`IndexSeeds::end`). A
+/// negative CHUNK_SIZE keeps the read error, which comes before the refusal of its gaps
+/// (`SplitBatchSteps::before_search`).
+pub(super) fn split_search_read_fails(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    negative_chunk_size: bool,
+) -> Option<ReadFails> {
+    let left_to_search = args.megablast_index_loaded.is_some() && !negative_chunk_size;
+    split_read_fails(subjects).filter(|&fails| !(left_to_search && fails == ReadFails::Search))
+}
+
 /// The read error corresponding to `split_read_fails(subjects)` when `SplitBatchSteps::before_read`
 /// returns `ChunkStep::End`.
 pub(super) fn split_read_error(subjects: SubjectSource<'_>) -> Option<anyhow::Error> {

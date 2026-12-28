@@ -743,9 +743,8 @@ impl SubjectPasses<'_> {
                         })
                     }
                 };
-                // NCBI's search ends where the MegaBLAST database index throws: only a read error
-                // of a sequence before that place comes before the index's error
-                // (`IndexSeeds::failure`).
+                // NCBI's search ends where the MegaBLAST database index throws: no read error of a
+                // sequence from there on is reported (`IndexSeeds::failure`).
                 let searched = match self.prelim_batch.mb_index {
                     Some(index) if searched.is_err() && index.failure().is_some() => {
                         database::first_read_error(database, index.end()).map_or(Ok(()), Err)

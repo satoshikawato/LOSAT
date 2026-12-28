@@ -265,3 +265,67 @@ fn a_later_search_of_a_short_old_style_index_throws_past_its_sequences() {
     let index = loaded(true, &[(path, 3)]);
     assert_eq!([index.next_search(), index.next_search()], [1, 2]);
 }
+
+/// LOSAT refuses a new-style volume that ends inside its sections where the search reaches it, before
+/// the exception of a later volume (version 7); a search with no sequence of the volume does not
+/// read it.
+#[test]
+fn a_new_style_volume_that_losat_does_not_read_is_refused_where_the_search_reaches_it() {
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let letters = crate::dbindex::test_letters(300, 7);
+    let fasta = format!(">s1\n{letters}\n>s2\n{letters}\n");
+    let (_dir, good) = crate::dbindex::test_volume("nrefused", &fasta, &options);
+    let [cut, bad] = ["cut.idx", "bad.idx"].map(|name| good.with_file_name(name));
+    let mut bytes = std::fs::read(&good).unwrap();
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    bytes[..4].copy_from_slice(&7u32.to_le_bytes());
+    std::fs::write(&bad, bytes).unwrap();
+    let index = loaded(false, &[(&cut, 2), (&bad, 2)]);
+    let query: Vec<u8> = letters
+        .bytes()
+        .map(|letter| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8)
+        .collect();
+    let contexts = [QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: query.len(),
+        masks: Vec::new(),
+    }];
+    let search_options = SearchOptions {
+        word_size: 28,
+        two_hits: 0,
+    };
+    let second_volume = crate::seqdb::filter::OidFilter::new(vec![0b1100], 4);
+    for (oids, num_seqs, end) in [
+        (OidMap::unrestricted(), 4, 2),
+        (OidMap::restricted(&second_volume), 2, 0),
+    ] {
+        let mut seeds = IndexSeeds::new(
+            &index,
+            oids,
+            &query,
+            &contexts,
+            &[true],
+            search_options,
+            None,
+            index.next_search(),
+            num_seqs,
+        );
+        seeds.search_volumes(&SearchPool::x_serial());
+        assert_eq!(seeds.end(), end);
+        assert!((0..num_seqs).all(|ordinal| !seeds.has_seeds(ordinal)));
+        let refusal = seeds.check("BLASTN").err().map(|error| error.to_string());
+        assert_eq!(refusal.is_some(), end == 2, "{refusal:?}");
+        if let Some(refusal) = refusal {
+            assert!(
+                refusal.contains(&format!(
+                    "a MegaBLAST index volume that LOSAT does not read ({}: ",
+                    cut.display()
+                )),
+                "{refusal}"
+            );
+        }
+    }
+}

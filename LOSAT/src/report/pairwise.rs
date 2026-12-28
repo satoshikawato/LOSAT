@@ -7201,7 +7201,7 @@ impl<'a> AnchoredFinds<'a> {
                             num_alignments,
                             group,
                             rows(q_idx),
-                            (parsed, self.found),
+                            (parsed, self.found, loads),
                             is_query,
                             &[],
                             super::query_anchored::FoundMolecules::default(),

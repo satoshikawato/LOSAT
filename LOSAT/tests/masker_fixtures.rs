@@ -2055,6 +2055,17 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
     },
+    // Review 18 H-1: `-outfmt "17 SR"` of an archive with a hit of a subject that no Bioseq
+    // holds: NCBI reads that reference's length from a null handle, after the records of the
+    // queries before. LOSAT writes those records and refuses.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Vl_17",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "at the @SQ line of the subject as a SAM reference",
+    },
     // Item 6j: the tables of the item 6h archives where NCBI has no result at a row of a subject
     // that no Bioseq holds: the accession (sacc; the default -outfmt 10's saccver), the frame of
     // a minus-strand tblastx subject row whose alignment block opens (a null pointer with a stack

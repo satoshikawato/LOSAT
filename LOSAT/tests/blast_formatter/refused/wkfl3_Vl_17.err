@@ -1,0 +1,1 @@
+Error: subject Seq-id lcl|a, by which NCBI BLAST+'s scope gets no Bioseq; NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary, which is not supported by LOSAT's blastn

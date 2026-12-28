@@ -130,12 +130,17 @@ impl AnswerBatch<'_> {
             return Ok(posts);
         }
         let own = std::slice::from_ref(format);
+        // The finds of the scope that the format's run keeps.
+        let xml = matches!(format, BlastnOutputFormat::Xml);
+        let all_seen = (self.seen).in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+            false, xml,
+        ));
         let gapped = !self.args.ungapped;
         let prefetch_format = format.prefetch_format();
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         // The batch's finds, numbered as `hit_lists`.
-        let seen = self.seen.narrow(self.span.clone());
+        let seen = all_seen.narrow(self.span.clone());
         let read = database::batches_prefetch(
             prefetch_format,
             (hit_lists, Some(titles)),
@@ -149,7 +154,7 @@ impl AnswerBatch<'_> {
                 .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(
                     own,
                 ))
-                .finding(self.seen, self.span.clone());
+                .finding(all_seen, self.span.clone());
             let loads = database.batch_prefetch(
                 (titles, run),
                 database::LoadedBefore {
@@ -173,7 +178,7 @@ impl AnswerBatch<'_> {
                 places: true,
                 ..database::QueryFetches::of(
                     (database, titles),
-                    (run, self.seen),
+                    (run, all_seen),
                     Some(format.report_format()),
                     (
                         shared::RowLookups::None,

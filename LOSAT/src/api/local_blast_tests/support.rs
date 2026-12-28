@@ -619,7 +619,9 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
 /// warning the receiver holds, and the format stops as its run alone. There outfmt 0 and 1 beside
 /// outfmt 8 refuse the whole call in the programs whose formats take one throw answer
 /// (`FormatThrow::and`, `ThrowRefusal::Mixed`; of this helper's programs BLASTN, not BLASTP): the
-/// run of outfmt 8 alone goes on, theirs stop (exit status 255 in NCBI BLAST+ 2.17.0).
+/// run of outfmt 8 alone goes on, theirs stop (exit status 255 in NCBI BLAST+ 2.17.0). Outfmt 5's
+/// scope keeps the queries of the batches before, so its prefetch does not fail in either file
+/// (blast_format.cpp:2295-2314).
 pub(super) fn assert_later_prefetch_leaves_found_queries_out(
     program: &str,
     database: &str,
@@ -671,6 +673,11 @@ pub(super) fn assert_later_prefetch_leaves_found_queries_out(
             );
             assert_formats_as_alone(&argv, &[("8", false), (outfmt, fails)]);
         }
+        // Outfmt 5's scope holds the earlier batch's query too, beside outfmt 8's and alone.
+        let (refused, later) = assert_receivers_as_alone(&argv, &["8", "5"]);
+        assert_eq!(refused, [None, None], "{program}, {name}, outfmt 5");
+        assert_eq!(later[1], b"", "{program}, {name}, outfmt 5's receiver");
+        assert_formats_as_alone(&argv, &[("8", false), ("5", false)]);
     }
 }
 

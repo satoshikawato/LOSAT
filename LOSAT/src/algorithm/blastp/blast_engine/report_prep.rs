@@ -2152,7 +2152,7 @@ pub(super) fn prefetch_reported_subjects(
                             &scope,
                             xml_before.as_ref(),
                             reports_unchanged_by_load_throws,
-                            titles.seen(),
+                            titles.seen().in_scope(hit_loads.scope()),
                         );
                         // NCBI's prefetch reads psiblast's whole traceback hit lists, also beyond
                         // `-max_target_seqs` (`ListedTitles::batch_prefetch_posts`).
@@ -3216,7 +3216,8 @@ fn other_batch_prefetch_posts(
         .batches
         .report_read(span.start, prep.ranges.batch_base())
         .batch;
-    let queries = batch_prefetch_queries((&span, number), &scope, None, unchanged, titles.seen());
+    let seen = titles.seen().in_scope(walk.scope());
+    let queries = batch_prefetch_queries((&span, number), &scope, None, unchanged, seen);
     let traceback = own
         .psiblast_prefetched
         .map(|ranks| ranks[span.clone()].concat());

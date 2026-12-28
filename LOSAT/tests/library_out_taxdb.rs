@@ -406,6 +406,18 @@ fn an_archive_after_other_formats_saves_the_messages_of_the_archive_alone() {
     run_multi_format_child("archive_titles", "good", &[]);
 }
 
+/// The archive as a later search of a library call (line LIB-SESSION): psiblast's `[5, 11]` at two
+/// rounds is two searches (outfmt 5 cuts the lists before the PSSM, the archive keeps them whole),
+/// which read one taxonomy database. Where its files write a text as they open (`bad_magic`), the
+/// later search's archive saves it as the command line's run of `-outfmt 11` does, and the call's
+/// diagnostics hold it once, as the run of `-outfmt 5`. It pins that a search that stands for a
+/// run of its own takes the opening's texts again; the openings are counted in
+/// `api/local_blast_tests/scope_spans.rs`.
+#[test]
+fn an_archive_searched_apart_saves_the_text_of_the_opening() {
+    run_multi_format_child("archive_apart", "bad_magic", &[]);
+}
+
 /// `left` and `right` from their first line that differs, a few lines of each.
 fn first_difference(left: &[u8], right: &[u8]) -> String {
     let (left, right) = (text(left), text(right));
@@ -831,6 +843,56 @@ fn multi_format_taxdb_child() {
                     }
                 }
             }
+        }
+        "archive_apart" => {
+            // Against the command line's own runs: the archive names LOSAT's version and the
+            // `-db` path, so its bytes cannot be frozen.
+            use losat::api::{read_inputs, run_collect, validate, Inputs};
+            let db = db_dir.join("x16_taxid");
+            let query_file = db_dir.join("x16_taxid_q2.faa");
+            let options = ["-num_iterations", "2", "-num_threads", "1"];
+            let alone = |outfmt: &str| {
+                let mut argv = words(&["psiblast", "-query"]);
+                argv.extend([query_file.clone().into(), "-db".into(), db.clone().into()]);
+                argv.extend(words(&options));
+                argv.extend(words(&["-outfmt", outfmt]));
+                let taxdb = std::env::var_os("BLASTDB").unwrap();
+                let here = std::env::current_dir().unwrap();
+                let run = run_binary_in(Path::new(BIN), &here, &argv, &[("BLASTDB", taxdb)]);
+                assert_eq!(
+                    run.status.code(),
+                    Some(0),
+                    "{argv:?}: {}",
+                    text(&run.stderr)
+                );
+                run
+            };
+            let (xml, archive) = (alone("5"), alone("11"));
+            // The archive breaks the message's string over two lines.
+            let saved = |archive: &[u8]| {
+                text(archive)
+                    .replace('\n', "")
+                    .matches(bad_magic_msg)
+                    .count()
+            };
+            assert_eq!(saved(&archive.stdout), 1, "the command line's archive");
+            assert_eq!(text(&xml.stderr).matches(bad_magic_msg).count(), 1);
+
+            let search = validate(Program::Psiblast, &options).unwrap();
+            let (queries, _) = read_inputs(&search, &fs::read(&query_file).unwrap(), b"").unwrap();
+            let inputs = Inputs::database(&queries, db.to_str().unwrap());
+            let call = run_collect(&search, inputs, &["5", "11"]).unwrap();
+            assert!(
+                call.reports[0].bytes == xml.stdout,
+                "[5, 11] outfmt 5 vs the command line's: {}",
+                first_difference(&call.reports[0].bytes, &xml.stdout)
+            );
+            assert!(
+                call.reports[1].bytes == archive.stdout,
+                "[5, 11] archive vs the command line's: {}",
+                first_difference(&call.reports[1].bytes, &archive.stdout)
+            );
+            assert_eq!(text(&call.diagnostics), text(&xml.stderr));
         }
         "archive_titles" => {
             // Rows `db.tchar.*.11` of the five programs: two queries, one batch, whose Seq-aligns

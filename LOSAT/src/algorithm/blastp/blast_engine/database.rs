@@ -33,6 +33,7 @@ use crate::algorithm::blastp::hsp::BlastCompoHeap;
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database as shared;
 pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Read};
+use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -88,9 +89,14 @@ const BLOCK_BYTES: u64 = 1 << 20;
 /// round). No NCBI counterpart (as `BLOCK_BYTES`).
 const BLOCKS_PER_THREAD: usize = 8;
 
+/// The BLASTP (and psiblast) database of a call (line LIB-SESSION `Held`,
+/// `api::held::HeldDatabases`): opened by the call's first search and read by each later one
+/// (`BlastpDatabase::open_held`).
+pub(crate) type HeldBlastp = HeldDatabase<BlastpDatabase>;
+
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
-pub(super) struct BlastpDatabase {
+pub(crate) struct BlastpDatabase {
     db: SeqDb,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
@@ -110,6 +116,41 @@ pub(super) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
+}
+
+impl SearchDatabase for BlastpDatabase {
+    const SEQTYPE: SeqType = SeqType::Protein;
+
+    fn db(&self) -> &SeqDb {
+        &self.db
+    }
+
+    fn db_mut(&mut self) -> &mut SeqDb {
+        &mut self.db
+    }
+
+    fn db_name(&self) -> &[u8] {
+        &self.name
+    }
+
+    fn taxdb_mut(&mut self) -> &mut shared::TaxdbRun {
+        &mut self.taxdb
+    }
+
+    /// `program` and `rps_units` (none: the library runs no RPS-BLAST) are the opening's;
+    /// `rps_state` is made again.
+    fn begin_own_fields(&mut self) {
+        let Self {
+            db: _,
+            name: _,
+            taxdb: _,
+            formatter_reads: _,
+            program: _,
+            rps_units: _,
+            rps_state,
+        } = self;
+        *rps_state = Default::default();
+    }
 }
 
 /// rpsblast's search units of its database (`rps_search::volumes::RpsUnits`): the run's options
@@ -493,14 +534,6 @@ impl BlastpDatabase {
         self
     }
 
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(super) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
-        self
-    }
-
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
@@ -608,7 +641,7 @@ impl BlastpDatabase {
         profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
+        let mut db = shared::open_database(name, Self::SEQTYPE, settings, program)?;
         shared::restrict_database(
             &mut db,
             name,
@@ -628,6 +661,34 @@ impl BlastpDatabase {
             rps_units: None,
             rps_state: Default::default(),
         })
+    }
+
+    /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
+    /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`,
+    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes;
+    /// `first_query_ordinal` is the run's place of the search's first query.
+    pub(super) fn open_held(
+        held: &mut HeldBlastp,
+        name: &[u8],
+        first_query_ordinal: usize,
+        settings: &ApplicationSettings,
+        program: &'static str,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        profiles: crate::seqdb::SearchProfiles,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> Result<Self> {
+        // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, _| {
+                Self::open_restricted(name, settings, program, list, mask, profiles, diagnostics)
+            },
+        )
     }
 
     /// The formatter's opening of each name of the database, with the database masking `option`
@@ -4692,23 +4753,31 @@ impl ListedTitles<'_> {
     /// `shared::batch_title_posts`), and where each batch's prefetch loads its subjects
     /// (`prefetch`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
-    /// (`SeqDb::replaced_titles`).
+    /// (`SeqDb::replaced_titles`), where the loads are noted for a later call of the run that meets
+    /// one (`SeqDb::note_prefetch`; `later_reads`: `BlastpArgs::one_query_batch`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         prefetch: bool,
+        later_reads: bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let mut posts = Vec::new();
-        if !db.replaced_titles() {
+        let replaced = db.replaced_titles();
+        let notes_loads = prefetch && later_reads;
+        if !replaced && !notes_loads {
             return Ok(posts);
         }
         for (batch, number) in batches {
             let aligned = self
                 .listed
                 .seq_align_reads(hit_lists.get(batch.clone()).unwrap_or_default());
+            if !replaced {
+                db.note_prefetch(aligned);
+                continue;
+            }
             // Whether the batch posts the call's warning of a UTF8String header on the
             // diagnostics: its read, where no load of the model posted it before
             // (`SeqDb::utf8_read_posts`).

@@ -530,11 +530,10 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
             hits: None,
             observer: None,
         };
-        crate::api::local_blast::run_local_database_blastx(
-            args,
+        super::support::search_database_alone(
+            crate::cli::Commands::Blastx(args),
             &queries,
             &crate::api::QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
     };

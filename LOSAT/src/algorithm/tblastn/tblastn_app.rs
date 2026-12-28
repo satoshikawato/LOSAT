@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::{prefetch_queries, CallReads, TblastnDatabase};
+use super::database::{prefetch_queries, CallReads, HeldTblastn, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -926,6 +926,7 @@ fn splits_db(args: &TblastnArgs, resolved: &ResolvedTblastnArgs, total_length: u
 /// tblastn_app.cpp:226, 241-270, 307; NCBI BLAST+ 2.17.0 writes the object manager's stop with
 /// `-dbsize` and a list that keeps no sequence, with a database list whose lengths overflow, with
 /// a database named `n/a`: line RG D3-1 fix 4).
+/// A library call's searches share the database in `held` (`TblastnDatabase::open_held`).
 fn open_search_database(
     args: &mut TblastnArgs,
     resolved: &ResolvedTblastnArgs,
@@ -933,6 +934,7 @@ fn open_search_database(
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     joins_scope: bool,
     outputs: &mut ReportOutputs<'_>,
+    held: &mut HeldTblastn,
 ) -> Result<Option<TblastnDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
     // The database of `-db` is opened after the options are processed, before
@@ -942,18 +944,17 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let database = super::database::TblastnDatabase::open_restricted(
+            let database = super::database::TblastnDatabase::open_held(
+                held,
                 &name,
+                args.first_query_ordinal,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
-                ),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
             )?
             .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
@@ -1079,6 +1080,8 @@ fn search_cli(
         &settings,
         joins_scope,
         outputs,
+        // The run's one search of the command line.
+        &mut HeldTblastn::default(),
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:194-238
     // `-in_pssm` (PSI-TBLASTN): the PSSM's Bioseq is the one query, read with the options; no
@@ -1455,11 +1458,14 @@ fn read_formats(
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
+/// The searches of one run (a library call or a run of LOSAT Web) share their database (`held`,
+/// `api::held`): every search of the run reads the database that its first opened.
+pub(crate) fn run_local_database(
     args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
@@ -1485,7 +1491,7 @@ pub fn run_local_database(
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            search_formats_database(args, query_records, query_end, settings, outputs)
+            search_formats_database(args, query_records, query_end, settings, held, outputs)
         },
     )
 }
@@ -1496,6 +1502,7 @@ fn search_formats_database(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -1530,7 +1537,7 @@ fn search_formats_database(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| search_database(args, query_records, query_end, settings, outputs),
+        |args, outputs| search_database(args, query_records, query_end, settings, held, outputs),
     )
 }
 
@@ -1540,6 +1547,7 @@ fn search_database(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
@@ -1571,22 +1579,49 @@ fn search_database(
         &settings,
         joins_scope,
         outputs,
+        &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let searched = search_opened_database(
+        &args,
+        resolved,
+        &outfmts,
+        &database,
+        query_records,
+        query_end,
+        outputs,
+    );
+    // The call's later searches read the database (`api::held`), after an error too: what the
+    // search changed in it is given back before the next, but for a later query batch
+    // (`HeldDatabase::open`).
+    held.give_back(database);
+    searched
+}
+
+/// `search_database` from the opened database `database` on.
+fn search_opened_database(
+    args: &TblastnArgs,
+    resolved: ResolvedTblastnArgs,
+    outfmts: &[i32],
+    database: &TblastnDatabase,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     // `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No subject
     // record holds an id (the database's sequences are checked against the query's,
     // `QueryScopes`).
     if let Some(psi) = resolved.pssm.clone() {
         return search_pssm_query(
-            &args,
+            args,
             resolved,
             &psi,
-            &outfmts,
+            outfmts,
             None,
             &[],
             &crate::blastinput::seq_range::Placements::default(),
             None,
-            Some(&database),
+            Some(database),
             outputs,
         );
     }
@@ -1600,20 +1635,20 @@ fn search_database(
     }
     let batch_size = before_prolog(&[], None, outputs.diagnostics)?;
     let mut resolved = resolved;
-    open_database_at_formatter(&args, &mut resolved, Some(&database), outputs)?;
+    open_database_at_formatter(args, &mut resolved, Some(database), outputs)?;
     outputs.xinclude_check(args.out.as_deref())?;
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     database.read_at_formatter()?;
     search(
-        &args,
+        args,
         resolved,
         batch_size,
         QueryInputs::Records(query_records, query_end.reading()),
         &[],
         &crate::blastinput::seq_range::Placements::default(),
         None,
-        Some(&database),
+        Some(database),
         outputs,
     )
 }

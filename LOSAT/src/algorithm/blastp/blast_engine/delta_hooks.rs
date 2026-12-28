@@ -585,11 +585,16 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let mut database =
-            open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
-                .ok_or_else(|| {
-                    anyhow!("LOSAT internal error: deltablast opened no domain database")
-                })?;
+        let mut database = open_search_database(
+            &args,
+            &mut resolved,
+            None,
+            settings,
+            &mut outputs,
+            archive,
+            &mut super::HeldBlastp::default(),
+        )?
+        .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?;
         // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
         // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
         // the domain database's (the domain search's, a domain section's): the two databases have

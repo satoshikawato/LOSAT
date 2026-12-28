@@ -4,6 +4,7 @@
 //! and protein alignment algorithms, including:
 //! - Diagnostic counters for tracking pipeline statistics
 //! - The search of an NCBI BLAST database (`-db`): opening, reader errors, stored titles
+//! - The `-db` database that the searches of a run share (`held_database`)
 //! - The subjects of the tabular reports with a field list (`report::tabular`)
 //! - A `-db` search's database read where it is searched (`x_db_stream`)
 //! - Mask helpers (`masks`)
@@ -24,6 +25,7 @@ pub mod diagnostics;
 // and BLASTX share (series NP, M4b-3b).
 pub(crate) mod hard_chunk_scan;
 pub(crate) mod hard_chunk_walk;
+pub(crate) mod held_database;
 pub(crate) mod masks;
 pub(crate) mod query_batch_tables;
 pub(crate) mod tabular;

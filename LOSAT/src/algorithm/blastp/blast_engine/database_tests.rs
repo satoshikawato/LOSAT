@@ -2510,6 +2510,17 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             every_loaded,
         )
         .unwrap();
+    // Its load is noted for a later call of the run only (`SeqDb::note_prefetch`), of a batch
+    // that prefetches: the search of a run's one call makes no model of NCBI's caches.
+    for (prefetch, later_reads) in [(false, true), (true, false), (true, true)] {
+        let database =
+            BlastpDatabase::open(&name, &ApplicationSettings::default(), "BLASTP").unwrap();
+        let batch = [(&(0..1), Some(0))];
+        let posts = titles.title_posts(&database, &hit_lists, batch, prefetch, later_reads);
+        assert!(posts.unwrap().is_empty());
+        let noted = database.seqdb().has_title_caches();
+        assert_eq!(noted, prefetch && later_reads);
+    }
     // The subject with the bad byte: read as `#`, and rejected when it is reported.
     let mut bad = BlastpHitList::new(10);
     bad.update(list(9));
@@ -2558,7 +2569,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         )
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false, false)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
@@ -2566,7 +2577,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
           string at byte 24\np10 l\xe9st protein\n";
     assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false, false)
         .unwrap()
         .is_empty());
     // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
@@ -2583,12 +2594,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true, false)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1.text(), [post, post].concat());
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true, false)
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);

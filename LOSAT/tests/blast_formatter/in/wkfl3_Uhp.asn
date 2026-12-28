@@ -6,12 +6,75 @@ Blast4-archive ::= {
       service "plain",
       queries bioseq-set {
         seq-set {
-seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } }
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              title "query one"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 105,
+              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            }
+          }
         }
       },
-      subject sequences { { id { genbank { accession "ABCDE5", version 1 } }, descr { title "TITLE zero" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRWLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { genbank { accession "ABCDE1", version 1 } }, descr { title "TITLE one" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { embl { accession "ABCDE1", version 1 } }, descr { title "TITLE two" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } } },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "ABCDE5",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE zero"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRWLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "ABCDE1",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE one"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            embl {
+              accession "ABCDE1",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE two"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        }
+      },
       algorithm-options {
         {
           name "EvalueThreshold",
@@ -98,7 +161,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "ABCDE5", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "ABCDE5",
+              version 1
+            }
+          },
           starts {
             0,
             0
@@ -152,7 +221,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "ABCDE1", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "ABCDE1",
+              version 1
+            }
+          },
           starts {
             0,
             0
@@ -206,7 +281,13 @@ seq { id { local str "q1" }, descr { title "query one" }, inst { repr raw, mol a
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", embl { accession "ABCDE1", version 1 } },
+          ids {
+            local str "q1",
+            embl {
+              accession "ABCDE1",
+              version 1
+            }
+          },
           starts {
             0,
             0

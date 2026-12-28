@@ -4765,7 +4765,8 @@ impl ListedTitles<'_> {
         let db = database.seqdb();
         let mut posts = Vec::new();
         let replaced = db.replaced_titles();
-        if !replaced && !(prefetch && later_reads) {
+        let notes_loads = prefetch && later_reads;
+        if !replaced && !notes_loads {
             return Ok(posts);
         }
         for (batch, number) in batches {

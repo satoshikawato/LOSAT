@@ -1713,9 +1713,10 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
 }
 
 /// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`) and whose
-/// pattern positions (`FormatObserver::phi_pattern_positions`) it is given.
+/// pattern positions (`FormatObserver::phi_pattern_positions`) it is given, and whether a list
+/// restricted the database of each `FormatObserver::database_subjects`.
 #[derive(Default)]
-struct Stats(Vec<usize>, Vec<usize>);
+struct Stats(Vec<usize>, Vec<usize>, Vec<bool>);
 
 impl FormatObserver for Stats {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
@@ -1728,6 +1729,10 @@ impl FormatObserver for Stats {
 
     fn phi_pattern_positions(&mut self, query: usize, _positions: Vec<u64>) {
         self.1.push(query);
+    }
+
+    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>, listed: bool) {
+        self.2.push(listed);
     }
 }
 
@@ -1771,6 +1776,7 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
                     if let Some(observer) = outputs.observer.as_deref_mut() {
                         observer.query_stats(query, XmlStats::NONE);
                         observer.phi_pattern_positions(query, vec![1]);
+                        observer.database_subjects(Vec::new(), query == 0);
                     }
                     if let Some(hits) = outputs.hits.as_deref_mut() {
                         hits(std::sync::Arc::new(Vec::new()));
@@ -1790,6 +1796,7 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
         assert_eq!(lists, 2, "{before:?}: each hit list once");
         assert_eq!(stats.0, [0, 1], "{before:?}: each query's statistics once");
         assert_eq!(stats.1, [0, 1], "{before:?}: each query's positions once");
+        assert_eq!(stats.2, [true, false], "{before:?}: each database event as given");
     }
 }
 

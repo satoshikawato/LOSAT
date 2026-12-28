@@ -11267,8 +11267,11 @@ fn a_record_found_as_a_query_that_another_repeats_is_refused() {
         ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.1|KCNA", "!"),
         ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|KCNA", "0!"),
         ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.2|KCNA", "0"),
-        // A repeat in the same handle is one sequence to NCBI too.
-        ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|", "00"),
+        // A repeat in the same handle is one sequence to NCBI, which shows the first for both (NCBI
+        // BLAST+ 2.17.0 blastn -outfmt "6 qseqid sseqid slen stitle", BATCH_SIZE=1: two lines
+        // `gi|91011|gb|KCW91004.1| gi|91011|gb|KCW91004.1| 450 N/A`). LOSAT holds the record's id in
+        // both queries then, and refuses a record that several queries find, as before the item.
+        ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|", "0!"),
         // Two other queries' ids.
         (
             "gi|91011|gb|KCW91004.1| gb|KCW91010.1| gb|KCW91010.1|KCNA",

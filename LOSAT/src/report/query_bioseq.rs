@@ -1538,7 +1538,8 @@ impl FoundShown {
     /// found query is then written whole, [`FoundFrom::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries as [`OfSeveral`] says, a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
-    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
+    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB, or the earlier one
+    /// that BLASTN's DUST bound the id to, [`Self::dusts_first`]). Noted into the
     /// notes that `to` names ([`NoteTo`]). The callers pass a `display`; only the tests pass none.
     pub(crate) fn note_described<'r>(
         &mut self,
@@ -1563,14 +1564,26 @@ impl FoundShown {
         let held = (&record, skipped);
         let holders = self.span_holders(span.clone(), known.clone(), held)?;
         let found = holders.index.display_found(keys);
-        let holder = holders
-            .taken((found, display), held, several)
-            .or_else(|refused| {
-                let alike = self.alike_holder(display, (span, known), held);
-                let weak = found.is_some_and(crate::seqid::relation::Found::weak);
-                alike.map(|holder| (holder, weak)).ok_or(refused)
-            })?;
+        let taken = holders.taken((found, display), held, several);
         let record = |holder| holder_record(holder, first, &record, skipped);
+        // Where LOSAT does not write the first added, DUST may have bound the id to an earlier query.
+        let written = |&(holder, _): &(usize, bool)| {
+            holder < SKIPPED_HOLDER && !record(holder).is_some_and(QueryRecordRef::is_apart)
+        };
+        let holder = match taken.as_ref().is_ok_and(written) {
+            true => taken?,
+            false => {
+                let bound = self.dusts_first(display, (span.clone(), known.clone()), held);
+                match bound {
+                    Some(bound) => (bound, true),
+                    None => taken.or_else(|refused| {
+                        let alike = self.alike_holder(display, (span, known), held);
+                        let weak = found.is_some_and(crate::seqid::relation::Found::weak);
+                        alike.map(|holder| (holder, weak)).ok_or(refused)
+                    })?,
+                }
+            }
+        };
         self.note_display_holder(
             (query, ordinal),
             (holder, display),
@@ -1976,7 +1989,8 @@ impl FoundShown {
     /// the caller's batch reads on in the holders of the batches before
     /// ([`DisplayReports::read_span`]), one that ends before is read for this lookup alone. Each
     /// such lookup once for the run ([`DisplayReports::read_picks`]).
-    /// `Err` where the caller does not hold the whole span.
+    /// `Err` where the caller does not hold the whole span, but where no record of it holds the id,
+    /// which the scope's keys tell.
     fn read_pick(
         &mut self,
         (id, keys, found): (
@@ -2012,7 +2026,7 @@ impl FoundShown {
         if let Some(pick) = displays.and_then(|displays| displays.read_picks.get(&at?)) {
             return Ok(*pick);
         }
-        if known && scopes.takes_none_at(of, &keys.display, &keys.display_weak) {
+        if scopes.takes_none_at(of, &keys.display, &keys.display_weak) {
             if let Some(at) = at {
                 let picks = &mut self.first_reports.displays_mut().read_picks;
                 picks.insert(at, None);

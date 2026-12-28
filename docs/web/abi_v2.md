@@ -518,17 +518,10 @@ calculates none of them. The records do not carry them: they belong to a subject
 - All values and `text` are null for a subject whose row NCBI's table cannot write, because its read of the subject's HSPs
   throws: BLASTX and TBLASTN HSPs with an empty row (an ungapped HSP of length 0, `Row is empty`) or a row that starts with a
   gap, TBLASTN HSPs whose Std-segs have no accurate lengths, BLASTN gapped HSPs whose query row lies left of the record.
-- Copies of one database record that outfmt 0 shows as one subject each have an object, with the values of that one row.
-  With `-sorthits` 1 to 4, copies that are neighbours only after the sort keep a row each in LOSAT's outfmt 0, and their own
-  values here; NCBI joins these too, so Total Score and Query Cover of such copies are not NCBI's (`-db` with a record in two
-  databases; the default order and `-sorthits 0` are equal).
-- Two database sequences that follow each other in a query's hits and have Seq-align ids that NCBI BLAST+ takes for one
-  sequence, which outfmt 0 shows as one subject, but that are not copies of one record: the search of formats 6 and 7,
-  which makes these values, is refused as outfmt 0 is, so the whole run fails with that refusal, also where format 0 has a
-  search of its own (§7). Before, a run whose format 0 had a search of its own, or answered apart (blastp and its
-  relatives), wrote NCBI's formats 6 and 7 and the archive and failed in format 0 alone, while this stream gave each of the
-  two sequences its own values, which are not those of NCBI's one row, without a word; the run stays refused until LOSAT
-  joins such rows as NCBI does.
+- Subjects that NCBI's table shows in one row each have an object, with the values of that one row, whatever the formats:
+  those that follow each other in the hits, in the search's order or as `-sorthits` and `-sorthsps` sort them, and whose
+  Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two databases, `gb|X00001|` and
+  `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`).
 - A subject whose total is above 99999 bits has its values too, where the `-sorthits` table itself does not get past the total
   (NCBI writes spaces without end after it, and LOSAT refuses that table).
 - TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.

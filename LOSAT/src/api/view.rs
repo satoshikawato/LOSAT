@@ -182,17 +182,10 @@ impl Outcome {
     /// bit score, the row shows the one that `-sorthits` and `-sorthsps` of the argv put first in
     /// blastn, blastp, blastx, tblastn and tblastx; psiblast applies neither (NCBI's psiblast sets
     /// no sort of its reports), and its row shows the first of the two in the order of the hit
-    /// list. Copies of one record that the table shows in one row each have that row's values.
-    /// With `-sorthits` 1 to 4, subjects whose Seq-align ids match (copies of one record, as of
-    /// `-db` with a record in two databases, or two that NCBI takes for one sequence, such as
-    /// `-subject` records `emb||X` and `gb||X` under `-parse_deflines`) and that only the sort
-    /// brings next to each other keep a row each in LOSAT (but for the refusal below), where NCBI
-    /// joins them into one row, so their Total Score and Query Cover are not NCBI's (the default
-    /// order and `-sorthits 0` are equal). Where two database sequences that follow each other in a
-    /// query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies
-    /// of one record (the table shows them in one row), or where `-sorthits` 1 to 4 puts a sequence
-    /// that NCBI's reports show as `Unknown` (its lookup of the id finds another sequence) next to
-    /// one whose id matches it, the call is refused as outfmt 0 is (`Inputs::subject_rows`).
+    /// list. Subjects that the table shows in one row each have that row's values, whatever the
+    /// formats: those that follow each other in the hits, in the search's order or as `-sorthits`
+    /// and `-sorthsps` sort them, and whose Seq-align ids NCBI BLAST+ takes for one sequence
+    /// (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`).
     /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
     /// -sorthits 0` writes for each round, and a subject of each round has that round's. The
     /// PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a

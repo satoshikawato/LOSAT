@@ -287,20 +287,18 @@ class SubjectHits:
     the table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit
     list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
     tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
-    bit score the row shows. Copies of one record that the table shows in one row each have that
-    row's values. With `sorthits` 1 to 4, subjects whose Seq-align ids match (copies of one
-    record, or two that NCBI takes for one sequence, such as subject records `emb||X` and `gb||X`
-    read with `parse_deflines`) and that only the sort puts next to each other keep a row each
-    (but for the searches that `subject_rows` of `Search.run` names, which are refused), where
-    NCBI joins them, so their Total Score and Query Cover are not NCBI's (`sorthits` 0 and the
-    default order are equal). psiblast's table has no such columns, and its report sorts nothing
-    (`sorthits` and `sorthsps` change no order): a subject of each round has the values of that
-    round's HSPs, and of two HSPs of one bit score the row shows the first in the hit list's
-    order. The PHI-BLAST round of a `phi_pattern` search (round 1) has a table per pattern
-    occurrence, and a subject the values of its occurrence's table (`Hsp.occurrence`), also where
-    `outfmt` 0 writes `No hits found` and no table because the query's first occurrence has no
-    hits. In that round `percent_identity` is 0: NCBI's PHI-BLAST search counts no identities for
-    the table to read (the `Hsp`s count those of the alignment).
+    bit score the row shows. Subjects that the table shows in one row each have that row's values,
+    whatever `outfmt` is: those that follow each other in the hits, in the search's order or as
+    `sorthits` and `sorthsps` sort them, and whose Seq-align ids NCBI BLAST+ takes for one sequence
+    (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). psiblast's table
+    has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no order):
+    a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
+    the row shows the first in the hit list's order. The PHI-BLAST round of a
+    `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
+    its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
+    table because the query's first occurrence has no hits. In that round `percent_identity` is 0:
+    NCBI's PHI-BLAST search counts no identities for the table to read (the `Hsp`s count those of
+    the alignment).
 
     Query Cover is the table's: in percent of the query record's length (the report's `Length=`
     line; for a query id repeated under `parse_deflines`, its first record's), not of the
@@ -600,16 +598,11 @@ class Search:
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
-        description table (`SubjectHits.row`); without it the search makes none. Where two database
-        sequences that follow each other in a query's hits have Seq-align ids that NCBI BLAST+
-        takes for one sequence but are not copies of one record (the table shows them in one row),
-        or where `sorthits` 1 to 4 puts a sequence that NCBI's reports show as `Unknown` (its
-        lookup of the id finds another sequence) next to one whose id matches it, the search that
-        asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt` is. The GIL is released.
-        Without reports, Ctrl-C stops the search between two query batches; its `KeyboardInterrupt`
-        carries nothing. With reports the engine runs in one call, and Ctrl-C takes effect when it
-        returns. A failure raises `LosatError` with what the call wrote before it:
-        `diagnostics_bytes`, and with reports `reports`, the bytes of each requested report up to
+        description table (`SubjectHits.row`); without it the search makes none. The GIL is
+        released. Without reports, Ctrl-C stops the search between two query batches; its
+        `KeyboardInterrupt` carries nothing. With reports the engine runs in one call, and Ctrl-C
+        takes effect when it returns. A failure raises `LosatError` with what the call wrote before
+        it: `diagnostics_bytes`, and with reports `reports`, the bytes of each requested report up to
         the failure (a search that fails in a later query batch has written the reports of the
         batches before, as the command line has; a format whose search did not start has `b""`).
         """

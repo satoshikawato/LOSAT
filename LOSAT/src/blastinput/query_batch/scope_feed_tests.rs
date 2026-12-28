@@ -218,7 +218,7 @@ fn parse(line: &str) -> (Vec<Case>, Vec<Case>, Vec<String>) {
 }
 
 // Runs as review RVD2's simulator of NCBI's lookups plays them (`sim3.py`, which agrees with 2,129
-// runs of NCBI BLAST+ 2.17.0 over every format; the cases are `h/lead150/ST3C/p/gen3.py`'s), one a
+// runs of NCBI BLAST+ 2.17.0 over every format; the cases are `h/lead151/ST3D/p/gen3.py`'s), one a
 // line: `<outfmt> <-subject|-db> <batch size> <-query_loc> <d: DUST>`, the queries (their ids, `t`
 // with a title, letters, `m` where DUST masks them, their hits), the `-subject` records or the
 // database's sequences, and what NCBI's scope reads each query as: `q0` and so on, `.` for one
@@ -527,5 +527,38 @@ fn an_archives_list_resolves_an_accession_alone() {
         });
         assert_eq!((found.queries, found.refused), (vec![0, 1, 2, 3], None));
         assert_eq!(found.warnings, warnings);
+    }
+}
+
+// A query that repeats one with a GI by its accession looks that id up, which the first did not: a
+// masked query of the accession two batches later binds it no more. The log is made at that query,
+// with the repeat's lookup played.
+#[test]
+fn a_repeat_by_another_id_is_played_too() {
+    let run = |outfmt: i32| {
+        read(&Run {
+            outfmts: &[outfmt],
+            subject: true,
+            dust: true,
+            batch_size: 1,
+            range: None,
+            queries: &[
+                titled("gi|5|gb|KCW99999.1|", 60, &[]),
+                titled("gb|KCW99999.1|", 55, &[]),
+                Case {
+                    masked: true,
+                    ..titled("emb|KCW99999.1|KCNB", 50, &[])
+                },
+                titled("gb|KCW99999.1|", 45, &[]),
+            ],
+            subjects: &[titled("lcl|s", 70, &[])],
+        })
+    };
+    for outfmt in [6, 5, 0] {
+        let found = run(outfmt);
+        assert_eq!((found.queries, found.refused), (vec![0, 0, 2, 0], None));
+        let line = "Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[emb|KCW99999.1|KCNB]: id \
+            gb|KCW99999.1| is resolved to another Bioseq[gi|5 | gb|KCW99999.1|]\n";
+        assert_eq!(found.warnings, line.repeat(2), "{outfmt}");
     }
 }

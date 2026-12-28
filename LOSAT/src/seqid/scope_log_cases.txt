@@ -77,7 +77,7 @@ q gb|KCW99999.2|KCNB;q gi|8|gb|KCW99999.1|;p lcl|a0=-;r gb|KCW99999.1|=q1;q gi|8
 q gb|ABCDE12.1|KCNA;p gb|ABCDE12.1|KCNA=q0;p lcl|a0=-;q ref|KCW99999.1|;y q1=0;q gb|KCW99999.1|;q gi|5|ref|KCW99999.2|KCNB;r gb|KCW99999.1|=q2;q gi|5|ref|KCW99999.1|KCNB;y q0=0;q gi|7|gb|ABCDE12|KCNB
 s ref|KCW99999.1|KCNA;s gi|8|gb|KCW99999.1|KCNB;q ref|ABCDE12.1||gb|KCW99999.1|KCNA;q gb|KCW99999.1|;y q1=0;y q1=0;y q0=4;q lcl|a1;y q1=0;q ref|KCW99999|;y q1=0
 s gb|KCW99999.1|;s emb|KCW99999.2|;q lcl|a2;q gi|6|ref|ABCDE12.1|;y q1=0;q gi|5|gb|KCW88888.1|KCNA;p gb|ABCDE12.1|=q1;p gi|5=q2;y q2=0
-s ref|KCW99999.1|KCNB;s emb|KCW99999.1|KCNA;q lcl|a0;r ref|KCW99999.1|KCNB=s0;r emb|KCW99999.1|KCNA=s1;y q0=0;r ref|KCW99999.1|KCNB=s0;q gi|6|ref|KCW88888.1|KCNA;y q0=0;q gi|6|emb|KCW99999.1|KCNB;q gb|KCW99999.1|KCNA;p gb|KCW99999.1|KCNA=q3;p gi|6=q1
+s ref|KCW99999.1|KCNB;s emb|KCW99999.1|KCNA;q lcl|a0;r ref|KCW99999.1|KCNB=s0;r emb|KCW99999.1|KCNA=s0;y q0=0;r ref|KCW99999.1|KCNB=s0;q gi|6|ref|KCW88888.1|KCNA;y q0=0;q gi|6|emb|KCW99999.1|KCNB;q gb|KCW99999.1|KCNA;p gb|KCW99999.1|KCNA=q3;p gi|6=q1
 s ref|KCW99999.1|KCNA;s ref|ABCDE12.2|KCNB;q gb|KCW99999.1|KCNA;r ref|KCW99999.1|KCNA=q0;y q0=0;r gb|KCW99999.1|KCNA=q0;r ref|ABCDE12.2|KCNB=s1;q emb|ABCDE12|;y q1=0
 q ref|KCW99999.2|;y q0=0;q emb|KCW99999|KCNB;q gi|6|emb|KCW99999.1|KCNA;y q1=0;r emb|KCW99999|KCNB=q1;r emb|KCW99999|KCNB=q1;y q1=0;r emb|KCW99999.1|KCNA=q2;y q1=0;y q1=0;q gb|ABCDE12.1|KCNB
 s gb|KCW99999.2||emb|KCW88888.2|KCNA;q gb|KCW99999|KCNA;p ref|ABCDE12.1|KCNA=-;q emb|KCW99999|KCNB;r ref|KCW88888.1|KCNB=-;q ref|KCW99999.1||gb|KCW88888|KCNA;q gb|KCW99999.2|;y q0=0

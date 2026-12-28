@@ -36,7 +36,7 @@ fn shown(answer: Option<Answer>) -> String {
 }
 
 // Scopes of one batch as review RVD's simulator of NCBI's rules plays them (`p/sim.py`, which agrees
-// with NCBI BLAST+ 2.17.0 in about 4,000 runs; the cases are `h/lead149/ST2B/p/gen.py`'s), one a
+// with NCBI BLAST+ 2.17.0 in about 4,000 runs; the cases are `h/lead151/ST3D/p/gen_log.py`'s), one a
 // line, of the steps `q` and `s` (a query or a `-subject` record is added), `r` and `p` (an id is
 // looked up, or its length read: what it finds, `-` for nothing, `?` where the simulator does not
 // tell) and `y` (a query's synonyms are asked: the number of NCBI's warnings).

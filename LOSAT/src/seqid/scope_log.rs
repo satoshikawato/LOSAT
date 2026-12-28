@@ -50,7 +50,9 @@ pub(crate) enum Taken {
     Sequence(u32),
 }
 
-/// A source of a scope's records, in the order in which a lookup asks them ([`SOURCES`]).
+/// A source of a scope's records, in the order in which a lookup asks them ([`SOURCES`]). Two
+/// `-subject` records of which one's id finds the other are read for the BLAST archive alone, whose
+/// list looks them up one by one: a prefetch, which looks all up at once, finds each as itself.
 type Source = fn(&Peer) -> bool;
 
 const SOURCES: [Source; 4] = [

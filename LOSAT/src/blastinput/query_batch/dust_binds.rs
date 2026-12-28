@@ -343,6 +343,17 @@ impl QueryScopes {
         (self.adding.log.as_deref()).is_some_and(|log| log.holds(Taken::Query(number)))
     }
 
+    /// The searched queries of the batches added that repeat one of the queries `firsts`.
+    fn repeats_of(&self, firsts: &FxHashSet<usize>) -> BTreeSet<usize> {
+        if firsts.is_empty() {
+            return BTreeSet::new();
+        }
+        (self.repeats.iter())
+            .filter(|(_, repeat)| firsts.contains(&repeat.first_input))
+            .map(|&(query, _)| self.item_of(HolderRecord::Searched(query)))
+            .collect()
+    }
+
     /// The log covers the accessions `wanted`, and every other of the records that hold them: those
     /// records are played batch by batch, as DUST and the reports asked of them (each query's own
     /// id looked up, the synonyms of a masked one, then the finds that the batch's reports told).
@@ -380,15 +391,21 @@ impl QueryScopes {
                     numbers.extend(self.first_of_repeat(record));
                 }
             }
-            let numbers: Vec<usize> = (numbers.into_iter())
-                .filter(|&of| !queries.contains_key(&of) && !log.holds(Taken::Query(of)))
-                .collect();
-            if !numbers.is_empty() {
-                let read = self.read_earlier(&numbers, asks);
-                for (number, query) in numbers.into_iter().zip(read) {
+            while !numbers.is_empty() {
+                let new: Vec<usize> = (std::mem::take(&mut numbers).into_iter())
+                    .filter(|&of| !queries.contains_key(&of) && !log.holds(Taken::Query(of)))
+                    .collect();
+                let read = self.read_earlier(&new, asks);
+                let mut firsts = FxHashSet::default();
+                for (number, query) in new.into_iter().zip(read) {
+                    // A repeat of such a query may look another of its ids up.
+                    if (query.as_ref()).is_none_or(|query| query.ids.ids.len() > 1) {
+                        firsts.insert(number);
+                    }
                     wanted.extend(query.iter().flat_map(|query| links_of(&query.ids.ids)));
                     queries.insert(number, query);
                 }
+                numbers = self.repeats_of(&firsts);
             }
             for &index in new
                 .iter()
@@ -467,6 +484,11 @@ impl QueryScopes {
             .clone()
             .filter_map(|(&number, query)| Some((number, query.as_ref()?)))
             .filter(|&(number, _)| searched(number));
+        // A repeat that is not at hand looked up an id of the first query, not known which.
+        let unread: Vec<usize> = (queries.clone())
+            .filter(|(&number, query)| query.is_none() && searched(number))
+            .filter_map(|(&number, _)| self.first_of_repeat(number))
+            .collect();
         let masked: Vec<usize> = queries
             .filter(|(_, query)| query.as_ref().is_some_and(|query| query.masked))
             .map(|(&number, _)| number)
@@ -480,6 +502,13 @@ impl QueryScopes {
             .map(|(number, query)| (number, Arc::clone(&query.ids)))
             .collect();
         let queries = queries.iter().map(|(number, ids)| (*number, &ids.best));
+        for first in unread {
+            let ids = log.ids_of(Taken::Query(first)).cloned();
+            for ids in ids.iter() {
+                let others = ids.ids.iter().filter(|&id| *id != ids.best);
+                others.for_each(|id| log.may_look_up(id));
+            }
+        }
         lookup_order::set_up(log, queries, requested, |_, _, taken| match taken {
             Some(Answer::Of(taken @ Taken::Query(number)))
                 if masked.binary_search(&number).is_ok() =>

@@ -2455,6 +2455,17 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
         assert_eq!(found, Collision::Shared(shared), "{id}");
         assert!(!scope.differs(), "{id}");
     }
+    // Two copies: the lookup of `gb|X|` finds the query with that id.
+    let (_, scope) = copy(query, &[]);
+    for role in ["subject", "query"] {
+        scope.add_record(&ids(version), mark(b"MKW"), role);
+    }
+    for id in [query, version] {
+        assert_eq!(
+            scope.collision(&ids(id), "query"),
+            Collision::Shared(shared)
+        );
+    }
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a

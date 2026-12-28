@@ -9,7 +9,7 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
 use std::sync::Mutex;
@@ -218,8 +218,9 @@ struct RoleIds {
     /// reports show another way.
     own: FxHashMap<u64, Option<RecordMark>>,
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
-    /// weakly where they share one.
-    weak: FxHashSet<u64>,
+    /// weakly where they share one. With the `scope_keys` key of the id that gave each, 0 where
+    /// several did.
+    weak: FxHashMap<u64, u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -315,11 +316,23 @@ impl IdScope {
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for (index, id) in ids.iter().enumerate() {
             Self::keys_of(id, query, (&mut keys, &mut weak));
-            collision = Self::met(collision, (index, query), other, (&keys, &weak), Some(mark));
+            collision = Self::met(
+                collision,
+                (index, query.then_some(&*own)),
+                other,
+                (&keys, &weak),
+                Some(mark),
+            );
             for &key in &keys {
                 own.own.entry(key).or_insert(mark);
             }
-            own.weak.extend(weak.iter().copied());
+            let holder = keys.first().copied().unwrap_or(0);
+            for &key in &weak {
+                let first = own.weak.entry(key).or_insert(holder);
+                if *first != holder {
+                    *first = 0;
+                }
+            }
         }
         *differs |= collision.other().is_some();
         collision
@@ -344,7 +357,13 @@ impl IdScope {
         for (index, id) in ids.iter().enumerate() {
             Self::keys_of(id, query, (&mut keys, &mut weak));
             let mark = keys.iter().find_map(|key| own.own.get(key)).copied();
-            collision = Self::met(collision, (index, query), other, (&keys, &weak), mark);
+            collision = Self::met(
+                collision,
+                (index, query.then_some(own)),
+                other,
+                (&keys, &weak),
+                mark,
+            );
         }
         collision
     }
@@ -364,17 +383,17 @@ impl IdScope {
 
     /// `collision` after the record's id `index`, whose keys are `keys` and `weak`, is looked up
     /// among the records of the other role (`other`), for a record with the mark `mark` (`None`:
-    /// unknown, a record that differs) of a query (`query`) or a subject.
+    /// unknown, a record that differs). `queries`: the ids of the queries, for a query's id.
     fn met(
         collision: Collision,
-        (index, query): (usize, bool),
+        (index, queries): (usize, Option<&RoleIds>),
         other: &RoleIds,
         (keys, weak): (&[u64], &[u64]),
         mark: Option<Option<RecordMark>>,
     ) -> Collision {
         let found = keys.iter().find_map(|key| other.own.get(key));
         // Found weakly, the subject shows with the query's other id, whatever the record.
-        let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
+        let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains_key(key));
         match collision {
             Collision::Differs { .. } => collision,
             _ if found.is_none() && !weakly => collision,
@@ -384,9 +403,12 @@ impl IdScope {
                     .flatten()
                     .zip(mark.flatten())
                     .is_some_and(|(theirs, mine)| theirs == mine);
-                // A subject is looked up by its own id first; a query is what each subject's
-                // lookup may find: its copy's, and weakly that of another subject.
-                let another = query && weak.iter().any(|key| other.weak.contains(key));
+                // A query is what each subject's lookup may find: its copy's, and weakly that of
+                // another subject, whose id no query has.
+                let another = queries.is_some_and(|queries| {
+                    let mut subjects = weak.iter().filter_map(|key| other.weak.get(key));
+                    subjects.any(|id| !keys.contains(id) && !queries.own.contains_key(id))
+                });
                 if copy && another {
                     Collision::SharedAndFound {
                         id: index,

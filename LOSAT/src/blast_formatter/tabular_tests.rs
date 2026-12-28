@@ -2531,9 +2531,9 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
     };
     // The words of the risk of the lookups `lookups`, each with the title of the Bioseq found, and
-    // whether the object is refused where a pairwise report shows them as one query's hits; the
-    // Bioseqs are `own` and `other` (ids, title).
-    let judged = |own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
+    // whether the object is refused where a pairwise report, `sorted` or not, shows them as one
+    // query's hits; the Bioseqs are `own` and `other` (ids, title).
+    let judge = |own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
         let values = [read(own.0, own.1), read(other.0, other.1)];
         let subjects: Vec<Bioseq<'_>> = (values.iter())
             .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
@@ -2555,13 +2555,16 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         scope.risk = why.map(|why| TitleRisk {
             why,
             hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
-            joins: HitJoins::Following,
+            joins: HitJoins::Following { sorted },
         });
         let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
         assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
         let refused = of.refused_binds();
         assert!(refused.is_none() || refused == why);
         (why, refused.is_some())
+    };
+    let judged = |own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
+        judge(own, other, lookups, false)
     };
     let versioned = "genbank { accession \"ABCDE7\", version 1 }";
     let (bare, named) = (
@@ -2616,6 +2619,8 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         judged(own, (&other, "two"), &hits),
         (Some(UNTITLED_BINDS), false)
     );
+    // One Bioseq in two hits, which a sort can join.
+    assert!(judge(own, (&other, "two"), &hits, true).1);
     // One Seq-id that both hold.
     let both = format!("{versioned}, local str \"L\"");
     let other = (format!("{bare}, local str \"L\""), "two");

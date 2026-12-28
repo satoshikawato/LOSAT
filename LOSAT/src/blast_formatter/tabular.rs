@@ -2956,8 +2956,8 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// Whether a query location or a subject id of the object names several Bioseqs of the request
     /// alike ([`Self::holders_alike`]), or a hit list of `risk` joins Seq-aligns by their ids
     /// otherwise than by the best ids of the Bioseqs found: in a pairwise report two hits that
-    /// follow each other, of a query none of whose hits shares a Bioseq with another; in the
-    /// organism report any two, also those of one Bioseq under ids that do not match.
+    /// follow each other, of a query none of whose hits shares a Bioseq with another, or under a
+    /// sort any two hits that share one; in the organism report any two, also those of one Bioseq under ids that do not match.
     fn finds_alike(&self, risk: &TitleRisk) -> bool {
         let several = Some(Finds::Several);
         let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
@@ -2981,7 +2981,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             }
             let differs = match risk.joins {
                 HitJoins::None => false,
-                HitJoins::Following => {
+                HitJoins::Following { sorted } => {
                     let mut hit = 0;
                     let mut hits: Vec<(usize, usize)> = Vec::with_capacity(found.len());
                     for (at, &(id, place)) in found.iter().enumerate() {
@@ -2994,8 +2994,8 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
                     hits.sort_unstable();
                     hits.dedup();
                     let shared = hits.windows(2).any(|two| two[0].0 == two[1].0);
-                    // One Bioseq a hit, else the hits are the runs of ids.
-                    next_joins && !shared && hits.len() == hit + 1
+                    // One Bioseq a hit, else the hits are the runs of ids, which a sort can join.
+                    (sorted && shared) || (next_joins && !shared && hits.len() == hit + 1)
                 }
                 HitJoins::Any => found.iter().enumerate().any(|(at, &(a, of_a))| {
                     found[at + 1..]
@@ -9076,8 +9076,9 @@ impl HandleState {
 enum HitJoins {
     /// By each Seq-align's own lookup.
     None,
-    /// Those that follow each other (the pairwise and query-anchored reports).
-    Following,
+    /// Those that follow each other (the pairwise and query-anchored reports), here in the sorted
+    /// order where `sorted` (`-sorthits`, `-sorthsps`).
+    Following { sorted: bool },
     /// Each with the last one taken (the organism report).
     Any,
 }
@@ -9165,7 +9166,9 @@ impl RowIds<'_> {
     /// How the report of these rows joins Seq-aligns into hits.
     fn hit_joins(self) -> HitJoins {
         match self {
-            RowIds::Pairwise { .. } => HitJoins::Following,
+            RowIds::Pairwise { order, .. } => HitJoins::Following {
+                sorted: order.sort.sorts(),
+            },
             RowIds::TaxSubjects(_) => HitJoins::Any,
             _ => HitJoins::None,
         }
@@ -9763,14 +9766,11 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-    /// Whether, in a report that makes titles, the object looks up a PDB id without a release date
-    /// that a Bioseq of the request holds and another one holds with a date: `FindMatch` leaves the
-    /// date out, so NCBI's scope can give either. Line RG-F3 item WKF-L3: cells `c2t_21_41`,
-    /// `c2t_1_47` and `c2t_21_37` (NCBI BLAST+ 2.17.0 rc 0, each twice).
+    /// Whether the object looks up a PDB id without a release date that a Bioseq of the request
+    /// holds and another one holds with a date: `FindMatch` leaves the date out, so NCBI's scope can
+    /// give either. Line RG-F3 item WKF-L3: cells `c2t_21_41`, `c2t_1_47`, `c2t_21_37` and
+    /// `c2t_22_77` (NCBI BLAST+ 2.17.0 rc 0, each twice).
     fn dates_mix(&self, (subjects, queries): (&[Bioseq<'_>], &[QueryEntry<'_>])) -> bool {
-        if !self.titled.contains(&true) {
-            return false;
-        }
         // The handles without the date, each with the place of a Bioseq that holds one with it
         // (`true`) or without (LOSAT's handle of a date that packs is that of the id without it,
         // `pdb_normalized`).

@@ -918,7 +918,7 @@ mod tests {
         // Where the reader's error ends the records: the records before it, and the scan's stop
         // where the scan meets that error too (line WQA's D10, 2026-11-19).
         let bad = b">a one\nACGT\n>b\nGG\n>c\nACGT%%%%\n";
-        let (read, end) = read_query_records(bad, ReaderConfig::query("BLASTN", false, true));
+        let (read, end) = read_query_records(&bad[..], ReaderConfig::query("BLASTN", false, true));
         assert!(matches!(end, QueryEnd::Error(_)));
         let stopped =
             scan::scan_ncbi(bad, reader_config(Program::Blastn, ROLE_QUERY, true)).unwrap();

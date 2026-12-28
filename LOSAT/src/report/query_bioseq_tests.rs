@@ -7573,6 +7573,10 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         (".1s qr xu", "0"),
         (".1r xu yu", "0"),
         ("qr xu yu", "="),
+        // One searched query beside a skipped one, in either order (review RVQLY Y5).
+        (".2r .1s xu yu", "0"),
+        (".1s .2r xu yu", "0"),
+        (".2r .1u xu yu", "!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
@@ -7684,19 +7688,19 @@ fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
 
 // Line RG-XT item qloc-ownid, review RVQLK M2: a query that BLASTN's DUST masks takes the display id
 // that it matches weakly at its batch's set-up, before any report looks the id up (NCBI BLAST+
-// 2.17.0, probe `d1.py` of h/lead137/QLM): LOSAT refuses where that is not the query of the first
-// lookup's own rule, and only there.
+// 2.17.0, probe `d1.py` of h/lead137/QLM; rows `db.qlo.bn.sub.dust.m1p2.*`), whatever query the first
+// lookup's own rule takes.
 #[test]
 fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
     for (batches, wanted) in [
         ("*.1r", "0"),
         ("*.2r .1u", "0"),
         // Not the better version, and not the first of the versions.
-        ("*.1r .2u", "!"),
-        (".3r *.1u", "!"),
-        (".2s *.1r", "!"),
+        ("*.1r .2u", "0"),
+        (".3r *.1u", "1"),
+        (".2s *.1r", "1"),
         // Of a batch before the first report too, but not of one after it.
-        ("*.1u | .2u | qr", "!"),
+        ("*.1u | .2u | qr", "0"),
         ("qr | *.1u | qr", "=="),
         (".2r | *.1r", "00"),
         // The id itself beside it: BLASTN refuses such a file before (an accession with and

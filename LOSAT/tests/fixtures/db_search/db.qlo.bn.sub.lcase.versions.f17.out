@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:rep	LN:200
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -subject tests/db_search/qlo/sn_sevd.fa -query tests/db_search/qlo/qnn_lcase_versions.fna -lcase_masking -evalue 1e-10 -parse_deflines -outfmt 17 SQ -num_threads 1 	PN:blastn
+AAQ00004	0	rep	1	255	200M	*	0	0	AGAGAATGCATGAGCGAACGACATCTATCTCATAATGCGGTTTTGGGTCCTGTCGTGATAATCGGGTCTGGATCCCATACGCCTGTGACGGGACGACTTACATTCTTTTTGGAGTGTAAGGGTCACGGACTCGAACCCGACGCCCACTCCAACATGATGATCATCGGGGGGGCCCCGTGATCCAGAAAAATTCTTCCCTC	*	AS:i:200	EV:f:2.71783e-107	NM:i:0	PI:f:100.00	BS:f:370.45

@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:rep	LN:100
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/kb12c/kcn -query tests/db_search/qlo/qnn_apart_samelength.fna -dust no -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+KCW91010.1	0	rep	1	255	10H100M90H	*	0	0	*	*	AS:i:100	EV:f:9.61458e-51	NM:i:0	PI:f:100.00	BS:f:185.785

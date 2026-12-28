@@ -1960,9 +1960,8 @@ impl FoundShown {
                 let pick = self.read_pick((display, keys, found), of, (scopes, query), run)?;
                 picks[at] = pick;
                 if !pick.is_some_and(|pick| pick.alone) {
-                    let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
                     let span = scopes.read_span_of(of);
-                    bound[at] = self.dust_takes_other(display, taken, &span, &run.record)?;
+                    bound[at] = self.dust_takes_other(display, pick, span, run)?;
                 }
             }
         }
@@ -2039,11 +2038,9 @@ impl FoundShown {
         self.dusted_several(first).is_some()
     }
 
-    /// The query that NCBI shows for the display id `id` in the place of `taken`, the holder that the
-    /// rule of the first added gives among the queries of `span`, since DUST bound the id before
-    /// ([`DustedQueries::bound_to`]); `None` where it is `taken`. In a `-subject` search the bind is
-    /// sure: NCBI read the records' ids before its queries, so that every query's set-up finds them.
-    fn dust_takes_other<'r>(
+    /// The query to which DUST bound the display id `id` before ([`DustedQueries::bound_to`]), of
+    /// those of `span`; `None` where it is `taken`, the holder that the rule of the first added gives.
+    fn dust_other<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
         taken: Result<usize, NotNoted>,
@@ -2057,8 +2054,30 @@ impl FoundShown {
         Ok(bound.filter(|&bound| taken != Ok(bound)))
     }
 
+    /// The query that NCBI shows for the display id `id` of a `-subject` record in the place of `pick`,
+    /// what the lookup takes else, since DUST bound the id before ([`Self::dust_other`]). The bind is
+    /// sure: NCBI read the records' ids before its queries, so that every query's set-up finds them.
+    /// Where a query has the id itself, whose own set-up looks it up, only that of
+    /// [`Self::dusts_first`]; else `Err`.
+    fn dust_takes_other(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        pick: Option<ReadPick>,
+        span: std::ops::Range<usize>,
+        run: &SeenRun<'_, '_>,
+    ) -> Result<Option<usize>, NotNoted> {
+        let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
+        let bound = self.dust_other(id, taken, &span, &run.record)?;
+        if bound.is_none() || pick.is_some_and(|pick| pick.weak) {
+            return Ok(bound);
+        }
+        let held = (&run.record, run.skipped);
+        let first = self.dusts_first(id, (span, run.known.clone()), held);
+        first.map(Some).ok_or(NotNoted::NoHolder)
+    }
+
     /// Whether SAM of a database search (`target_letters`: with `SQ`) tells the query that DUST may
-    /// have bound the display id `id` to ([`Self::dust_takes_other`]) from `taken`: LOSAT does not
+    /// have bound the display id `id` to ([`Self::dust_other`]) from `taken`: LOSAT does not
     /// tell whether the id was known to NCBI before. The two may be one Bioseq to `SR`, whose `@SQ`
     /// lines tell those of several records apart (`sam::SamKey::Found`).
     fn dust_may_show<'r>(
@@ -2068,7 +2087,7 @@ impl FoundShown {
         span: &std::ops::Range<usize>,
         run: &SeenRun<'_, 'r>,
     ) -> bool {
-        let bound = match self.dust_takes_other(id, taken, span, &run.record) {
+        let bound = match self.dust_other(id, taken, span, &run.record) {
             Ok(None) => return false,
             Ok(Some(bound)) => bound,
             Err(_) => return true,
@@ -5715,7 +5734,7 @@ fn check_display_find(
                     continue;
                 }
                 // In a batch after the first the id may be known from an earlier report, so that
-                // DUST binds it (`FoundShown::dust_takes_other`); in the first it is not. Refused
+                // DUST binds it (`FoundShown::dust_other`); in the first it is not. Refused
                 // also where only the `@SQ` lines of `SR` tell the two queries apart: LOSAT does not
                 // tell whether the id was known.
                 if span.start > 0 {

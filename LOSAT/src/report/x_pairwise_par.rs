@@ -331,6 +331,9 @@ pub(crate) struct QueryGroup<'h> {
     /// subject index: those that may title a hit's alignment heading (`subject_title`). Empty (no
     /// allocation) where each hit shows its own subject's HSPs only.
     other_titles: FxHashMap<u32, Vec<u8>>,
+    /// Whether a sort may have put another subject's HSP first in a hit (`retitle_sorted`).
+    /// Otherwise each hit's first HSP is its own subject's.
+    retitled: bool,
     /// The subjects of the hits whose keys are past every subject's (from `first_split`, in
     /// order); empty without them.
     split_subjects: Vec<u32>,
@@ -383,6 +386,7 @@ impl<'h> QueryGroup<'h> {
             subject_hit_indices,
             subject_titles,
             other_titles,
+            retitled: false,
             split_subjects: Vec::new(),
             first_split: u32::MAX,
             displays: std::sync::OnceLock::new(),
@@ -415,9 +419,13 @@ impl<'h> QueryGroup<'h> {
     /// (line WQA D63-sh1). The one owner of the description line's subject: every writer's
     /// description table asks it, and `subject_titles` holds its title.
     pub(crate) fn description_subject(&self, key: HitKey) -> u32 {
-        self.subject_hits[&key]
-            .first()
-            .map_or_else(|| self.subject(key), |hit| hit.hit.s_idx)
+        let first = || self.subject_hits[&key].first().map(|hit| hit.hit.s_idx);
+        if !self.retitled {
+            // No lookup of the hit: the writers ask this several times for each.
+            debug_assert!(first().is_none_or(|s_idx| s_idx == self.subject(key)));
+            return self.subject(key);
+        }
+        first().unwrap_or_else(|| self.subject(key))
     }
 
     /// The title of subject `s_idx`, one whose HSPs hit `key` shows (an HSP that has a heading has
@@ -436,6 +444,7 @@ impl<'h> QueryGroup<'h> {
     /// (`other_titles`). Allocates only for a hit whose first HSP is not its subject's, or that
     /// shows the HSPs of another subject.
     fn retitle_sorted(&mut self, subject_titles: &[Arc<[u8]>]) {
+        self.retitled = true;
         for key in &self.subject_order {
             let described = self.description_subject(*key);
             if described != self.subject(*key) {

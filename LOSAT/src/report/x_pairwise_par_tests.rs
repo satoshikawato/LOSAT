@@ -1939,6 +1939,7 @@ fn group_of(owned: &[Vec<PairwiseHit>]) -> QueryGroup<'_> {
     let firsts: Vec<(HspIndex, &PairwiseHit)> =
         owned.iter().map(|hsps| &hsps[0]).enumerate().collect();
     let mut group = QueryGroup::new(&firsts, &[], |_, _| false).unwrap();
+    group.retitled = true;
     let mut index = 0;
     group.subject_order = (0..owned.len() as u32).map(HitKey).collect();
     group.subject_hits.clear();

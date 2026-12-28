@@ -445,6 +445,16 @@ pub(crate) fn index_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     for_each_kind_key(id, emit);
 }
 
+/// Calls `emit` with each key of `id` as an index notes it ([`index_keys`]) and with that of its
+/// accession with the other kind of version: ids without a name of which one can find a Bioseq
+/// that the other finds share one.
+pub(crate) fn met_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    index_keys(id, &mut emit);
+    if let Some((_, other)) = version_keys(id) {
+        emit(other);
+    }
+}
+
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
 fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     if let Some((own, _)) = version_keys(id) {
@@ -998,6 +1008,27 @@ impl ScopeIndex {
     /// (`mask_handle::UnpackedAccessions::in_trees`); 0 where none is.
     pub(crate) fn only_name_trees(&self) -> u32 {
         self.only_name_trees
+    }
+
+    /// Whether a Bioseq with a name and no accession was added.
+    pub(crate) fn holds_name_alone(&self) -> bool {
+        self.name_kinds & 1 != 0
+    }
+
+    /// Whether two Bioseqs added have a key alike, own or weak ([`index_keys`]).
+    pub(crate) fn shares_key(&self) -> bool {
+        self.entries().any(|(_, held)| held & 1 == 1)
+    }
+
+    /// Whether a Bioseq other than `item` has a key of `id` ([`met_keys`]).
+    pub(crate) fn related_beyond(&self, id: &ParsedSeqId, item: Option<usize>) -> bool {
+        let mut beyond = false;
+        let mut ask = |key| {
+            beyond |= (self.get(key))
+                .is_some_and(|held| held & 1 == 1 || Some((held >> 1) as usize) != item);
+        };
+        met_keys(id, &mut ask);
+        beyond
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession

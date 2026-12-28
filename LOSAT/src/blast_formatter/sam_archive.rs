@@ -156,6 +156,27 @@ pub(super) fn record_order<'a>(
     Some(order.into_iter().map(|at| (at, aligns[at])).collect())
 }
 
+/// Whether the scope `scope` of the object names the records of the result set `all`, whose first
+/// Seq-align is the object's `first` ([`ScopeBioseqs::sam_names`]), and whether each Seq-id surely
+/// is its own name, which needs none of the scope's lookups ([`ScopeBioseqs::sam_named_alike`]).
+fn set_names(scope: &ScopeBioseqs<'_, '_>, all: &[ReadAlign<'_>], first: usize) -> (bool, bool) {
+    let own_names = scope.sam_named_alike(all);
+    let named = own_names || scope.sam_names(first).is_some();
+    if named {
+        // NCBI's formatter makes the handles of the Seq-aligns' own ids too.
+        let ids = |row| all.iter().filter_map(move |align| align.seq_id(row).ok());
+        scope.note_handles(ids(0).chain(ids(1)));
+    }
+    debug_assert!(
+        !own_names
+            || (all.iter().enumerate()).all(|(at, align)| {
+                (scope.sam_names(first + at))
+                    .is_none_or(|names| [0, 1].map(|row| align.seq_id(row).ok()) == names)
+            })
+    );
+    (named, own_names)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-104
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:178-279, 440-452
@@ -267,14 +288,7 @@ pub(super) fn print_object(
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
-        // Where the object's scope found the names of the set's records, they stand for the ids.
-        let names_of = |at| scope.sam_names(first + at);
-        let scope_names = names_of(0).is_some();
-        if scope_names {
-            // NCBI's formatter makes the handles of the Seq-aligns' own ids too.
-            let ids = |row| all.iter().filter_map(move |align| align.seq_id(row).ok());
-            scope.note_handles(ids(0).chain(ids(1)));
-        }
+        let (scope_names, own_names) = set_names(&scope, &all, first);
         let mut query_id: Option<(&ParsedSeqId, usize)> = None;
         for (at, align) in all.iter().enumerate() {
             match align.variant() {
@@ -294,7 +308,8 @@ pub(super) fn print_object(
             }
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
-            let [id, subject_id] = match names_of(at) {
+            let names = || scope.sam_names(first + at);
+            let [id, subject_id] = match (!own_names).then(names).flatten() {
                 Some([Some(name), Some(subject_name)]) => [name, subject_name],
                 Some(_) => return Err(refused(NAMED_OTHERWISE)),
                 None => [id, subject_id],

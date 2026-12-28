@@ -2568,6 +2568,8 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
                 joins: HitJoins::Following { sorted },
             });
             let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+            // What the Bioseqs' ids alone tell never misses a risk.
+            assert!(why.is_none() || of.binds_possible(), "{why:?}");
             assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
             let refused = of.refused_binds();
             assert!(refused.is_none() || refused == why);

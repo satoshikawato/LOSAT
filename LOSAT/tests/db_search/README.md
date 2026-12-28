@@ -4405,6 +4405,9 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
 
 - `qpp_own_ab.faa`, `qnn_own_ab.fna`: `lcl|kco1 q sev first` (`qpp_own_lcl_2`, `qnn_own_lcl_2`), then `lcl|kco1 q sev
   second` (`_1`): the sequence `lcl|kco1` shows as the first.
+  With `-subject_loc 10-180 -num_iterations 2 -evalue 1` round 1's PSSM reads the first query's letters from the interval's
+  start on (row `db.x72g.ps.own_ab.sub.loc.it2.f6`; `db.x72g.{ps,dl}.own_1.sub.loc.it2.f6` with the one query of
+  `../x76/qpp_own_lcl_1.faa`).
 - `qpp_ref_ab.faa`, `qnn_ref_ab.fna`: `ref|NP_912002.1|` and `ref|NM_912002.1|` twice (`qpp_own_ref_2` then `_1`,
   `qnn_own_ref_2` then `_1`): an accession's key holds other handles too, told apart by the queries' handles.
 - `qpp_wpir_ab.faa`: `pir||KCPIR7` twice (`qpp_weak_pir_2` then `_1`), which `pir|KCPIR7|` matches weakly.

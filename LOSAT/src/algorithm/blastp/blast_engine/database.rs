@@ -6130,7 +6130,9 @@ impl ListedTitles<'_> {
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
     /// their names, 13 to 16, a table of taxonomy fields and the organism report).
-    /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
+    /// `hit_lists` are in the order of the reports; of PHI-BLAST's call `phi`, whose reports write
+    /// one result per pattern occurrence, the hits that follow each other are those of each result
+    /// (`PhiCall::lookup_results`). `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
     /// (ascending), the records of deltablast's domain sequences that NCBI's scope gives for
@@ -6145,7 +6147,7 @@ impl ListedTitles<'_> {
     pub(super) fn check_parsed_reports(
         &self,
         database: Option<&BlastpDatabase>,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         fetched: bool,
         joined: bool,
         sorted: &dyn Fn(usize) -> Option<crate::report::db_subject::PairwiseReads>,
@@ -6264,10 +6266,16 @@ impl ListedTitles<'_> {
             }
         }
         if joined {
-            for (query, hit_list) in hit_lists.iter().enumerate() {
-                let Some(hit_list) = hit_list else {
-                    continue;
-                };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+            let results = (0..hit_lists.len()).flat_map(|query| {
+                super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query)
+                    .iter()
+                    .flatten()
+                    .map(move |hit_list| (query, hit_list))
+            });
+            for (query, hit_list) in results {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 shared::refuse_joined_hits(
                     query,

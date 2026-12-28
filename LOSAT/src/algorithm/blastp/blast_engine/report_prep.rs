@@ -3932,7 +3932,7 @@ fn check_answer_reports(
     };
     let shown_records = titles.check_parsed_reports(
         database,
-        reported_lists,
+        (reported_lists, prep.phi),
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
         format_plans.iter().any(|outfmt| match outfmt {
             BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,

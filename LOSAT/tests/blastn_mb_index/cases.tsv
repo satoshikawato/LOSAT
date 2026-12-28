@@ -67,8 +67,7 @@ failread_mv_firstvol	makembindex -input mv -nmer 8 ; rm mv.00.shd	-query q.fa -o
 failread_old_nmer	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; put oidx.00.idx 16 16	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx
 failread_new_nmer	makembindex -input v1 -nmer 8 ; put v1.00.idx 16 16	-query q.fa -outfmt 0 -use_index true -db v1
 oldempty_archive	-	-query q.fa -outfmt 11 -use_index true -db v1 -index_name ''
-db_vt	-	-query q.fa -outfmt 6 -use_index true -db "v1
-"
+db_vt	-	-query q.fa -outfmt 6 -use_index true -db "v1"
 used_new	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1
 used_new_ws8	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -word_size 8
 used_al	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db al

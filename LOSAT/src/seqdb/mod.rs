@@ -5906,10 +5906,17 @@ impl SeqDb {
     /// The state that `swap_utf8_run` swaps, as it is now (`SeqDb::search_state`).
     fn utf8_run_state(&self) -> Utf8RunState {
         use std::sync::atomic::Ordering::Relaxed;
+        // Every field, so that a new one is decided here; `restart_utf8_loads` clears `answers`.
+        let Utf8Post {
+            posted,
+            claimed,
+            archive_posted,
+            answers: _,
+        } = &*self.utf8_post;
         Utf8RunState {
-            posted: self.utf8_post.posted.load(Relaxed),
-            claimed: self.utf8_post.claimed.load(Relaxed),
-            archive_posted: self.utf8_post.archive_posted.load(Relaxed),
+            posted: posted.load(Relaxed),
+            claimed: claimed.load(Relaxed),
+            archive_posted: archive_posted.load(Relaxed),
             ended: self.scope_utf8_ended.load(Relaxed),
         }
     }

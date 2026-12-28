@@ -8811,35 +8811,6 @@ struct OpeningBefore {
     looked_up: bool,
     /// The texts that no row has written yet ([`TaxdbRun::rows_open`]), for the next that asks.
     for_rows: Vec<String>,
-    /// The runs of the other answers' formats ([`TaxdbRun::as_answer_run`]), each a process of its
-    /// own that reads all the batches.
-    answers: Vec<AnswerBefore>,
-}
-
-/// Where the query batches before left the run of another answer's formats ([`AnswerRun`]), for the
-/// search of a later batch ([`OpeningBefore`]): as the call's own run keeps them, the texts of
-/// opening and the posts of NCBI's warning of a UTF8String header; its records of the lookups and
-/// the loads are made again.
-struct AnswerBefore {
-    answer: usize,
-    handed_over: bool,
-    looked_up: bool,
-    utf8: crate::seqdb::Utf8RunState,
-}
-
-impl AnswerBefore {
-    /// The run of a later batch, which has made no load of its own.
-    fn run(&self) -> AnswerRun {
-        AnswerRun {
-            lookups: VolumeLookups {
-                looked_up: self.looked_up,
-                ..VolumeLookups::default()
-            },
-            handed: self.handed_over,
-            utf8: self.utf8,
-            ..AnswerRun::default()
-        }
-    }
 }
 
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
@@ -10252,6 +10223,14 @@ impl TaxdbRun {
             separate_xml2: _,
             answer_runs,
         } = std::mem::take(self);
+        // A later batch is searched for one format (`api::batches`), which has no other answer.
+        debug_assert!(
+            !later_batch
+                || (answer_runs.into_inner())
+                    .expect("the answers' runs")
+                    .is_empty(),
+            "a later batch of a call of several formats: the other answers' runs go on there"
+        );
         let opening_before = if later_batch {
             OpeningBefore {
                 handed_over: lazy.get().is_some_and(|lazy| lazy.handed()),
@@ -10262,16 +10241,6 @@ impl TaxdbRun {
                 for_rows: rows_open.get().map_or_else(Vec::new, |rows| {
                     std::mem::take(&mut *rows.lock().expect("the rows' texts"))
                 }),
-                answers: (answer_runs.into_inner())
-                    .expect("the answers' runs")
-                    .into_iter()
-                    .map(|(answer, run)| AnswerBefore {
-                        answer,
-                        handed_over: run.handed,
-                        looked_up: run.lookups.looked_up,
-                        utf8: run.utf8,
-                    })
-                    .collect(),
             }
         } else {
             OpeningBefore::default()
@@ -10369,16 +10338,15 @@ impl TaxdbRun {
     }
 
     /// Back to the state in which the search began, a run that has looked nothing up or a later
-    /// batch's ([`OpeningBefore`]), for a search of the batches before
-    /// again (BLASTP's `ErrorAfterBatchReports`: a later batch failed, and the batches before it are
-    /// searched again alone): their prefetch and reports write the texts of opening the database
+    /// batch's ([`OpeningBefore`]), for a search of the batches before again (BLASTP's
+    /// `ErrorAfterBatchReports`: a later batch failed, and the batches before it are searched
+    /// again alone): their prefetch and reports write the texts of opening the database
     /// and of each volume's first lookups again, as the first pass made them, before the error.
     /// What does not depend on the lookups (`found`, the texts the database can write, the
     /// refusal of its cache) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
     /// (`LazyTaxDb::restart`), as a new handle would, unless batches before this search wrote them.
-    /// The runs of the other answers' formats ([`TaxdbRun::as_answer_run`]) start again too, each
-    /// where the batches before this search left it.
+    /// The runs of the other answers' formats ([`TaxdbRun::as_answer_run`]) start again too.
     pub(crate) fn restart(&self) {
         let before = &self.opening_before;
         if let Some(lazy) = self.lazy.get().filter(|_| !before.handed_over) {
@@ -10394,9 +10362,7 @@ impl TaxdbRun {
         drop(record);
         *self.rows_open().lock().expect("the rows' texts") = before.for_rows.clone();
         self.load_texts.clear();
-        *self.answer_runs.lock().expect("the answers' runs") = (before.answers.iter())
-            .map(|answer| (answer.answer, answer.run()))
-            .collect();
+        self.answer_runs.lock().expect("the answers' runs").clear();
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313

@@ -6469,48 +6469,30 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
 }
 
 /// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_answer_run`) of a held
-/// database. Each stands for NCBI's run alone of its formats, one process that reads all the query
-/// batches, so a later batch's search (`TaxdbRun::begin_search`) goes on where that run left the
-/// texts of opening and the posts of NCBI's warning of a UTF8String header, also where the batch is
-/// searched again (`TaxdbRun::restart`); a search that stands for a run of its own starts them
-/// again. Red where `begin_search` drops the answers' runs: the text comes with every batch.
+/// database: a later search that stands for a run of its own (`TaxdbRun::begin_search`,
+/// `SeqDb::begin_search`) has looked nothing up and posted no UTF8String warning there either. Red
+/// where the answers that posted stay noted, or where `begin_search` keeps their runs.
 #[test]
-fn an_other_answers_run_goes_on_at_a_later_batch_and_starts_again_at_a_run_of_its_own() {
+fn an_other_answers_run_starts_again_at_a_held_databases_later_search() {
     let mut db = database("sprot", Some(&variant("bad_magic")));
     let state = db.search_state();
     let mut run = TaxdbRun::default();
-    let texts = |run: &TaxdbRun, db: &SeqDb| {
-        let lazy = run.taxdb(db).unwrap();
-        run.as_answer_run(db, (1, true), || {
+    for search in ["the first search", "a later search"] {
+        assert!(db.utf8_answers().is_empty(), "{search}");
+        db.note_scope_utf8();
+        let lazy = run.taxdb(&db).unwrap();
+        for texts in [1, 0] {
             let mut messages = Vec::new();
-            assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
-            messages.len()
-        })
-    };
-    let claims = |run: &TaxdbRun, db: &SeqDb| {
-        run.as_answer_run(db, (1, true), || {
-            db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
-        })
-    };
-    db.note_scope_utf8();
-    assert_eq!(texts(&run, &db), 1, "the first batch");
-    assert!(claims(&run, &db), "the first batch");
-    for batch in [1, 2] {
-        db.db.begin_search(&state, true);
-        run.begin_search(true);
-        for pass in ["the batch", "the batch again"] {
-            assert_eq!(texts(&run, &db), 0, "{pass} {batch}");
-            assert!(!claims(&run, &db), "{pass} {batch}");
-            run.restart();
+            let claimed = run.as_answer_run(&db, (1, true), || {
+                assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
+                db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
+            });
+            assert_eq!((messages.len(), claimed), (texts, texts == 1), "{search}");
         }
+        assert_eq!(db.utf8_answers(), [1], "{search}");
+        db.db.begin_search(&state, false);
+        run.begin_search(false);
     }
-    assert_eq!(db.utf8_answers(), [1]);
-    db.db.begin_search(&state, false);
-    run.begin_search(false);
-    assert!(db.utf8_answers().is_empty(), "a run of its own");
-    db.note_scope_utf8();
-    assert_eq!(texts(&run, &db), 1, "a run of its own");
-    assert!(claims(&run, &db), "a run of its own");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

@@ -1467,6 +1467,7 @@ fn a_held_databases_later_search_starts_without_the_failed_header_reads_before()
     assert!(db.search_built_oid_list(), "a later batch");
     for search in ["the first search's lines", "a later search's own"] {
         assert_eq!(db.take_failed_search_cerr(), lines, "{search}");
+        db.set_up_search_oid_list();
         db.begin_search(&state, false);
         assert!(!db.header_read_failed(), "{search}");
         assert!(!db.search_built_oid_list(), "{search}");

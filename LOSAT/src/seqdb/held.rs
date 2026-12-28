@@ -10,7 +10,8 @@
 //!
 //! A held [`SeqDb`], after a search, equals a fresh opening in every value a later search reads.
 //! Each field of `SeqDb` is one of two kinds, and [`SeqDb::search_state`] names every field
-//! (an exhaustive pattern: a new field does not build until it is put in one kind):
+//! (an exhaustive pattern: a new field does not build until it is put in one kind; so do
+//! `Volume::search_state` and `SeqDb::utf8_run_state` for the fields of their types):
 //!
 //! - Database data: written by the opening and the restriction (`open_tree`,
 //!   `common::database::open_search_database`, `common::database::restrict_database`) from the
@@ -139,7 +140,7 @@ impl SeqDb {
             lookup_files: _,
             lookup_isams: _,
             mask_algorithms: _,
-            // Both read by `SeqDb::utf8_run_state`.
+            // Read by `SeqDb::utf8_run_state`; the answers that posted are none yet.
             utf8_post: _,
             scope_utf8_ended: _,
             scope_utf8,
@@ -222,7 +223,7 @@ impl SeqDb {
         }
         self.oid_list_set_up.restore(*oid_list_set_up);
         for (at, volume) in self.volumes.iter_mut().enumerate() {
-            volume.set_header_read_failed(failed_header_volumes.contains(&at));
+            *volume.search_state() = failed_header_volumes.contains(&at);
         }
         self.alias_cerr_taken.store(*alias_cerr_taken, Relaxed);
         // The answers whose runs posted the warning are none (`SeqDb::restart_utf8_loads`), as after

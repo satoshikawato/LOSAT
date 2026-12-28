@@ -2648,6 +2648,8 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
 // load throws. An HSP shown without a heading after it, in the same hit or in a later one, stands
 // under the heading of the HSP shown last, which is marked again with that HSP; the subject that
 // cannot be shown has one empty heading, also where its id `Match`es that of the HSP shown last.
+// An HSP skipped before its heading (BLASTN class N) has an empty one too (L1 of review R-2271h),
+// and its subject's own heading is marked at the HSP that starts it.
 #[test]
 fn a_heading_above_an_hsp_after_a_load_that_throws_is_marked_again() {
     use crate::api::local_blast::{FormatObserver, FormatProbe};
@@ -2663,9 +2665,15 @@ fn a_heading_above_an_hsp_after_a_load_that_throws_is_marked_again() {
             self.0.push(("heading", first_hsp));
         }
     }
+    // `CLASS_N`: an HSP of subject 2 that is skipped before its heading.
+    const CLASS_N: u32 = 3;
     let make = |s_idx: u32| {
         let mut hit = PairwiseHit::from(make_hit());
         hit.hit.s_idx = s_idx;
+        if s_idx == CLASS_N {
+            hit.hit.s_idx = 2;
+            hit.edge = PairwiseEdge::QueryLeftOfRecord;
+        }
         hit.subject_length = Some(59);
         hit
     };
@@ -2702,12 +2710,21 @@ fn a_heading_above_an_hsp_after_a_load_that_throws_is_marked_again() {
             )
             .unwrap();
         }
-        let line = "Sequence with id two no longer exists in database...alignment skipped\n";
-        let mut expected = "> one\nLength=59\n\n".to_string();
+        let line = |id: &str| {
+            format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+        };
+        let (mut expected, mut shown) = (String::new(), false);
         for (hsp, s_idx) in subjects.concat().into_iter().enumerate() {
             match s_idx {
-                1 => expected.push_str(line),
-                _ => expected.push_str(&format!("<hsp {hsp}>\n")),
+                1 => expected.push_str(&line("two")),
+                CLASS_N => expected.push_str(&line("Subject_3")),
+                _ => {
+                    if !std::mem::replace(&mut shown, true) {
+                        let title = String::from_utf8_lossy(titles[s_idx as usize]);
+                        expected.push_str(&format!("> {title}\nLength=59\n\n"));
+                    }
+                    expected.push_str(&format!("<hsp {hsp}>\n"));
+                }
             }
         }
         assert_eq!(String::from_utf8(out).unwrap(), expected);
@@ -2725,6 +2742,35 @@ fn a_heading_above_an_hsp_after_a_load_that_throws_is_marked_again() {
     ];
     assert_eq!(events(&[&[0, 1, 1, 2, 0]]), one_hit);
     assert_eq!(events(&[&[0], &[1, 1], &[2, 0]]), one_hit);
+    assert_eq!(
+        events(&[&[CLASS_N, CLASS_N, 2, CLASS_N, 2]]),
+        [
+            ("heading", 0),
+            ("hsp", 0),
+            ("hsp", 1),
+            ("heading", 2),
+            ("hsp", 2),
+            ("heading", 3),
+            ("hsp", 3),
+            ("heading", 2),
+            ("hsp", 4),
+        ]
+    );
+    assert_eq!(
+        events(&[&[0], &[1, CLASS_N, 1, 2]]),
+        [
+            ("heading", 0),
+            ("hsp", 0),
+            ("heading", 1),
+            ("hsp", 1),
+            ("heading", 2),
+            ("hsp", 2),
+            ("heading", 3),
+            ("hsp", 3),
+            ("heading", 0),
+            ("hsp", 4),
+        ]
+    );
 }
 
 // NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and

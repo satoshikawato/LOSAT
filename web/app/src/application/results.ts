@@ -1274,9 +1274,12 @@ const UNMATCHED = "its alignments in blast_formatter's text are not those of the
  * The table row from which a subject of a round has its heading, which is the same before each of its HSPs: one that the
  * stored outfmt 0 shows, else its first. Outfmt 0 shows all of a subject's HSPs or none, except in a PHI-BLAST round,
  * where -num_alignments cuts each pattern occurrence's alignments: a subject cut in one can be shown in another.
+ * An alignment that outfmt 0 skips has an empty heading: a row with text goes first.
  */
 function headingRow(table: HspTable, subject: SubjectGroup): number {
-  return subject.rows.find((row) => out0SubjectRange(table, row) !== undefined) ?? subject.rows[0]!;
+  const ranges = subject.rows.map((row) => out0SubjectRange(table, row));
+  const text = ranges.findIndex((range) => range !== undefined && range[1] > range[0]);
+  return subject.rows[text >= 0 ? text : Math.max(0, ranges.findIndex((range) => range !== undefined))]!;
 }
 
 /** Why the made text is not shown after a cancel of its job (`madeText`). */

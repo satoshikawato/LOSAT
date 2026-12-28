@@ -1402,7 +1402,8 @@ pub fn write_subject_header<W: Write>(
 /// `QueryLeftOfRecord`, TBLASTN `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate`
 /// where `GetAlnScores` throws or the row cannot be translated; showalign.cpp:3956-3981) tries
 /// none and writes NCBI's line (`write_hsp_skipped`). `probe` marks the heading of each subject
-/// tried (an empty one where it or the load throws), not the same subject's tries again; and where
+/// tried (an empty one where it or the load throws), not the same subject's tries again; an empty
+/// one for the HSPs that try none, unless the one marked last is such or their subject's; and where
 /// an HSP is shown without a heading and the heading marked last is not known to be the one above
 /// it (the first of a hit, or after a throw), the heading of the HSP shown last again
 /// (`FormatObserver::subject_begin`).
@@ -1443,6 +1444,8 @@ fn write_subject_alignments_part<'h, W: Write>(
         Above,
         /// The empty one of this subject, which cannot be shown.
         Empty(u32),
+        /// The empty one of HSPs skipped before their heading.
+        Skipped,
     }
     let html_throws = html.is_some_and(|(report, _)| report.links.registry.throws());
     // The subject that the display loaded last (the hit's first at the start of its alignments,
@@ -1461,6 +1464,11 @@ fn write_subject_alignments_part<'h, W: Write>(
         if hit.skips_pairwise_hsp() {
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
+                if marked != Marked::Skipped && marked != Marked::Empty(s_idx) {
+                    probe.subject_begin(hsp_index);
+                    probe.subject_end(hsp_index);
+                    marked = Marked::Skipped;
+                }
                 probe.begin(hsp_index);
             }
             write_hsp_skipped(writer, (align_ids, (parsed, oids)), (hit, hsp_index))?;

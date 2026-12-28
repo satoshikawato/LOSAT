@@ -6455,6 +6455,11 @@ impl ListedTitles<'_> {
         )
     }
 
+    /// The subjects' ordinal ids, by rank.
+    pub(super) fn ordinals(&self) -> &[u32] {
+        &self.listed.ordinals
+    }
+
     /// The parsed subject of rank `rank` (`None` without parsed Seq-ids) and its ordinal id, for
     /// the scopes that may find its Seq-align id where a held report is made
     /// (`report_prep::arrival_finds`).

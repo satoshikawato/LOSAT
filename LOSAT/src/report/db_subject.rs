@@ -8348,10 +8348,13 @@ pub fn rank_search_joins(
 /// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
 /// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), a
-/// database sequence (no `hit`) that is no copy of `shown`'s record (`joins_as_copy`), which only
-/// the reread after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's
-/// reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
-/// subject of blast_formatter's hits ([`ParsedSubject::in_hit`]), which makes one subject of each
+/// database sequence (no `hit`) of another Seq-align id or that is no copy of `shown`'s record
+/// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
+/// sequence, but each id loads by itself, and the section takes the row that the loads give,
+/// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
+/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is
+/// another, whose Bioseq the scope gives), or another subject of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]), which makes one subject of each
 /// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
 /// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
 /// one sequence `AAA00001.1` and `AAA00001.2`, blast_formatter row `sh1_ids_one_hs2_3`). Copies of
@@ -8367,7 +8370,7 @@ pub fn rank_own_bioseq_in_hit(
     let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
         (Some(shown), Some(own)) => match (shown.hit, own.hit) {
-            (None, None) => !joins_as_copy(shown, own),
+            (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),
             (Some(_), Some(_)) => true,
             _ => false,
         },
@@ -9883,8 +9886,8 @@ pub struct Shown {
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
 /// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for [`HitLoads::of_call`] and
-/// the texts of its reads): its hits in its order, each the subjects that it shows (its own
-/// first, then those of the copies of its record shown in it, each once), the hits whose
+/// the texts of its reads): its hits in its order, each the subjects that it shows (each once, in
+/// the order of its HSPs, also where a sort orders those), the hits whose
 /// description lines it shows (indices of `hits`, in the order of the lines:
 /// `x_pairwise_par::described_subjects`), and the number of its first hits whose alignments it
 /// shows (`QueryGroup::aligned`). Where its lines or alignments end the run is the run's answer

@@ -66,7 +66,7 @@
 //! every row (the Web adapter; `algorithm::blastn::blast_engine::run`,
 //! `algorithm::tblastx::blast_engine::run_impl::rows_up_front`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::io;
 use std::sync::{Arc, OnceLock};
 
@@ -311,7 +311,7 @@ impl std::fmt::Display for HitKey {
 /// again (`sorted`), each hit is one subject's and its key the subject's index.
 ///
 /// Its maps, and those of this module's other reads of its grouping (`shown_subjects`,
-/// `read_order`, `sorted_reads`), are `FxHashMap`s and `FxHashSet`s: their keys are subject
+/// `read_order`, `sorted_reads`), are `FxHashMap`s: their keys are subject
 /// indices and `HitKey`s, and the writers look a hit up in them several times for each hit (its
 /// description line, its heading, its HSPs), where SipHash would cost more than the rest of the
 /// lookup. No output depends on their iteration order (a hit's place is `subject_order`'s).
@@ -842,11 +842,8 @@ impl<'h> QueryGroup<'h> {
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
         let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), &joins);
         let mut order: Vec<u32> = Vec::new();
-        // Each group's HSPs (their own subjects and their places in `hits`), and its subjects,
-        // each once.
+        // Each group's HSPs (their own subjects and their places in `hits`).
         let mut grouped: FxHashMap<u32, Vec<(u32, HspIndex)>> = FxHashMap::default();
-        let mut members: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
-        let mut seen: FxHashSet<u32> = FxHashSet::default();
         for (at, (&(s_idx, _), shown)) in hits.iter().zip(shown).enumerate() {
             grouped
                 .entry(shown)
@@ -855,9 +852,6 @@ impl<'h> QueryGroup<'h> {
                     Vec::new()
                 })
                 .push((s_idx, at));
-            if seen.insert(s_idx) {
-                members.entry(shown).or_default().push(s_idx as usize);
-            }
         }
         if let Some(sorted) = sort_group(
             &order,
@@ -875,24 +869,16 @@ impl<'h> QueryGroup<'h> {
             let len = |shown: u32| grouped[&shown].len();
             let read = reread.read(&order, len, |shown, k| grouped[&shown][k], rejoins);
             if let Some(read) = read {
-                // The hits by their places in the order, each with its HSPs and the subjects of
-                // its parts that it shows (a hit that the sort split shows its subject again).
-                let (mut read_hsps, mut shows) = (FxHashMap::default(), FxHashMap::default());
-                for (hit, parts) in (0u32..).zip(&read) {
+                // The hits by their places in the order, each with the HSPs of its parts.
+                let hsps_of = |parts: &SortedHit<u32>| {
                     let part = |(shown, range): &(u32, std::ops::Range<usize>)| {
-                        let hsps = &grouped[shown][range.clone()];
-                        let whole = hsps.len() == grouped[shown].len();
-                        let shown_in = move |&own: &usize| {
-                            whole || hsps.iter().any(|&(s_idx, _)| s_idx as usize == own)
-                        };
-                        let shows = members.get(shown).into_iter().flatten().copied();
-                        (hsps, shows.filter(shown_in))
+                        grouped[shown][range.clone()].iter().copied()
                     };
-                    read_hsps.insert(hit, parts.iter().flat_map(|p| part(p).0).copied().collect());
-                    shows.insert(hit, parts.iter().flat_map(|p| part(p).1).collect());
-                }
+                    parts.iter().flat_map(part).collect()
+                };
+                let read_hsps = (0u32..).zip(read.iter().map(hsps_of)).collect();
                 order = (0u32..).take(read.len()).collect();
-                (grouped, members) = (read_hsps, shows);
+                grouped = read_hsps;
             }
         }
         let described = described_subjects(
@@ -906,13 +892,20 @@ impl<'h> QueryGroup<'h> {
             .enumerate()
             .map(|(hit, &shown)| (shown, hit))
             .collect();
+        // The subjects of each hit, each once, in the order of its HSPs: the alignments load the
+        // Seq-align ids in that order, which the sort gives also inside a hit. `last`: the hit
+        // that a subject was last seen in (a subject of a hit that the sort split is in two).
+        let mut last: FxHashMap<u32, u32> = FxHashMap::default();
+        let hits = order.iter().map(|&shown| {
+            let hsps = grouped[&shown].iter().map(|&(own, _)| own);
+            hsps.filter(|&own| last.insert(own, shown) != Some(shown))
+                .map(|own| own as usize)
+                .collect()
+        });
         super::db_subject::PairwiseReads {
+            hits: hits.collect(),
             described: described.iter().map(|shown| position[shown]).collect(),
             aligned: first(&order, reading.shown.alignments).len(),
-            hits: order
-                .iter()
-                .map(|shown| members.remove(shown).unwrap_or_default())
-                .collect(),
         }
     }
 }
@@ -920,15 +913,12 @@ impl<'h> QueryGroup<'h> {
 /// The writer's reads of the rows of one query (`rows`, all of the query `q_idx`, in the order of
 /// the rows; `joins` (with `rejoins`) and `reading` as the writer's sections give them, `tblastx`
 /// TBLASTX's sort):
-/// its group (`QueryGroup::sorted`), the subjects shown in each hit (its own first, then the
-/// copies, each once, in the order of their first row: the writer reads a hit's copies with the
-/// hit and has no order of them, so that order is the model's rule, `PairwiseReads::hits`), the
-/// hits of its description lines
-/// (`QueryGroup::described_subjects`) and of its alignments (`QueryGroup::aligned`). The tests of
-/// each program's `pairwise_read_order` compare their model with it (review 2 of line DBID
-/// pfoff-3, L5): the groups, their order and what the description lines and alignments show. The
-/// order of a hit's copies here is the model's rule copied, not the writer's, so those tests do
-/// not check it (review 3, L-4).
+/// its group (`QueryGroup::sorted`), the subjects shown in each hit, each once, in the order of
+/// the HSPs that the writer writes (`PairwiseReads::hits`: the alignments load them so), the hits
+/// of its description lines (`QueryGroup::described_subjects`) and of its alignments
+/// (`QueryGroup::aligned`). The tests of each program's `pairwise_read_order` compare their model
+/// with it (review 2 of line DBID pfoff-3, L5): the groups, their order, the order of the subjects
+/// in each and what the description lines and alignments show.
 #[cfg(test)]
 pub(crate) fn writer_reads(
     rows: &[PairwiseHit],
@@ -953,25 +943,19 @@ pub(crate) fn writer_reads(
         return Default::default();
     };
     let position = |shown: &HitKey| group.subject_order.iter().position(|s| s == shown).unwrap();
-    // Each row's subject in each hit that holds an HSP of it (two hits where a sort split it).
-    let mut members: FxHashMap<HitKey, Vec<usize>> = FxHashMap::default();
-    for row in rows {
-        let own = row.hit.s_idx;
-        for (&shown, hits) in &group.subject_hits {
-            if hits.iter().any(|hit| hit.hit.s_idx == own) {
-                let hit = members.entry(shown).or_default();
-                if !hit.contains(&(own as usize)) {
-                    hit.push(own as usize);
-                }
+    // The subjects of each hit's HSPs, in their order (one that a sort split is in two hits).
+    let members = |shown: &HitKey| {
+        let mut subjects: Vec<usize> = Vec::new();
+        for hit in &group.subject_hits[shown] {
+            let own = hit.hit.s_idx as usize;
+            if !subjects.contains(&own) {
+                subjects.push(own);
             }
         }
-    }
+        subjects
+    };
     super::db_subject::PairwiseReads {
-        hits: group
-            .subject_order
-            .iter()
-            .map(|shown| members.remove(shown).unwrap_or_default())
-            .collect(),
+        hits: group.subject_order.iter().map(members).collect(),
         described: group
             .described_subjects(reading.shown.descriptions, found_before)
             .iter()

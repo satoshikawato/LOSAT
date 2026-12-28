@@ -1367,6 +1367,18 @@ impl Write for PostsAfterReport<'_> {
     }
 }
 
+/// The making of the held report of a `-subject` run at the call's arrival `at`, where a title that
+/// it makes warns ([`QueryWarnings::held_arrival`]).
+pub(crate) fn arrive_with_titles<W: crate::report::blast_xml::StructuredXml>(
+    document: &mut W,
+    warnings: Option<&QueryWarnings<'_>>,
+    at: usize,
+) {
+    if let Some(arrival) = warnings.and_then(|warnings| warnings.held_arrival(at)) {
+        document.arrive(Some(arrival));
+    }
+}
+
 impl Drop for QueryWarnings<'_> {
     /// The texts of the reads that the report did not place (a writer that stopped early, or a
     /// read no writer marks) are written when the warnings end, so that standard error keeps

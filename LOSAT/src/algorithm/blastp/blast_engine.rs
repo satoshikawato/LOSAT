@@ -11358,17 +11358,6 @@ struct RunRecords {
     first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
 }
 
-/// Whether a format of `formats` makes the titles of the queries themselves
-/// (`made_titles::TitledBy::titles_queries`).
-fn titles_queries(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> bool {
-    formats.iter().any(|format| {
-        crate::blastinput::app::parse_formatting_string(format.outfmt)
-            .ok()
-            .and_then(|outfmt| crate::report::made_titles::TitledBy::of(outfmt.number))
-            .is_some_and(crate::report::made_titles::TitledBy::titles_queries)
-    })
-}
-
 impl RunRecords {
     /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
     /// records `query_records`, those that its archive knows `queries`
@@ -11387,7 +11376,10 @@ impl RunRecords {
         );
         let titles = crate::report::made_titles::MadeTitles::of_run_records(
             subjects,
-            (query_records, titles_queries(&outputs.formats)),
+            (
+                query_records,
+                crate::report::made_titles::titles_queries(&outputs.formats),
+            ),
             true,
         );
         RunRecords {

@@ -47,7 +47,9 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{messages_of, query_messages, QueryRead, QueryWarnings};
+use crate::report::query_warnings::{
+    arrive_with_titles, messages_of, query_messages, QueryRead, QueryWarnings,
+};
 use crate::report::serial::seqalign::{
     read_num_ident, reported_std_seg_rows_range, row_range_exception, seqalign_evalue_read,
 };
@@ -714,6 +716,10 @@ impl PreparedXml {
                 ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
                 q_idx,
             );
+            // NCBI makes a `-subject` run's held report now (`made_titles::TitleTexts::held`).
+            if !show.joins_held {
+                arrive_with_titles(&mut *document, warnings.as_deref(), q_idx);
+            }
             if q_idx == self.texts.len() {
                 // The held report that is never written (`prepare`, `written_queries`); the one
                 // held before it is written, or fails (`CaughtException`: its post follows),
@@ -1029,6 +1035,7 @@ impl PreparedXml {
             // The held report of a `-subject` or `-in_pssm` run (`Xml2Run::holds_back`) is
             // written here, or fails (`CaughtException`: post before the document's closing bytes,
             // then write the epilog and return Ok).
+            arrive_with_titles(&mut *document, warnings.as_deref(), hitlists.len());
             let written = document.finish(&mut buf);
             crate::report::query_warnings::write_document_end(
                 written,

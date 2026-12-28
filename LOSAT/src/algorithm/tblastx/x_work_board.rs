@@ -319,13 +319,6 @@ impl XBoard {
     /// A linking call's groups: `run(i, taker)` for every `i < n` (the largest group first is the
     /// caller's order), on this thread, on the board's takers before any unit, and on the board's
     /// helper jobs. Returns when every group has run.
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        expect(dead_code, reason = "used only with `parallel` threads")
-    )]
     pub(crate) fn run_groups(&self, n: usize, run: &Run<'_>) {
         self.run_set(n, run, true);
     }

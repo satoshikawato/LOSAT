@@ -10,6 +10,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::constants::SENTINEL_BYTE;
+use super::x_work_board::XBoard;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 use crate::utils::threading::SearchPool;
@@ -238,7 +239,9 @@ pub(crate) fn x_generate_frames_in_windows(
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
 ) -> Vec<QueryFrame> {
-    ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
+    if crate::utils::xstats::on() {
+        ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
+    }
     x_frames_in_windows(len, X_FRAME_WINDOW, fill, table)
 }
 
@@ -351,17 +354,35 @@ pub(crate) fn x_subject_frames(
     }
 }
 
-/// `run(i)` for every `i < n`, on the threads of `pool` (`utils/xitems.rs` `x_each`: this thread
-/// takes the items in order and the pool's idle threads take the next ones, and this thread
-/// never runs another job of the pool meanwhile); without threads (a search of one thread, whose
-/// pool is its caller; a build without the `parallel` feature; WebAssembly without
-/// `wasm-threads`) one after another on this thread. Returns when every item has run; a panic of
-/// an item is raised here.
+/// The board of the search whose subject this thread searches (LOSAT_X_TBXBOARD, `x_work_board.rs`:
+/// native searches with threads); none inside an item of a board, which makes no set of its own.
+fn x_board<'a>() -> Option<&'a XBoard> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if !crate::utils::xitems::in_item() {
+        return crate::algorithm::tblastx::x_work_board::current().map(|(board, _)| board);
+    }
+    None
+}
+
+/// `run(i)` for every `i < n`, on the threads of `pool`: this thread takes the items in order and
+/// the pool's idle threads take the next ones, and this thread never runs another job of the pool
+/// meanwhile. The items go to the search's board where there is one (`x_board`): the threads of its
+/// subject loop that have no subject left take items from the board only (`XBoard::help`), so they
+/// would never run a job of the pool. Elsewhere (LOSAT Web, LOSAT_X_TBXBOARD=0) they are the pool's
+/// jobs (`utils/xitems.rs` `x_each`). Without threads (a search of one thread, whose pool is its
+/// caller; a build without the `parallel` feature; WebAssembly without `wasm-threads`) they run one
+/// after another on this thread, and so does an only item, which no other thread could make
+/// shorter. Returns when every item has run.
 pub(crate) fn x_each_on_pool(pool: &SearchPool<'_>, n: usize, run: &(dyn Fn(usize) + Sync)) {
-    if pool.enabled() {
-        pool.install(|| crate::utils::xitems::x_each(n, run));
-    } else {
+    if n < 2 || !pool.enabled() {
         (0..n).for_each(run);
+    } else if let Some(board) = x_board() {
+        board.run_groups(n, &|i, _| run(i));
+    } else {
+        pool.install(|| crate::utils::xitems::x_each(n, run));
     }
 }
 
@@ -510,10 +531,15 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
                 kept.set(letters);
             });
         };
-        if pool.enabled() {
-            POOL_SETS.fetch_add(1, Ordering::Relaxed);
-        } else {
-            CALLER_SETS.fetch_add(1, Ordering::Relaxed);
+        if crate::utils::xstats::on() {
+            let sets = if !pool.enabled() {
+                &CALLER_SETS
+            } else if x_board().is_some() {
+                &BOARD_SETS
+            } else {
+                &POOL_SETS
+            };
+            sets.fetch_add(1, Ordering::Relaxed);
         }
         x_each_on_pool(pool, starts.div_ceil(window), &run);
     }
@@ -550,8 +576,11 @@ fn x_translate_codons(
 
 // No NCBI counterpart: counters for LOSAT_X_STATS that tell how a subject's frames were made
 // (`x_subject_frames`); they do not change any value NCBI computes.
-/// Frame sets (a subject's six frames) made in windows on a search pool with threads, in windows
-/// on the caller's thread (a pool without threads), and in the one pass (switch at `0`).
+/// Frame sets (a subject's six frames) made in windows by a search with threads, where its windows
+/// go to the search's board and where they are jobs of its pool (`x_each_on_pool`; a set of one
+/// window stays on its thread); in windows on the caller's thread (a pool without threads); and in
+/// the one pass (switch at `0`).
+static BOARD_SETS: AtomicU64 = AtomicU64::new(0);
 static POOL_SETS: AtomicU64 = AtomicU64::new(0);
 static CALLER_SETS: AtomicU64 = AtomicU64::new(0);
 static ONE_PASS_SETS: AtomicU64 = AtomicU64::new(0);
@@ -560,9 +589,10 @@ static ONE_PASS_SETS: AtomicU64 = AtomicU64::new(0);
 /// made (`x_subject_frames`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
-    if std::env::var_os("LOSAT_X_STATS").is_some() {
+    if crate::utils::xstats::on() {
         crate::report::ostream::diag_line!(
-            "[X_STATS] TBXFRAMEPAR pool_sets={} caller_sets={} one_pass_sets={}",
+            "[X_STATS] TBXFRAMEPAR board_sets={} pool_sets={} caller_sets={} one_pass_sets={}",
+            BOARD_SETS.load(Ordering::Relaxed),
             POOL_SETS.load(Ordering::Relaxed),
             CALLER_SETS.load(Ordering::Relaxed),
             ONE_PASS_SETS.load(Ordering::Relaxed)

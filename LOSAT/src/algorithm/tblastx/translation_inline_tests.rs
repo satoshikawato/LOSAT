@@ -423,3 +423,66 @@ fn windows_run_on_the_pool_threads() {
         assert_eq!(on_workers.load(Ordering::SeqCst), 0, "threads {threads}");
     }
 }
+
+/// LOSAT_X_TBXFRAMEPAR with several subjects (LOSAT_X_TBXBOARD): in the subject loop of a pool of
+/// three threads, the windows of each of two subjects are translated by at least two threads. The
+/// thread without a subject takes items from the board only (`XBoard::help`), as does one whose
+/// subject has ended, so windows given to the pool as jobs would find no second thread: each fill
+/// waits for one (`Signal`, as in `windows_run_on_the_pool_threads`), and would fail after a minute.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn windows_of_the_subjects_of_a_loop_run_on_its_threads() {
+    use crate::algorithm::tblastx::x_work_board::enter;
+    use crate::utils::thread_wait_tests::Signal;
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::OnceLock;
+
+    let mut state: u64 = 0x5851_f42d_4c95_7f2d;
+    let seqs = [32 * 6 + 5, 32 * 9 + 1].map(|len| letters_with_runs(&mut state, len));
+    let code = GeneticCode::from_id(1);
+    let workers: [Signal<BTreeSet<usize>>; 2] = Default::default();
+    let made: [OnceLock<Vec<QueryFrame>>; 2] = Default::default();
+    crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
+        let board = XBoard::default();
+        let batch = board.batch(seqs.len());
+        let next = AtomicUsize::new(0);
+        pool.install(|| {
+            rayon::broadcast(|_| {
+                loop {
+                    let s = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(seq) = seqs.get(s) else {
+                        break;
+                    };
+                    let _entered = enter(&board, &batch);
+                    let fill = |from: usize, out: &mut [u8]| {
+                        let index = rayon::current_thread_index().expect("a thread of the pool");
+                        workers[s].update(|workers| workers.insert(index));
+                        workers[s].wait_until(|workers| workers.len() >= 2);
+                        out.copy_from_slice(&seq[from..from + out.len()]);
+                    };
+                    let frames = x_frames_on_pool(seq.len(), 32, &fill, &code, pool);
+                    assert!(made[s].set(frames).is_ok(), "a subject is taken once");
+                    batch.close_without_units(s);
+                }
+                board.help(&batch, &AtomicBool::new(false));
+            });
+        });
+        board.end_batch(&batch);
+        Ok(())
+    })
+    .unwrap();
+    for ((seq, made), workers) in seqs.iter().zip(made).zip(&workers) {
+        let made = made.into_inner().expect("every subject ran");
+        let expected = generate_frames(seq, &code);
+        assert_eq!(made.len(), expected.len());
+        for (got, want) in made.iter().zip(&expected) {
+            assert_eq!((got.frame, &got.aa_seq), (want.frame, &want.aa_seq));
+        }
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2,
+            "workers {spread:?}"
+        );
+    }
+}

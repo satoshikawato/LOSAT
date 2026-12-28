@@ -18,6 +18,7 @@ use std::process::Command;
 mod temp_support;
 
 const SERIAL: (&str, &str) = ("LOSAT_X_TBXFRAMEPAR", "0");
+const NO_BOARD: (&str, &str) = ("LOSAT_X_TBXBOARD", "0");
 
 fn engine() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -40,12 +41,13 @@ fn losat(variables: &[(&str, &str)]) -> Command {
 }
 
 /// One TBLASTX run; returns the report, the standard error without the `[X_STATS]` lines, and the
-/// counters of the `[X_STATS] TBXFRAMEPAR` line (`pool_sets`, `caller_sets`, `one_pass_sets`).
+/// counters of the `[X_STATS] TBXFRAMEPAR` line (`board_sets`, `pool_sets`, `caller_sets`,
+/// `one_pass_sets`).
 fn tblastx(
     args: &[&str],
     threads: usize,
     variables: &[(&str, &str)],
-) -> (Vec<u8>, String, [u64; 3]) {
+) -> (Vec<u8>, String, [u64; 4]) {
     let mut command = losat(variables);
     let _log = temp_support::worker_log_if_unset(&mut command, "tblastx_frame_par");
     let output = command
@@ -67,7 +69,13 @@ fn tblastx(
         .iter()
         .find(|line| line.starts_with("[X_STATS] TBXFRAMEPAR "))
         .unwrap_or_else(|| panic!("no TBXFRAMEPAR line:\n{stderr}"));
-    let sets = ["pool_sets=", "caller_sets=", "one_pass_sets="].map(|field| {
+    let fields = [
+        "board_sets=",
+        "pool_sets=",
+        "caller_sets=",
+        "one_pass_sets=",
+    ];
+    let sets = fields.map(|field| {
         line.split_whitespace()
             .find_map(|word| word.strip_prefix(field))
             .unwrap_or_else(|| panic!("no {field} in {line}"))
@@ -78,8 +86,9 @@ fn tblastx(
 }
 
 /// Runs the search with the switch on and off at one and four threads: one report and the same
-/// messages; the frames made on the pool at four threads, in windows on the caller at one, and in
-/// the one pass with the switch off, as many sets each time. Returns the report.
+/// messages; the frames made at four threads by the threads of the search, through its board (or
+/// its pool's jobs when `variables` hold `LOSAT_X_TBXBOARD=0`), in windows on the caller at one,
+/// and in the one pass with the switch off, as many sets each time. Returns the report.
 fn same_report_wherever_the_frames_are_made(
     label: &str,
     args: &[&str],
@@ -95,13 +104,15 @@ fn same_report_wherever_the_frames_are_made(
         assert!(!report.is_empty(), "{label}: a report");
         assert!(report == serial, "{label}: report differs from =0's");
         assert_eq!(messages, serial_messages, "{label}: messages");
-        let made = serial_sets[2];
+        let made = serial_sets[3];
         assert!(made > 0, "{label}: {serial_sets:?}");
-        assert_eq!(serial_sets, [0, 0, made], "{label}: =0");
+        assert_eq!(serial_sets, [0, 0, 0, made], "{label}: =0");
         let want = if threads == 1 {
-            [0, made, 0]
+            [0, 0, made, 0]
+        } else if variables.contains(&NO_BOARD) {
+            [0, made, 0, 0]
         } else {
-            [made, 0, 0]
+            [made, 0, 0, 0]
         };
         assert_eq!(sets, want, "{label}");
         let first = first.get_or_insert_with(|| report.clone());
@@ -203,4 +214,27 @@ fn a_subject_with_ambiguous_letters_gives_the_same_report_in_every_form() {
         &[],
     );
     run("-outfmt 11", &["-subject", subject, "-outfmt", "11"], &[]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1403-1413
+/// Two subjects of two windows each: the search takes both at once, and the threads without a
+/// subject help with the windows of either, through the search's board or, without it, as jobs of
+/// the pool. One report, also with the letters of the subjects kept (`-lcase_masking`).
+#[test]
+fn two_subjects_give_the_same_report_with_and_without_the_board() {
+    let dir = temp_support::unique_dir("tblastx_frame_par_two");
+    let (query, subjects) = (dir.path().join("q.fna"), dir.path().join("s.fna"));
+    write_record(&query, "mje6k", &letters("MjeNMV.fasta")[..6000]);
+    write_record(&subjects, "one", &letters("LC738874.fasta"));
+    let one = std::fs::read(&subjects).unwrap();
+    write_record(&subjects, "two", &letters("LC738875.fasta"));
+    let two = std::fs::read(&subjects).unwrap();
+    std::fs::write(&subjects, [one, two].concat()).unwrap();
+    let [query, subjects] = [&query, &subjects].map(|path| path.to_str().unwrap());
+    let args = ["-query", query, "-subject", subjects, "-outfmt", "6"];
+    let on_board = same_report_wherever_the_frames_are_made("two subjects", &args, &[]);
+    let on_pool = same_report_wherever_the_frames_are_made("no board", &args, &[NO_BOARD]);
+    assert!(on_pool == on_board, "report differs from the board's");
+    let args = [&args[..], &["-lcase_masking"]].concat();
+    same_report_wherever_the_frames_are_made("two subjects, letters kept", &args, &[]);
 }

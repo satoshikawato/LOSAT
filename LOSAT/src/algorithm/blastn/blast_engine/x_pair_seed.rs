@@ -150,11 +150,22 @@ struct Seed {
     s_range: u32,
 }
 
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) a run of seeds (`SeedOut::x_push_all`).
+trait SeedRun {
+    fn each(self, push: &mut impl FnMut(Seed));
+}
+
 /// No NCBI counterpart (scheduling only): where `seed_of_pair` puts a strip's seeds, in scan
 /// order: a list (`Vec<Seed>`), or EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS) the
 /// lists of the strip's partitions (`part::PartSink`).
 trait SeedOut {
     fn push(&mut self, seed: Seed);
+
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): every seed of `run`, in order, each through `push`.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        run.each(&mut |seed| self.push(seed));
+    }
 
     /// EXPERIMENT (LOSAT_X_SEEDPIECE): how many more seeds `push` takes (a seed piece's room,
     /// `x_pair_seed_piece.rs`); unbounded for a strip's list.
@@ -344,6 +355,25 @@ impl SeedOut for Vec<Seed> {
     #[inline(always)]
     fn push(&mut self, seed: Seed) {
         Vec::push(self, seed);
+    }
+
+    /// As `Vec::push` appends them one by one (the same growth), with the list's end in registers.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let (mut at, mut len, mut cap) = (self.as_mut_ptr(), self.len(), self.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.set_len(len) };
+                self.reserve(1);
+                (at, cap) = (self.as_mut_ptr(), self.capacity());
+            }
+            // SAFETY: `len < cap`, so slot `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.set_len(len) };
     }
 
     /// The run's seeds appended in order, as `Vec::push` appends them one by one. When the list

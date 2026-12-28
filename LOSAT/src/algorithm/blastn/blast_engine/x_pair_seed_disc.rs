@@ -68,6 +68,20 @@ use std::sync::OnceLock;
 #[path = "x_dc_fold_reg.rs"]
 mod fold_reg;
 
+// EXPERIMENT (LOSAT_X_DCEMITHOIST): the strips scan in blocks of words, every form of the table.
+#[path = "x_dc_emit.rs"]
+mod emit;
+
+/// The context of a disc seed: looked up where it is read.
+#[inline(always)]
+fn seed_context(x: &Inputs<'_>, seed: &Seed) -> usize {
+    if emit::DEFER {
+        x.query_context_index.context_for_offset(seed.q as usize)
+    } else {
+        seed.context as usize
+    }
+}
+
 /// No NCBI counterpart: reads LOSAT_X_PAIRPARDISC once (a strict-set switch since 2026-10-17: on
 /// unless it is `0`), for the parent's `takes_owner_chunks`; it does not change any value NCBI
 /// computes.
@@ -302,6 +316,22 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    if emit_hoist_on() {
+        if timing_env() {
+            EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(csr) = disc.x_csr() {
+            return emit::scan::<_, O, PIECE>(x, disc, emit::CsrCells { offsets: csr.offsets(), qs: csr.qs() }, job, from, out);
+        }
+        let (heads, next) = x.two_stage.x_disc_chains(disc);
+        return if disc.two_templates {
+            let cells = emit::ChainCells::<true> { heads, next };
+            emit::scan::<_, O, PIECE>(x, disc, cells, job, from, out)
+        } else {
+            let cells = emit::ChainCells::<false> { heads, next };
+            emit::scan::<_, O, PIECE>(x, disc, cells, job, from, out)
+        };
+    }
     // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains to walk.
     if let Some(csr) = disc.x_csr() {
         // EXPERIMENT (LOSAT_X_DCEMITHOIST): its runs through `DcPairs`.
@@ -1102,7 +1132,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
         let x_key = if PT { out.key(pos, x_k) } else { 0 };
-        let context_idx = seed.context as usize;
+        let context_idx = seed_context(x, seed);
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;
@@ -1473,7 +1503,7 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
         }
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
         let x_key = if PT { out.key(pos, x_k) } else { 0 };
-        let context_idx = seed.context as usize;
+        let context_idx = seed_context(x, seed);
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;
@@ -2208,7 +2238,7 @@ fn fold_two_hit_array<const LEAN: bool>(
     let hit_len_array: &mut [u8] = arr.lens;
     counts.seeds += seeds.len() as u64;
     for seed in seeds {
-        let context_idx = seed.context as usize;
+        let context_idx = seed_context(x, seed);
         let ctx = &x.query_contexts[context_idx];
         let q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;

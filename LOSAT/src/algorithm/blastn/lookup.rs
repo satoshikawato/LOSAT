@@ -897,6 +897,18 @@ impl TwoStageLookup {
         }
     }
 
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the heads and links of both templates' chains.
+    #[inline(always)]
+    pub(crate) fn x_disc_chains<'a>(
+        &'a self,
+        disc: &'a DiscTemplates,
+    ) -> ([&'a [u32]; 2], [&'a [u32]; 2]) {
+        (
+            [&self.mb_lookup.hashtable, &disc.hashtable2],
+            [&self.mb_lookup.next_pos, &disc.next_pos2],
+        )
+    }
+
     /// Check if a lut_word_length k-mer has any hits (O(1))
     #[inline(always)]
     pub fn has_hits(&self, lut_kmer: u64) -> bool {

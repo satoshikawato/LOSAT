@@ -252,12 +252,12 @@ impl Csr {
     }
 
     #[inline(always)]
-    fn offsets(&self) -> &[u32] {
+    pub(crate) fn offsets(&self) -> &[u32] {
         &self.offsets
     }
 
     #[inline(always)]
-    fn qs(&self) -> &[u32] {
+    pub(crate) fn qs(&self) -> &[u32] {
         &self.qs
     }
 

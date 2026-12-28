@@ -189,7 +189,7 @@ fn word_of(x: &Inputs<'_>, seed: &Seed, check_double: bool) -> (u8, usize, usize
     let lut_word_length = two_stage.lut_word_length();
     let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
-    let ctx = &x.query_contexts[seed.context as usize];
+    let ctx = &x.query_contexts[super::seed_context(x, seed)];
     let q_context_end = ctx.query_offset as usize + ctx.len;
     let query_mask = ctx.masks.as_slice();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
@@ -239,7 +239,7 @@ fn extend<const PT: bool>(
     out: &mut part::PartOut,
     (pos, k): (&[u32], usize),
 ) -> (i32, bool) {
-    let context_idx = seed.context as usize;
+    let context_idx = super::seed_context(x, seed);
     let ctx = &x.query_contexts[context_idx];
     let cutoff_score = x.cutoff_scores[context_idx];
     let search_seq_packed = x.search_seq_packed;

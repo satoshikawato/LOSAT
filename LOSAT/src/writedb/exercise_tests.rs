@@ -11,7 +11,8 @@ use crate::report::serial::asn_input::{Names, Utf8TagOnce};
 use crate::report::serial::asn_types::read::Built;
 use crate::seqdb::exercise_tests::Trace;
 
-/// The inputs of makeblastdb, by number.
+/// The inputs of makeblastdb, by number (the names that the fuzz targets print).
+#[cfg(losat_fuzz)]
 pub(crate) const KINDS: [&str; 3] = ["-input_type asn1_txt", "-input_type asn1_bin", "-mask_data"];
 
 /// The most objects read of one mask file, and the most Bioseqs of one input.

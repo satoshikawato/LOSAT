@@ -13,7 +13,8 @@ use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::SliceSource;
 use crate::seqdb::exercise_tests::Trace;
 
-/// The forms of a document, by number.
+/// The forms of a document, by number (the names that the fuzz targets print).
+#[cfg(losat_fuzz)]
 pub(crate) const FORMS: [&str; 3] = ["text", "binary", "XML"];
 
 /// The root types that the programs read, by number.

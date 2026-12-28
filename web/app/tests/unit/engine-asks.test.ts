@@ -129,4 +129,15 @@ describe('the downloads that a server without the engine file is asked for', () 
       expect(await failAll()).toBe(1);
     });
   }
+
+  it('the Search tab: none for a press that only says to fetch the accession', async () => {
+    const { server, download, failAll } = deadServer();
+    const draft = search(download);
+    draft.setPaste('query', 'NR_074540.1');
+    draft.setPaste('subject', '>s\nACGT\n');
+    await failAll();
+    const before = server.downloads;
+    expect(await draft.submit()).toEqual({ ok: false, message: 'Fetch the query accession first.' });
+    expect(server.downloads).toBe(before);
+  });
 });

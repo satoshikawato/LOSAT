@@ -464,6 +464,13 @@ describe('loadReactor, when the download stops', () => {
       expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`, 'bytes=59-']);
     });
 
+    it('takes the length of the file from the rest where the first answer had none', async () => {
+      const short = whole(file.subarray(HALF - 1, 60), { status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } });
+      const asked = serveInTurn(breaks(file.subarray(0, HALF)), short, rest(59));
+      expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+      expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`, 'bytes=59-']);
+    });
+
     it('fails after three requests in a row without a new byte, as a download', async () => {
       const short = whole(file.subarray(0, HALF), { headers: length });
       const asked = serveInTurn(short, short, short, short);
@@ -575,6 +582,23 @@ describe('loadReactor, when the download stops', () => {
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(LIMIT);
     expect(asked).toHaveLength(1);
+  });
+
+  it('asks for nothing after a cancel that comes just as the pause ends', async () => {
+    for (let after = 0; after < 12; after++) {
+      const asked = serveInTurn(refused, never);
+      const { body } = new EngineDownload(asset);
+      const reader = body.getReader();
+      const read = reader.read();
+      await timers(1);
+      vi.advanceTimersByTime(2000);
+      for (let i = 0; i < after; i++) await Promise.resolve();
+      await reader.cancel();
+      expect((await read).done).toBe(true);
+      await new Promise((resolve) => setImmediate(resolve));
+      // No request, or one that the cancel ended.
+      expect(asked.slice(1).filter(({ signal }) => !signal.aborted), `${after} microtasks after the pause`).toEqual([]);
+    }
   });
 
   // The bytes of the first request that a second one repeats are not new.

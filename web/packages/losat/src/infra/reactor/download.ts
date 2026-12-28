@@ -126,6 +126,8 @@ export class EngineDownload {
     // byte, is refused (416). Where a server encoded the body, its ranges may count other bytes: the whole file again.
     const from = this.encoding === null ? Math.max(this.received - 1, 0) : 0;
     if (this.empty > 0) await this.wait(this.began + RETRY_MS[this.empty - 1]! - performance.now());
+    // A `cancel` just after the wait ended would meet no request to end.
+    this.cancelled.signal.throwIfAborted();
     this.began = performance.now();
     this.empty++;
     this.tellIn(0);
@@ -145,6 +147,9 @@ export class EngineDownload {
       this.foreign = response.type === 'cors';
       // The length of an encoded body is not that of the bytes that arrive here.
       this.total = this.encoding === null ? Number(response.headers.get('Content-Length')) || undefined : undefined;
+    } else {
+      // Where the first answer had no length, that of the rest says it (`bytes 99-199/200`; `*` where it is not known).
+      this.total ??= Number(range?.split('/')[1]) || undefined;
     }
     // A 200 is the whole file (a server without ranges, or the service worker of LOSAT Web with a file that it keeps).
     this.repeated = this.received - (rest ? from : 0);

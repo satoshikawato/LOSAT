@@ -1705,6 +1705,12 @@ export class SearchDraft {
   }
 
   private async prepareAndEnqueue(): Promise<SubmitResult> {
+    const accessions = () => ROLES.map((role) => this.accessionProblem(role)).find((problem) => problem !== undefined);
+    // Without words of the user's own the run is a search (only they can ask for the help or the version), and accessions
+    // that are not fetched end the press before it waits for an engine file (the review of line WPUB's DLSTALL, R1).
+    const { program: shown, extra: words } = this.state.get();
+    const unfetched = words[shown].trim() === '' ? accessions() : undefined;
+    if (unfetched !== undefined) return { ok: false, message: unfetched };
     // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
     // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
     // line WQA's D1 and D2, M1, 2026-11-19). What is still on its way at the press is waited for and not asked twice: a
@@ -1715,10 +1721,8 @@ export class SearchDraft {
     // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before
     // Run, or taken out, decides as the engine's answer for the argv says (line WQA's D20 round 4, 2026-11-23).
     await this.validationSettled();
-    for (const role of ROLES) {
-      const problem = this.printsText() ? undefined : this.accessionProblem(role);
-      if (problem !== undefined) return { ok: false, message: problem };
-    }
+    const problem = this.printsText() ? undefined : accessions();
+    if (problem !== undefined) return { ok: false, message: problem };
     await this.idle();
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();

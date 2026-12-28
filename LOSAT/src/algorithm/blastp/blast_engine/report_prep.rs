@@ -1548,9 +1548,8 @@ pub(super) fn prefetch_reported_subjects(
     )
     .into_iter()
     .unzip();
-    // A domain section's subjects whose `-db` load throws, which every format of the call catches
-    // (`ListedTitles::section_shown`): a table's rows write NCBI's `catch` of the throw
-    // (`HitLoads::section_thrown`), whatever the walk.
+    // A domain section's subjects whose `-db` load throws (`ListedTitles::section_shown`): in every
+    // format of the call a table's rows write NCBI's `catch` of it (`HitLoads::section_thrown`).
     for walk in &mut walks {
         walk.note_section_throws(&section_caught);
     }

@@ -6293,8 +6293,17 @@ fn refuse_sorted_joined_hits<'a, T>(
             _ => false,
         },
         sort,
-        |before, key| {
-            match joined_apart(subject(before), subject(key)) {
+        |before, key, in_hit| {
+            let (earlier, later) = (subject(before), subject(key));
+            if let (true, Some((before, _)), Some((ordinal, _))) = (in_hit, earlier, later) {
+                return Err(anyhow::Error::new(ParsedRefusal::of(format!(
+                    "database sequences {} and {} follow each other in a hit of query {} as -sorthsps sorts it and have Seq-align ids that NCBI BLAST+ takes for two sequences, while a third one's matches both; this is not supported by LOSAT's {program}",
+                    oids.oid(before),
+                    oids.oid(ordinal),
+                    query + 1
+                ))));
+            }
+            match joined_apart(earlier, later) {
             Some((before, ordinal)) => Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} follow each other in the hits of query {} as -sorthits and -sorthsps sort them and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit) but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
@@ -6370,7 +6379,7 @@ pub(crate) fn joined_cut<'a>(
             }
             Ok(matches!(
                 (previous, subject),
-                (Some((_, a)), Some((_, b))) if crate::report::db_subject::joins_as_copy(a, b)
+                (Some((_, a)), Some((_, b))) if joins_when_reported(a, b)
             ))
         },
     )
@@ -6378,20 +6387,31 @@ pub(crate) fn joined_cut<'a>(
 
 /// The ordinal ids of `previous` and `subject`, parsed subjects of a hit list, where their Seq-align
 /// ids match (`report::db_subject::joined_in_reports`) but they are not copies of one record
-/// (`joins_as_copy`).
+/// (`joins_as_copy`), nor joined by the ids alone (`joined_by_id_alone`).
 fn joined_apart(
     previous: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
     subject: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
 ) -> Option<(u32, u32)> {
-    use crate::report::db_subject::{joined_in_reports, joins_as_copy};
     match (previous, subject) {
         (Some((before, a)), Some((ordinal, b)))
-            if joined_in_reports(a.alignment_id(), b.alignment_id()) && !joins_as_copy(a, b) =>
+            if crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
+                && !joins_when_reported(a, b) =>
         {
             Some((before, ordinal))
         }
         _ => None,
     }
+}
+
+/// Whether the reports show the database subject `b` in the hit of `a` before it: copies of one
+/// record (`report::db_subject::joins_as_copy`), or a subject found as the query and its
+/// neighbour (`report::db_subject::joined_by_id_alone`).
+fn joins_when_reported(
+    a: &crate::report::db_subject::ParsedSubject,
+    b: &crate::report::db_subject::ParsedSubject,
+) -> bool {
+    use crate::report::db_subject::{joined_by_id_alone, joins_as_copy};
+    joins_as_copy(a, b) || joined_by_id_alone(a, b)
 }
 
 /// The refusal of a description id that NCBI's cut of the description line leaves no room for

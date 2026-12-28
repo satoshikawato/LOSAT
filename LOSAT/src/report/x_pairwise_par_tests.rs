@@ -708,7 +708,8 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
                 },
                 false,
             ),
-            |before, first| {
+            |before, first, in_hit| {
+                assert!(!in_hit, "{before} {first}");
                 asked.push((before, first));
                 if matching(before, first) {
                     Err((before, first))

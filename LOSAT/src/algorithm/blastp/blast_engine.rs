@@ -15191,7 +15191,8 @@ fn prefetch_call<'a>(
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
-    if let Some(titles) = listed_titles.as_mut() {
+    // A report made after the drop writes the database's own records, not the queries.
+    if let Some(titles) = listed_titles.as_mut().filter(|_| !dropped) {
         titles.join_found(&hit_lists);
     }
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);

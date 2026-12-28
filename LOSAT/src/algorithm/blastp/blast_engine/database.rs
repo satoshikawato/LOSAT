@@ -3881,21 +3881,16 @@ impl ListedTitles<'_> {
     /// checks, walks and writers, which all join by the subjects' places.
     pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
         use crate::report::db_subject::{any_joined_in_reports, joined_in_reports, joins_as_copy};
-        let found = self.found_keys(hit_lists, &[]);
-        if found.is_empty() {
+        let seen = self.seen();
+        if !seen.any() {
             return;
         }
-        let seen = self.seen();
-        let own = |query, rank: usize| {
-            found.contains(&(query, rank))
-                && !(seen.scope_finds([query], self.listed.ordinals[rank])).generated
-        };
-        let mut every: std::collections::HashSet<_> = found.iter().map(|&(_, rank)| rank).collect();
+        let mut finds: std::collections::HashMap<usize, bool> = Default::default();
         for (query, rank) in Self::walked_subjects(hit_lists, &[]) {
-            if !own(query, rank) {
-                every.remove(&rank);
-            }
+            let found = seen.scope_finds([query], self.listed.ordinals[rank]);
+            *finds.entry(rank).or_insert(true) &= found.every && !found.generated;
         }
+        let every = |rank: usize| finds[&rank];
         let mut joined = std::collections::BTreeSet::new();
         for hit_list in hit_lists {
             let list = std::slice::from_ref(hit_list);
@@ -3904,10 +3899,10 @@ impl ListedTitles<'_> {
             let ids: Vec<_> = (ranks.iter())
                 .filter_map(|&rank| Some(self.parsed_subject(rank)?.alignment_id()))
                 .collect();
-            if !ranks.iter().any(|rank| every.contains(rank)) || !any_joined_in_reports(&ids) {
+            if !ranks.iter().any(|&rank| every(rank)) || !any_joined_in_reports(&ids) {
                 continue;
             }
-            for &rank in ranks.iter().filter(|rank| every.contains(rank)) {
+            for &rank in ranks.iter().filter(|&&rank| every(rank)) {
                 let apart = |subject: &ParsedSubject, other: &ParsedSubject| {
                     joined_in_reports(subject.alignment_id(), other.alignment_id())
                         && !joins_as_copy(subject, other)

@@ -786,7 +786,7 @@ impl QueryScope {
 /// (`add_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
 /// where the first record has no believed ids, else the ids of the records. One owner of such an
 /// index of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`;
-/// under `-parse_deflines` blastx and rpstblastn ask the run's scopes instead,
+/// under `-parse_deflines` the title loads and the translated queries ask the run's scopes instead,
 /// `QueryScopes::at_prefetch`) and the generated ids of a batch's check (`GeneratedQueries`).
 pub(crate) fn index_of_shown<'r>(
     records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,

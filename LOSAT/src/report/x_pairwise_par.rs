@@ -614,7 +614,10 @@ impl<'h> QueryGroup<'h> {
     /// that `joins(a, b)` does not join, where the HSPs `hits` (as [`Self::read_order`] takes them,
     /// with their values `scores`) are grouped, sorted and joined as [`Self::new`] and
     /// [`Self::sort`] do the rows (`sort_group`, the one answer to which hits the sort joins); the first
-    /// error of `apart`. Of those, only the pairs whose first hit is one of the first
+    /// error of `apart`. The HSPs of one hit too, where `-sorthsps` puts two of subjects next to each
+    /// other that `joins` does not join, which NCBI then shows as two hits and the writer as one
+    /// (a subject found as the query matches both of its neighbours, which need not match each
+    /// other: `db_subject::joined_by_id_alone`): `apart(a, b, true)`. Of the pairs of two hits, only the pairs whose first hit is one of the first
     /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
     /// line's into that line while their ids match, and a hit of several copies is one line.
     /// Nothing is read (or allocated) where the sort sorts nothing.
@@ -623,7 +626,7 @@ impl<'h> QueryGroup<'h> {
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
         joins: impl Fn(u32, u32) -> bool,
         (joining, tblastx): (super::pairwise::JoiningSort, bool),
-        mut apart: impl FnMut(u32, u32) -> Result<(), E>,
+        mut apart: impl FnMut(u32, u32, bool) -> Result<(), E>,
     ) -> Result<(), E> {
         let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
@@ -634,7 +637,7 @@ impl<'h> QueryGroup<'h> {
         let mut refused = Ok(());
         // The number of the hit that `before` ends, from 1.
         let mut hit = 1;
-        sort_group(
+        let sorted = sort_group(
             &order,
             &grouped,
             |_, _, (_, hit)| scores(hit),
@@ -643,7 +646,7 @@ impl<'h> QueryGroup<'h> {
                 let joined = joins(before, first);
                 if !joined {
                     if refused.is_ok() && hit <= shown {
-                        refused = apart(before, first);
+                        refused = apart(before, first, false);
                     }
                     hit += 1;
                 }
@@ -652,7 +655,19 @@ impl<'h> QueryGroup<'h> {
             sort,
             tblastx,
         );
-        refused
+        refused?;
+        let hsps = sorted.iter().flat_map(|sorted| &sorted.hsps);
+        for (s_idx, hsps) in order.iter().zip(hsps) {
+            let own = |&at: &usize| grouped[s_idx].get(at).map(|&(own, _)| own);
+            for pair in hsps.windows(2) {
+                let split = (own(&pair[0]).zip(own(&pair[1])))
+                    .filter(|&(before, after)| before != after && !joins(before, after));
+                if let Some((before, after)) = split {
+                    apart(before, after, true)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

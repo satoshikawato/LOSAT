@@ -5530,8 +5530,8 @@ impl ParsedSubject {
     }
 
     /// This record for a subject in whose place every report writes the query that its scope finds
-    /// (`-parse_deflines`): [`joins_as_copy`] asks the Seq-align ids alone, as NCBI, and not the
-    /// record, which no report writes.
+    /// (`-parse_deflines`): the reports join it with the hits beside it by the Seq-align ids
+    /// alone, as NCBI ([`joined_by_id_alone`]), and not by the record, which no report writes.
     pub fn joined_by_id(mut self) -> Self {
         self.joined_by_id = true;
         self
@@ -8388,32 +8388,50 @@ pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
 /// copy its scope holds for the Seq-align id; the reports that read the Bioseq refuse either
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
-/// A subject in whose place the reports write a query needs no copy
-/// ([`ParsedSubject::joined_by_id`]).
+/// The model of the loads asks this alone, since the scope looks each of two subjects that are no
+/// copies up by its own id, also where the reports join them ([`joined_by_id_alone`]).
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
     joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && (earlier.joined_by_id
-            || later.joined_by_id
-            || (earlier.set.deflines.len() == later.set.deflines.len()
-                && (earlier.set.deflines.iter())
-                    .zip(&later.set.deflines)
-                    .all(|(a, b)| without_taxid(a) == without_taxid(b))))
+        && earlier.set.deflines.len() == later.set.deflines.len()
+        && earlier
+            .set
+            .deflines
+            .iter()
+            .zip(&later.set.deflines)
+            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757 (cited
+// at `joined_in_reports`)
+/// Whether the reports show `later`, which follows `earlier` in a hit list, in `earlier`'s hit
+/// because their Seq-align ids match, whatever the records say: one of them is a subject in whose
+/// place every report writes a query ([`ParsedSubject::joined_by_id`]). Two such subjects are two
+/// Bioseqs, and unlike copies they do not make their neighbours match each other.
+pub fn joined_by_id_alone(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    (earlier.joined_by_id || later.joined_by_id)
+        && joined_in_reports(&earlier.alignment_id, &later.alignment_id)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`), or copies of one database record (`joins_as_copy`).
+/// records (`of_record`), or copies of one database record (`joins_as_copy`), or a subject found
+/// as the query and its neighbour (`joined_by_id_alone`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
 /// ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    reads_in_hit(earlier, later) || joined_by_id_alone(earlier, later)
+}
+
+/// [`joins_in_hit`] of two subjects that are read as one too: all but `joined_by_id_alone`.
+fn reads_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
     }
@@ -8432,7 +8450,7 @@ pub enum ReadJoin {
     /// One hit of NCBI's, since the ids match, of sequences that are not known to be one: each is
     /// looked up by its own Seq-align id.
     Matching,
-    /// One hit, read with the subject before it (`joins_in_hit`).
+    /// One hit, read with the subject before it (`reads_in_hit`).
     Shared,
 }
 
@@ -8442,7 +8460,7 @@ pub enum ReadJoin {
 /// the two where their Seq-align ids match (`joined_in_reports`), whatever sequences its scope
 /// finds for them; two subjects of blast_formatter's hits where the hits are one.
 pub fn read_join(earlier: &ParsedSubject, later: &ParsedSubject) -> ReadJoin {
-    if joins_in_hit(earlier, later) {
+    if reads_in_hit(earlier, later) {
         ReadJoin::Shared
     } else if !(earlier.hit.is_some() && later.hit.is_some())
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id)

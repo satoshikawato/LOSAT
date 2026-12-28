@@ -35,7 +35,7 @@ use super::defline_set::{
     scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, mask_handle_order, mask_handle_packed, mask_info_key,
+    handle_tree, mask_handle_key, mask_handle_order, mask_handle_packed, mask_record_key,
     textseq_pack_prefix, with_handle_key, with_object_handle_key, with_textseq_handle_key,
     ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
@@ -1933,47 +1933,117 @@ fn group_picks(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185, 2578-2655
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
-/// The creation ranks of the records (`CSeq_id_Info`) of the text Seq-id handles of a run, which
-/// order the handles of one `m_Packed` in NCBI's set of matching handles ([`weak_pick`]): each
-/// record is made by the first Seq-id of its info (`mask_info_key`: a packed accession's record is
-/// its family's), and those made in the run's first archive object lie in memory in the order
-/// made (rule 2 of line RG-F3 item WKF-L3); where a later object's scope keeps them (XML2/JSON's
-/// one scope, decision D93-4), a handle of that object that takes one of those records has its
-/// rank there too. A record that a later archive object makes has none, nor has one that no
-/// Bioseq's add makes (a query location's Seq-id alone: no Bioseq holds it, so it is never the
-/// handle a lookup takes).
+/// The ranks of the records (`CSeq_id_Info`) of the text Seq-id handles of a run, which order the
+/// handles of one `m_Packed` in NCBI's set of matching handles ([`weak_pick`]): each record is made
+/// by the first Seq-id of its info (`mask_info_key`: a packed accession's record is its family's),
+/// and those made in the run's first archive object lie in memory in the order made (rule 2 of line
+/// RG-F3 item WKF-L3), but for those that take the memory of a list that NCBI has outgrown
+/// ([`Self::add_bioseqs`]). Where a later object's scope keeps them (XML2/JSON's one scope,
+/// decision D93-4), a handle of that object that takes one of those records has its rank there too.
+/// A record that a later archive object makes has none, nor has one that no Bioseq's add makes (a
+/// query location's Seq-id alone: no Bioseq holds it, so it is never the handle a lookup takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
-    /// The rank of each info key.
-    ranks: FxHashMap<Box<[u8]>, u64>,
+    /// The rank of each record, by its key (`mask_record_key`); `None` for one whose place in
+    /// memory LOSAT does not know. The records of ids that are no text Seq-ids are here too: the
+    /// first Seq-id of a record alone takes memory.
+    ranks: FxHashMap<Box<[u8]>, Option<u64>>,
+    /// The next rank in the order of creation, of records and lists.
+    next: u64,
+    /// The outgrown list whose memory the next records take.
+    freed: Option<FreedList>,
+}
+
+/// The memory of an outgrown list ([`HandleRanks::add_bioseqs`]).
+#[derive(Debug)]
+struct FreedList {
+    /// The rank of the list, made before the records of the Bioseqs added while it was in use.
+    rank: u64,
+    /// Whether the list has room for more than one record.
+    large: bool,
+    /// Whether a record or string took memory of it.
+    taken: bool,
+    /// How many Bioseqs after the next one can take memory of it.
+    more: u64,
 }
 
 impl HandleRanks {
-    /// The ranks of the records that the Seq-ids `made` make, in that order ([`add`](Self::add));
-    /// none where they are made after the run's first archive object (`first` false).
-    pub(crate) fn of<'i>(first: bool, made: impl IntoIterator<Item = &'i ParsedSeqId>) -> Self {
-        let mut ranks = Self::default();
-        if first {
-            for id in made {
-                ranks.add(id);
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 211-218, 232-246
+    // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:49-81
+    /// Records the records that the Seq-ids of `bioseqs` make, one Bioseq after another. NCBI puts
+    /// each Bioseq, once added, into a vector (`entry` bytes an entry), which doubles when it is
+    /// full: Bioseq `n + 1` outgrows the list of `n` entries that Bioseq `n / 2 + 1` made. glibc
+    /// gives that memory to what comes next and fits: for a list of 64 bytes, a record's size,
+    /// the first record or string of that size that Bioseq `n + 2` makes; from 2048 bytes on,
+    /// which glibc's thread cache does not keep, the records of Bioseq `n + 2` and, as a Bioseq's
+    /// add takes 2560 bytes or more, of some after it, of which LOSAT knows the first one's place.
+    /// Lists of 128 KiB and more are mapped on their own and give nothing back. (The 4th
+    /// `-subject` Bioseq's `tpg|P12345.1|` is so walked before the 3rd one's `emb|P12345.1|`:
+    /// rows `wkfl3_WD1`, `wkfl3_WD2`, NCBI BLAST+ 2.17.0 rc 0, the same in four malloc settings.)
+    pub(crate) fn add_bioseqs<'i, B: IntoIterator<Item = &'i ParsedSeqId>>(
+        &mut self,
+        bioseqs: impl IntoIterator<Item = B>,
+        entry: u64,
+    ) {
+        let mut list = 0;
+        for (at, ids) in (0u64..).zip(bioseqs) {
+            ids.into_iter().for_each(|id| self.add(id));
+            self.freed = self.freed.take().and_then(|freed| {
+                Some(FreedList {
+                    more: freed.more.checked_sub(1)?,
+                    taken: true,
+                    ..freed
+                })
+            });
+            if at == 0 || at.is_power_of_two() {
+                let bytes = at * entry;
+                let large = (2048..128 * 1024).contains(&bytes);
+                if large || bytes == 64 {
+                    self.freed = Some(FreedList {
+                        rank: list,
+                        large,
+                        taken: false,
+                        more: if large { bytes / 2560 } else { 0 },
+                    });
+                }
+                list = self.next;
+                self.next += 1;
             }
         }
-        ranks
     }
 
-    /// Records the record of the text id `id` (no other), of the next rank, where it is the first
-    /// of its info.
+    /// Records the record of the id `id` where it is the first of its info: of the rank of the
+    /// outgrown list whose memory it takes, else the next one.
     pub(crate) fn add(&mut self, id: &ParsedSeqId) {
-        if id.textseq().is_none() {
+        let key = mask_record_key(id);
+        if key
+            .as_ref()
+            .is_some_and(|key| self.ranks.contains_key(key.as_slice()))
+        {
             return;
         }
-        let Ok(Some(key)) = mask_info_key(id) else {
-            return;
+        // A string of 56 to 71 letters is of a record's size.
+        let takes = match id {
+            ParsedSeqId::Local(ObjectId::Str(text)) => (56..72).contains(&text.len()),
+            ParsedSeqId::General(_) | ParsedSeqId::Giim(_) => true,
+            _ => id.textseq().is_some(),
         };
-        let rank = self.ranks.len() as u64;
-        self.ranks.entry(key.into_boxed_slice()).or_insert(rank);
+        let mut rank = Some(self.next);
+        if let Some(freed) = self.freed.as_mut().filter(|_| takes) {
+            let packed = id.textseq().is_some() && mask_handle_packed(id) != 0;
+            if freed.large {
+                rank = (!freed.taken).then_some(freed.rank);
+            } else if !freed.taken && packed {
+                rank = Some(freed.rank);
+            }
+            freed.taken = true;
+        }
+        self.next += 1;
+        if let Some(key) = key {
+            self.ranks.insert(key.into_boxed_slice(), rank);
+        }
     }
 
     /// The rank of the record of the id `id`, `None` where not known.
@@ -1981,8 +2051,8 @@ impl HandleRanks {
         if self.ranks.is_empty() {
             return None;
         }
-        let key = mask_info_key(id).ok()??;
-        self.ranks.get(key.as_slice()).copied()
+        let key = mask_record_key(id)?;
+        self.ranks.get(key.as_slice()).copied().flatten()
     }
 }
 

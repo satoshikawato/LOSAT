@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dupa",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dupa",
+  "number-of-letters": 26,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-27T05:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49428,
+  "bytes-to-cache": 124,
+  "files": [
+    "dupa.pdb",
+    "dupa.phr",
+    "dupa.pin",
+    "dupa.pog",
+    "dupa.pos",
+    "dupa.pot",
+    "dupa.psq",
+    "dupa.ptf",
+    "dupa.pto"
+  ]
+}

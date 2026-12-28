@@ -12,13 +12,14 @@ import {
   loadReactor,
   ReactorInflater,
   ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
   toProgramDescription,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress } from 'losat/ports';
-import { parseToolDescription } from 'losat/domain';
+import { parseToolDescription, recordAt, recordId, recordKeyList, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
@@ -798,7 +799,7 @@ describe('ReactorAbi', () => {
   });
 
   it('releases a registered handle whose response cannot be read', () => {
-    const { abi, released } = fakeReactor('{"handle": 7, "records": [', 4);
+    const { abi, released } = fakeReactor('{"handle": 7, "record_count": ', 4);
     expect(() => abi.register('blastn', 1, true, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
     expect(released).toEqual([7]);
   });
@@ -990,11 +991,11 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
 });
 
 describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the serial reactor', () => {
-  // 25,000 records: the scan response (about 330 bytes a record) and the register response
-  // (about 50 bytes a record) are sent in several 1 MiB chunks (ABI v2 §5).
-  const fasta = new TextEncoder().encode(
-    Array.from({ length: 25_000 }, (_, i) => `>record_${i} description ${i}\nACGTACGTACGTACGTACGTACGTACGTACGT\n`).join(''),
-  );
+  // 140,000 records: every column of the scan and of register (stream 16) but the count letters (560,000 bytes) is more
+  // than 1 MiB, so the engine sends it in several frames (ABI v2 §5). Record i has 32 + i % 5 letters, so a column whose frames are joined out of place shows.
+  const COUNT = 140_000;
+  const entries = Array.from({ length: COUNT }, (_, i) => `>record_${i} description ${i}\n${'ACGT'.repeat(8)}${'A'.repeat(i % 5)}\n`);
+  const fasta = new TextEncoder().encode(entries.join(''));
 
   it('scans and registers thousands of records', async () => {
     const instance = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource));
@@ -1002,11 +1003,36 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, (async function* () {
       yield fasta;
     })());
-    expect(scan.records).toHaveLength(25_000);
-    expect(scan.records[24_999]).toMatchObject({ id: 'record_24999', length: 32 });
+    const { records } = scan;
+    expect(records.count).toBe(COUNT);
+    expect(recordAt(records, COUNT - 1)).toEqual({
+      index: COUNT - 1,
+      id: `record_${COUNT - 1}`,
+      header_offset: fasta.length - entries[COUNT - 1]!.length,
+      // Its 36 letters and LF follow the defline.
+      sequence_offset: fasta.length - 37,
+      end_offset: fasta.length,
+      length: 36,
+      residue_counts: { A: 12, C: 8, G: 8, T: 8 },
+    });
+    let offset = 0;
+    let wrong: number | undefined;
+    for (let i = 0; i < COUNT && wrong === undefined; i++) {
+      const length = 32 + (i % 5);
+      const ordered =
+        recordId(records, i) === `record_${i}` &&
+        records.lengths[i] === length &&
+        records.headerOffsets[i] === offset &&
+        records.endOffsets[i] === offset + entries[i]!.length &&
+        records.countEnds[i] === 4 * (i + 1) &&
+        records.countValues[4 * i] === 8 + (i % 5);
+      if (!ordered) wrong = i;
+      offset += entries[i]!.length;
+    }
+    expect(wrong).toBeUndefined();
     const registered = instance.abi.register('blastn', 1, true, false, fasta);
-    expect(registered.records).toHaveLength(25_000);
-    expect(registered.records[24_999]).toEqual({ id: 'record_24999', length: 32 });
+    expect(registered.records.count).toBe(COUNT);
+    expect(recordKeyList(registered.records).findIndex(({ id, length }, i) => id !== `record_${i}` || length !== 32 + (i % 5))).toBe(-1);
     instance.abi.release(registered.handle);
   }, 60_000);
 
@@ -1023,10 +1049,10 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const encoder = new TextEncoder();
     const queryBytes = encoder.encode('>q1\nACGTTGCAACGTACGTACGT\n>q2\nTTTTTTTTCCCCCCCCGGGG\n');
     const subjectBytes = encoder.encode('>s1\nACGTTGCAACGTACGTACGT\n');
-    const staleTable = [
+    const staleTable = recordKeys([
       { id: 'q1', length: 20 },
       { id: 'q2', length: 99 },
-    ];
+    ]);
     const runWith = async (assembled: boolean) => {
       const sink = { postMessage: () => undefined };
       return await runtime.run(
@@ -1038,7 +1064,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
           argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
           threads: 1,
           query: { pieces: inputPieces(queryBytes, 7), records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-          subject: { pieces: inputPieces(subjectBytes, 7), records: [{ id: 's1', length: 20 }], key: 's' },
+          subject: { pieces: inputPieces(subjectBytes, 7), records: recordKeys([{ id: 's1', length: 20 }]), key: 's' },
         },
         sink,
         () => undefined,
@@ -1046,12 +1072,11 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     };
     await expect(runWith(false)).rejects.toBeInstanceOf(InputMismatchError);
     const result = await runWith(true);
-    expect(result.readRecords).toEqual({
-      query: [
-        { id: 'q1', length: 20 },
-        { id: 'q2', length: 20 },
-      ],
-    });
+    expect(recordKeyList(result.readRecords!.query!)).toEqual([
+      { id: 'q1', length: 20 },
+      { id: 'q2', length: 20 },
+    ]);
+    expect(Object.keys(result.readRecords!)).toEqual(['query']);
   }, 60_000);
 });
 
@@ -1078,10 +1103,8 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     ['blastp', 'subject'],
   ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
     const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
-    expect(scan.records.map(({ id, length }) => ({ id, length }))).toEqual([
-      { id: 'a', length: 4 },
-      { id: 'b', length: 6 },
-    ]);
+    expect(recordKeyList(scan.records).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(Array.from(scan.records.lengths)).toEqual([4, 6]);
   });
 
   it('scans opposite-molecule -parse_deflines records with NCBI lengths only when parseDeflines is on', async () => {
@@ -1094,12 +1117,12 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
       })();
     const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(sp));
     const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(sp));
-    expect(spOff.records.map((r) => r.length)).toEqual([287]);
-    expect(spOn.records.map((r) => r.length)).toEqual([300]);
+    expect(Array.from(spOff.records.lengths)).toEqual([287]);
+    expect(Array.from(spOn.records.lengths)).toEqual([300]);
     const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(ti));
     const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(ti));
-    expect(tiOff.records.map((r) => r.length)).toEqual([150, 110]);
-    expect(tiOn.records.map((r) => r.length)).toEqual([107, 110]);
+    expect(Array.from(tiOff.records.lengths)).toEqual([150, 110]);
+    expect(Array.from(tiOn.records.lengths)).toEqual([107, 110]);
   });
 });
 
@@ -1216,29 +1239,29 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     // The engine's register reads with NCBI's reader (abi_v2.md §4), which accepts what the
     // bio reader of ABI v1 refused: its records and lengths are the reader's (it stores
     // the four residues of ACLGT in a nucleotide query and of MK-LV in a protein subject).
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACLGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK-LV\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 4 }],
+      records: recordKeys([{ id: 'p', length: 4 }]),
     });
     // A gap line's letters are the record's, as the CLI reads them (line WQA's D13 (a), 2026-11-20).
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK\n>?10\nMK\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 14 }],
+      records: recordKeys([{ id: 'p', length: 14 }]),
     });
     // A first line that NCBI may read as a Seq-id is refused in the CLI's words with the data loaders on (D13 (c)),
     // and read as data with them off (`DATA_LOADERS=none`, D16).
@@ -1250,7 +1273,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastp', 'query', false), new TextEncoder().encode('2HHB\nMKLV\n'))).toEqual({
       ok: true,
-      records: [{ id: '', length: 7 }],
+      records: recordKeys([{ id: '', length: 7 }]),
     });
   });
 });
@@ -1414,6 +1437,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
         scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
+        letters: new ReactorLetterReader(instantiate),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
       });

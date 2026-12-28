@@ -3,7 +3,9 @@
 
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::ncbi_app::args::Refusal;
-use crate::wording::{DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR};
+use crate::wording::{
+    DATABASE_ERROR, ENGINE_ERROR, INDEXED_DATABASE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR,
+};
 use std::{ffi::OsString, fmt};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
@@ -39,10 +41,10 @@ pub const INSTALL_SHIMS_WORDS: [&str; 2] = ["--install-shims", "-install-shims"]
 
 /// `losat --install-shims [DIR]`: makes the `ENTRY_NAMES` in `DIR` (default: the directory of
 /// this executable) and returns their paths. Each is a symbolic link to this executable, relative
-/// when it lies in `DIR` so that the directory can move; Windows, where a link needs a privilege,
-/// gets a copy. A name made by an earlier LOSAT (a link to a `losat`, or a copy of one) is
-/// replaced. Any other file of that name is an error and nothing is made: it may be NCBI's
-/// program. No NCBI counterpart.
+/// when it lies in `DIR` so that the directory can move. On Windows, where a symbolic link needs a
+/// privilege, each is a hard link, or a copy where Windows makes none (`make_shim`). A name made by
+/// an earlier LOSAT (a link to a `losat`, or a copy of one) is replaced. Any other file of that
+/// name is an error and nothing is made: it may be NCBI's program. No NCBI counterpart.
 pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::PathBuf>, String> {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -79,20 +81,28 @@ pub fn install_shims(dir: Option<&std::ffi::OsStr>) -> Result<Vec<std::path::Pat
             taken.join(" ")
         ));
     }
-    for path in &stale {
-        std::fs::remove_file(path)
-            .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
-    }
-    for path in missing.into_iter().chain(stale) {
-        make_shim(&exe, exe_dir == dir, &path)
+    for path in &missing {
+        make_shim(&exe, exe_dir == dir, path)
             .map_err(|error| format!("cannot make {}: {error}", path.display()))?;
+    }
+    // One name after the other, and on after a failure: Windows does not remove the last name of a
+    // program that runs. That name stays, and all the others are new.
+    let failed: Vec<String> = stale
+        .iter()
+        .filter_map(|path| {
+            let error = replace_shim(&exe, exe_dir == dir, path).err()?;
+            Some(format!("cannot replace {}: {error}", path.display()))
+        })
+        .collect();
+    if !failed.is_empty() {
+        return Err(failed.join("\n"));
     }
     Ok(paths)
 }
 
 /// Whether `path` was made by `install_shims` of another `losat` (an upgrade, a move): a link
 /// whose target is named `losat`, which may be gone, or a file with LOSAT's `-version` text (a
-/// Windows copy, a copy of an older build).
+/// Windows hard link or copy, a copy of an older build).
 fn is_earlier_shim(path: &std::path::Path) -> bool {
     let losat = format!("losat{}", std::env::consts::EXE_SUFFIX);
     if let Ok(target) = std::fs::read_link(path) {
@@ -111,13 +121,16 @@ fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
     std::fs::canonicalize(path).is_ok_and(|target| target == exe)
 }
 
-/// Whether `path` is a copy of `exe`.
+/// Whether `path` is a hard link to `exe`, or `exe` itself. A copy is not (a folder copied with its
+/// links holds only copies): `replace_shim` makes it a link where it can. The contents must be equal
+/// too: some drives (exFAT, network drives) give no unique identifier.
 #[cfg(windows)]
 fn is_this_executable(path: &std::path::Path, exe: &std::path::Path) -> bool {
-    match (std::fs::read(path), std::fs::read(exe)) {
-        (Ok(shim), Ok(this)) => shim == this,
-        _ => false,
-    }
+    crate::utils::same_file::same_file_target(path, exe)
+        && matches!(
+            (std::fs::read(path), std::fs::read(exe)),
+            (Ok(shim), Ok(this)) if shim == this
+        )
 }
 
 #[cfg(unix)]
@@ -130,7 +143,43 @@ fn make_shim(exe: &std::path::Path, same_dir: bool, path: &std::path::Path) -> s
 
 #[cfg(windows)]
 fn make_shim(exe: &std::path::Path, _: bool, path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::copy(exe, path).map(|_| ())
+    // No hard link: another volume, a file system without them (exFAT), no right to change `exe`.
+    std::fs::hard_link(exe, path).or_else(|_| std::fs::copy(exe, path).map(|_| ()))
+}
+
+/// Makes `path`, a name that `is_earlier_shim` found, one of this executable.
+#[cfg(not(windows))]
+fn replace_shim(
+    exe: &std::path::Path,
+    same_dir: bool,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::remove_file(path)?;
+    make_shim(exe, same_dir, path)
+}
+
+/// Makes `path`, a name that `is_earlier_shim` found, one of this executable. The link is made
+/// beside `path` first: where Windows makes none, a copy of this executable is kept as it is.
+#[cfg(windows)]
+fn replace_shim(
+    exe: &std::path::Path,
+    same_dir: bool,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    let link = path.with_extension("exe.losat-link");
+    let _ = std::fs::remove_file(&link);
+    if std::fs::hard_link(exe, &link).is_ok() {
+        return std::fs::remove_file(path)
+            .and_then(|()| std::fs::rename(&link, path))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&link);
+            });
+    }
+    if std::fs::read(path)? == std::fs::read(exe)? {
+        return Ok(());
+    }
+    std::fs::remove_file(path)?;
+    make_shim(exe, same_dir, path)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -772,7 +821,7 @@ impl NativeError {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-211
     // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:342
     /// `CATCH_ALL`'s report of an exception of NCBI's C++ Toolkit (`CException`) that ends a
@@ -781,14 +830,16 @@ impl NativeError {
     /// memory (`Out of memory`, `Failed to allocate`; exit status 4) and LOSAT's engine error
     /// otherwise (exit status 3); a `CSeqDBException`, which `CATCH_ALL` catches before (its
     /// branch comes first), is LOSAT's database error and its message, exit status 2
-    /// (`BLAST_DATABASE_ERROR`); any other is `Error: `, the exception's `what()` as a C string
-    /// (ending at the first NUL byte, dropping any bytes and trailing line feed after it; without
-    /// a NUL, `what()` ends with a line feed) and the post's line feed, exit status 255
-    /// (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises reports the
-    /// code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for `eTooManyOpenFiles`
-    /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
-    /// `common::database::database_error`'s). The one producer of these reports: an exception of
-    /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
+    /// (`BLAST_DATABASE_ERROR`); a `CDbIndex_Exception` or a `CIndexedDbException` (of a
+    /// MegaBLAST index, `-use_index`), which `CATCH_ALL` catches next, is LOSAT's indexed database
+    /// error and its message, exit status 2 too; any other is `Error: `, the exception's `what()`
+    /// as a C string (ending at the first NUL byte, dropping any bytes and trailing line feed
+    /// after it; without a NUL, `what()` ends with a line feed) and the post's line feed, exit
+    /// status 255 (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises
+    /// reports the code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for
+    /// `eTooManyOpenFiles` and `eMemoryMappingFailure` do not arise here (the reader's errors of
+    /// those codes are `common::database::database_error`'s). The one producer of these reports:
+    /// an exception of NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
         // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64
@@ -822,6 +873,12 @@ impl NativeError {
             return NativeError {
                 exit: 2,
                 message: [DATABASE_ERROR.as_bytes(), b" ", e.get_msg(), b"\n"].concat(),
+            };
+        }
+        if e.is_class("CDbIndex_Exception") || e.is_class("CIndexedDbException") {
+            return NativeError {
+                exit: 2,
+                message: [INDEXED_DATABASE_ERROR.as_bytes(), b" ", e.get_msg(), b"\n"].concat(),
             };
         }
         let what = e.what();

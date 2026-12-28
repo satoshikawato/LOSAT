@@ -30,7 +30,7 @@ use super::{
     ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
     x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
     LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource,
+    SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -76,7 +76,7 @@ pub(super) struct SpecialStatistics<'a> {
 struct UngappedStage<'a> {
     database: &'a database::BlastnDatabase,
     excluded: Option<crate::algorithm::common::database::FetchExcluded<'a>>,
-    /// The first error of reading a database sequence again (`BlastnDatabase::with_blastna`) or of
+    /// The first error of unpacking a database sequence (`BlastnDatabase::with_blastna`) or of
     /// its fetch (`database::fetch_refusal`): the one of the smallest ordinal stays.
     error: std::sync::Mutex<Option<(u32, anyhow::Error)>>,
 }
@@ -297,7 +297,13 @@ impl SubjectPasses<'_> {
             let mut found =
                 passes.search_subject::<UNGAPPED>(s_idx, subject, state, scan.as_ref(), None);
             if let Some(stage) = ungapped {
-                passes.x_ungapped_database_stage(stage, s_idx as u32, &mut found.1);
+                passes.x_ungapped_database_stage(
+                    stage,
+                    s_idx as u32,
+                    subject,
+                    &mut state.1.db_masks,
+                    &mut found.1,
+                );
             }
             found
         }
@@ -413,11 +419,12 @@ impl SubjectPasses<'_> {
 
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
-    /// (`stage.excluded`) loses its HSPs unread; any other is read again, unpacked (BLASTNA), and
-    /// re-evaluated there with the word cutoffs and spaces it was searched with (`self.prelim_batch`:
-    /// the batch's, or `special_subject`'s copy with the subject's own). A read error, or a header
-    /// that the fetch cannot read (`database::fetch_refusal`), goes to `stage.error` (the one of the
-    /// smallest ordinal stays) and the sequence has no HSPs.
+    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
+    /// it was searched in (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks
+    /// of that block) and re-evaluated there with the word cutoffs and spaces it was searched with
+    /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
+    /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
+    /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480,1490-1493
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2651-2665
@@ -425,6 +432,8 @@ impl SubjectPasses<'_> {
         &self,
         stage: &UngappedStage<'_>,
         ordinal: u32,
+        subject: BlastnSubjectRef<'_>,
+        masks: &mut crate::seqdb::MaskBlock,
         hits: &mut Vec<PrelimHit>,
     ) {
         // The preliminary stage's word cutoffs and spaces (`Blast_HSPListReevaluateUngapped` and the
@@ -447,7 +456,7 @@ impl SubjectPasses<'_> {
         let excluded = match stage.excluded.as_ref() {
             Some(excluded) => excluded
                 .excludes(ordinal)
-                .map_err(|error| database::fetch_refusal(stage.database, (ordinal, error))),
+                .map_err(|error| database::fetch_refusal(stage.database, (ordinal, error), true)),
             None => Ok(false),
         };
         let finished = excluded.and_then(|excluded| {
@@ -455,9 +464,14 @@ impl SubjectPasses<'_> {
                 hits.clear();
                 return Ok(());
             }
+            let Some(block) = subject.block else {
+                anyhow::bail!(
+                    "LOSAT internal error: database sequence {ordinal} was searched without its block"
+                );
+            };
             stage
                 .database
-                .with_blastna(ordinal, self.db_hard_mask, |s_blastna| {
+                .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
                     ungapped_subject_stage(
                         hits,
                         s_blastna,
@@ -500,7 +514,9 @@ impl SubjectPasses<'_> {
     /// searched before), else the HSPs of every subject, in the order of their ordinal ids, into the
     /// preliminary hit lists of `prelim_hitlist_size` subjects per query. With `-culling_limit` NCBI's
     /// culling writer takes the place of the HSP collector, with `-best_hit_*` its best hit writer. A database's read error is returned as it is
-    /// (the caller reports it with `database_search_error`).
+    /// (the caller reports it with `database_search_error`). With a valid context it first makes the
+    /// search's first request of OIDs (`request_search_oids`), also for a split batch, whose chunks
+    /// made it.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1674-1679 (the preliminary search
     /// of a batch in `Blast_RunPreliminarySearchWithInterrupt`, into the batch's HSP stream)
@@ -513,6 +529,9 @@ impl SubjectPasses<'_> {
         split_prelim_lists: Option<PrelimHitLists>,
         lookup_tables: &LookupTables,
     ) -> Result<PrelimHitLists> {
+        if self.any_valid_context {
+            super::request_search_oids(self.subjects);
+        }
         if let Some(lists) = split_prelim_lists {
             return Ok(lists);
         }
@@ -569,8 +588,10 @@ impl SubjectPasses<'_> {
         sink: &mut M,
     ) -> Result<()> {
         // What the preliminary search of every subject and chunk of the batch reads besides
-        // `PrelimBatch`: its lookup tables (`ScanBatch`), built once for the pass.
-        let scan = ScanBatch::new(self.prelim_batch, lookup_tables);
+        // `PrelimBatch`: its lookup tables (`ScanBatch`) and the bound of its seeds, built once for
+        // the pass.
+        let seed_bound = ScanBatch::seed_bound_of(self.prelim_batch, lookup_tables);
+        let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
                 self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
@@ -654,7 +675,13 @@ impl SubjectPasses<'_> {
                                         Some(&scan),
                                         None,
                                     );
-                                    self.x_ungapped_database_stage(stage, ordinal, &mut found.1);
+                                    self.x_ungapped_database_stage(
+                                        stage,
+                                        ordinal,
+                                        subject,
+                                        &mut state.1.db_masks,
+                                        &mut found.1,
+                                    );
                                     found
                                 }
                                 (Some(special), stage) => crate::stats::setup::apart(|| {
@@ -690,7 +717,13 @@ impl SubjectPasses<'_> {
                                 Some(&scan),
                                 None,
                             );
-                            self.x_ungapped_database_stage(stage, ordinal, &mut found.1);
+                            self.x_ungapped_database_stage(
+                                stage,
+                                ordinal,
+                                subject,
+                                &mut state.1.db_masks,
+                                &mut found.1,
+                            );
                             found
                         })
                     }
@@ -720,7 +753,7 @@ impl SubjectPasses<'_> {
                 {
                     self.fetched_utf8.note(0, at);
                 }
-                // An ungapped search's first error of reading a sequence again, after the
+                // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
                 searched.and_then(|()| {
                     match ungapped.as_ref().and_then(|stage| {
@@ -754,9 +787,15 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
+                let mut scratch = XQuerySlots::default();
                 self.search_subjects::<UNGAPPED>(Some(&kept), None, &mut |_, hits, _| {
                     if let Some(hits) = hits {
-                        update_hitlists_with_subject_hits(&mut hit_lists, hits, hitlist_size);
+                        update_hitlists_with_subject_hits(
+                            &mut hit_lists,
+                            hits,
+                            hitlist_size,
+                            &mut scratch,
+                        );
                     }
                 });
                 Ok(hit_lists)
@@ -777,7 +816,7 @@ impl SubjectPasses<'_> {
                     if let Some(excluded) = database::fetch_excluded(database) {
                         let fetched = excluded
                             .retain(&mut listed, |(ordinal, _)| Some(*ordinal))
-                            .map_err(|failed| database::fetch_refusal(database, failed))?;
+                            .map_err(|failed| database::fetch_refusal(database, failed, false))?;
                         // The traceback fetches every listed sequence (its first read of a
                         // UTF8String header: `FetchedUtf8::traceback_first`).
                         if let Some(ordinal) =
@@ -848,13 +887,6 @@ impl SubjectPasses<'_> {
                         }
                         by_query.into_values().rev().collect()
                     },
-                    // EXPERIMENT (LOSAT_X_BNQGANY): the parallel traceback hands out the
-                    // sequences with the most kept HSPs first where the batch's gapped stages
-                    // run per query (`x_qgroup_batch`: with `use_parallel` only under
-                    // LOSAT_X_BNQGANY and LOSAT_X_QGROUPPAR's gate, where `subject_env` marks
-                    // its reach).
-                    &|kept: &Vec<PrelimHit>| kept.len(),
-                    self.trace_batch.x_qgroup_batch,
                 )?;
                 // The final HSPs of the listed sequences in the order of their ordinal ids, as
                 // the subject set's traceback saves those of its subjects
@@ -862,8 +894,14 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
+                let mut scratch = XQuerySlots::default();
                 for hits in found {
-                    update_hitlists_with_subject_hits(&mut hit_lists, hits, hitlist_size);
+                    update_hitlists_with_subject_hits(
+                        &mut hit_lists,
+                        hits,
+                        hitlist_size,
+                        &mut scratch,
+                    );
                 }
                 Ok(hit_lists)
             }

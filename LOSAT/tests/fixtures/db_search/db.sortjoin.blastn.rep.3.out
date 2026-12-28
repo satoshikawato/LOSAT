@@ -1,0 +1,66 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: nsort_rep
+           2 sequences; 1,300 total letters
+
+
+
+Query= qr unit
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00009.1 record nine                                                370     7e-107
+
+
+
+Query_1     1    CATGTACATATTTATAACATCCACCAGCAAACCGCATGCCTACTGGTGCCGAGAGGAGAC  60
+JHT00009.1  101  ............................................................  160
+JHT00009.1  401  ............................................................  460
+JHT00009.1  101  ............................................................  160
+JHT00009.1  401  ............................................................  460
+
+Query_1     61   TCTCAGCTTTCTAAACGCCTCTTCAGGTAGTGAGGTCAGAAGTGGGCTTAAGGGTACAAA  120
+JHT00009.1  161  ............................................................  220
+JHT00009.1  461  ............................................................  520
+JHT00009.1  161  ............................................................  220
+JHT00009.1  461  ............................................................  520
+
+Query_1     121  GACTCGGAAATCGGCGCCTATTGCCGTTCTATAGTCCAAAACAGAACTTGTGCCGAGGGA  180
+JHT00009.1  221  ............................................................  280
+JHT00009.1  521  ..............................                                550
+JHT00009.1  221  ............................................................  280
+JHT00009.1  521  ..............................                                550
+
+Query_1     181  ACAATACTCTGGGCCGTGTT  200
+JHT00009.1  281  ....................  300
+JHT00009.1  281  ....................  300
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 241542
+
+
+  Database: nsort_rep
+    Posted date:  Dec 25, 2026  3:17 AM
+  Number of letters in database: 1,300
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

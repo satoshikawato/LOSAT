@@ -3,7 +3,7 @@
 // the module loader (module-loader.ts).
 // Every message of the Engine worker carries the runtime generation it belongs to; the main
 // thread drops messages of an older one.
-import type { RecordKey, ShownIds } from '../../domain/dataset.js';
+import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
 import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
@@ -76,7 +76,7 @@ export interface WorkerThreads {
 export interface WorkerInput {
   /** The input's bytes, in pieces whose buffers the message moves (input-pieces.ts): they are taken once, by the search. */
   readonly pieces: readonly Uint8Array[];
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * Program, SHA-256 and dataset revisions of the input. A subject whose key equals the
    * one the worker holds is not registered again (plan §4.6 R1).
@@ -232,9 +232,11 @@ export interface WorkerRunResult {
   readonly printed?: Uint8Array;
   /** Records read at `register` for an assembled input when they differ from the per-file table (`RuntimeInfo.readRecords`). */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /** A run of `-db`: whether its list restricted the database, as the engine said (`RuntimeInfo.databaseListApplied`). */
+  readonly databaseListApplied?: boolean;
 }
 
 /** The end of a tool run that the engine ran to its exit status (`tool-done`). */

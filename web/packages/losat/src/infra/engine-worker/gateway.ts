@@ -749,6 +749,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(result.runFiles === undefined ? {} : { runFiles: result.runFiles }),
       ...(result.printed === undefined ? {} : { printed: result.printed }),
       ...(result.readRecords === undefined ? {} : { readRecords: result.readRecords }),
+      ...(result.databaseListApplied === undefined ? {} : { databaseListApplied: result.databaseListApplied }),
     });
   }
 
@@ -875,7 +876,8 @@ function workerCounts(counts: CountsFile): WorkerCounts {
   return { name: counts.name, blob: counts.file, key: countsKey(counts) };
 }
 
-function workerInput(program: string, input: EngineInput): WorkerInput {
+/** An input as the Engine worker takes it: its bytes in pieces, with its records and its key. */
+export function workerInput(program: string, input: EngineInput): WorkerInput {
   return {
     pieces: inputPieces(input.bytes),
     records: input.records,

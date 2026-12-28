@@ -3807,6 +3807,43 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI BLAST+",
     },
+    // The sort joins AB000013 to the hit of AB000013.2 before it: without the prefetch NCBI shows for
+    // it the letters of the loaded Bioseq, which differ (row d75_zb5_0sh1 with the prefetch).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_zb5_0sh1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
+    // The same beside a Seq-id that no Bioseq holds.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ka040_0sh1d1a1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    // A query location without a version that matches several `-subject` Bioseqs: NCBI takes the
+    // best of those loaded before it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_la061_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of two subjects whose ids match where the sequences are not taken as one",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lb004_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location of a Seq-id without a version that matches an id of several",
+    },
     // A query location on one of two Bioseqs that hold AB000013.2: NCBI shows the first of them for
     // both hits.
     RefusedRow {

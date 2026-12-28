@@ -1915,6 +1915,43 @@ fn a_subject_not_shown_leaves_the_last_shown_id() {
     );
 }
 
+/// The HSPs of hits of one HSP or more, each HSP its subject and whether it is skipped before the
+/// display (`PairwiseHit::skips_pairwise_hsp`).
+fn hits_of(hits: &[&[(u32, bool)]]) -> Vec<Vec<PairwiseHit>> {
+    hits.iter()
+        .map(|hsps| {
+            hsps.iter()
+                .map(|&(s_idx, skipped)| {
+                    let mut hit = hit(0, s_idx, 10);
+                    if skipped {
+                        hit.edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
+                    }
+                    hit
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The group of the hits `owned` as a sort's reread leaves them: each its own key, the HSPs of any
+/// subjects, in one order of the query's HSPs.
+fn group_of(owned: &[Vec<PairwiseHit>]) -> QueryGroup<'_> {
+    let firsts: Vec<(HspIndex, &PairwiseHit)> =
+        owned.iter().map(|hsps| &hsps[0]).enumerate().collect();
+    let mut group = QueryGroup::new(&firsts, &[], |_, _| false).unwrap();
+    let mut index = 0;
+    group.subject_order = (0..owned.len() as u32).map(HitKey).collect();
+    group.subject_hits.clear();
+    group.subject_hit_indices.clear();
+    for (&key, hsps) in group.subject_order.iter().zip(owned) {
+        group.subject_hits.insert(key, hsps.iter().collect());
+        let indices = (index..index + hsps.len()).collect();
+        group.subject_hit_indices.insert(key, indices);
+        index += hsps.len();
+    }
+    group
+}
+
 /// The displays over hits of one HSP or more, each HSP (its subject, whether it is skipped before
 /// the display), whose subjects' ids match where `same` says (one subject's always do) and whose
 /// headings start `starts[subject]`: the HSPs that have a heading and its rank. Each HSP's display
@@ -1927,34 +1964,8 @@ fn headings(
 ) -> Vec<Option<usize>> {
     let same_ids = |(a, _): HspOfSubject, (b, _): HspOfSubject| a == b || same(a, b);
     let starts_of = |_: HitKey, s_idx: u32| starts[s_idx as usize];
-    let owned: Vec<Vec<PairwiseHit>> = hits
-        .iter()
-        .map(|hsps| {
-            hsps.iter()
-                .map(|&(s_idx, skipped)| {
-                    let mut hit = hit(0, s_idx, 10);
-                    if skipped {
-                        hit.edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
-                    }
-                    hit
-                })
-                .collect()
-        })
-        .collect();
-    let firsts: Vec<(HspIndex, &PairwiseHit)> =
-        owned.iter().map(|hsps| &hsps[0]).enumerate().collect();
-    let mut group = QueryGroup::new(&firsts, &[], |_, _| false).unwrap();
-    // The hits as a sort's reread leaves them: each its own key, the HSPs of any subjects.
-    let mut index = 0;
-    group.subject_order = (0..hits.len() as u32).map(HitKey).collect();
-    group.subject_hits.clear();
-    group.subject_hit_indices.clear();
-    for (&key, hsps) in group.subject_order.iter().zip(&owned) {
-        group.subject_hits.insert(key, hsps.iter().collect());
-        let indices = (index..index + hsps.len()).collect();
-        group.subject_hit_indices.insert(key, indices);
-        index += hsps.len();
-    }
+    let owned = hits_of(hits);
+    let group = group_of(&owned);
     let mut serial = AlignmentDisplay::new();
     let (mut made, mut index) = (Vec::new(), 0);
     for (position, hsps) in hits.iter().enumerate() {
@@ -1970,6 +1981,175 @@ fn headings(
         }
     }
     made
+}
+
+/// The sections of a report whose alignments ask the display as the reports do
+/// (`pairwise::write_subject_part`) and write a line for each heading, with its rank where the
+/// report is `ranked` (`-html`), and for each HSP.
+struct Displayed<'a, F> {
+    same: F,
+    starts: &'a [HeadingStarts],
+    ranked: bool,
+}
+
+impl<F: Fn(u32, u32) -> bool + Sync> QuerySections for Displayed<'_, F> {
+    fn num_alignments(&self) -> usize {
+        usize::MAX
+    }
+
+    fn line_length(&self) -> usize {
+        crate::report::pairwise::DEFAULT_LINE_LENGTH
+    }
+
+    fn sort(&self) -> (crate::report::hit_sort::ReportSort, bool) {
+        (crate::report::hit_sort::ReportSort::default(), false)
+    }
+
+    fn head<W: crate::report::ostream::ReportWrite>(
+        &self,
+        _writer: &mut W,
+        _q_idx: usize,
+        _group: Option<&QueryGroup<'_>>,
+        _place: ReportHook<'_, '_, W>,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn subject<W: crate::report::ostream::ReportWrite>(
+        &self,
+        writer: &mut W,
+        _probe: Option<&mut FormatProbe<'_>>,
+        group: &QueryGroup<'_>,
+        key: HitKey,
+        part: std::ops::Range<usize>,
+        display: &mut DisplayAt,
+        _place: ReportHook<'_, '_, W>,
+    ) -> io::Result<()> {
+        let same_ids = |(a, _): HspOfSubject, (b, _): HspOfSubject| a == b || (self.same)(a, b);
+        let starts = |s_idx: u32| self.starts[s_idx as usize];
+        let display = display.known(|position| {
+            let place = (position, part.start);
+            group.display_before(place, self.ranked, same_ids, |_, s_idx| starts(s_idx))
+        });
+        for at in part {
+            let hit = group.subject_hits[&key][at];
+            let own = (hit.hit.s_idx, group.subject_hit_indices[&key][at]);
+            let rank = if self.ranked { display.rank() } else { 0 };
+            if !hit.skips_pairwise_hsp() && display.next(own, same_ids, starts(own.0)) {
+                writeln!(writer, "heading {} rank {rank}", own.0)?;
+            }
+            writeln!(writer, "hsp {}", own.1)?;
+        }
+        Ok(())
+    }
+
+    fn view(&self) -> crate::report::pairwise::PairwiseView {
+        crate::report::pairwise::PairwiseView::Pairwise
+    }
+
+    fn foot<W: crate::report::ostream::ReportWrite>(
+        &self,
+        _writer: &mut W,
+        _q_idx: usize,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The headings that `format_piece` writes of `hits` (as `headings` takes them), without and with
+/// their ranks: the alignments in one piece, which must be what they are in the pieces of every
+/// set of cuts, each after an HSP as `pieces` cuts, the end of a hit too.
+fn piece_headings(
+    hits: &[&[(u32, bool)]],
+    same: impl Fn(u32, u32) -> bool + Sync,
+    starts: &[HeadingStarts],
+) -> [String; 2] {
+    let owned = hits_of(hits);
+    let group = group_of(&owned);
+    // The places after each HSP.
+    let ends: Vec<(usize, usize)> = (0..hits.len())
+        .flat_map(|position| (1..=hits[position].len()).map(move |end| (position, end)))
+        .collect();
+    let inner = ends.len() - 1;
+    [false, true].map(|ranked| {
+        let sections = Displayed {
+            same: &same,
+            starts,
+            ranked,
+        };
+        let report = |cuts: u32| {
+            let mut bytes = Vec::new();
+            let mut start = (0, 0);
+            for (at, &end) in ends.iter().enumerate() {
+                if at < inner && cuts & (1 << at) == 0 {
+                    continue;
+                }
+                let piece = Piece {
+                    query: 0,
+                    part: Part::Alignments(start, end),
+                    estimate: 0,
+                };
+                let formatted = format_piece(&sections, Some(&group), piece, (false, false));
+                formatted.result.unwrap();
+                bytes.extend_from_slice(&formatted.buffer.bytes);
+                start = end;
+            }
+            String::from_utf8(bytes).unwrap()
+        };
+        let whole = report(0);
+        for cuts in 1..1 << inner {
+            assert_eq!(report(cuts), whole, "ranked {ranked}, cuts {cuts:#b}");
+        }
+        whole
+            .lines()
+            .filter(|line| line.starts_with("heading"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+// Review R-2271g, H1: a piece that starts at the end of a hit writes the next hit first, so the
+// display it starts with counts the headings of the hit before, and the HSP shown last can be that
+// hit's: of `X.1`, another sequence and `X` the third has its heading, of rank 3, wherever the
+// report is cut.
+#[test]
+fn a_piece_of_any_cut_starts_with_the_display_before_its_first_hsp() {
+    use HeadingStarts::{EachAlignment, Never, Once};
+    // The subjects 0 `X.1` and 2 `X` match, and 3 with 0 only; 1 is another sequence.
+    let same = |a: u32, b: u32| matches!((a.min(b), a.max(b)), (0, 2 | 3));
+    let of =
+        |hits: &[&[(u32, bool)]], other| piece_headings(hits, same, &[Once, other, Once, Once]);
+    let hits: [&[(u32, bool)]; 4] = [&[(0, false)], &[(1, false)], &[(2, false)], &[(1, false)]];
+    assert_eq!(
+        of(&hits, Once),
+        [
+            "heading 0 rank 0; heading 1 rank 0; heading 2 rank 0; heading 1 rank 0",
+            "heading 0 rank 1; heading 1 rank 2; heading 2 rank 3; heading 1 rank 4"
+        ]
+    );
+    // The hit between is skipped; the last one is shown, or its load throws.
+    let hits: [&[(u32, bool)]; 4] = [&[(0, false)], &[(1, true)], &[(2, false)], &[(1, false)]];
+    assert_eq!(of(&hits, Once)[1], "heading 0 rank 1; heading 1 rank 2");
+    assert_eq!(of(&hits, Never)[1], "heading 0 rank 1");
+    // Hits of several HSPs, some skipped, cut at their ends and inside them; the last hit's second
+    // HSP is of an id that matches the first's and not the one shown last.
+    let hits: [&[(u32, bool)]; 5] = [
+        &[(0, true), (0, false), (0, false)],
+        &[(1, true), (1, false), (1, true)],
+        &[(1, true)],
+        &[(2, false), (0, true), (0, false)],
+        &[(3, false), (2, false)],
+    ];
+    assert_eq!(
+        of(&hits, Once)[1],
+        "heading 0 rank 1; heading 1 rank 2; heading 2 rank 3; heading 2 rank 4"
+    );
+    assert_eq!(of(&hits, Never)[1], "heading 0 rank 1; heading 2 rank 2");
+    // Each heading that throws counts, in the hit that a piece ends with too.
+    assert_eq!(
+        of(&hits, EachAlignment)[1],
+        "heading 0 rank 1; heading 1 rank 2; heading 2 rank 3"
+    );
 }
 
 // Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): before each HSP of a hit the display

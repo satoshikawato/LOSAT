@@ -756,10 +756,10 @@ fn plan_of(
     }
 }
 
-/// Whether two Seq-aligns' ids `Match`, for `shown_runs`: where their letters in `ids` (one for
-/// each Seq-align) are the same.
-fn ids(ids: &str) -> impl Fn(usize, usize) -> bool + '_ {
-    |a, b| ids.as_bytes()[a] == ids.as_bytes()[b]
+/// Whether two Seq-aligns' ids `Match`, for `shown_runs`: where their letters in `letters`
+/// (one for each Seq-align) are the same.
+fn letters_match(letters: &str) -> impl Fn(usize, usize) -> bool + '_ {
+    move |a, b| letters.as_bytes()[a] == letters.as_bytes()[b]
 }
 
 /// What `shown_runs` is given of the display (the Seq-aligns it skips, whether two Seq-aligns'
@@ -772,7 +772,7 @@ fn shown_plainly(
     impl Fn(usize, usize) -> bool + '_,
     fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
 ) {
-    (&[], ids(letters), |_| {
+    (&[], letters_match(letters), |_| {
         crate::report::x_pairwise_par::HeadingStarts::Once
     })
 }
@@ -930,24 +930,29 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
     // second Seq-align, the heading is there.
     let one = plan_of(vec![0], vec![10], 1, Vec::new());
     assert_eq!(
-        shown_runs(&one, &HitOrder::Runs, 1, (&[0], ids("A"), once)),
+        shown_runs(&one, &HitOrder::Runs, 1, (&[0], letters_match("A"), once)),
         vec![(0, false)]
     );
     let two = plan_of(vec![0, 0, 1], vec![10, 11], 2, Vec::new());
     assert_eq!(
-        shown_runs(&two, &HitOrder::Runs, 2, (&[0], ids("AAB"), once)),
+        shown_runs(&two, &HitOrder::Runs, 2, (&[0], letters_match("AAB"), once)),
         vec![(0, false), (0, true), (1, true)]
     );
     // (b) Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2) whose id matches;
     // its first Seq-align skipped, the heading is that Bioseq's, unsorted and sorted.
     let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2, (&[0], ids("AAB"), once)),
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[0], letters_match("AAB"), once)
+        ),
         vec![(0, false), (2, true), (1, true)]
     );
     let sorted = HitOrder::Sorted(vec![vec![0, 1], vec![2]], Vec::new());
     assert_eq!(
-        shown_runs(&joined, &sorted, 1, (&[0], ids("AAB"), once)),
+        shown_runs(&joined, &sorted, 1, (&[0], letters_match("AAB"), once)),
         vec![(0, false), (2, true)]
     );
     // (c) The runs A, B, A' (ids of A and A' `Match`), B's one Seq-align skipped: A' continues A's
@@ -972,7 +977,12 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
     // continues nothing. A subject that no Bioseq holds (`Never`) tries none and sets none.
     let each = |_: u32| HeadingStarts::EachAlignment;
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2, (&[], ids("AAB"), each)),
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[], letters_match("AAB"), each)
+        ),
         vec![(0, true), (2, true), (1, true)]
     );
     assert_eq!(
@@ -1113,7 +1123,7 @@ fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
             &joined,
             &HitOrder::Runs,
             2,
-            (&[], ids("AAB"), first_untitled)
+            (&[], letters_match("AAB"), first_untitled)
         ),
         vec![(0, true), (2, true), (1, true)]
     );

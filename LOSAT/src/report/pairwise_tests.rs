@@ -2267,7 +2267,7 @@ fn the_shown_hsp_raises_the_highest_bit_score_from_zero() {
 #[test]
 fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
     use crate::report::defline::SourceTaxname;
-    use crate::report::html_ids::{HtmlHeading, HtmlPost, HtmlReport};
+    use crate::report::html_ids::{HtmlPost, HtmlReport};
     use crate::report::query_warnings::ReportPlace;
 
     let bad_source = SourceTaxname::Named(Arc::from(&b"Bad \x81 name"[..]))

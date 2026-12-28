@@ -233,6 +233,17 @@ impl DisplayAt {
         Self::Known(AlignmentDisplay::new())
     }
 
+    /// The display before a part of the report whose first HSP written is HSP `hsp` of the aligned
+    /// hit at `position`: the place of its first `QuerySections::subject` call, not the end of the
+    /// part before it, which can be the end of a hit whose HSPs then count too.
+    fn before((position, hsp): (usize, usize)) -> Self {
+        if (position, hsp) == (0, 0) {
+            Self::start()
+        } else {
+            Self::Hit(position)
+        }
+    }
+
     /// The display, `before` of the hit's position where it is not known yet.
     pub(crate) fn known(
         &mut self,
@@ -2136,11 +2147,7 @@ fn format_piece<S: QuerySections>(
             let group = group.expect("a query with alignment pieces has hits");
             let aligned = group.aligned(sections.num_alignments());
             let end = alignment_end(sections, group);
-            let mut display = if (first, first_hsp) == (0, 0) {
-                DisplayAt::start()
-            } else {
-                DisplayAt::Hit(first)
-            };
+            let mut display = None;
             for (position, &key) in aligned.iter().enumerate().take(last + 1).skip(first) {
                 let from = if position == first { first_hsp } else { 0 };
                 let to = if position == last {
@@ -2166,7 +2173,7 @@ fn format_piece<S: QuerySections>(
                         group,
                         key,
                         from..to,
-                        &mut display,
+                        display.get_or_insert_with(|| DisplayAt::before((position, from))),
                         &mut mark,
                     )?;
                 }

@@ -144,7 +144,8 @@ pub(crate) struct Supplied<'a> {
 impl RunInputs {
     /// What the run's reading of its databases reads of NCBI's taxonomy name database, the most of
     /// each one's (`DbUse::database_taxonomy`): `databases` with the run's use, each named
-    /// database with its own (not `deltablast`'s domain database, `-filtering_db`'s index alone),
+    /// database with its own (`-filtering_db` and `deltablast`'s domain database read none, but the
+    /// domain database of `-show_domain_hits` what the run's reads, `DbUse::opened_by`),
     /// and the databases that the run's walk of a directory finds with the walk's use
     /// (`DbUse::walked`: `blastdbcheck -dir` checks each as its `-db`); each one where its reading
     /// reaches a sequence, as `reached` says (line WQA D35, WQA DECISIONS 198): of `databases`,

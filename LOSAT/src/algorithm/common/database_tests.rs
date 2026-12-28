@@ -440,7 +440,8 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 }
 
 // Line WQA D35, item E2: NCBI BLAST+ 2.17.0 looks `taxdb.bti` up where its run loads a subject
-// (open traces of 2.17.0, named in each row; a row without a name is read from the source).
+// (traced or read from the source: which cells the open traces that a row names cover is in the
+// decision record of #2478).
 #[test]
 fn names_are_looked_up_where_the_search_loads_its_subjects() {
     const ALL: Option<i32> = Some(i32::MAX);
@@ -508,7 +509,8 @@ fn names_are_looked_up_where_the_search_loads_its_subjects() {
             );
         }
     }
-    // The engines' question: any format of the call; a call without formats looks up.
+    // The engines' question: any format of the call; a call without formats looks up (deltablast's
+    // domain database takes the run's answer: `DeltaRun::open_side`).
     assert!(!none.of_formats([&b"11"[..], b"8"]));
     assert!(none.of_formats([&b"11"[..], b"6 qseqid"]));
     assert!(none.of_formats([]));

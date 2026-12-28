@@ -3514,7 +3514,7 @@ impl TaxNameReads {
     };
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:380-398,507-514
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:380-398,518-524,569-575
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2024-2126
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
     /// Whether a search of the format `outfmt` looks the names of its subjects' taxids up at the
@@ -3538,8 +3538,9 @@ impl TaxNameReads {
 
     /// Whether a search that writes the formats `outfmts` (their `-outfmt` values) looks its
     /// subjects' names up (`SeqDb::set_reads_tax_names`): any of them does. A call without formats
-    /// (a library call's hit lists, `deltablast`'s domain search) and a format that does not
-    /// parse, which the call refuses, leave the look-up on.
+    /// (a library call's hit lists) and a format that does not parse, which the call refuses,
+    /// leave the look-up on. `deltablast`'s domain search is such a call too, whose database takes
+    /// the run's answer instead (`DeltaRun::open_side`).
     pub(crate) fn of_formats<'o>(self, outfmts: impl IntoIterator<Item = &'o [u8]>) -> bool {
         let limit = prefetch_seqs_limit();
         let mut outfmts = outfmts.into_iter().peekable();

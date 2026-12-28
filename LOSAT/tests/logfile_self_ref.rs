@@ -1179,7 +1179,7 @@ fn a_log_named_as_the_taxonomy_names_is_written_by_a_repeat_filtered_subject_sea
 // database of an imported strategy (a strategy of `-subject` records only with a report that
 // looks every taxid up), blast_formatter's database objects in the reports that it writes (not in
 // the formats 8, 9, 11 and 12) and its `-subject` objects with the plural names, deltablast's
-// `-db` but not its domain database (`-rpsdb`).
+// `-db` but not its domain database (`-rpsdb`) without `-show_domain_hits`.
 #[test]
 fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
     let dir = fresh_dir("d35-taxonomy-reported");
@@ -1366,6 +1366,25 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         &[&delta[..], &["-db", "protdb/dbs", "-outfmt", "6"]].concat(),
         "deltablast -db",
     );
+    // `-show_domain_hits`: the domain database is in the run's scope, and looks names up where
+    // `-db`'s does (item E2).
+    let shown = [&delta[..], &["-db", "protdb/dbs", "-show_domain_hits"]].concat();
+    for (more, refuses) in [
+        (&["-outfmt", "6"][..], true),
+        (&["-outfmt", "8", "-num_iterations", "2"], true),
+        (&["-outfmt", "8"], false),
+        (&["-outfmt", "9"], false),
+        (&["-outfmt", "11"], false),
+        (&["-outfmt", "12"], false),
+    ] {
+        let args = [&shown[..], more].concat();
+        let label = format!("deltablast -db -show_domain_hits {more:?}");
+        if refuses {
+            refused(&args, &label);
+        } else {
+            runs(&args, &label);
+        }
+    }
     let delta_subject = [&delta[..], &["-subject", "subj_serpin.faa"]].concat();
     refused(
         &[&delta_subject[..], &["-outfmt", "18"]].concat(),

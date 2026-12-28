@@ -2624,7 +2624,8 @@ fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
 
 // Line WQA D35: deltablast's domain database (`-rpsdb`) is not a database whose subjects are
 // looked up in the taxonomy name database (the native open trace of `-subject ... -outfmt 6`
-// touches no taxonomy file); its `-db` is, and its reports that look every taxid up are.
+// touches no taxonomy file), but with `-show_domain_hits` (the next test); its `-db` is, and its
+// reports that look every taxid up are.
 #[test]
 fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
     assert_eq!(
@@ -2647,6 +2648,41 @@ fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
         let (run_use, lookups) = db_use("deltablast", &words);
         let run_use = lookups.noted(run_use, TaxonomyRead::None);
         assert_eq!(run_use.taxonomy_names(TaxonomyRead::None), read, "{fmt}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+// Line WQA D35, item E2: `-show_domain_hits` puts the domain database in the scope of the run,
+// whose loader looks names up where the run's reports, prefetch or PSSMs load a subject: by the rule
+// of `-db`'s database, the engine's too (`DeltaRun::open_side`).
+#[test]
+fn the_domain_database_of_shown_domain_hits_looks_names_up_where_the_run_does() {
+    for (fmt, options, looks_up) in [
+        ("0", &[][..], true),
+        ("6", &[], true),
+        ("8", &[], false),
+        ("9", &[], false),
+        ("11", &[], false),
+        ("12", &[], false),
+        ("8", &["-num_iterations", "1"], false),
+        ("8", &["-num_iterations", "2"], true),
+        ("11", &["-num_iterations", "2"], true),
+        ("12", &["-save_pssm_after_last_round"], true),
+    ] {
+        let words = [&["-db", "d", "-rpsdb", "c", "-outfmt", fmt][..], options].concat();
+        let domain = |words: &[&str]| {
+            DbUse::CDD_DELTA_SEARCH
+                .opened_by(db_use("deltablast", words).0)
+                .database_taxonomy()
+        };
+        assert_eq!(domain(&words), TaxonomyRead::None, "{words:?}");
+        let shown = [&words[..], &["-show_domain_hits"]].concat();
+        let read = if looks_up {
+            TaxonomyRead::Names
+        } else {
+            TaxonomyRead::None
+        };
+        assert_eq!(domain(&shown), read, "{shown:?}");
     }
 }
 

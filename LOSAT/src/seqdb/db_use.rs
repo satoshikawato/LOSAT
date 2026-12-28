@@ -59,7 +59,8 @@
 //! NCBI makes its formatter or later, after the XInclude check (line WQA D35, item E1). A `-db`
 //! search at `-outfmt` 8, 9, 11 and 12, whose report loads no subject, looks for the taxonomy name
 //! database only where the batches' prefetch or a PSSM loads them, by the engines' own rule (item
-//! E2): a refusal narrower than the run's own opens would let the run read its own log.
+//! E2), and so does the domain database of `-show_domain_hits` ([`DbUse::opened_by`]): a refusal
+//! narrower than the run's own opens would let the run read its own log.
 
 use std::ffi::OsStr;
 
@@ -529,7 +530,8 @@ pub(crate) struct DbUse {
     /// loads them (`TaxNameReads::of_format`, [`DbUse::resolved`]), a tool that reads the
     /// sequences in OID order (their definition lines), `blastdbcheck`, and `blastdbcmd`'s
     /// `-tax_info` and retrieval of the names (`OutputReads::tax_names`, [`DbUse::resolved`]); not
-    /// BLASTN's `-filtering_db`, `deltablast`'s domain database, makeblastdb's copy,
+    /// BLASTN's `-filtering_db`, `deltablast`'s domain database without `-show_domain_hits`
+    /// ([`DbUse::opened_by`]), makeblastdb's copy,
     /// `blastdb_aliastool` nor a `blast_formatter` report that does not read the subjects'
     /// definition lines (the formats 8, 9, 11 and 12, 13 and 14 on the standard output, and SAM of
     /// an archive that is not blastn's, `blast_formatter::reads_subject_sequences`). Each reads
@@ -551,7 +553,7 @@ pub(crate) struct DbUse {
     /// `-rpsdb` ([`DbUse::CDD_DELTA_SEARCH`]).
     in_search: bool,
     /// `deltablast`'s `-show_domain_hits`, under which its domain database is opened before NCBI
-    /// makes its formatter ([`DbUse::opened_by`]).
+    /// makes its formatter and looks names up where the run does ([`DbUse::opened_by`]).
     shows_domain_hits: bool,
 }
 
@@ -648,8 +650,8 @@ impl DbUse {
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
     /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
-    /// filter or mask options; its domains' names are not looked up in the taxonomy name database.
-    /// The search's first round opens it ([`DbUse::opened_by`]).
+    /// filter or mask options; its domains' names are not looked up in the taxonomy name database
+    /// but with `-show_domain_hits` ([`DbUse::opened_by`]). The search's first round opens it.
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
         rps: true,
         cdd_delta: true,
@@ -1062,7 +1064,7 @@ impl DbUse {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:54-58
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
     /// The use of a database that the search opens inside it (`in_search`: BLASTN's
     /// `-filtering_db`, whose repeat search masks the queries, and `deltablast`'s `-rpsdb`, which
     /// its first round opens), as the run of use `run` reads it: this use where the run's search
@@ -1070,12 +1072,25 @@ impl DbUse {
     /// ([`DbUse::ending_at_xinclude`]), no file of it, but for the domain database of
     /// `deltablast`'s `-show_domain_hits`, which NCBI and LOSAT open as a sequence database before
     /// the formatter is made: its opening alone ([`DbUse::ending_at_xinclude`], without the RPS
-    /// files). Any other use is kept.
+    /// files). With `-show_domain_hits` the domain database is in the scope of the run's reports
+    /// beside `-db`'s, and its loader looks the names of its subjects up where the run looks those
+    /// of `-db`'s up (`-show_domain_hits` excludes `-subject`). Any other use is kept.
     pub(crate) fn opened_by(self, run: Self) -> Self {
-        if !self.in_search || !run.ends_at_xinclude() {
+        if !self.in_search {
             return self;
         }
-        if self.cdd_delta && run.shows_domain_hits {
+        let shown = self.cdd_delta && run.shows_domain_hits;
+        if !run.ends_at_xinclude() {
+            return Self {
+                taxonomy: if shown {
+                    run.database_taxonomy()
+                } else {
+                    self.taxonomy
+                },
+                ..self
+            };
+        }
+        if shown {
             return self.ending_at_xinclude();
         }
         Self {

@@ -797,7 +797,15 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
             rows_query: None,
         };
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec));
+        let values = subjects.values(
+            0,
+            0,
+            None,
+            spec,
+            "DELTABLAST",
+            None,
+            subjects.light_length(spec),
+        );
         values
             .map(|values| {
                 let thrown = (values.failed.as_ref())

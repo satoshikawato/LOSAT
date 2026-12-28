@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "za",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "za",
+  "number-of-letters": 210,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-28T21:55:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49725,
+  "bytes-to-cache": 309,
+  "files": [
+    "za.pdb",
+    "za.phr",
+    "za.pin",
+    "za.pog",
+    "za.pos",
+    "za.pot",
+    "za.psq",
+    "za.ptf",
+    "za.pto"
+  ]
+}

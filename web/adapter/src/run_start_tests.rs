@@ -1236,11 +1236,12 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         };
         assert_eq!(run_err, want, "{label}: run");
     }
-    // Line WQA D35 (WQA DECISIONS 62): a search of a database looks for `taxdb.bti` along its
-    // search path whatever its report (the native open trace), so `-logfile taxdb.bti` is refused
-    // with every format, as on the command line; a `-subject` search looks for it only where its
-    // report looks every taxid up (the plural names above, the organism report), so the other
-    // formats run with `-logfile taxdb.bti` and give the hits of `-logfile run.log`.
+    // Line WQA D35 (WQA DECISIONS 62): a search that loads the subjects of its database looks for
+    // `taxdb.bti` along its search path (the native open trace), so `-logfile taxdb.bti` is refused
+    // with its formats, as on the command line; one at 8, 9, 11 or 12 loads none (item E2), and a
+    // `-subject` search looks for the file only where its report looks every taxid up (the plural
+    // names above, the organism report), so these run with `-logfile taxdb.bti` and give the hits
+    // of `-logfile run.log`.
     for fmt in [
         "6",
         "0",
@@ -1248,8 +1249,6 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         "6 qseqid sseqid staxids",
         "6 qseqid sseqid ssciname",
         "6 qseqid pident",
-        "8",
-        "11",
         "18",
     ] {
         let words = [
@@ -1276,6 +1275,42 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             want,
             "db outfmt {fmt}: run"
         );
+    }
+    for fmt in ["8", "9", "11", "12"] {
+        let words = |log| {
+            [
+                "blastp",
+                "-query",
+                "q.fa",
+                "-db",
+                prot_db,
+                "-outfmt",
+                fmt,
+                "-num_threads",
+                "1",
+                "-logfile",
+                log,
+            ]
+        };
+        let (ctrl, ctrl_streams) = run_db_of(&words("run.log"));
+        ctrl.unwrap_or_else(|e| panic!("db outfmt {fmt} control: {e}"));
+        let named = words("taxdb.bti");
+        validate(&named).unwrap_or_else(|e| panic!("db outfmt {fmt} validate: {e}"));
+        let (res, streams) = run_db_of(&named);
+        res.unwrap_or_else(|e| panic!("db outfmt {fmt} run: {e}"));
+        // The hits, and the output of the argv's own format (bytes: 9 is binary ASN.1).
+        for stream in [6, STREAM_CUSTOM] {
+            assert!(
+                ctrl_streams
+                    .get(&stream)
+                    .is_some_and(|bytes| !bytes.is_empty()),
+                "db outfmt {fmt} control: stream {stream}"
+            );
+            assert!(
+                streams.get(&stream) == ctrl_streams.get(&stream),
+                "db outfmt {fmt} with -logfile taxdb.bti returns stream {stream} of -logfile run.log"
+            );
+        }
     }
     let subject_18 = [
         "blastp",

@@ -1256,7 +1256,7 @@ fn write_lines_on_pool(
         let Some(first) = window.first() else {
             break;
         };
-        if needs.joins_subjects() {
+        if needs.joins_subjects(crate::blastinput::app::Program::Blastn) {
             // A query whose pieces began in the window before keeps its coverages.
             let carried = coverages
                 .pop()

@@ -1,0 +1,52 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: r
+           6 sequences; 1,500 total letters
+
+
+
+Query= AAA00001 badÅtitle
+
+Length=330
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 rec0                                                       231     2e-82
+fill0 filler0                                                         213     2e-75
+AAA00001 Unknown                                                      201     1e-70
+fill1 filler1                                                         171     8e-59
+AAA00001.2 rec2                                                       152     2e-51
+fill2 filler2                                                         144     2e-48
+
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 107406
+
+
+  Database: r
+    Posted date:  Dec 28, 2026  12:55 AM
+  Number of letters in database: 1,500
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

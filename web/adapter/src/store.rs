@@ -865,6 +865,10 @@ fn set_sources(store: &mut Store, handles: &[u32], give: bool) {
 }
 
 #[cfg(test)]
+#[path = "store_window_tests.rs"]
+mod window_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::columns::captured;

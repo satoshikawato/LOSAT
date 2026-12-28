@@ -464,6 +464,7 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
+                .with_subject_ids(id_scope.as_deref())
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))

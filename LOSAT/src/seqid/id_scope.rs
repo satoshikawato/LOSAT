@@ -213,6 +213,9 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::Differs`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
+    /// Whether a subject record was added with several ids (`IdScope::subjects_have_display_ids`).
+    /// Sticky.
+    several_ids: bool,
 }
 
 impl IdScope {
@@ -227,6 +230,13 @@ impl IdScope {
     /// (`query_batch::SubjectFinds::resolve`); none in an ordinary run.
     pub fn differs(&self) -> bool {
         self.lock().differs
+    }
+
+    /// Whether a subject record added to this scope has several ids: only such a record has a
+    /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
+    /// which the description lines find a query.
+    pub(crate) fn subjects_have_display_ids(&self) -> bool {
+        self.lock().several_ids
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
@@ -282,7 +292,9 @@ impl IdScope {
         let Records {
             roles: [queries, subjects],
             differs,
+            several_ids,
         } = &mut *records;
+        *several_ids |= !query && ids.len() > 1;
         let (own, other) = if query {
             (queries, subjects)
         } else {

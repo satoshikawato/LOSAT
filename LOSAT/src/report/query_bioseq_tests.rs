@@ -682,7 +682,7 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
                 let keys = (reported.reported_keys(), reported.alignment_id());
                 let run = (run.0, run.1, std::convert::identity);
                 seen.note_found((query, None), 4, keys, None, run, held, false, to_found)
-                    .map(|()| seen.of(query, 4).map(FoundBioseq::length))
+                    .map(|_| seen.of(query, 4).map(FoundBioseq::length))
             });
         }
         noted.unwrap()
@@ -7975,7 +7975,8 @@ fn finds_by_batch(
         false => ("BLASTN", 0),
     };
     join(0..joined);
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program);
+    let scopes = QueryScopes::new(QueryScopeSpan::Run, program);
+    let mut scopes = scopes.with_subject_ids(Some(&scope));
     let writers = blastn_writers(writer);
     let (mut start, mut shown) = (0, String::new());
     for (batch, ids) in batches.iter().enumerate() {
@@ -8109,6 +8110,7 @@ fn reads_by_batch(
             };
             scope.add_record(sequence.bioseq_ids(), mark(letters), "subject");
         }
+        scopes = scopes.with_subject_ids(Some(&scope));
         let mut start = 0;
         for batch in batches {
             let queries = &read[start..start + batch.len()];
@@ -8396,6 +8398,20 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
             "gb|KCW91004.1|NMX | lcl|r | gb|KCW91004.1|",
             "fff",
             "ff!",
+        ),
+        // Two types of one prefix, digit count and version, which no pair is of, before or after
+        // the later batch's find.
+        (
+            own,
+            "gb|KCW91010.1| | emb|KCW91011.1| | gb|KCW91004.1|",
+            "==!",
+            "==!",
+        ),
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| | emb|KCW91010.1|",
+            "=f!",
+            "=f!",
         ),
         // Another record is found as the one query of a later batch, before or after the pair.
         (

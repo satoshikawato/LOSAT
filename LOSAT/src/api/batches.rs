@@ -206,6 +206,9 @@ pub struct Batches<'a> {
     skipped: Vec<bool>,
     /// Under `-parse_deflines` with `-subject`, NCBI's scope of the run's queries (`run_scopes`).
     run_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    /// Under `-parse_deflines` and `-query_loc`, the run's ids, which the batches' calls share
+    /// (`BatchScope::shown`).
+    shown: Option<Arc<crate::blastinput::shown_ids::ShownIds>>,
     /// Under `-parse_deflines`, NCBI's count of the query records into the batches
     /// (`query_batch::BatchCount`, `batch_count`).
     count: Option<BatchCount>,
@@ -298,6 +301,7 @@ pub fn run_batches_written<'a>(
             sizes: BatchSizes::Fixed(0),
             skipped: vec![false; lengths.len()],
             run_scopes: None,
+            shown: None,
             count: None,
             lengths,
             next_query: 0,
@@ -357,7 +361,12 @@ pub fn run_batches_written<'a>(
                 .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
         })
         .collect::<Vec<bool>>();
-    let run_scopes = run_scopes(search, inputs, command);
+    let shown = (search.parse_deflines() && query_range.is_some()).then(Arc::default);
+    let shared = BatchScope {
+        shown: shown.clone(),
+        ..Default::default()
+    };
+    let run_scopes = run_scopes(search, inputs, (command, shared));
     let count = batch_count(search, inputs);
     Ok(Batches {
         search,
@@ -366,6 +375,7 @@ pub fn run_batches_written<'a>(
         lengths,
         skipped,
         run_scopes,
+        shown,
         count,
         next_query: 0,
         searched_before: 0,
@@ -406,9 +416,9 @@ fn query_lengths(inputs: Inputs<'_>) -> Vec<usize> {
 /// records alone: each batch joins it before its call (`Batches::search_batch`), with every record
 /// read, those that `-query_loc` skips too (BLASTX's too since line WQA D10 round 6,
 /// `blastx::input::scope_records`). Where a record of the batch has the id of a query of an
-/// earlier batch, the call gets the batch scope (`query_batch::BatchScope`, the program's
-/// `batch_scope` argument: either `BatchScope::Refusal` or `BatchScope::Repeats` for pre-applied
-/// repeat views), which the program's add of the call's batch gives where the command
+/// earlier batch, the call gets it in its batch scope (`query_batch::BatchScope`, the program's
+/// `batch_scope` argument: `BatchScope::refusal`, or `BatchScope::repeats` for pre-applied repeat
+/// views), which the program's add of the call's batch gives where the command
 /// line's add of that batch gives it: the batch stops in the one form of every program, after its
 /// checks before the set-up, with NCBI's error of the set-up of its records that are first in the
 /// scope where that set-up fails, else with the refusal (`query_batch::refused_batch_error`; line
@@ -417,7 +427,7 @@ fn query_lengths(inputs: Inputs<'_>) -> Vec<usize> {
 fn run_scopes(
     search: &Search,
     inputs: Inputs<'_>,
-    command: &Commands,
+    (command, shared): (&Commands, BatchScope),
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
     use crate::blastinput::query_batch::{QueryMasks, QueryScopeSpan, QueryScopes};
     if !search.parse_deflines() || inputs.database || inputs.query_file.is_some() {
@@ -445,6 +455,7 @@ fn run_scopes(
     };
     Some(
         QueryScopes::new(QueryScopeSpan::Run, program_name(search))
+            .with_batch_scope(Some(shared))
             .with_query_range(query_range_of(command))
             .with_strand(strand)
             .with_query_masks(query_masks),
@@ -652,11 +663,11 @@ impl Batches<'_> {
                 ..self.inputs
             },
         };
-        let batch_scope = match scope_refusal {
-            Some(refusal) => Some(BatchScope::Refusal(refusal)),
-            None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
-            None => None,
-        };
+        let batch_scope = Some(BatchScope {
+            refusal: scope_refusal,
+            repeats: scope_repeats,
+            shown: self.shown.clone(),
+        });
         match &mut command {
             Commands::Blastn(args) => {
                 args.one_query_batch = true;

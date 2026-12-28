@@ -62,8 +62,8 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
         ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|", false),
         ("pat|US|5|1", "pat|us|5|1", true),
         ("lcl|a", "lcl|A", false),
-        // A repeat of a query that the caller no longer holds.
-        ("", "=gb|KCW91010.1|", true),
+        // An id that the earlier query does not have.
+        ("", "gb|KCW91010.1| =gi|77|gb|KCW91010.1|", true),
     ] {
         assert_eq!(
             refused(sequences, queries),

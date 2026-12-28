@@ -7851,6 +7851,7 @@ fn blastp_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
+            .with_subject_ids(args.id_scope.as_deref())
             .with_dropped_queries(drops_queries)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
@@ -9598,11 +9599,7 @@ fn x_has_repeat_counts(
     has_views: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
 ) -> bool {
-    has_views
-        || matches!(
-            batch_scope,
-            Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
-        )
+    has_views || batch_scope.is_some_and(|scope| !scope.repeats.is_empty())
 }
 
 // No NCBI counterpart: a block's part of the search's input; it does not change any value NCBI

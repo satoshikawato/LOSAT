@@ -27,14 +27,14 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   (`report::query_bioseq::check`), at a later batch's reading
 ///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
 /// - of a `-subject` record whose display id finds one query of a later batch than the run's first
-///   (`query_batch::SubjectFinds::resolve`), or at a later batch's reading. Without a range the ids
-///   are noted from the first such find on: an ordinary run keeps none.
+///   (`query_batch::SubjectFinds::resolve`), or at a later batch's reading.
+///
+/// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
+/// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
+/// (`query_batch::BatchScope`), as NCBI's one process does.
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
     noted: Mutex<Noted>,
-    /// Whether NCBI makes reports of the run after it drops their query from its scope, which then
-    /// finds the query's id among the database's ([`Self::with_dropped_queries`]).
-    drops_queries: bool,
 }
 
 /// What the refusals of a run name ([`ShownIds`]), after the batch or the sequence that brings the
@@ -51,19 +51,11 @@ struct Noted {
     misread: bool,
     /// Whether the `-subject` records are noted.
     records: bool,
-    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the first query of the scope
-    /// with it.
-    queries: FxHashMap<u64, FirstQuery>,
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
+    /// scope with it: the hash of the id's handle and of the query's best id as it is written.
+    queries: FxHashMap<u64, u64>,
     /// The first id read of each handle that does not give back what it is asked by.
     first: FxHashMap<Spelled, ParsedSeqId>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FirstQuery {
-    /// The key of the id's handle.
-    handle: Option<u64>,
-    /// The key of the query's best id as it is written.
-    best: u64,
 }
 
 /// What NCBI's handles keep one spelling for.
@@ -119,40 +111,21 @@ pub(crate) struct ReadAs {
 }
 
 impl ShownIds {
-    /// With `drops`: whether the run writes XML2 or JSON reports of queries that NCBI drops from
-    /// its scope before (`report::blast_xml2::queries_dropped`).
-    pub(crate) fn with_dropped_queries(self, drops: bool) -> Self {
-        Self {
-            drops_queries: drops,
-            ..self
-        }
-    }
-
-    /// Whether a find is written only of a query with the reported sequence's own handle, by which
-    /// NCBI's scope finds the sequence for a query that it dropped.
-    pub(crate) fn finds_own_handles_alone(&self) -> bool {
-        self.drops_queries
-    }
-
     fn noted(&self) -> MutexGuard<'_, Noted> {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Notes the ids of a query record that NCBI's reader adds to its scope. A repeat of a query
-    /// that is not noted (one that the caller no longer holds) counts as shown another way.
+    /// Notes the ids of a query record that NCBI's reader adds to its scope. An id of a repeat that
+    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way.
     pub(crate) fn note_query(&self, query: &BelievedIds, read: ReadAs) {
         use std::collections::hash_map::Entry;
         let mut noted = self.noted();
-        let best = FxBuildHasher.hash_one(&query.best);
         for id in &query.ids {
             noted.note_spelling(id);
             let Some(&key) = OwnKeys::of(id).keys().first() else {
                 continue;
             };
-            let query = FirstQuery {
-                handle: exact_handle_key(id),
-                best,
-            };
+            let query = FxBuildHasher.hash_one((exact_handle_key(id), &query.best));
             let misread = match noted.queries.entry(key) {
                 Entry::Vacant(place) => {
                     place.insert(query);
@@ -162,11 +135,6 @@ impl ShownIds {
             };
             noted.misread |= read.searched && misread;
         }
-    }
-
-    /// Notes a repeat of a query whose ids the caller no longer holds.
-    pub(crate) fn note_unread_repeat(&self) {
-        self.noted().misread = true;
     }
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).

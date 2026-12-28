@@ -181,9 +181,9 @@ pub struct PsiblastArgs {
     pub first_query_ordinal: usize,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
-    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// (`BatchScope::refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
     /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
-    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    /// (`BatchScope::repeats`). `None` on the command line. Not a public option.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query

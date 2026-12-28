@@ -4926,7 +4926,7 @@ pub(crate) fn check(
             return Ok(());
         };
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
-        let exact = ranged.finds_own_handles_alone();
+        let exact = scopes.finds_own_handles_alone();
         match seen.surely_takes(holder, span, held, subject, exact) && !ranged.refuses_find() {
             true => Ok(()),
             false => Err(NotNoted::NoHolder),

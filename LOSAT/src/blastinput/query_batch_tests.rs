@@ -2581,8 +2581,10 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
         first_length: 2,
     };
     for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
-        let mut views = QueryScopes::new(span, "BLASTX")
-            .with_batch_scope(Some(BatchScope::Repeats(vec![(0, repeat)])));
+        let mut views = QueryScopes::new(span, "BLASTX").with_batch_scope(Some(BatchScope {
+            repeats: vec![(0, repeat)],
+            ..Default::default()
+        }));
         let records = parsed_records(batches[1]);
         views.add_batch(&records, &[false], 0).unwrap();
         assert!(views.at_prefetch(0).is_none(), "{span:?}");
@@ -3153,6 +3155,7 @@ fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
 #[test]
 fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
     use super::RepeatQuery;
+    use crate::blastinput::fasta_reader::believed::Apart;
     let repeat = RepeatQuery {
         past_end: None,
         first_input: 0,
@@ -3177,7 +3180,7 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
         assert_eq!(&view.believed().unwrap().ids, shown, "{second}");
         for record in [&view, &view.cut(1, 4)] {
             let scope = record.scope_believed().unwrap();
-            assert_eq!(scope.apart, apart, "{second}");
+            assert_eq!(scope.apart != Apart::No, apart, "{second}");
             assert_eq!(&scope.ids, if apart { &own } else { shown }, "{second}");
         }
     }

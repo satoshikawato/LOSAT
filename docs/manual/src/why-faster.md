@@ -39,6 +39,10 @@ To extend a hit with gaps, BLAST fills a matrix. Each cell holds the best score 
 
 LOSAT fills many cells at once with wide instructions. With AVX2 on x86-64, one instruction handles 16 or 32 cells. With 128-bit instructions on older x86-64, ARM NEON, or WebAssembly SIMD, it handles half as many. On other processors, and in `blastp`'s quick first pass on ARM, it computes one cell at a time. LOSAT picks the form that fits the processor by itself.
 
+<img src="images/why-gapped-alignment.svg" alt="The alignment matrix being filled: BLAST+ works on one cell in a step, LOSAT on 16 neighboring cells of the same row" width="100%">
+
+**Filling the matrix.** Drawn as in `blastp`, with 16 cells per instruction. Both programs keep the same cells. A step of LOSAT takes longer than a step of BLAST+, so the gain is smaller than 16×.
+
 BLAST gives up an extension when its score falls too far below the best score so far. This limit is called the X-drop. Every cell that takes part in the result scores at or above the limit. What LOSAT computes differently lies below it, so it can neither win nor change which cells are kept, and the output is the same.
 
 We measured `blastn` with 31,168 fly cDNAs against 3 Mb of a fly chromosome at 16 threads, with a development build. The two gapped stages took BLAST+ about 650 billion processor cycles and LOSAT about 79 billion (8.3×). A cycle is one tick of the processor's clock, so cycles measure computing time. These two stages gave 84% of all the cycles saved in that search.
@@ -52,6 +56,10 @@ Protein word scanning matters most in `blastp` and `tblastn`. In `blastp`, BLAST
 Nearly all hits fail that test, about 95% in one `blastp` job. They fail for one of two reasons: the earlier hit is too far away, or the two hits overlap. The reason changes from hit to hit, so the processor often guesses the next step wrong. A wrong guess costs more than the test itself.
 
 LOSAT uses no buffer. It tests the hits where they already stand, in the lookup table that lists the query positions of each word. The test is written so that the processor has nothing to guess for each hit. With AVX2, LOSAT tests eight hits at once. Without AVX2 it uses 128-bit batches, and on ARM it tests one hit at a time.
+
+<img src="images/why-protein-word-hits.svg" alt="Word hits in the lookup table: BLAST+ copies them to a buffer and tests them one at a time, LOSAT tests eight at a time in the table" width="100%">
+
+**Testing word hits in `blastp`.** Three successive words of a database protein. Each square is one word hit: a query position that has this word or a similar one. Drawn with AVX2. The same hits pass in both programs.
 
 The result is the same because a hit changes only the record of its own diagonal. Hits that are tested together lie on different diagonals, and the hits that pass are extended in BLAST+'s order. In four `blastp` searches with a development build, this stage took LOSAT 3.0× to 3.4× fewer cycles than BLAST+.
 
@@ -69,6 +77,10 @@ For each database word, BLAST+ first checks a bit that tells whether a query may
 
 LOSAT keeps one exact bit per word, so a word that is in no query needs no further read. All query positions of one word stand side by side, so they are read together instead of along a chain. LOSAT also uses prefetch, asking the processor to load upcoming memory locations ahead of time. Because positions arrive in BLAST+'s order, output stays identical.
 
+<img src="images/why-megablast-memory.svg" alt="The memory reads for a word with three hits: BLAST+ makes four reads that follow one another through two tables, LOSAT makes two that it asks for ahead of time" width="100%">
+
+**Reading the hits of one word.** The filled square in the top row is the word just read from the database. It occurs three times in the queries. The numbers count the reads after the presence bit. In BLAST+ the fourth read only finds the end of the chain.
+
 On 210 bacterial contigs against `ref_prok_rep_genomes` at 16 threads, scanning took BLAST+ 1,601 billion cycles and LOSAT 938 billion. Across the search, LOSAT ran 1.23 times BLAST+'s instructions in 0.63 of its cycles. It waits less, it does not compute less. The whole search took BLAST+ 47.5 seconds and LOSAT 29.1 seconds.
 
 ### `megablast`: eight bases at once in greedy extension
@@ -85,6 +97,10 @@ With ten times as many HSPs, each HSP has about ten times as many others to be c
 
 LOSAT keeps the HSPs sorted or in a tree, and looks only at those that can matter. An HSP that it skips is too far away, has an unchanged best partner, or cannot cover the other one. The rest get BLAST+'s test in BLAST+'s order, so the result is the same.
 
+<img src="images/why-hsp-lists.svg" alt="One HSP among many on a chromosome: BLAST+ compares it with nearly all the others, LOSAT with a few near it. CPU time from zebrafish to human grows from 179 to 16,126 seconds in BLAST+ and from 68 to 184 seconds in LOSAT" width="100%">
+
+**One HSP and its comparisons.** The dot is one HSP, the thick strokes are the others, and each thin line is one comparison. The bars show the searches described below, at 16 threads and on one scale for both programs. The human genome has 2.3 times as many letters as the zebrafish genome.
+
 CPU time, the sum of the time of all threads, shows this growth. We searched the same 20 human proteins with `tblastn` at 16 threads against two genomes. On the zebrafish genome, BLAST+ needed 179 seconds of CPU time and LOSAT 68 seconds (2.7×). The human genome has 2.3 times as many letters. There, BLAST+ needed 16,126 seconds of CPU time and LOSAT 184 seconds (88×). The CPU time grew 90 times in BLAST+ and 2.7 times in LOSAT.
 
 The evidence points to these lists for most of this gap, because the work on them is what grows faster than the number of hits. This does not hold for `tblastn` in general. When one ordinary protein was searched against the human genome, the lists took under a tenth of BLAST+'s time.
@@ -94,6 +110,10 @@ In `tblastx` on two bacterial genomes at 1 thread, BLAST+ took 752 seconds. A de
 ### Threads: smaller units of work
 
 Finer thread units matter whenever `-num_threads` exceeds one and BLAST+'s units leave cores idle. CPU time divided by wall time gives the cores kept busy.
+
+<img src="images/why-threads.svg" alt="Four threads over time: in BLAST+ one thread does a whole -subject search, and the largest database volume keeps one thread busy while the others are idle; in LOSAT all four threads work on small pieces until the end" width="100%">
+
+**Four threads over time.** A sketch, not a measurement. In the lower rows the shade changes from one volume to the next.
 
 - **Local `-subject` searches.** With `-subject`, BLAST+ uses one thread, while LOSAT uses all and splits even one long subject. On 3,000 human against 6,600 yeast proteins in `blastp -subject` at 16 threads, BLAST+ took 132 seconds and LOSAT took 2.86 seconds (46×). BLAST+ kept 1 core busy while LOSAT kept 15 cores busy with 3.1 times less CPU time.
 - **One long database sequence.** BLAST+ searches one sequence on one thread, while LOSAT splits it across threads. On 20 fly cDNAs against the one-sequence *E. coli* genome in `tblastx` at 16 threads, BLAST+ took 7.12 seconds and LOSAT took 0.56 seconds (12.7×). BLAST+ kept 1 core busy while LOSAT kept 9.8, with 1.3 times less CPU time.
@@ -118,13 +138,21 @@ This page uses two measures of memory. Peak memory is the most memory that a pro
 
 Reading databases in pieces matters in `-db` sequence searches, except `rpsblast` and `rpstblastn`, where LOSAT maps one profile volume of about 150 MiB. BLAST+ maps the database files into memory, so every page that it has read counts in its peak memory until the system takes the page back. LOSAT reads blocks up to 1 MiB, or longer sequences whole, into reused buffers. Both read the same bytes, so output matches.
 
+<img src="images/why-database-blocks.svg" alt="BLAST+ keeps every database page that it has read mapped in its memory, LOSAT holds only the blocks that it is reading" width="100%">
+
+**The database in memory.** The boxes are not to scale. The numbers are those of the `core_nt` search below.
+
 On the 319-GB `core_nt` database in `megablast` at 16 threads, peak memory was 245 GiB for BLAST+ and 393 MiB for LOSAT. Private memory was close: BLAST+ used 312 MiB and LOSAT used 352 MiB. Reading in pieces therefore lowers mostly reported peak memory, not what BLAST+ needs.
 
 Both programs finish under hard limits such as 0.5 GiB on `ref_prok_rep_genomes` or 1 GiB on `core_nt`. We ran a `megablast` search of `ref_prok_rep_genomes` that had to read the database from disk. Without a limit it took BLAST+ 94 seconds and LOSAT 48 seconds. Under a 0.5-GiB limit, BLAST+ took 191 seconds, because it had to read dropped pages again, and LOSAT took 63 seconds. For `core_nt`, the system also needs 521 MiB to keep track of BLAST+'s mapping.
 
 ### `tblastn` on long chromosomes: translated in pieces
 
-Translating chromosomes in pieces matters in `tblastn` for sequences above about 3 million bases. In its first stage, BLAST+ holds all six translated frames of a whole chromosome per thread at two bytes per base. LOSAT shares one packed nucleotide copy at a quarter byte per base across threads and translates each piece on demand. Each piece gives the same residues as the whole frame would, so the alignments are the same.
+Translating chromosomes in pieces matters in `tblastn` for sequences above about 3 million bases. In its first stage, BLAST+ holds all six translated frames of a whole chromosome per thread at two bytes per base. LOSAT holds one packed copy of each chromosome that it is searching, at a quarter byte per base, shares it across threads, and translates each piece on demand. Each piece gives the same residues as the whole frame would, so the alignments are the same.
+
+<img src="images/why-tblastn-pieces.svg" alt="Memory of four threads, each on its own chromosome: six whole translated frames in every BLAST+ thread, against one packed copy of the chromosome and one short translated piece in every LOSAT thread" width="100%">
+
+**Four threads in the first stage, each on a chromosome of its own.** Each chromosome is drawn as long as human chromosome 1. The dashed lines stand for the frames that LOSAT does not hold. LOSAT threads that work on the same chromosome share its packed copy.
 
 On 20 human proteins against GRCh38 at 16 threads, private memory was 5,567 MiB for BLAST+ and 1,176 MiB for LOSAT, or 21% (1/4.7). At 1 thread with 50 proteins, LOSAT used more: BLAST+ used 655 MiB and LOSAT used 762 MiB.
 
@@ -133,6 +161,10 @@ On 20 human proteins against GRCh38 at 16 threads, private memory was 5,567 MiB 
 Sharing one search matters in `megablast` for a large query file against a small `-db` database on multiple threads. When the database has fewer than 6 billion letters and the query file is larger than 10 MB, BLAST+ splits the queries by default (`-mt_mode 0`). Each thread then runs a complete search of its own on 5 million letters of queries, with its own tables and results. BLAST+ has the same rule with other limits in `blastp`, `blastx`, and `tblastn`. With `-mt_mode 2`, it splits the database instead, and the memory of that mode was not measured.
 
 LOSAT shares one batch of at most about 5 million query letters across threads. It writes and drops each batch's results in order before loading the next, keeping output identical. This needs a query file, because LOSAT reads all queries first when they come from a pipe. A library call that asks for several output formats at once keeps all results until the end.
+
+<img src="images/why-shared-search.svg" alt="Four BLAST+ threads, each with its own reads, table and results, against four LOSAT threads that share one batch of reads, one table and one set of results" width="100%">
+
+**What the threads hold.** BLAST+ is drawn in its default mode for such a search, which splits the queries.
 
 On 1 million 150-nucleotide reads against 16S rRNA at 16 threads, private memory was 5.0 GiB for BLAST+ and 279 MiB for LOSAT, or 5.5% (1/18). Under a 0.5-GiB limit, BLAST+ finished only with the reads split into 100 parts, in 169 seconds. LOSAT searched the whole file with 16 threads in 7.8 seconds.
 

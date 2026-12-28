@@ -856,7 +856,7 @@ impl SharedValues {
     }
 
     /// Whether another id of the scope may have a value of `id`, one of its ids.
-    pub(crate) fn holds(&self, id: &ParsedSeqId) -> bool {
+    pub(crate) fn repeat(&self, id: &ParsedSeqId) -> bool {
         let mut held = false;
         for_each_value_hash(id, |hash| held |= self.0.binary_search(&hash).is_ok());
         held

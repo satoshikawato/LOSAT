@@ -968,10 +968,10 @@ fn an_id_that_finds_another_shares_a_value_with_it() {
         index.add(0, held);
         for sought in &ids {
             let shared = SharedValues::of([held, sought].into_iter());
-            assert_eq!(shared.is_empty(), !shared.holds(held));
-            assert_eq!(shared.holds(held), shared.holds(sought));
+            assert_eq!(shared.is_empty(), !shared.repeat(held));
+            assert_eq!(shared.repeat(held), shared.repeat(sought));
             if index.finds(sought).is_some() {
-                assert!(shared.holds(sought), "{held:?} {sought:?}");
+                assert!(shared.repeat(sought), "{held:?} {sought:?}");
                 found += 1;
             } else if shared.is_empty() {
                 apart += 1;

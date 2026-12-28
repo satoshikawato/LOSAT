@@ -1366,7 +1366,7 @@ pub(super) fn archived_request_subjects<'r>(
 pub(super) type BestIds<'b> = Vec<(Option<&'b ParsedSeqId>, Option<OwnKeys>)>;
 
 /// The scope index of those `-subject` Bioseqs `subjects` of an archive's search that hold an id
-/// of the values `shared` (`add_subject`: no lookup of a place finds another) and each Bioseq's
+/// of the values `shared` (`scope_index_of`: no lookup of a place finds another) and each Bioseq's
 /// best id (`BestIds`), for the lookups of its places (`archived_subjects`) with query Bioseqs
 /// (`archived_request_subjects`). The own keys of a best id are those that the index made for it,
 /// else made at its lookup (a best id other than the first of a Bioseq that the index does not
@@ -1375,20 +1375,17 @@ pub(super) fn archive_subject_index<'b>(
     subjects: &[Bioseq<'b>],
     shared: &SharedValues,
 ) -> (ScopeIndex, BestIds<'b>) {
-    let mut index = ScopeIndex::default();
-    let best = subjects.iter().enumerate().map(|(at, bioseq)| {
-        let best_id = bioseq.best_id().filter(|id| shared.holds(id));
-        let mut kept = None;
-        if bioseq.ids().any(|id| shared.holds(id)) {
-            add_subject(&mut index, subjects, at, |id, own| {
-                if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
-                    kept = Some(*own);
-                }
-            });
+    let mut best: BestIds<'b> = subjects
+        .iter()
+        .map(|bioseq| (bioseq.best_id().filter(|id| shared.repeat(id)), None))
+        .collect();
+    let takes = |bioseq: Bioseq<'_>| bioseq.ids().any(|id| shared.repeat(id));
+    let index = scope_index_of(subjects, takes, |at, id, own| {
+        let (best_id, kept) = &mut best[at];
+        if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
+            *kept = Some(*own);
         }
-        (best_id, kept)
     });
-    let best = best.collect();
     (index, best)
 }
 
@@ -1477,41 +1474,42 @@ pub(super) fn load_names(
 /// (`ScopeBioseqs::new`).
 pub(super) fn scope_index(
     subjects: &[Bioseq<'_>],
+    keep: impl FnMut(usize, &ParsedSeqId, &OwnKeys),
+) -> ScopeIndex {
+    scope_index_of(subjects, |_| true, keep)
+}
+
+/// `scope_index` of the Bioseqs of `subjects` that `takes` takes, by their positions in
+/// `subjects`.
+fn scope_index_of(
+    subjects: &[Bioseq<'_>],
+    takes: impl Fn(Bioseq<'_>) -> bool,
     mut keep: impl FnMut(usize, &ParsedSeqId, &OwnKeys),
 ) -> ScopeIndex {
     let mut index = ScopeIndex::default();
-    for at in 0..subjects.len() {
-        add_subject(&mut index, subjects, at, |id, own| keep(at, id, own));
-    }
-    index
-}
-
-/// The add of the Bioseq `at` of `subjects` to their scope index `index`, after those before it
-/// (`scope_index`, whose `keep` gets each id with the own keys made for it).
-fn add_subject(
-    index: &mut ScopeIndex,
-    subjects: &[Bioseq<'_>],
-    at: usize,
-    mut keep: impl FnMut(&ParsedSeqId, &OwnKeys),
-) {
-    let bioseq = subjects[at];
-    let mut ids = bioseq.ids();
-    let Some(first) = ids.next() else {
-        return;
-    };
-    let first_own = OwnKeys::of(first);
-    keep(first, &first_own);
-    let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
-    if index
-        .add_first_unless_repeated(at, &first_own, first, equal)
-        .is_none()
-    {
-        for id in ids {
-            let own = OwnKeys::of(id);
-            keep(id, &own);
-            index.add_bioseq_keys(at, own.keys(), id);
+    for (at, &bioseq) in subjects.iter().enumerate() {
+        if !takes(bioseq) {
+            continue;
+        }
+        let mut ids = bioseq.ids();
+        let Some(first) = ids.next() else {
+            continue;
+        };
+        let first_own = OwnKeys::of(first);
+        keep(at, first, &first_own);
+        let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
+        if index
+            .add_first_unless_repeated(at, &first_own, first, equal)
+            .is_none()
+        {
+            for id in ids {
+                let own = OwnKeys::of(id);
+                keep(at, id, &own);
+                index.add_bioseq_keys(at, own.keys(), id);
+            }
         }
     }
+    index
 }
 
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a

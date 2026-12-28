@@ -200,14 +200,17 @@
 //! (LOSAT_X_TBXBAND), where its subject chunk is longer than the reference table has cells
 //! (`x_unit_mask_for`). A unit's hit loop does one more instruction per hit on a masked table,
 //! which is smaller: fewer cache lines and less memory per thread. Measured (workstation node 1)
-//! while every unit still cleared its table (`XScratch::table` clears none now), which weighed
-//! against the unmasked one too: masking pays where the group is short against the chunk (1.5 kb
-//! against MG1655 and the fruit fly genome database x0.80-0.85 at 16 threads, max RSS 784 -> 309
-//! MiB; Sakai 1-100,000 x MG1655 x0.987 at 16, 143 -> 61 MiB, where NCBI BLAST+ takes 130 MiB),
-//! costs 0.8-1.7 % with groups of 100,000 letters or more (Sakai 1-300,000 x MG1655 with
-//! `=512`). With fewer threads it gave less: at two and four threads tables of 1-4 Ki
-//! cells gain (x0.895-0.971) and those of 32-64 Ki cells lose 0.2-0.9 %, and at one thread, where a
-//! unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
+//! while every unit still cleared its table (now the default clears it only at the limit of its
+//! offset, `XScratch::table`), which weighed against the unmasked one too: masking pays where the
+//! group is short against the chunk (1.5 kb against MG1655 and the fruit fly genome database
+//! x0.80-0.85 at 16 threads, max RSS 784 -> 309 MiB; Sakai 1-100,000 x MG1655 x0.987 at 16, 143 ->
+//! 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000 letters or more
+//! (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two and four threads
+//! tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose 0.2-0.9 %, and at
+//! one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
+//! On the tables that are kept (#2451): 2.1 kb against MG1655 takes x0.87 of the CPU time at eight
+//! threads and x0.82 at 16, max RSS 40 and 78 MiB lower, and against the zebrafish cDNA database
+//! x0.98-1.00.
 //! The units of a batch whose groups LOSAT_X_TBXQSLICE's rule cuts keep their unmasked tables
 //! (`x_tbx_qslice::rule_cuts`, whatever the diagnostics switches say). With the switch, `decide`
 //! does not apply `x_band_fits` to a batch whose groups the rule does not cut: every unit whose
@@ -1576,9 +1579,10 @@ thread_local! {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1064
 // Each search thread of NCBI allocates its offset pairs once and scans every subject with them. A
 // scratch goes before a subject's merge and before its thread waits (`XScratch`); without this each
-// made the array again and wrote its 33 KB or more for nothing. A scan's result is the array's first entries, written by
-// that scan; what an earlier one left is read at most for the address of a prefetch. The array has
-// the length of the longest chain the thread has met and goes when the thread ends.
+// made the array again and wrote its 33 KB or more for nothing. A scan's result is the array's
+// first entries, written by that scan; what an earlier one left is read at most for the address of
+// a prefetch. The array has the length of the longest chain the thread has met and goes when the
+// thread ends.
 /// The offset pairs of a unit scratch: made from the array the thread's last scratch left, and
 /// left for the next one when the scratch is dropped.
 struct XKeptPairs(Vec<OffsetPair>);
@@ -1740,17 +1744,17 @@ impl XScratch {
 // per search thread (`BlastExtendWordNew`, `BLAST_InitHitListNew`, blast_engine.c:1043) and keeps
 // them for the thread's subjects. The unit path holds, per thread that runs a subject's units
 // (`run_units`: a taker of the board, or a rayon split), a unit diagonal table (`XScratch::diag`)
-// and a record vector (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its records that lives until
-// the subject's merge. glibc maps a block of at least its mmap threshold and unmaps it when it is
-// freed, but it raises the threshold to the size of each mapped block that is freed (up to
-// 32 MiB; in a TBLASTX search SEG's buffer and the pair lookup's group tables are such blocks) and
-// its trim threshold to twice that. These blocks then come from the worker threads' arenas, and
-// when they are freed the arenas keep their freed tops through the linking call, where the search
-// peaks (AP027131 x AP027133, genetic code 4, 8 threads: 10-14 % of the max RSS). With the switch,
-// for a unit where `x_unit_mapped` holds, the three blocks get a capacity above glibc's largest
-// dynamic threshold (`X_MAPPED_BYTES`), so that glibc maps them and unmaps them when they are
-// dropped (at the end of the split, and in the merge); the pages beyond their length are never
-// touched and are not resident. Other allocators return large blocks on their own.
+// and a record vector (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its
+// records that lives until the subject's merge. glibc maps a block of at least its mmap threshold
+// and unmaps it when it is freed, but it raises the threshold to the size of each mapped block that
+// is freed (up to 32 MiB; in a TBLASTX search SEG's buffer and the pair lookup's group tables are
+// such blocks) and its trim threshold to twice that. These blocks then come from the worker
+// threads' arenas, and when they are freed the arenas keep their freed tops through the linking
+// call, where the search peaks (AP027131 x AP027133, genetic code 4, 8 threads: 10-14 % of the max
+// RSS). With the switch, for a unit where `x_unit_mapped` holds, the three blocks get a capacity
+// above glibc's largest dynamic threshold (`X_MAPPED_BYTES`), so that glibc maps them and unmaps
+// them when they are dropped (at the end of the split, and in the merge); the pages beyond their
+// length are never touched and are not resident. Other allocators return large blocks on their own.
 //
 // Where mapping costs more than it returns, three rules:
 // 1. Long on both sides. A mapped table is new zeroed pages at every split, about one page fault

@@ -73,13 +73,14 @@
 //! from 64-bit offsets: `lo` is q_min - (s_len - 1) - bias of the unit for its lowest query offset
 //! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
 //! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact
-//! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo` cells,
-//! plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap
-//! and the address wraps to the same place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
-//! order, so the same states and calls as above. On the workstation's Ice Lake cores the hit loop
-//! is issue-bound: the cell's address in 32 bits (two instructions more), the candidate compare
-//! that the select could not share (LLVM repeats it in the block after the branch) and the loop's
-//! count and branch once per hit took about 4 of 20 issue slots per hit.
+//! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo`
+//! cells, plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does
+//! not wrap and the address wraps to the same place). Each cell gets the same reads and writes, and
+//! the per-hit body the same calls in the same order, so the same states and calls as above. On the
+//! workstation's Ice Lake cores the hit loop is issue-bound: the cell's address in 32 bits (two
+//! instructions more), the candidate compare that the select could not share (LLVM repeats it in
+//! the block after the branch) and the loop's count and branch once per hit took about 4 of 20
+//! issue slots per hit.
 //!
 //! On wasm32 (LOSAT Web) the loop before LOSAT_X_TBXHITSTEP runs as `x_hits_bf_split`: a function
 //! of its own, `x_hits_bf_run`, takes the hits up to the first one for the per-hit body (flag 1 or

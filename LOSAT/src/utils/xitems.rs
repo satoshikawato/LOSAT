@@ -22,13 +22,14 @@
 //! # How (no thread waits in the pool)
 //!
 //! An owner (a chain's thread with its groups, a batch's thread with its contexts) puts an item set
-//! on the board and takes its set's items only, until none is left to take, then blocks until the items others took have run. A helper of the board (a thread
-//! of the batch's subject loop without a subject) takes items until there is nothing left it may
-//! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
-//! queues the set's next helper job and takes one item. Items are pure work: they make no pool call
-//! and wait for nothing, so an item that was taken always ends, and a blocked owner always wakes.
-//! Taking an item never runs a pool job, so no long task runs nested inside an owner's wait (the
-//! problem of `tblastx/x_batch_pipe.rs` item 6).
+//! on the board and takes its set's items only, until none is left to take, then blocks until the
+//! items others took have run. A helper of the board (a thread of the batch's subject loop without
+//! a subject) takes items until there is nothing left it may take, and a `rayon::spawn` job of the
+//! board takes one group; a helper job of an `x_each` set queues the set's next helper job and
+//! takes one item. Items are pure work: they make no pool call and wait for nothing, so an item
+//! that was taken always ends, and a blocked owner always wakes. Taking an item never runs a pool
+//! job, so no long task runs nested inside an owner's wait (the problem of
+//! `tblastx/x_batch_pipe.rs` item 6).
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the set holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner

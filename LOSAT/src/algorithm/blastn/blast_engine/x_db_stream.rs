@@ -145,15 +145,7 @@ const X_SEGMENT_BLOCKS: usize = 1 << 16;
 /// and smaller blocks make it longer.
 fn blocks_of(db: &SeqDb, first_ordinal: u32, cut: BlockCut, max: usize) -> Vec<BlockRange> {
     if super::x_db_cut::x_bn_db_small() {
-        let mut blocks = db.x_next_blocks(first_ordinal, cut.bytes, max);
-        // The blocks end at `cut.end` (`BlockCut::next_block`): all of them do without one.
-        while let Some(last) = blocks.pop() {
-            if let Some(last) = last.before(cut.end) {
-                blocks.push(last);
-                break;
-            }
-        }
-        return blocks;
+        return cut.cut_list(db.x_next_blocks(first_ordinal, cut.bytes, max));
     }
     let mut blocks = Vec::new();
     let mut next_ordinal = first_ordinal;

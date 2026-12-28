@@ -88,6 +88,22 @@ impl BlockCut {
     fn next_block(self, db: &SeqDb, first_ordinal: u32) -> Option<BlockRange> {
         db.next_block(first_ordinal, self.bytes)?.before(self.end)
     }
+
+    /// `blocks`, a list of `SeqDb::next_block`'s blocks in ordinal order, cut at `end` as
+    /// `next_block` cuts them.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn cut_list(self, mut blocks: Vec<BlockRange>) -> Vec<BlockRange> {
+        while let Some(last) = blocks.pop() {
+            if let Some(last) = last.before(self.end) {
+                blocks.push(last);
+                break;
+            }
+        }
+        blocks
+    }
 }
 
 /// Blocks that one parallel round of the preliminary stage reads and searches per
@@ -1763,6 +1779,7 @@ fn search_block<T, R>(
 /// threads claim the blocks in ordinal order and one of them hands the results over in that
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
+///
 /// The sequences before the ordinal id `end` are searched (`BlockCut::end`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(

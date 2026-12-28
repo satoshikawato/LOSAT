@@ -169,10 +169,10 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 // itself returns no other error. The parallel rounds of the same blocks return the same error
 // (the round's first in ordinal order).
 /// The error that the search of `database` before the ordinal id `end` (`BlockCut::end`) with blocks
-/// of `BLOCK_BYTES` returns, found by reading
-/// those blocks in order as the stage reads them (`x_read_block`, with the reads of its blocks),
-/// each sequence's length and a deferred sequence's bytes; `error` (the cut's) when every
-/// block and length reads (an error that does not come back on a second read).
+/// of `BLOCK_BYTES` returns, found by reading those blocks in order as the stage reads them
+/// (`x_read_block`, with the reads of its blocks), each sequence's length and a deferred sequence's
+/// bytes; `error` (the cut's) when every block and length reads (an error that does not come back on
+/// a second read).
 ///
 /// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
 /// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor

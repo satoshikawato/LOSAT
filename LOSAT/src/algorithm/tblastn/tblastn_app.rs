@@ -2669,9 +2669,11 @@ fn checked_records(
         &[super::stage_d_results::KappaResultHitList],
         &[std::ops::Range<usize>],
     ),
-    (outputs, query_bioseqs, lines, reads, epilog): (
+    (outputs, query_bioseqs): (
         &mut ReportOutputs<'_>,
         &mut crate::report::query_bioseq::FoundShown,
+    ),
+    (lines, reads, epilog): (
         &mut [Vec<u8>],
         &mut crate::report::query_warnings::SubjectReads,
         bool,
@@ -4154,13 +4156,8 @@ fn search(
             (subjects, subject_letters, queries),
             &listing,
             (&results, &batch_spans),
-            (
-                outputs,
-                &mut query_bioseqs,
-                &mut query_warning_lines,
-                &mut subject_reads,
-                epilog,
-            ),
+            (outputs, &mut query_bioseqs),
+            (&mut query_warning_lines, &mut subject_reads, epilog),
         )?;
         let (report_records, report_letters, shown) = match (&reported, database) {
             (Some(reported), Some(database)) => (
@@ -4253,8 +4250,7 @@ fn search(
             &super::stage_e_report::ReportRanges {
                 queries: &query_input.placements,
                 subjects: shown.placements(subject_placements),
-                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342
-                // A run that stops at a query batch writes no epilog.
+                // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342 (none for a stopped run)
                 epilog,
                 query_scopes: batches.query_scopes.as_ref(),
             },

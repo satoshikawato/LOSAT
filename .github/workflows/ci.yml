@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The limit of pull request runs (a limit: Owner, 2026-12-27; five and this form: Owner-delegated,
-# 2026-12-28): at most five jobs of one name run at once for pull requests into dev, here and in
-# web.yml. LOSAT and gbdraw share the account's 40 jobs. A run takes one of five slots (its run number
+# 2026-12-28): at most five of each long job run at once for pull requests, those into main left out,
+# here and in web.yml. LOSAT and gbdraw share the account's 40 jobs. A run takes one of five slots (its run number
 # modulo 5), and each long job waits as `pending`, on no runner, for the job of the same name of the
 # runs before it in its slot (`queue: max` keeps up to 100 waiting; without it GitHub cancels all but
 # the newest). Two runs can meet in a slot while another slot is free. A push to dev or main, a run by

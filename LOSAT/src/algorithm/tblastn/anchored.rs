@@ -104,7 +104,7 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     /// The found query's record where the scope of the query finds one (`FoundRecords`, line RG
     /// item X7-3), else the sequence's parsed Seq-ids, else its OID (`database_label`); a
-    /// `-subject` record's own Seq-ids.
+    /// `-subject` record's found record likewise, else its own Seq-ids.
     fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.shown.oid(rank) {
@@ -116,7 +116,10 @@ impl ReportSequences for AnchoredSequences<'_> {
                 oid,
                 out,
             ),
-            None => record_label(&self.subject_records[rank], self.show_gis, out),
+            None => match self.found.record(q_idx, s_idx) {
+                Some(found) => found.anchored_label(out),
+                None => record_label(&self.subject_records[rank], self.show_gis, out),
+            },
         }
     }
 

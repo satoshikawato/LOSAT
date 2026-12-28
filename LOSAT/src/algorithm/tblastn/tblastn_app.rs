@@ -2456,7 +2456,9 @@ fn posts_from_failed<T>(
 /// the reports' reads (`db_subject::SeqAlignReads::of_batch`): a pairwise report that sorts its
 /// hits (`pairwise_reading` of the format), in the sorted order of each query's lists as the
 /// report reads them (`KappaResultHitList::put_in_report_order` of a copy, by the model of the
-/// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
+/// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'. The
+/// records that outfmt 0 to 4 show in the place of others by the titles of earlier batches are
+/// noted in `query_bioseqs` (`note_call_finds`).
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
@@ -2466,6 +2468,7 @@ fn refuse_parsed_records(
     batch_spans: &[std::ops::Range<usize>],
     resolved: &ResolvedTblastnArgs,
     outputs: &mut ReportOutputs<'_>,
+    query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<()> {
     let gapped = resolved.gapped;
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
@@ -2492,7 +2495,10 @@ fn refuse_parsed_records(
         prefetch.limit(),
         batches_of,
     );
+    let mut made = crate::report::made_titles::RunTitles::default();
+    let mut finds = Vec::with_capacity(outputs.formats.len());
     for (index, format) in outputs.formats.iter_mut().enumerate() {
+        let mut own = crate::report::made_titles::FormatFinds::default();
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if (0..=4).contains(&number) {
             format
@@ -2555,34 +2561,110 @@ fn refuse_parsed_records(
                     "TBLASTN",
                 ))?;
             // The records found in another's place by the titles of the earlier batches.
-            if let (Some(by), Some(mut titles)) = (
-                crate::report::made_titles::TitledBy::of(number),
-                crate::report::made_titles::MadeTitles::of_records(subjects, false),
-            ) {
-                for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
-                    let titled = by.records(batch.clone(), &loads, |query| {
-                        read_order(query, reading.expect("a pairwise report has its reading"))
-                    });
-                    let Some(queries) = queries.get(batch.clone()) else {
-                        anyhow::bail!("a TBLASTN query batch is past the searched queries");
-                    };
-                    format.refusal.check(titled.and_then(|titled| {
-                        titles.refuse_batch(
-                            by,
-                            queries
-                                .iter()
-                                .map(crate::report::made_titles::ids_and_title),
-                            loads(batch),
-                            titled,
-                            true,
-                            "TBLASTN",
-                        )
-                    }))?;
-                }
-            }
+            let found = made.call_finds(
+                (index, format.outfmt),
+                || crate::report::made_titles::MadeTitles::of_records(subjects, false),
+                (
+                    format_batches
+                        .format(index, &prefetch)
+                        .report_batches()
+                        .map(|(batch, _)| batch),
+                    |query| crate::report::made_titles::ids_and_title(&queries[query]),
+                ),
+                &loads,
+                |query| read_order(query, reading.expect("a pairwise report has its reading")),
+                (true, "TBLASTN"),
+            );
+            // The XML reports write no record found.
+            let found = found.and_then(|call| match call.refusal {
+                Some(refusal) if !(0..=4).contains(&number) => Err(refusal),
+                _ => Ok(call),
+            });
+            format.refusal.check(found.map(|call| own = call))?;
         }
+        finds.push(own);
+    }
+    if finds.iter().any(|format| !format.finds.is_empty()) {
+        note_call_finds(
+            finds,
+            (subjects, subject_letters),
+            results,
+            outputs,
+            query_bioseqs,
+        )?;
     }
     Ok(())
+}
+
+/// Notes the `-subject` records that the reports show in the place of others by the titles of
+/// earlier batches (`finds`, by the call's formats) in `query_bioseqs`
+/// (`FoundShown::note_made_titles`): the queries of `results` that report a record, and the records
+/// of `subjects`, whose letters are in `subject_letters` where the records keep none (packed
+/// subjects; a record that `-subject_loc` cut keeps its own).
+#[cold]
+fn note_call_finds(
+    finds: Vec<crate::report::made_titles::FormatFinds>,
+    (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
+    results: &[super::stage_d_results::KappaResultHitList],
+    outputs: &mut ReportOutputs<'_>,
+    query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+) -> Result<()> {
+    use crate::report::made_titles::Holder;
+    use crate::report::query_bioseq::QueryRecordRef;
+    let mut stored: rustc_hash::FxHashMap<usize, Vec<u8>> = Default::default();
+    for (_, find) in finds.iter().flat_map(|format| &format.finds) {
+        let Holder::Subject(found) = find.found else {
+            continue;
+        };
+        if subjects[found].archive_letters().is_empty() {
+            stored.entry(found).or_insert_with(|| {
+                let (letters, mut buffer) = (subject_letters.nt(found), Vec::new());
+                letters.fetch(0, letters.len(), &mut buffer).to_vec()
+            });
+        }
+    }
+    let reported = |batch: std::ops::Range<usize>, subject: usize| {
+        let ordinal = u32::try_from(subject).ok();
+        batch
+            .filter(|&query| results[query].aligned_subjects().any(|oid| oid == subject))
+            .filter_map(|query| Some((query, ordinal?)))
+            .collect()
+    };
+    let record = |subject: usize| {
+        let own = QueryRecordRef::of_subject(subjects.get(subject)?);
+        Some(match stored.get(&subject) {
+            Some(letters) => QueryRecordRef {
+                length: letters.len(),
+                letters,
+                ..own
+            },
+            None => own,
+        })
+    };
+    query_bioseqs.note_made_titles(finds, &mut outputs.formats[..], reported, record, false)
+}
+
+/// The records of a run's subject set whose ids `-parse_deflines` read, by subject index: those
+/// read already where the scope finds a record as a query (`subject_found`,
+/// `resolve_subject_finds`); none for a database (`database`).
+fn records_parsed(
+    args: &TblastnArgs,
+    subject_found: Option<&mut SubjectFound>,
+    subjects: &[FastaRecord],
+    database: bool,
+) -> Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> {
+    if let Some(found) = subject_found {
+        std::mem::take(&mut found.parsed)
+    } else if args.parse_deflines && !database {
+        crate::report::db_subject::parsed_records(
+            subjects
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            args.show_gis,
+        )
+    } else {
+        Vec::new()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
@@ -4004,20 +4086,9 @@ fn search(
             is_html: args.html,
             title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
-        // The records of a subject set whose ids `-parse_deflines` read, by subject index (read
-        // already where the scope finds a record as a query, `resolve_subject_finds`).
-        let records_parsed = if let Some(found) = subject_found.as_mut() {
-            std::mem::take(&mut found.parsed)
-        } else if args.parse_deflines && reported.is_none() {
-            crate::report::db_subject::parsed_records(
-                subjects
-                    .iter()
-                    .map(|record| (record.believed(), record.title.as_slice())),
-                args.show_gis,
-            )
-        } else {
-            Vec::new()
-        };
+        // The records of a subject set whose ids `-parse_deflines` read, by subject index.
+        let records_parsed =
+            records_parsed(args, subject_found.as_mut(), subjects, reported.is_some());
         // LOSAT's refusals of these records (`refuse_parsed_records`).
         if !records_parsed.is_empty() {
             refuse_parsed_records(
@@ -4029,6 +4100,7 @@ fn search(
                 &batch_spans,
                 &resolved,
                 outputs,
+                &mut query_bioseqs,
             )?;
         }
         let (report_records, report_letters, shown) = match (&reported, database) {

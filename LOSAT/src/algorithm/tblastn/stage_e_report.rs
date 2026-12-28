@@ -236,7 +236,8 @@ impl<'a> ShownSubjects<'a> {
     /// `-db`: the finds `seen` of the reported sequences (`reported`'s ordinal ids and records, by
     /// rank), the one owner of what the reports write for a sequence that the scope finds or
     /// describes as a query (`report::pairwise::ReportedFinds`, line RG item X7-3); `-subject`:
-    /// none.
+    /// those of the records, by subject index, in whose place it gives another by a title that an
+    /// earlier batch made (`FoundShown::note_made_titles`).
     pub(super) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'a> {
         match *self {
             Self::Database { reported, seen, .. } => crate::report::pairwise::ReportedFinds::new(
@@ -244,7 +245,9 @@ impl<'a> ShownSubjects<'a> {
                 Some(&reported.ordinals),
                 &reported.parsed,
             ),
-            Self::Fasta { .. } => crate::report::pairwise::ReportedFinds::default(),
+            Self::Fasta { seen, parsed, .. } => {
+                crate::report::pairwise::ReportedFinds::new(seen, None, parsed)
+            }
         }
     }
 }
@@ -727,14 +730,21 @@ pub(super) fn render(
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         // A database sequence that the scope finds as a query of the report has that query's id
         // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
-        // records (`FormatObserver::found_subjects`).
-        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
-            (shown, outputs.observer.as_deref_mut())
-        {
+        // records (`FormatObserver::found_subjects`); so has a `-subject` record that of the one
+        // shown in its place.
+        let (seen, ordinals) = match shown {
+            ShownSubjects::Database { reported, seen, .. } => (seen, Some(&reported.ordinals)),
+            ShownSubjects::Fasta { seen, .. } => (seen, None),
+        };
+        if let Some(observer) = outputs.observer.as_deref_mut() {
             if seen.any() {
                 let subjects =
                     crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
-                        seen.of(q, *reported.ordinals.get(rank)?)
+                        let ordinal = match ordinals {
+                            Some(ordinals) => *ordinals.get(rank)?,
+                            None => u32::try_from(rank).ok()?,
+                        };
+                        seen.of(q, ordinal)
                     });
                 if !subjects.is_empty() {
                     observer.found_subjects(subjects);

@@ -62,11 +62,11 @@ use super::{
     COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_greedy_prelim::XPrelimSubject;
+use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
-use crate::blastinput::db_mask::MaskKind;
+use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::threading::SearchPool;
 
@@ -168,36 +168,14 @@ pub(super) struct PrelimBatch<'a> {
     /// The subject best-hit filter (`-subject_besthit`).
     pub(super) subject_besthit: bool,
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
-    /// `-db_hard_mask`, the database, the algorithm whose masks a database sequence's search reads
-    /// and the kind, and the first error of those reads by ordinal id (the batch returns it after
-    /// the preliminary stage). The same cell holds the chunk-merge refusals
-    /// (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of initial
-    /// hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
+    /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
+    /// sequence's search reads, and the kind), and the first error of those reads by ordinal id
+    /// (the batch returns it after the preliminary stage). The same cell holds the chunk-merge
+    /// refusals (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of
+    /// initial hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
-    pub(super) db_mask: Option<(&'a database::BlastnDatabase, i32, MaskKind)>,
-    /// Whether the scan ranges of a chunk of the search can step back (a range that starts before
-    /// the end of one scanned earlier), decided once for the search, before its first subject
-    /// (`ResolvedMask::soft_ranges_go_back`), for a discontiguous table with the diagonal hash;
-    /// `false` in the other searches, where no stage reads it. Only a database's stored masks read
-    /// as soft ranges (`-db_soft_mask`) can, where a sequence has them out of order: their
-    /// complement keeps the order they are stored in (`subject_split::complement_masks`). Every
-    /// other chunk's ranges ascend:
-    /// - masks in the order of their start, also touching, overlapping or nested ones, have a
-    ///   complement whose ranges with letters ascend, also when they are cut for the chunks of a
-    ///   long subject (`subject_split::masks_in_start_order`);
-    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
-    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
-    ///   order is refused with it, and the diagonal offset moves on after each chunk);
-    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
-    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
-    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
-    ///   of the mask before it, past the last position scanned in the range before.
-    ///
-    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
-    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
-    /// chunk's.
-    pub(super) ranges_can_step_back: bool,
+    pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
     /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
     /// index is already its sequence number), used to name a sequence by OID in chunk-merge
     /// refusals (`record_batch_chunk_merge_error`).
@@ -348,6 +326,32 @@ pub(super) struct SpecialFinders<'a> {
     pub(super) neg_window: bool,
 }
 
+impl PrelimBatch<'_> {
+    /// Whether the scan ranges of a chunk of the search can step back (a range that starts before
+    /// the end of one scanned earlier), decided once for the search. Only a database's stored
+    /// masks read as soft ranges (`-db_soft_mask`) can, where a sequence has them out of order
+    /// (`ResolvedMask::soft_ranges_go_back`): their complement keeps the order they are stored in
+    /// (`subject_split::complement_masks`). Every other chunk's ranges ascend:
+    /// - masks in the order of their start, also touching, overlapping or nested ones, have a
+    ///   complement whose ranges with letters ascend, also when they are cut for the chunks of a
+    ///   long subject (`subject_split::masks_in_start_order`);
+    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
+    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
+    ///   order is refused with it, and the diagonal offset moves on after each chunk);
+    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
+    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
+    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
+    ///   of the mask before it, past the last position scanned in the range before.
+    ///
+    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
+    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
+    /// chunk's.
+    pub(super) fn ranges_can_step_back(&self) -> bool {
+        self.db_mask
+            .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
+    }
+}
+
 impl<'a> ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
     /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
@@ -462,7 +466,7 @@ impl<'a> ScanBatch<'a> {
             },
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
-            ranges_can_step_back: batch.ranges_can_step_back,
+            ranges_can_step_back: batch.ranges_can_step_back(),
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -710,7 +714,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             hit_len_array.clear();
         }
 
-        if s_len < batch.effective_word_size {
+        if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
             advance_diag_table_offset(
                 &mut subject_scratch.diag_table_offset,
@@ -1190,14 +1194,14 @@ pub(super) type ErrorCell = std::sync::Mutex<Option<(ErrorAt, anyhow::Error)>>;
 /// No NCBI counterpart: keeps `error`, met at `at`, in the batch's error cell
 /// (`PrelimBatch::db_mask_error`) unless it holds one met at a smaller `ErrorAt` (an earlier
 /// subject by ordinal id, or an earlier chunk of the same subject), so that the error reported is
-/// the first the one-thread search meets whatever order the threads take. The one-thread loop
-/// stops a subject at its first refused merge, while the threads search a batch of its chunks
-/// before they merge them, so the out-of-memory report of a later chunk can come first; by
-/// subject alone the report of such a subject would change with the thread count. No two errors
-/// have one `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends
-/// the subject before its chunks, and a subject's chunks start at increasing offsets, but for hard
-/// ranges that start in one byte of packed letters (`next_hard_chunk`), where every chunk but the
-/// last holds fewer than 4 letters, less than a word, so it has no hits and no error.
+/// the first the one-thread search meets whatever order the threads take. The one-thread loop stops
+/// a subject at its first refused merge, while the threads search a batch of its chunks before they
+/// merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
+/// report of such a subject would change with the thread count. No two different errors have one
+/// `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends the subject
+/// before its chunks, and a subject's chunks start at increasing offsets, but for hard ranges that
+/// start in one byte of packed letters (`next_hard_chunk`), where every chunk but the last holds
+/// fewer than 4 letters, less than a word, so it has no hits and no error.
 pub(super) fn record_first_error(error_cell: &ErrorCell, at: ErrorAt, error: anyhow::Error) {
     let mut first = error_cell.lock().expect("the error cell is not poisoned");
     if first.as_ref().is_none_or(|(smallest, _)| at < *smallest) {
@@ -1571,7 +1575,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 /// The shortest subject that the preliminary stage searches (the traceback skips the shorter
 /// ones too). NCBI skips only an empty subject (`min_subj_seq_length` is 1); one shorter than a
 /// word has no word to scan (`BlastNaWordFinder`'s scan range ends below its start), so a
-/// non-negative window's scan can skip it, but:
+/// non-negative window's scan can skip it, but (`any_length`):
+/// - a sequence of a search with a database mask can have a range that ends past its letters,
+///   inside its last packed byte, and holds a word ([`scans_past`]);
 /// - the seeds of a MegaBLAST database index (`indexed`) can run past the end of a short sequence
 ///   into the next one of the index's local id, so an indexed search searches it;
 /// - with a negative window (`neg_window < 0`), `BlastNaWordFinder` still calls
@@ -1579,21 +1585,27 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   subject length plus window, which blocks later subjects' words, so any non-empty subject must
 ///   reach `collect_subject_prelim` -> `neg_chunk_hits` (which exits on a short chunk while
 ///   honoring masks and `-use_index`);
-/// - with `-db_soft_mask` the scan ranges of a later subject may step back (masks stored out of
-///   order), and then the same move of the offset decides which cells of earlier subjects an insert
-///   into the diagonal hash takes over (na_ungapped.c:410-411), and with them which cells that scan
-///   still finds, so the short subject goes to `prelim_chunk_hits`, which moves the offset on.
-///   Where no range steps back no cell of an earlier subject decides anything (`x_dc_latest.rs`,
-///   module comment (iii) and (vii)), so the move changes nothing there and the masks need not be
-///   read to decide.
-///
-/// `every_length`: one of the three.
-pub(super) fn shortest_subject(effective_word_size: usize, every_length: bool) -> usize {
-    if every_length {
+/// - with `-db_soft_mask` the scan ranges of a later sequence may step back (masks stored out of
+///   order), and then the same move of the offset decides which cells of earlier sequences an
+///   insert into the diagonal hash takes over (na_ungapped.c:410-411), and with them which cells
+///   that scan still finds, so the short sequence goes to `prelim_chunk_hits`, which moves the
+///   offset on. Where no range steps back no cell of an earlier sequence decides anything
+///   (`x_dc_latest.rs`, module comment (iii) and (vii)).
+pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
+    if any_length {
         1
     } else {
         effective_word_size
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+/// Whether one of the soft ranges `ranges` of a chunk of `s_len` letters ends past them: the scan
+/// is bounded by the range alone, so a chunk shorter than a word can have a word to scan. (A hard
+/// range is its chunk, and `-lcase_masking` gives ranges inside the subject.)
+#[cold]
+pub(super) fn scans_past(ranges: &[(i32, i32)], s_len: usize) -> bool {
+    ranges.iter().any(|&(_, right)| right > s_len as i32)
 }
 
 /// The preliminary search of one subject, `search_subject`'s preliminary stage (`scan`: the batch's
@@ -1668,11 +1680,10 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // The read is out of line (`read_db_seq_ranges`, cold): a search without the options
     // pays one test of `db_mask` per sequence and keeps its registers.
     let db_masked = db_mask.is_some();
-    if let (true, Some((database, algo_id, kind))) = (db_masked, db_mask) {
+    if let (true, Some((database, mask))) = (db_masked, db_mask) {
         match read_db_seq_ranges(
             database,
-            algo_id,
-            kind,
+            mask,
             subject.block,
             s_idx,
             s_len_full,
@@ -1690,8 +1701,8 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     if s_len_full
         < shortest_subject(
             effective_word_size,
-            scan.neg_window < 0
-                || matches!(db_mask, Some((_, _, MaskKind::Soft)))
+            db_masked
+                || scan.neg_window < 0
                 || batch
                     .mb_index
                     .is_some_and(|index| index.is_indexed(s_idx as u32)),
@@ -1713,7 +1724,16 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
     // the whole subject once a call reads past its window (made then, shared by every chunk
     // and worker of this subject). Off unless the search uses the greedy aligner.
-    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, s_len_full);
+    // With `-db_hard_mask` a chunk is as long as its range (the worker's `db_hard_split` holds
+    // them), which can end past the sequence.
+    let hard = db_mask.is_some_and(|(_, mask)| mask.is_hard());
+    let x_letters = if hard {
+        let ranges = &subject_scratch.db_hard_split.ranges;
+        hard_letters(s_seq_packed_full, s_len_full, ranges)
+    } else {
+        s_len_full
+    };
+    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, x_letters);
 
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);
@@ -1730,7 +1750,6 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // `-db_hard_mask` takes its chunks from its hard ranges (`HardSplitState`, in the worker's
     // scratch; series NP, M4a-2b decision H1) in an instance of its own, so the chunk loops of
     // every other subject are the base's and the subject pays one test of the mask's kind (`HARD`).
-    let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734 (cited at
     // `IndexSeeds::is_indexed`)
     // The seeds of a sequence of an index volume with `-db_hard_mask`, placed into its hard

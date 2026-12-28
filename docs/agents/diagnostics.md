@@ -5213,8 +5213,8 @@ Scheduling (each value computed by one thread with the original function; order 
   scans them in that order; which cells its chains still hold after the step back depends on the order of
   their take-overs, also on the dead cells that earlier subjects left, so where a sequence that
   the search reads has masks out of the order of their start, every chunk of the search goes to the chains, those
-  whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by one pass over
-  the masks before the first subject; `LOSAT_X_REACH` records the reference side), on every
+  whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by the check of
+  the masks before the first subject, `ResolvedMask::check_losat_limits`; `LOSAT_X_REACH` records the reference side), on every
   path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map

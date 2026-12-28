@@ -87,7 +87,7 @@
 //!   cells for a later chunk that steps back. So where any sequence the search reads has masks out
 //!   of the order of their start, the stage sends every chunk of the search to the chains, those
 //!   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once, before the
-//!   first subject, by one pass over the masks), on every path that folds on the maps (the
+//!   first subject, from the check of the masks), on every path that folds on the maps (the
 //!   owner's fold, the partitions', one thread or many), as it does a chunk without the bounds of
 //!   (ii). With masks in order every range ascends, and the maps stay. `put` asserts the order in
 //!   debug builds.

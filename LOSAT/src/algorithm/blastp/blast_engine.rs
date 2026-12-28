@@ -13005,11 +13005,14 @@ fn check_subject_finds(
 #[inline(never)]
 fn made_title_finds(
     seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
-    (reads, batch_prefetch): (&report_prep::FormatReads, &database::BatchPrefetch),
+    (reads, batch_prefetch): (
+        &report_prep::FormatReads,
+        &crate::algorithm::common::database::BatchPrefetch,
+    ),
     (records_parsed, hit_lists, engine_counts): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         &[Option<BlastpHitList>],
-        &EngineCounts,
+        &super::seqalign::EngineCounts,
     ),
     (query_records, subject_records): (&[FastaRecord], &[FastaRecord]),
     args: &ResolvedBlastpArgs,

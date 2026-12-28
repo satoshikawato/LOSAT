@@ -9514,3 +9514,76 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
         assert_eq!(found(versions, false, id, query), Some((4, own)), "{query}");
     }
 }
+
+/// The formats' finds of `gb|X.1|` (record 1) for `gb|X|` (record 0) in the call's queries `queries`.
+fn made_title_finds(queries: std::ops::Range<usize>) -> crate::report::made_titles::FormatFinds {
+    let find = crate::report::made_titles::RecordFind {
+        subject: 0,
+        found: 1,
+    };
+    crate::report::made_titles::FormatFinds {
+        finds: vec![(queries, find)],
+        refusal: Some(anyhow::anyhow!("a title was made")),
+    }
+}
+
+/// A record found by a made title is read by every writer as a found query's Bioseq, in the
+/// batch that finds it alone.
+#[test]
+fn a_record_found_by_a_made_title_is_shown_in_the_others_place() {
+    use crate::api::local_blast::FormatRefusal;
+    let run = [
+        (believed("gb|AAA00001|"), &b"titled"[..], 60),
+        (believed("gb|AAA00001.1|"), &b""[..], 40),
+    ];
+    let mut seen = FoundShown::default();
+    let mut refusals = [FormatRefusal::FailsCall, FormatRefusal::FailsCall];
+    seen.note_made_titles(
+        vec![made_title_finds(1..3), made_title_finds(1..3)],
+        &mut refusals[..],
+        // Query 2 of the batch does not report the record; the call's subject 0 is ordinal 5.
+        |queries, subject| {
+            assert_eq!((queries, subject), (1..3, 0));
+            vec![(1, 5)]
+        },
+        records(&run),
+        true,
+    )
+    .unwrap();
+    let found = seen.of(1, 5).unwrap();
+    assert_eq!(found.length(), 40);
+    assert_eq!(found.tabular_ids()[0], b"gb|AAA00001.1|".to_vec());
+    assert!(seen.of(0, 5).is_none() && seen.of(2, 5).is_none());
+}
+
+/// The notes are the call's: a format that finds another record than the others (a table makes no
+/// title) is refused, alone where it fails alone, and so is a find of a record that LOSAT does not
+/// make.
+#[test]
+fn formats_with_different_made_titles_refuse_the_find() {
+    use crate::api::local_blast::FormatRefusal;
+    let run = [
+        (believed("gb|AAA00001|"), &b"titled"[..], 60),
+        (believed("gb|AAA00001.1|"), &b""[..], 40),
+    ];
+    let reported = |_: std::ops::Range<usize>, _: usize| vec![(0, 0)];
+    let mut seen = FoundShown::default();
+    let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsCall];
+    let formats = || vec![made_title_finds(0..1), Default::default()];
+    seen.note_made_titles(formats(), &mut refusals[..], reported, records(&run), true)
+        .unwrap();
+    assert!(refusals[0].refused() && !refusals[1].refused() && seen.is_empty());
+    // The refused format reads nothing: the others' finds are one.
+    let formats = vec![Default::default(), made_title_finds(0..1)];
+    seen.note_made_titles(formats, &mut refusals[..], reported, records(&run), true)
+        .unwrap();
+    assert!(!refusals[1].refused() && seen.of(0, 0).is_some());
+    let mut seen = FoundShown::default();
+    let mut refusals = [FormatRefusal::FailsCall];
+    let unmade = |_| None;
+    let formats = vec![made_title_finds(0..1)];
+    let error = seen
+        .note_made_titles(formats, &mut refusals[..], reported, unmade, true)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "a title was made");
+}

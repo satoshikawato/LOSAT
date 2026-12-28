@@ -138,6 +138,26 @@ fn only_a_later_batch_is_refused() {
         .contains("the subject records gb|AAA00001| and gb|AAA00001.1| have Seq-ids"));
 }
 
+/// u_s1 with v_q2r: the later batch finds `gb|X.1|` for `gb|X|`, once for all of its loads, and
+/// titles it; a query of the same id is found in no record's place.
+#[test]
+fn a_batch_gives_the_record_found_in_anothers_place_once() {
+    let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
+    let find = RecordFind {
+        subject: 0,
+        found: 1,
+    };
+    let mut run = scope(&records).unwrap();
+    assert!(run.batch_finds([], [1], [1], true).is_empty());
+    assert_eq!(run.batch_finds([], [0, 1, 0], [0, 1], true), [find]);
+    assert_eq!(run.batch_finds([], [0], [0], true), [find]);
+    let mut run = scope(&records).unwrap();
+    let query = ids(gb(X, None));
+    let finds = run.batch_finds([(Some(&query), true)], [1], [1], true);
+    assert!(finds.is_empty());
+    assert!(run.batch_finds([], [0], [0], true).is_empty());
+}
+
 #[test]
 fn each_format_titles_its_records() {
     let reads = |_| {

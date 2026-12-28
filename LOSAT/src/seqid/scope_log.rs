@@ -90,9 +90,9 @@ struct Resolved {
     by: By,
     /// The batch that resolved it.
     since: usize,
-    /// Whether the reader of a later record takes it for the handle: the record that it is does not
-    /// hold the handle itself, or a report told it.
+    /// Whether the record that it is does not hold the handle itself; whether a report told it.
     beyond: bool,
+    told: bool,
 }
 
 /// A record of the log.
@@ -259,6 +259,7 @@ impl ScopeLog {
             by: By::Synonyms,
             since: self.batch,
             beyond: true,
+            told: false,
         });
     }
 
@@ -365,13 +366,18 @@ impl ScopeLog {
         })
     }
 
+    /// The handle `form` exists from now on, whoever holds it.
+    fn exists(&mut self, form: &[u8]) {
+        let accession = AccessionForm::of(form).map(|form| form.accession_key());
+        if let Some(handles) = accession.and_then(|key| self.covered.get_mut(&key)) {
+            Self::place_of(handles, form);
+        }
+    }
+
     /// Resolves `id`: what the lookup finds is kept for the scope.
     pub(crate) fn look_up(&mut self, id: &ParsedSeqId) -> Option<Answer> {
         let form = form_of(id)?;
-        let accession = AccessionForm::of(&form).map(|form| form.accession_key());
-        if let Some(handles) = accession.and_then(|key| self.covered.get_mut(&key)) {
-            Self::place_of(handles, &form);
-        }
+        self.exists(&form);
         let answer = self.peek(id)?;
         if let Answer::Of(taken) = answer {
             if let Some(&at) = self.at.get(&taken) {
@@ -384,6 +390,7 @@ impl ScopeLog {
             by: By::LookUp,
             since: self.batch,
             beyond,
+            told: false,
         });
         Some(answer)
     }
@@ -401,17 +408,19 @@ impl ScopeLog {
     /// The report of a batch found the query `query` for the handle `form`, which stays so; a
     /// handle that something resolved keeps its first.
     pub(crate) fn tell(&mut self, form: Vec<u8>, query: usize) {
+        self.exists(&form);
         let told = Resolved {
             answer: Answer::Of(Taken::Query(query)),
             by: By::Report,
             since: self.batch,
             beyond: true,
+            told: true,
         };
         let held = self.resolved.entry(form).or_insert(told);
         if held.answer == Answer::Untold {
             *held = told;
         } else if held.answer == told.answer {
-            held.beyond = true;
+            held.told = true;
         }
     }
 
@@ -532,8 +541,14 @@ impl ScopeLog {
             by: By::Synonyms,
             since: self.batch,
             beyond: self.beyond(&held.form, answer),
+            told: false,
         };
         self.resolved.insert(held.form.clone(), resolved);
+    }
+
+    /// Whether the log holds the record `taken`.
+    pub(crate) fn holds(&self, taken: Taken) -> bool {
+        self.at.contains_key(&taken)
     }
 
     /// Whether the synonyms of the record `of` were asked.
@@ -566,14 +581,16 @@ impl ScopeLog {
     }
 
     /// The query that the reader of a later record with the handle `form` takes for it, whichever
-    /// queries hold the handle: a synonym of that query, or a find that a report told.
+    /// queries hold the handle: a synonym of that query, or a find that a report told. The accession
+    /// alone (`gb|X|`, of the masked `gb|X.1|NAME`) is not told as a synonym: such a query stays
+    /// refused beside a version of its accession, as the description lines and SAM do not ask the
+    /// log yet what a record's other ids are.
     pub(crate) fn takes(&self, form: &[u8]) -> Option<usize> {
-        match self.resolved.get(form) {
-            Some(Resolved {
-                answer: Answer::Of(Taken::Query(query)),
-                beyond: true,
-                ..
-            }) => Some(*query),
+        let held = self.resolved.get(form)?;
+        let versionless = || AccessionForm::of(form).is_some_and(|form| form.is_versionless());
+        let told = held.told || held.beyond && !versionless();
+        match held.answer {
+            Answer::Of(Taken::Query(query)) if told => Some(query),
             _ => None,
         }
     }

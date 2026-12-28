@@ -145,7 +145,8 @@ fn the_accession_alone_exists_by_another_of_its_prefix_and_digits() {
         log.begin_batch(batch);
         add(&mut log, Taken::Query(0), "gb|KCW99999.1|KCNA");
         log.ask_synonyms(Taken::Query(0));
-        (log.takes(&bare), log.may_be_bound(&bare))
+        assert_eq!(log.takes(&bare), None, "not told");
+        (log.resolved_by(&bare, batch), log.may_be_bound(&bare))
     };
     assert_eq!(asked(false, false, 1, "emb|KCW55555|"), (Some(0), true));
     for unlike in [

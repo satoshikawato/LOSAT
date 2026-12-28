@@ -472,18 +472,48 @@ fn a_later_query_is_the_masked_one_whose_synonym_existed_before_it() {
     let other = ">lcl|o o\nACG\n";
     let (letters, refused, _) = run(&record, &[other, masked, named]);
     assert_eq!((letters, refused), (vec![3, 10, 4], true));
-    // The accession alone, by one of the same prefix and number of digits, whoever read it.
+    // The accession alone is refused, whether or not another accession made its handle.
     let bare = ">gb|ZZZ91010| b\nACGT\n";
     let like = nucleotides(b">emb|ZZZ55555| s\nACGTT\n");
-    assert_eq!(run(&like, &[masked, bare]), (vec![10, 10], false, first(1)));
-    let query = ">gb|ZZZ55555| a\nACG\n".to_owned() + masked;
-    let of_query = vec![(2, repeat_of(1, 10))];
-    assert_eq!(
-        run(&[], &[&query, bare]),
-        (vec![3, 10, 10], false, of_query)
-    );
-    let unlike = nucleotides(b">gb|ZZZ555555| s\nACGTT\n");
-    for subjects in [&unlike[..], &[]] {
+    for subjects in [&like[..], &[]] {
         assert!(run(subjects, &[masked, bare]).1);
     }
+}
+
+// A later query that repeats an earlier one by its GI is that one, though they share no accession,
+// also where the log is made late; and the find that a report told is of a query of another tree
+// (fuzz `dust3` 114 and `st2` 106 of `h/lead149/ST2B/p/blastn.plan`).
+#[test]
+fn the_log_holds_the_queries_that_its_records_repeat_or_were_found_as() {
+    let gi = b">gi|7 a\nACGTACGTCG\n";
+    let both = b">gi|7|gb|ZZZ91010.1| b\nACGTAAAACG\n";
+    let own = b">gb|ZZZ91010.1| c\nACGTC\n";
+    let named = b">gb|ZZZ91010.1|KCNA d\nACGTAAAA\n";
+    let run = [&gi[..], own, both, named].map(nucleotides);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let (_, refusal, warnings) = read_batches(&mut scopes, &run, (false, false));
+    let line = warning("gb|ZZZ91010.1|KCNA", "gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
+    assert_eq!((refusal, warnings), (None, line.repeat(2)));
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..4),
+        [(2, repeat_of(0, 10))]
+    );
+    // The GI alone and the pair in one batch.
+    let pair = nucleotides(&[&own[..], gi, both].concat());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+    let (_, refusal, _) = read_batches(&mut scopes, &[pair], (false, false));
+    assert_eq!(refusal, None);
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..3),
+        [(2, repeat_of(1, 10))]
+    );
+    // `ref|X.1|`, which a report took for a sequence `gb|X.1|`, then a masked query of that one.
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let mut handle = Vec::new();
+    crate::seqid::relation::query_handle_into(&id("gb|ZZZ91010.1|"), &mut handle);
+    scopes.keep_finds(vec![super::super::KeptFind { handle, query: 0 }]);
+    let run = [b">ref|ZZZ91010.1| a\nACGT\n", &named[..]].map(nucleotides);
+    let (_, refusal, warnings) = read_batches(&mut scopes, &run, (false, false));
+    let line = warning("gb|ZZZ91010.1|KCNA", "gb|ZZZ91010.1|", "ref|ZZZ91010.1|");
+    assert_eq!((refusal, warnings), (None, line.repeat(2)));
 }

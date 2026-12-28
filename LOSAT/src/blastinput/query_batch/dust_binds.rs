@@ -292,9 +292,9 @@ impl QueryScopes {
                 }
             }
         }
-        let batch_of = |record: usize| self.batch_starts.partition_point(|&(_, at)| at <= record);
         for (record, form) in handles.each() {
-            log.note_made(form, batch_of(record));
+            let batch = (self.batch_starts).partition_point(|&(_, first)| first <= record);
+            log.note_made(form, batch);
         }
         self.log_feed = Some(Box::new(feed));
     }
@@ -306,17 +306,68 @@ impl QueryScopes {
                 .is_some_and(|feed| feed.follows_subjects && feed.subjects.contains_key(accession))
     }
 
+    /// The batch, from 1, of the query `number` of the batches added.
+    fn batch_of(&self, number: usize) -> usize {
+        (self.batch_starts).partition_point(|&(_, first)| first <= number)
+    }
+
+    /// The earlier query that the query `number` of the batches added is a repeat of.
+    fn first_of_repeat(&self, number: usize) -> Option<usize> {
+        match self.holder_of(number) {
+            HolderRecord::Searched(query) => {
+                super::find_repeat(&self.repeats, query).map(|repeat| repeat.first_input)
+            }
+            HolderRecord::Skipped(_) => None,
+        }
+    }
+
+    /// `DustAsks::earlier` of the queries `numbers`, whose letters in the run's range DUST reads.
+    fn read_earlier(&self, numbers: &[usize], asks: &DustAsks<'_>) -> Vec<Option<EarlierQuery>> {
+        let masked = |letters: &[u8]| {
+            let (from, to) = self.reading.interval(letters.len());
+            from < to && (asks.masks)(&letters[from..to])
+        };
+        (asks.earlier)(numbers, &masked)
+    }
+
+    /// The log holds the queries `numbers` of batches before too: those that a query of the log
+    /// repeats by an id of no accession (a GI), or that a report told for one of its handles.
+    fn bring(&mut self, mut numbers: Vec<usize>, asks: &DustAsks<'_>) {
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers.retain(|&number| !self.logs(number));
+        if numbers.is_empty() {
+            return;
+        }
+        let read = self.read_earlier(&numbers, asks);
+        let accessions = read.iter().flatten();
+        let accessions = accessions.flat_map(|query| accessions_of(&query.ids.ids));
+        self.catch_up(accessions.collect(), asks);
+        let queries: BTreeMap<usize, Option<EarlierQuery>> = (numbers.into_iter().zip(read))
+            .filter(|&(number, _)| !self.logs(number))
+            .collect();
+        let mut log = self.adding.log.take().expect("the feed made it");
+        for number in queries.keys().copied() {
+            log.begin_batch(self.batch_of(number));
+            let query = queries.range(number..=number);
+            self.play_batch(&mut log, query, &FxHashMap::default(), asks.requested);
+        }
+        log.begin_batch(self.batch_starts.len());
+        log.take_asked();
+        self.adding.log = Some(log);
+    }
+
+    /// Whether the log holds the query `number`.
+    fn logs(&self, number: usize) -> bool {
+        (self.adding.log.as_deref()).is_some_and(|log| log.holds(Taken::Query(number)))
+    }
+
     /// The log covers the accessions `wanted`, and every other of the records that hold them: those
     /// records are played batch by batch, as DUST and the reports asked of them (each query's own
     /// id looked up, the synonyms of a masked one, then the finds that the batch's reports told).
     /// Whether the log did not cover them all before.
     fn catch_up(&mut self, mut wanted: Vec<AccessionKey>, asks: &DustAsks<'_>) -> bool {
         self.start_feed(asks);
-        let reading = self.reading;
-        let masked = |letters: &[u8]| {
-            let (from, to) = reading.interval(letters.len());
-            from < to && (asks.masks)(&letters[from..to])
-        };
         let mut log = self.adding.log.take().expect("the feed made it");
         let feed = self.log_feed.as_deref().expect("made above");
         // By number, the earlier queries (`None`: not at hand) with their handles found.
@@ -332,20 +383,25 @@ impl QueryScopes {
             }
             covered = true;
             let new: FxHashSet<AccessionKey> = wanted.drain(..).collect();
-            told.extend(new.iter().flat_map(|accession| log.untell(accession)));
             let mut numbers = BTreeSet::new();
+            for accession in &new {
+                let finds = log.untell(accession);
+                numbers.extend(finds.iter().map(|&(_, _, query)| query));
+                told.extend(finds);
+            }
             for (record, form) in self.adding.handles.each() {
                 let accession = AccessionForm::of(form).map(|form| form.accession_key());
                 if accession.is_some_and(|accession| new.contains(&accession)) {
                     forms.entry(record).or_default().push(form.to_vec());
-                    if !queries.contains_key(&record) {
-                        numbers.insert(record);
-                    }
+                    numbers.insert(record);
+                    numbers.extend(self.first_of_repeat(record));
                 }
             }
-            let numbers: Vec<usize> = numbers.into_iter().collect();
+            let numbers: Vec<usize> = (numbers.into_iter())
+                .filter(|&of| !queries.contains_key(&of) && !log.holds(Taken::Query(of)))
+                .collect();
             if !numbers.is_empty() {
-                let read = (asks.earlier)(&numbers, &masked);
+                let read = self.read_earlier(&numbers, asks);
                 for (number, query) in numbers.into_iter().zip(read) {
                     wanted.extend(query.iter().flat_map(|query| accessions_of(&query.ids.ids)));
                     queries.insert(number, query);
@@ -423,7 +479,12 @@ impl QueryScopes {
             .filter(|(_, query)| query.as_ref().is_some_and(|query| query.masked))
             .map(|(&number, _)| number)
             .collect();
-        for (_, query) in read {
+        for (number, query) in read {
+            // The earlier query that it repeats is not at hand.
+            let first = self.first_of_repeat(number).map(Taken::Query);
+            if first.is_some_and(|first| log.ids_of(first).is_none()) {
+                continue;
+            }
             if let Some(Answer::Of(taken @ Taken::Query(number))) = log.look_up(&query.ids.best) {
                 if masked.binary_search(&number).is_ok() {
                     log.ask_synonyms(taken);
@@ -477,11 +538,22 @@ impl QueryScopes {
         if of_run && asks.subject_found {
             self.follow_subjects(asks);
         }
-        let peers = self.follow_batch(counted, records, asks);
         let (batch, before) = match self.span {
             QueryScopeSpan::Batch => (1, 0),
             QueryScopeSpan::Run => (self.batch_starts.len() + 1, self.adding.records),
         };
+        let peers = self.follow_batch(counted, (records, before), asks);
+        if of_run {
+            let firsts = (peers.iter()).filter_map(|peer| counted.first_of_repeat(peer.place));
+            let told = self.kept_finds().map(|(_, query)| query);
+            self.bring(
+                firsts
+                    .chain(told)
+                    .filter(|&number| number < before)
+                    .collect(),
+                asks,
+            );
+        }
         let mut log = (self.adding.log.take()).expect("the batch's records are followed");
         log.begin_batch(batch);
         for (_, form) in counted.scope.iter().flat_map(|scope| scope.handles.each()) {
@@ -552,17 +624,17 @@ impl QueryScopes {
 
     /// The records of the batch `records` that the scope's log follows, in order: those with an
     /// accession that it covers, or that two records of the scope hold in two forms, or that a
-    /// record so followed holds; the log covers them all then.
+    /// record so followed holds, and those that such a record repeats by another id; the log covers
+    /// them all then.
     fn follow_batch(
         &mut self,
         counted: &CountedBatch,
-        records: &[FastaRecord],
+        (records, before): (&[FastaRecord], usize),
         asks: &DustAsks<'_>,
     ) -> Vec<Peer> {
         let of_run = self.span == QueryScopeSpan::Run;
         let held: Vec<(usize, Vec<AccessionKey>)> = (records.iter().enumerate())
             .filter_map(|(place, record)| Some((place, accessions_of(&record.believed()?.ids))))
-            .filter(|(_, accessions)| !accessions.is_empty())
             .collect();
         let several: FxHashSet<&AccessionKey> = (held.iter())
             .filter(|&&(place, _)| counted.read_of(place).other_form)
@@ -570,7 +642,7 @@ impl QueryScopes {
             .collect();
         let mut followed: FxHashSet<&AccessionKey> = several.clone();
         loop {
-            let before = followed.len();
+            let known = followed.len();
             for (_, accessions) in &held {
                 let follows = |of: &AccessionKey| followed.contains(of) || self.watches(of);
                 if accessions.iter().any(follows) {
@@ -592,12 +664,18 @@ impl QueryScopes {
                     false
                 }
             };
-            if followed.len() == before && !covered {
+            if followed.len() == known && !covered {
                 break;
             }
         }
+        let follows =
+            |accessions: &[AccessionKey]| accessions.iter().any(|of| followed.contains(of));
+        let firsts: FxHashSet<usize> = (held.iter())
+            .filter(|(_, accessions)| follows(accessions))
+            .filter_map(|&(place, _)| counted.first_of_repeat(place)?.checked_sub(before))
+            .collect();
         (held.iter())
-            .filter(|(_, accessions)| accessions.iter().any(|of| followed.contains(of)))
+            .filter(|(place, accessions)| follows(accessions) || firsts.contains(place))
             .filter_map(|(place, accessions)| {
                 Some(Peer {
                     place: *place,
@@ -652,6 +730,11 @@ impl QueryScopes {
                     walked.untold = true;
                     own
                 }
+                None => own,
+            };
+            // A query that is not at hand, which this one repeats by an id of no accession.
+            let record = match log.ids_of(Taken::Query(own)) {
+                Some(_) => record,
                 None => own,
             };
             if record != own {
@@ -733,6 +816,14 @@ impl CountedBatch {
         self.reads
             .binary_search_by_key(&place, |&(at, _)| at)
             .map_or(RecordRead::NEW, |at| self.reads[at].1)
+    }
+
+    /// The one record (its number in the scope) that the record at `place` repeats.
+    fn first_of_repeat(&self, place: usize) -> Option<usize> {
+        match self.read_of(place).meets {
+            Meets::Repeat { first } => first.map(|(record, _)| record),
+            _ => None,
+        }
     }
 
     fn set_read(&mut self, place: usize, meets: Meets) {

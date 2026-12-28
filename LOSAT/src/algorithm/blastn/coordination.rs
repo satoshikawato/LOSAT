@@ -969,18 +969,29 @@ pub(crate) fn x_archive_dust_print_summary() {
     }
 }
 
+/// What [`query_masks`] makes, by query.
+#[derive(Default)]
+pub(crate) struct BatchMasks {
+    pub masks: Vec<Vec<MaskedInterval>>,
+    /// The repeat search's hits of each query (`RepeatFilter::add_masks`; empty without
+    /// `-filtering_db`).
+    pub repeat_hits: Vec<Vec<(usize, usize)>>,
+    /// Under `-parse_deflines`, whether DUST itself masks each query, where `masks` hold others too
+    /// (`report::query_bioseq::FoundShown::note_dusted`); `None` where they are DUST's alone or
+    /// WindowMasker's.
+    pub dusted: Option<Vec<bool>>,
+}
+
 /// The masks of the queries: their DUST masks and, with `-lcase_masking`, their lower-case
 /// letters, then with `-filtering_db` the hits of the repeat search (`repeat_filter`); with
 /// `-window_masker_db` the masks of WindowMasker, which replace DUST's and the lower case
-/// (`window_masker`; the options exclude `-filtering_db`). With the masks, the repeat search's
-/// hits of each query (`RepeatFilter::add_masks`; empty without `-filtering_db`).
-#[allow(clippy::type_complexity)]
+/// (`window_masker`; the options exclude `-filtering_db`).
 pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
     args: &BlastnArgs,
     queries: &L,
     outside: &mut [super::repeat_filter::MasksOutside],
     pool: &SearchPool<'_>,
-) -> Result<(Vec<Vec<MaskedInterval>>, Vec<Vec<(usize, usize)>>), MaskError> {
+) -> Result<BatchMasks, MaskError> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:216-224
     // After DUST, and `SetMaskedRegions` of the query with `mqr` (winmask_filter.cpp:311) replaces the
     // query's masks: DUST's and the lower case are not made.
@@ -989,10 +1000,16 @@ pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
         return (0..queries.count())
             .map(|index| queries.read(index, |letters| window_masker.masks(letters, minus)))
             .collect::<Result<_, _>>()
-            .map(|masks| (masks, Vec::new()))
+            .map(|masks| BatchMasks {
+                masks,
+                ..BatchMasks::default()
+            })
             .map_err(MaskError::WindowMasker);
     }
     let mut query_masks = apply_dust_masking(args, queries, pool);
+    let others = args.lcase_masking || args.repeat_filter.is_some();
+    let dusted = (args.parse_deflines && others)
+        .then(|| query_masks.iter().map(|masks| !masks.is_empty()).collect());
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2547-2556
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-128
     if args.lcase_masking {
@@ -1012,7 +1029,11 @@ pub(crate) fn query_masks<L: QueryLetters + ?Sized>(
             .map_err(MaskError::Repeats)?,
         None => Vec::new(),
     };
-    Ok((query_masks, repeat_hits))
+    Ok(BatchMasks {
+        masks: query_masks,
+        repeat_hits,
+        dusted,
+    })
 }
 
 /// The masks of the query parts of a query chunk: the DUST masks of each part added to the
@@ -1037,7 +1058,7 @@ pub(crate) fn chunk_query_masks<R: InputRecord + Sync>(
     // A chunk's query data is made with the options (`MakeLocalQueryData` with `m_Options`), so its
     // query source calculates the masks of the chunk's parts again, WindowMasker last.
     if args.window_masker.is_some() {
-        return query_masks(args, parts, &mut [], pool).map(|(masks, _)| masks);
+        return query_masks(args, parts, &mut [], pool).map(|made| made.masks);
     }
     let mut masks: Vec<Vec<MaskedInterval>> = apply_dust_masking(args, parts, pool)
         .into_iter()

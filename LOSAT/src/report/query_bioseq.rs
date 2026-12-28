@@ -326,24 +326,25 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::note_found`].
     first_reports: FirstReports,
-    /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]); `None` in every other
-    /// run and where it masks none.
-    dusted: Option<Box<DustedQueries>>,
+    /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]), by the scope that holds
+    /// them; empty in every other run and where it masks none.
+    dusted: DustedScopes,
     /// What the reports of the walk do not show of a found query.
     hidden: HiddenParts,
     /// Under a `-query_loc` range, by the scope's key of the Seq-align id and the ordinal of a
-    /// sequence found: the first searched query of the batch that asked last whether NCBI surely takes
-    /// the query found, and that query ([`Self::surely_takes`]), which another report of the batch
-    /// does not ask again.
-    ranged: rustc_hash::FxHashMap<(u64, u32), (usize, usize)>,
-    /// So the sequences of several deflines whose ids the run noted (`shown_ids::ShownIds`).
+    /// sequence found: the first searched queries of the scope and of the batch that asked last
+    /// whether NCBI surely takes the query found, and that query ([`Self::surely_takes`]), which
+    /// another report of the batch in that scope does not ask again.
+    ranged: rustc_hash::FxHashMap<(u64, u32), [usize; 3]>,
+    /// So the sequences of several deflines whose ids the run noted without a refusal
+    /// (`shown_ids::ShownIds`).
     ranged_lines: rustc_hash::FxHashSet<(u64, u32)>,
 }
 
 /// What no report of a walk shows ([`FoundWriters::hidden_parts`]) of the query that its scope finds
 /// for a reported sequence: two queries of one accession and version that differ in a hidden part
 /// alone give the same bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct HiddenParts {
     /// The found query's title, and its ids beyond an accession and its version.
     names: bool,
@@ -379,9 +380,6 @@ impl HiddenParts {
 struct DustedQueries {
     /// The searched queries masked, ascending.
     queries: Vec<usize>,
-    /// Whether the caller's masks are not DUST's alone, so that DUST may mask only some of
-    /// `queries`.
-    unsure: bool,
     /// By the reverse-match keys of the ids of the first `read` of `queries`.
     bound: rustc_hash::FxHashMap<u64, DustedHolders>,
     read: usize,
@@ -390,6 +388,38 @@ struct DustedQueries {
     /// The families of the ids without a version that a query would bind again so, where NCBI has them
     /// ([`check_unposted_synonyms`]).
     rebound: Vec<crate::seqid::mask_handle::PackedGenbankFamily>,
+}
+
+/// The masked queries of each scope that the call's reports keep at the batch noted last
+/// ([`DustedQueries`]), by the first searched query of the scope's span (`QueryScopes::span_of`,
+/// `QueryScopes::batch_span_of`): in a database search one batch's and, for outfmt 5, the run's; in
+/// a `-subject` search the run's. A lookup in a span reads those of that span alone.
+#[derive(Clone, Debug, Default)]
+struct DustedScopes(Vec<(usize, DustedQueries)>);
+
+impl DustedScopes {
+    fn of(&mut self, first: usize) -> Option<&mut DustedQueries> {
+        let mut scopes = self.0.iter_mut();
+        Some(&mut scopes.find(|(start, _)| *start == first)?.1)
+    }
+
+    /// Notes the queries `masked` of the batch added last, in the scopes that start at the queries
+    /// `starts`: every scope that starts elsewhere has ended.
+    fn note(&mut self, starts: [usize; 2], masked: &[usize]) {
+        self.0.retain(|(start, _)| starts.contains(start));
+        for (at, &start) in starts.iter().enumerate() {
+            if starts[..at].contains(&start) {
+                continue;
+            }
+            if let Some(dusted) = self.of(start) {
+                dusted.queries.extend(masked);
+            } else if !masked.is_empty() {
+                let mut dusted = DustedQueries::default();
+                dusted.queries.extend(masked);
+                self.0.push((start, dusted));
+            }
+        }
+    }
 }
 
 /// The masked queries that an id is bound to, or would be ([`DustedQueries::bound`]).
@@ -401,14 +431,6 @@ struct DustedHolders {
 }
 
 impl DustedQueries {
-    /// No query noted ([`DustedQueries::unsure`]).
-    fn new(unsure: bool) -> Self {
-        Self {
-            unsure,
-            ..Self::default()
-        }
-    }
-
     /// Reads the ids of the masked queries before `end`: `false` where the caller does not give a
     /// query's record (`record`).
     fn read_to<'r>(
@@ -423,7 +445,7 @@ impl DustedQueries {
                 return false;
             };
             // Its own id is bound to an earlier one, which NCBI's set-up then finds for it.
-            if !self.unsure && self.takes_id_of(found, query) {
+            if self.takes_id_of(found, query) {
                 self.read += 1;
                 continue;
             }
@@ -496,10 +518,7 @@ impl DustedQueries {
         if !self.read_to(end, record) {
             return Err(NotNoted::NoHolder);
         }
-        match self.holders(id, end) {
-            Some(held) if self.unsure && held.other.is_some() => Err(NotNoted::NoHolder),
-            held => Ok(held.map(|held| held.first)),
-        }
+        Ok(self.holders(id, end).map(|held| held.first))
     }
 }
 
@@ -616,10 +635,11 @@ pub(crate) struct FirstReports {
 struct DisplayReports {
     described: rustc_hash::FxHashMap<u64, [DescribedFirst; 2]>,
     /// What the lookups of `-subject` records' display ids found ([`FoundShown::read_pick`]), by the
-    /// id's first own key and the number of records read by then
-    /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change, for a
+    /// id's first own key, the number of records read by then (`QueryScopes::read_records_of`)
+    /// and what the walk's reports do not show, which decides a pick among several
+    /// ([`FoundShown::alike_holder`]): what a scope of whole batches finds does not change, for a
     /// later call and for a walk that reads the call's batches again alike.
-    read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
+    read_picks: rustc_hash::FxHashMap<(u64, usize, HiddenParts), Option<ReadPick>>,
     /// The largest span of the call's holders that those lookups made: a later batch's lookup reads
     /// on in its holders, so that a run keeps one reading of its queries, not one a batch.
     read_span: Option<std::ops::Range<usize>>,
@@ -1359,7 +1379,10 @@ impl FoundShown {
             let looked_up = first_lookup(span.clone());
             by_dust = taken.is_ok_and(|(holder, _)| holder < looked_up.end) || taken.is_err();
             let bound = if by_dust {
-                let bound = self.dusts_first(reported, (span, known.clone()), held);
+                // Not where a report before the query's batch looked the id up and found none.
+                let bound = self
+                    .dusts_first(reported, (span, known.clone()), held)
+                    .filter(|&holder| holder < looked_up.end);
                 bound.map(|holder| (holder, true)).ok_or(NotNoted::NoHolder)
             } else {
                 self.span_holder(looked_up, known.clone(), held, several, |holders| {
@@ -1493,7 +1516,7 @@ impl FoundShown {
     ) -> Option<usize> {
         use crate::seqid::relation::scope_finds;
         let record = |holder| holder_record(holder, span.start, held.0, held.1);
-        let dusted = self.dusted.as_mut().filter(|dusted| !dusted.unsure)?;
+        let dusted = self.dusted.of(span.start)?;
         let bound = dusted.bound_to(id, span.end, held.0).ok()??;
         let binds = record(bound)?.bioseq_ids();
         let holders = &self.span_holders(span.clone(), known, held).ok()?.holders;
@@ -1729,7 +1752,7 @@ impl FoundShown {
     ) -> bool {
         use crate::seqid::relation::Found;
         let id = subject.alignment_id();
-        let dusted = self.dusted.as_deref_mut();
+        let dusted = self.dusted.of(span.start);
         match dusted.map(|dusted| dusted.bound_to(id, span.end, held.0)) {
             None | Some(Ok(None)) => {}
             Some(bound) => return bound == Ok(Some(holder)),
@@ -1830,7 +1853,7 @@ impl FoundShown {
         let mut picks = [None; 2];
         // The query of another Bioseq that DUST bound the id to at each of the two.
         let mut bound = [None; 2];
-        let dusted = self.dusted.is_some();
+        let dusted = self.dusted.of(scopes.read_span_of(query).start).is_some();
         if dusted {
             for (at, &of) in lookups.iter().enumerate() {
                 let pick = self.read_pick((display, keys, found), of, (scopes, query), run)?;
@@ -1887,33 +1910,33 @@ impl FoundShown {
         )
     }
 
-    /// Notes, before the checks of a batch of BLASTN's from the searched query `first`, which of its
-    /// queries the search masks (`masked`, by query; [`DustedQueries`]): `unsure` where the masks are
-    /// not DUST's alone; `one_batch` where NCBI's scope is one batch's.
+    /// Notes, before the checks of the batch of BLASTN's from the searched query `first`, which of its
+    /// queries the search masks (`masked`, by query; [`DustedQueries`]), in each scope of `scopes`
+    /// that holds the batch.
     pub(crate) fn note_dusted(
         &mut self,
         first: usize,
         masked: impl IntoIterator<Item = bool>,
-        (unsure, one_batch): (bool, bool),
+        scopes: &crate::blastinput::query_batch::QueryScopes,
     ) {
-        if one_batch {
-            self.dusted = None;
-        }
-        if let Some(dusted) = &mut self.dusted {
-            dusted.unsure = unsure;
-        }
         let noted = masked.into_iter().enumerate();
-        for (at, _) in noted.filter(|&(_, masked)| masked) {
-            let new = || Box::new(DustedQueries::new(unsure));
-            let dusted = self.dusted.get_or_insert_with(new);
-            dusted.queries.push(first + at);
-        }
+        let masked: Vec<usize> = noted
+            .filter_map(|(at, masked)| masked.then_some(first + at))
+            .collect();
+        let starts = [scopes.span_of(first), scopes.batch_span_of(first)];
+        let starts = starts.map(|span| span.start);
+        self.dusted.note(starts, &masked);
     }
 
-    /// Whether the scope holds several queries that DUST masks, of which one may bind an id of
-    /// another's again ([`check_dusted_archive`]).
-    pub(crate) fn dusts_several(&self) -> bool {
-        (self.dusted.as_ref()).is_some_and(|dusted| dusted.queries.len() > 1)
+    /// The queries that DUST masks in the scope from the searched query `first`, where they are
+    /// several, of which one may bind an id of another's again ([`check_dusted_archive`]).
+    fn dusted_several(&mut self, first: usize) -> Option<&mut DustedQueries> {
+        (self.dusted.of(first)).filter(|dusted| dusted.queries.len() > 1)
+    }
+
+    /// Whether the scope from the searched query `first` holds several queries that DUST masks.
+    pub(crate) fn dusts_several(&mut self, first: usize) -> bool {
+        self.dusted_several(first).is_some()
     }
 
     /// The query that NCBI shows for the display id `id` in the place of `taken`, the holder that the
@@ -1934,7 +1957,7 @@ impl FoundShown {
         run: &SeenRun<'_, '_>,
         lookup: DisplayLookup,
     ) -> Result<Option<usize>, NotNoted> {
-        let Some(dusted) = &mut self.dusted else {
+        let Some(dusted) = self.dusted.of(span.start) else {
             return Ok(None);
         };
         let Some(bound) = dusted.bound_to(id, span.end, &run.record)? else {
@@ -1963,7 +1986,6 @@ impl FoundShown {
         else {
             return Err(NotNoted::NoHolder);
         };
-        let unsure = self.dusted.as_ref().is_none_or(|dusted| dusted.unsure);
         let (mut letters, mut reference) = (false, false);
         for writer in &writers.writers {
             if let FoundWriter::Sam {
@@ -1977,8 +1999,7 @@ impl FoundShown {
         }
         let same = !letters
             || !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
-        // Where the masks are not DUST's alone, LOSAT does not tell which of the two NCBI shows.
-        if taken.length != bound.length || !same || reference && unsure {
+        if taken.length != bound.length || !same {
             return Err(NotNoted::NoHolder);
         }
         Ok(reference.then_some(holder))
@@ -2011,7 +2032,8 @@ impl FoundShown {
         use crate::seqid::relation::Found;
         let span = scopes.read_span_of(of);
         let read = scopes.read_records_of(of);
-        let at = keys.display.first().map(|&key| (key, read));
+        let hidden = self.hidden;
+        let at = keys.display.first().map(|&key| (key, read, hidden));
         let known = span.start >= run.known.start && span.end <= run.known.end;
         if let Found::Query { item, weak } = found {
             if item < read && known && scopes.numbers_queries() {
@@ -5238,7 +5260,7 @@ pub(crate) fn check(
     // Of a report that NCBI makes after a drop the reporting query decides too.
     let ranged_kept = ranged_scope.is_some() && !after_drop;
     let noted_before =
-        ranged_kept && subject.deflines().len() > 1 && !seen.ranged_lines.insert(ranged_key());
+        ranged_kept && subject.deflines().len() > 1 && seen.ranged_lines.contains(&ranged_key());
     if let (Named::Database(oid), Some(ranged), false) = (named, ranged_scope, noted_before) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
         let takes_query = after_drop && takes_query((run.record)(query));
@@ -5248,6 +5270,9 @@ pub(crate) fn check(
                 crate::blastinput::shown_ids::REFUSED,
                 program,
             ));
+        }
+        if ranged_kept && subject.deflines().len() > 1 {
+            seen.ranged_lines.insert(ranged_key());
         }
     }
     if let Named::Twin(_) = named {
@@ -5352,11 +5377,11 @@ pub(crate) fn check(
         let Some((ranged, span)) = ranged else {
             return Ok(());
         };
-        let taken = (scopes.batch_span_of(query).start, holder);
+        let start = span.start;
+        let taken = [start, scopes.batch_span_of(query).start, holder];
         if ranged_kept && seen.ranged.get(&ranged_key()) == Some(&taken) {
             return Ok(());
         }
-        let start = span.start;
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
             && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
@@ -5823,10 +5848,7 @@ pub(crate) fn check_dusted_archive<'s>(
 ) -> anyhow::Result<()> {
     let archive = |writer: &FoundWriter<'_>| matches!(writer, FoundWriter::SubjectArchive);
     let archives = (run.writers).is_some_and(|writers| writers.writers.iter().any(archive));
-    if !archives || !seen.dusts_several() {
-        return Ok(());
-    }
-    let Some(dusted) = &mut seen.dusted else {
+    let Some(dusted) = seen.dusted_several(0).filter(|_| archives) else {
         return Ok(());
     };
     let read = dusted.read_to(usize::MAX, &run.record);
@@ -5847,21 +5869,18 @@ pub(crate) fn check_dusted_archive<'s>(
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1301-1328, 1581-1628
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
-/// Of the queries `record` of one batch of a `-db` search, which BLASTN writes to its archive, LOSAT's
-/// refusal of a run with a find that was refused before (`shown_ids::ShownIds`) where DUST masks two
+/// Of the queries `record` of one batch of a `-db` search, from the searched query `first`, which
+/// BLASTN writes to its archive, LOSAT's refusal of a run with a find that was refused before (`shown_ids::ShownIds`) where DUST masks two
 /// queries `gb|X.1|` and `gb|X.2|`: NCBI posts the warning of [`check_dusted_archive`] for `gb|X|`,
 /// which no record has, once the process has read any GenBank, EMBL or DDBJ id without a version of
 /// that prefix and number of digits. A run without such a find is written without the warning, as
 /// before.
 pub(crate) fn check_unposted_synonyms<'r>(
     seen: &mut FoundShown,
-    record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    (first, record): (usize, impl Fn(usize) -> Option<QueryRecordRef<'r>>),
     scopes: &crate::blastinput::query_batch::QueryScopes,
 ) -> anyhow::Result<()> {
-    if !seen.dusts_several() {
-        return Ok(());
-    }
-    let Some(dusted) = &mut seen.dusted else {
+    let Some(dusted) = seen.dusted_several(first) else {
         return Ok(());
     };
     dusted.read_to(usize::MAX, &record);

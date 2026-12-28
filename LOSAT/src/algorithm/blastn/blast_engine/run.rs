@@ -43,9 +43,10 @@ use super::super::archive;
 use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
-    chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
-    QueryLetters, SequenceData, SubjectMetadata,
+    apply_dust_masking, chunk_query_masks, configure_task, finalize_task_config,
+    prepare_sequence_data, query_masks, reverse_mask_intervals, subject_metadata_from_records,
+    x_archive_dust, BatchMasks, LookupTables, MaskError, QueryLetters, SequenceData,
+    SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -9348,6 +9349,9 @@ struct QueryBatch {
     good_init_extends: u64,
     searched: bool,
     query_masks: Vec<Vec<MaskedInterval>>,
+    /// Whether DUST itself masks each query, where the search made these masks
+    /// (`coordination::BatchMasks::dusted`).
+    dusted: Option<Vec<bool>>,
     context_karlin: Vec<Option<ContextKarlin>>,
     query_eff_searchsp: Vec<i64>,
     /// The preliminary hit lists of a query chunk, one per query part
@@ -10727,7 +10731,7 @@ impl SubjectFindRun {
         program: &str,
     ) -> Result<()> {
         // The archive is checked in a batch without a find too (`check_dusted_archive`).
-        let archived = query_bioseqs.dusts_several()
+        let archived = query_bioseqs.dusts_several(0)
             && output_formats
                 .iter()
                 .any(|format| matches!(format, BlastnOutputFormat::Archive));
@@ -10785,6 +10789,33 @@ fn found_check_database<'a>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
+/// The run's scopes, where a report reads which queries DUST masks (`query_bioseq::FoundShown::note_dusted`)
+/// in the batch from the searched query `start`: DUST's binds decide what the lookups by a display
+/// id find, and an archive's messages. With `-db`, in every format the finds of a query that
+/// repeats another by its accession alone read them too (`query_bioseq::FoundShown::note_found`),
+/// and those under `-query_loc` (`FoundShown::surely_takes`): for outfmt 5 the queries masked in
+/// the batches before as well.
+fn reads_dust_binds<'s>(
+    args: &BlastnArgs,
+    source: SubjectSource<'_>,
+    output_formats: &[BlastnOutputFormat],
+    query_scopes: Option<&'s crate::blastinput::query_batch::QueryScopes>,
+    start: usize,
+) -> Option<&'s crate::blastinput::query_batch::QueryScopes> {
+    use crate::blastinput::query_batch::QueryScopes;
+    let scopes = query_scopes.filter(|_| args.dust.is_enabled())?;
+    let binds = |&format: &BlastnOutputFormat| {
+        looks_display_ids_up(format) || matches!(format, BlastnOutputFormat::Archive)
+    };
+    let xml = || output_formats.contains(&BlastnOutputFormat::Xml);
+    let repeats = || !QueryScopes::repeats_in(query_scopes, start..usize::MAX).is_empty();
+    let reads = output_formats.iter().any(binds)
+        || scopes.ids_under_range().is_some()
+        || matches!(source, SubjectSource::Database(_)) && (xml() || repeats());
+    reads.then_some(scopes)
+}
+
 /// Checks the reported sequences of one query batch, after its search (`run_in_pool`), for the
 /// id of a query of the batch's scope: a database's where the run checks them
 /// (`found_check_database`, `check_batch_found_queries`, line RG item X7), then the reported
@@ -10802,7 +10833,11 @@ fn check_batch_finds(
         &database::DatabaseTitles,
         crate::algorithm::common::database::ParsedShown,
     ),
-    (batch_hit_lists, query_masks): (&[Option<BlastnHitList>], &[Vec<MaskedInterval>]),
+    (batch_hit_lists, query_masks, dusted): (
+        &[Option<BlastnHitList>],
+        &[Vec<MaskedInterval>],
+        Option<&[bool]>,
+    ),
     (output_formats, outputs): (&[BlastnOutputFormat], &mut ReportOutputs<'_>),
     (queries, run_skipped, kept, subject_finds): (
         &x_query_stream::Queries<'_>,
@@ -10821,28 +10856,14 @@ fn check_batch_finds(
     ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<Option<anyhow::Error>> {
-    // DUST's binds decide what the lookups by a display id find, and an archive's messages. With
-    // `-db`, SAM's lookups read them (`query_bioseq::check`; those of outfmt 0 to 4 are noted there
-    // too, and nothing reads them), and in every format the finds of a query that repeats another by
-    // its accession alone (`query_bioseq::FoundShown::note_found`) and those under `-query_loc`
-    // (`FoundShown::surely_takes`).
-    let binds = |&format: &BlastnOutputFormat| {
-        looks_display_ids_up(format) || matches!(format, BlastnOutputFormat::Archive)
-    };
-    let finds = query_scopes.is_some_and(|scopes| {
-        use crate::blastinput::query_batch::QueryScopes;
-        let repeats = QueryScopes::repeats_in(query_scopes, start..usize::MAX);
-        scopes.ids_under_range().is_some()
-            || matches!(source, SubjectSource::Database(_)) && !repeats.is_empty()
-    });
-    let reads_binds = output_formats.iter().any(binds) || finds;
-    if query_scopes.is_some() && args.dust.is_enabled() && reads_binds {
-        // `query_masks` of `coordination` puts the other masks into one list with DUST's.
-        let unsure =
-            args.lcase_masking || args.repeat_filter.is_some() || args.window_masker.is_some();
-        let masked = query_masks.iter().map(|masks| !masks.is_empty());
-        let one_batch = matches!(source, SubjectSource::Database(_));
-        query_bioseqs.note_dusted(start, masked, (unsure, one_batch));
+    if let Some(scopes) = reads_dust_binds(args, source, output_formats, query_scopes, start) {
+        match dusted {
+            Some(dusted) => query_bioseqs.note_dusted(start, dusted.iter().copied(), scopes),
+            None => {
+                let masked = query_masks.iter().map(|masks| !masks.is_empty());
+                query_bioseqs.note_dusted(start, masked, scopes);
+            }
+        }
     }
     let mut found_refusal = None;
     if let Some(database) = found_check_database(
@@ -10875,7 +10896,11 @@ fn check_batch_finds(
                 let record = searched.get(query.checked_sub(start)?)?;
                 Some(crate::report::query_bioseq::QueryRecordRef::of(record))
             };
-            crate::report::query_bioseq::check_unposted_synonyms(query_bioseqs, record, scopes)?;
+            crate::report::query_bioseq::check_unposted_synonyms(
+                query_bioseqs,
+                (start, record),
+                scopes,
+            )?;
         }
     }
     // The reported pairs of the batch's queries and the `-subject` records that the scope finds
@@ -11351,6 +11376,9 @@ fn run_in_pool(
         // an error there (the whole queries' masks were made) is LOSAT's rejection
         // (`window_masker::rejection`). The masks made here are those the search uses.
         let mut window_masker_masks = None;
+        // Whether DUST itself masks each query, where the masks made here are not DUST's alone and
+        // a report reads that (`reads_dust_binds`).
+        let mut batch_dusted: Option<Vec<bool>> = None;
         // The masks' failure of the batch as NCBI reports it: the messages of its queries' set-ups
         // and the error.
         let mut mask_failure: Option<(Posts, crate::cli::NativeError)> = None;
@@ -11374,6 +11402,12 @@ fn run_in_pool(
                 Ok(masks) => {
                     batch_title_warnings.append(window_masker.load_posts(first_load));
                     window_masker_masks = Some(masks);
+                    // NCBI runs DUST before WindowMasker, whose masks replace DUST's.
+                    let scopes = query_scopes.as_ref();
+                    if reads_dust_binds(&args, source, &output_formats, scopes, start).is_some() {
+                        let masks = apply_dust_masking(&args, searched, parallel_pool);
+                        batch_dusted = Some(masks.iter().map(|masks| !masks.is_empty()).collect());
+                    }
                 }
                 Err(error) => match window_masker.batch_error(&error, searched.len(), first_load) {
                     Some(failure) => mask_failure = Some(failure),
@@ -11399,11 +11433,12 @@ fn run_in_pool(
             });
             let searched = batch_records.searched();
             match repeat_batch_masks(&args, filter, searched, ranged, parallel_pool)? {
-                Ok((masks, outside, hits)) => {
-                    window_masker_masks = Some(masks);
+                Ok((made, outside)) => {
+                    window_masker_masks = Some(made.masks);
+                    batch_dusted = made.dusted;
                     masks_outside = outside;
                     if keeps_repeat_hits {
-                        batch_repeat_hits = hits;
+                        batch_repeat_hits = made.repeat_hits;
                     }
                 }
                 Err(failure) => mask_failure = Some((Posts::new(), failure)),
@@ -11784,7 +11819,11 @@ fn run_in_pool(
         // held (`found_refusal`) until after the batch's prefetch (`BatchQueries::held`).
         let found_refusal = match check_batch_finds(
             (source, &args, &titles, parsed_shown),
-            (&batch_hit_lists, &batch.query_masks),
+            (
+                &batch_hit_lists,
+                &batch.query_masks,
+                batch.dusted.as_deref().or(batch_dusted.as_deref()),
+            ),
             (&output_formats, &mut *outputs),
             (
                 &queries,
@@ -13255,11 +13294,10 @@ fn window_masker_rejection(
 }
 
 /// The masks of a query batch with `-filtering_db` (`coordination::query_masks`: DUST's, the
-/// lower case and the hits of `filter`'s repeat search of the `searched` letters), and with
-/// `-query_loc` and `-lcase_masking` (`ranged`: each query's record and the start of its
-/// interval) the lower case next to the intervals that they join (`repeat_filter::MasksOutside`),
-/// and the repeat hits of each query (`RepeatFilter::add_masks`), which the batch's BLAST archive
-/// reads (`BatchResults::repeat_hits`).
+/// lower case and the hits of `filter`'s repeat search of the `searched` letters, which the batch's
+/// BLAST archive reads, `BatchResults::repeat_hits`), and with `-query_loc` and `-lcase_masking`
+/// (`ranged`: each query's record and the start of its interval) the lower case next to the
+/// intervals that they join (`repeat_filter::MasksOutside`).
 /// NCBI makes them in the set-up of the batch's queries: an error of the repeat search that it
 /// reports fails each query of the batch (`Ok(Err(..))`, `repeat_filter::batch_error`).
 #[allow(clippy::type_complexity)]
@@ -13269,16 +13307,7 @@ fn repeat_batch_masks(
     searched: &[FastaRecord],
     ranged: Option<Vec<(&FastaRecord, usize)>>,
     pool: &crate::utils::threading::SearchPool<'_>,
-) -> Result<
-    std::result::Result<
-        (
-            Vec<Vec<MaskedInterval>>,
-            Vec<MasksOutside>,
-            Vec<Vec<(usize, usize)>>,
-        ),
-        crate::cli::NativeError,
-    >,
-> {
+) -> Result<std::result::Result<(BatchMasks, Vec<MasksOutside>), crate::cli::NativeError>> {
     let mut outside: Vec<MasksOutside> = ranged
         .unwrap_or_default()
         .iter()
@@ -13288,7 +13317,7 @@ fn repeat_batch_masks(
         })
         .collect();
     match super::super::coordination::query_masks(args, searched, &mut outside, pool) {
-        Ok((masks, hits)) => Ok(Ok((masks, outside, hits))),
+        Ok(made) => Ok(Ok((made, outside))),
         Err(MaskError::Repeats(error)) => {
             match super::super::repeat_filter::batch_error(&error, searched.len()) {
                 Some(failure) => Ok(Err(failure)),
@@ -13518,7 +13547,7 @@ fn refused_batch_setup_error(
             .map(|&query| masks[query - start].clone())
             .collect(),
         None => match query_masks(args, records.as_slice(), &mut [], parallel_pool) {
-            Ok((masks, _)) => masks,
+            Ok(made) => made.masks,
             Err(error) => return Some(mask_rejection(args, error)),
         },
     };
@@ -13857,15 +13886,21 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:445-446
     // The batch loop made the masks of `-window_masker_db` when it set the batch up (the
     // errors stop the batch there); the search takes them.
-    let masks = match stage {
+    let BatchMasks { masks, dusted, .. } = match stage {
         BatchStage::Search {
-            query_masks: Some(masks),
-            ..
-        } => masks.to_vec(),
-        BatchStage::Search { .. } => query_masks(args, &letters, &mut [], parallel_pool)
-            .map(|(masks, _)| masks)
+            query_masks: None, ..
+        } => query_masks(args, &letters, &mut [], parallel_pool)
             .map_err(|error| mask_rejection(args, error))?,
-        BatchStage::ChunkPrelim { query_masks, .. } => query_masks.to_vec(),
+        BatchStage::Search {
+            query_masks: Some(made),
+            ..
+        }
+        | BatchStage::ChunkPrelim {
+            query_masks: made, ..
+        } => BatchMasks {
+            masks: made.to_vec(),
+            ..BatchMasks::default()
+        },
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
     let seq_data = prepare_sequence_data(queries, masks, subject_metadata.clone());
@@ -14100,6 +14135,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                 good_init_extends: 0,
                 searched: false,
                 query_masks: Vec::new(),
+                dusted: None,
                 context_karlin: Vec::new(),
                 query_eff_searchsp: Vec::new(),
                 timing: String::new(),
@@ -14614,6 +14650,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         good_init_extends: good_init_extends.load(std::sync::atomic::Ordering::Relaxed),
         searched: any_valid_context,
         query_masks: seq_data.query_masks.clone(),
+        dusted: dusted.clone(),
         context_karlin: context_karlin.clone(),
         query_eff_searchsp: query_eff_searchsp.clone(),
         timing: String::new(),

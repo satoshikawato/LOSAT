@@ -7362,7 +7362,7 @@ fn described_over_batches(
             add(&mut scopes, batch);
             let masked = searched.clone();
             let masked = masked.map(|query| input[searched_at[query]].0.starts_with('*'));
-            seen.note_dusted(searched.start, masked, (false, false));
+            seen.note_dusted(searched.start, masked, &scopes);
         }
         let known = if held { 0 } else { searched.start }..usize::MAX;
         let record = |h: usize| {
@@ -7734,7 +7734,7 @@ fn a_display_id_that_one_query_has_reads_no_other_query() {
         let record = |h: usize| read.get(h).map(QueryRecordRef::of);
         let run = one_batch_run(&record, &writers);
         let mut seen = FoundShown::default();
-        seen.note_dusted(0, [wanted == 0, wanted == 1], (false, false));
+        seen.note_dusted(0, [wanted == 0, wanted == 1], &scopes);
         let looked = Looked {
             lines: Described::Yes,
             ..Looked::NONE
@@ -7948,9 +7948,8 @@ fn blastn_writers(writer: FoundWriter<'static>) -> FoundWriters<'static> {
 }
 
 /// The queries, by number, whose Bioseqs the SAM records with `SR` of the last of the queries
-/// `queries` (ids; after a `*` where DUST masks the query; `unsure`: other masks may do so too)
-/// write for the `-subject` records `records`, all of one batch and one length; `!` LOSAT's refusal.
-fn dusted_sam_references(records: &[&str], queries: &[&str], unsure: bool) -> String {
+/// `queries` (ids; after a `*` where DUST masks the query) write for the `-subject` records `records`, all of one batch and one length; `!` LOSAT's refusal.
+fn dusted_sam_references(records: &[&str], queries: &[&str]) -> String {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     let fasta: String = (queries.iter())
         .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('*')))
@@ -7962,7 +7961,7 @@ fn dusted_sam_references(records: &[&str], queries: &[&str], unsure: bool) -> St
         .unwrap();
     let mut seen = FoundShown::default();
     let masked = queries.iter().map(|id| id.starts_with('*'));
-    seen.note_dusted(0, masked, (unsure, false));
+    seen.note_dusted(0, masked, &scopes);
     let writers = blastn_writers(FoundWriter::Sam {
         target_letters: false,
         subject_reference: true,
@@ -8032,14 +8031,12 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
         ("gi|5|emb|CAA11111|", "*gi|5|gb|KCW91004.1|", plain, "00"),
         ("gi|7|gb||NMX", "*gb|KCW91004.1|NMX", plain, "00"),
     ] {
-        let shown = dusted_sam_references(&[own, other], &[masked, plain, last], false);
+        let shown = dusted_sam_references(&[own, other], &[masked, plain, last]);
         assert_eq!(shown, wanted, "{other} beside {masked} {plain}");
     }
-    // Without a mask, the better version; where the masks may not be DUST's, LOSAT does not tell.
+    // Without a mask, the better version.
     let queries = ["gb|KCW91004.1|", plain, last];
-    assert_eq!(dusted_sam_references(&[own], &queries, false), "1");
-    let queries = ["*gb|KCW91004.1|", plain, last];
-    assert_eq!(dusted_sam_references(&[own], &queries, true), "!");
+    assert_eq!(dusted_sam_references(&[own], &queries), "1");
 }
 
 /// What the resolution of the finds of the `-subject` records `subjects` (ids, separated by a space)
@@ -8556,7 +8553,7 @@ fn a_masked_repeat_of_a_query_binds_no_id_again() {
         let run = one_batch_run(&record, &writers);
         let (mut seen, scopes) = (FoundShown::default(), noting_scopes("BLASTN"));
         for (batch, refused) in [false, refused].into_iter().enumerate() {
-            seen.note_dusted(batch, [true], (false, false));
+            seen.note_dusted(batch, [true], &scopes);
             let checked = check_dusted_archive(&mut seen, [&subject], &scopes, &run, "BLASTN");
             assert_eq!(checked.is_err(), refused, "{first} then {second}");
         }
@@ -8597,9 +8594,9 @@ fn an_archive_that_lacks_a_synonym_warning_is_refused_beside_a_find() {
                     "{queries:?} {other}"
                 );
                 let mut seen = FoundShown::default();
-                seen.note_dusted(0, [true, true, false], (false, database));
+                seen.note_dusted(0, [true, true, false], &scopes);
                 let checked = match database {
-                    true => check_unposted_synonyms(&mut seen, record, &scopes),
+                    true => check_unposted_synonyms(&mut seen, (0, record), &scopes),
                     false => check_dusted_archive(&mut seen, [&subject], &scopes, &run, "BLASTN"),
                 };
                 assert_eq!(checked.is_err(), refused, "{queries:?} {other} {find}");
@@ -11170,12 +11167,12 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 
 /// What BLASTN's check gives for the database sequence `sequence`, which the first query of each
 /// batch of `batches` reports (separated by `|` between spaces, the ids of its queries by spaces;
-/// after a `*` where DUST masks the query), in the scope of the run (`xml`) or of one batch, for a
-/// table: by batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!`
-/// LOSAT's refusal, which ends the run. `ranged`: under a `-query_loc` range. Each query has as many
-/// letters as its number tells, fewer than the one before (BLASTN's set-up reads a repeat within the
-/// earlier record), or with `alike` as every other. After a `=`, `sequence` is a
-/// `-subject` record, whose scope is the run's.
+/// after a `*` where DUST masks the query; a batch after a `~` reports nothing, `.`), in the scope
+/// of the run (`xml`) or of one batch, for a table: by batch, the number of the query whose Bioseq
+/// it writes, `=` the sequence itself, `!` LOSAT's refusal, which ends the run. `ranged`: under a
+/// `-query_loc` range. Each query has as many letters as its number tells, fewer than the one before
+/// (BLASTN's set-up reads a repeat within the earlier record), or with `alike` as every other. After
+/// a `=`, `sequence` is a `-subject` record, whose scope is the run's.
 fn found_by_batch(
     run: (&str, &str),
     writer: FoundWriter<'static>,
@@ -11198,7 +11195,7 @@ fn found_by_reporter(
     let fasta: String = (batches.iter().flatten().enumerate())
         .map(|(n, id)| {
             let letters = "ACGT".repeat(if alike { 1 } else { 9 - n });
-            format!(">{} q{n}\n{letters}\n", id.trim_start_matches('*'))
+            format!(">{} q{n}\n{letters}\n", id.trim_start_matches(['~', '*']))
         })
         .collect();
     let mut read = parsed_queries(fasta.as_bytes());
@@ -11228,12 +11225,13 @@ fn found_by_reporter(
         }
         let views = crate::blastinput::query_batch::repeat_views(Some(&scopes), &read, |n| n, true);
         read = views.unwrap_or(read);
-        seen.note_dusted(
-            start,
-            batch.iter().map(|id| id.starts_with('*')),
-            (false, !xml),
-        );
+        let masked = (batch.iter()).map(|id| id.trim_start_matches('~').starts_with('*'));
+        seen.note_dusted(start, masked, &scopes);
         let end = start + batch.len();
+        if batch[0].starts_with('~') {
+            (shown, start) = (shown + ".", end);
+            continue;
+        }
         let record = |h: usize| read.get(h).filter(|_| h < end).map(QueryRecordRef::of);
         let run = one_batch_run(&record, &writers);
         let reporter = if last { end - 1 } else { start };
@@ -11485,6 +11483,31 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
         // DUST binds the id to the masked query, whatever better version there is.
         ("gb|KCW91010|", "*gb|KCW91010.1| gb|KCW91010.2|", false, "!"),
         ("gb|KCW91010|", "gb|KCW91010.1| *gb|KCW91010.2|", false, "1"),
+        // One of a batch before too in outfmt 5, whose scope NCBI keeps (review RVQLY Y1).
+        (
+            "gb|KCW91010|",
+            "~*gb|KCW91010.1| | gb|KCW91010.2|",
+            true,
+            ".!",
+        ),
+        (
+            "gb|KCW91010|",
+            "~*gb|KCW91010.1| | gb|KCW91010.2|",
+            false,
+            ".1",
+        ),
+        (
+            "gb|KCW91010|",
+            "~gb|KCW91010.1| | *gb|KCW91010.2|",
+            true,
+            ".1",
+        ),
+        (
+            "gb|KCW91010|",
+            "~*gb|KCW91010.1| | ~lcl|r | *gb|KCW91010.2|",
+            true,
+            "..!",
+        ),
     ] {
         let run = (sequence, batches);
         let writer = match xml {
@@ -11494,8 +11517,149 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
         let shown = found_by_batch(run, writer, (true, xml, false));
         assert_eq!(shown, wanted, "{run:?}");
     }
+    // Without a range, the later of two forms of one id is written as the first where DUST bound its
+    // id to it, in outfmt 5 in a batch before too, but not after a lookup that found neither.
+    let own = "gb|KCW91010.1|";
+    let xml = |batches| found_by_batch((own, batches), FoundWriter::Xml, (false, true, false));
+    let pair = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
+    assert_eq!(xml(&format!("~*gb|KCW91010.1|NMX | {pair}")), ".0");
+    assert_eq!(xml(&format!("~gb|KCW91010.1|NMX | {pair}")), ".!");
+    assert_eq!(xml(&format!("lcl|r | *{pair}")), "=!");
     // Without a range such a run is written as before.
     let run = ("lcl|r", "lcl|r gb|KCW91010.1| gb|KCW91010.1|KCNA");
     let shown = found_by_batch(run, FoundWriter::Table(None), (false, false, false));
     assert_eq!(shown, "0");
+}
+
+/// What the checks of the reports `writers`, one after another in one call, give for the sequences
+/// `sequences`, which the last query of the batches `batches` (ids, after a `*` where DUST masks the
+/// query) reports in a `-query_loc` search beside outfmt 5: by report, up to its first refusal, `=`
+/// what is written, `!` LOSAT's refusal.
+fn checked_one_after_another(
+    sequences: &[ParsedSubject],
+    batches: &[&[&str]],
+    writers: Vec<FoundWriter<'static>>,
+) -> Vec<String> {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let fasta: String = (batches.iter().copied().flatten())
+        .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('*')))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 3 };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+        .with_query_range(Some(range))
+        .with_batch_starts(true);
+    let (mut seen, mut start) = (FoundShown::default(), 0);
+    for &batch in batches {
+        let records = &read[start..start + batch.len()];
+        let skipped = vec![false; records.len()];
+        scopes.add_batch(records, &skipped, start).unwrap();
+        let masked = batch.iter().map(|id| id.starts_with('*'));
+        seen.note_dusted(start, masked, &scopes);
+        start += batch.len();
+    }
+    let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+    let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
+    let checked = |writer| {
+        let writers = blastn_writers(writer);
+        let run = one_batch_run(&record, &writers);
+        let mut shown = String::new();
+        for (ordinal, sequence) in (0..).zip(sequences) {
+            let hsps = ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            };
+            let queries = BatchQueries::Shown(&scopes);
+            let (pair, named) = ((start - 1, ordinal), Named::Database(&oid));
+            let checked = check(
+                &mut seen, sequence, named, pair, &hsps, &queries, &run, "BLASTN",
+            );
+            if checked.is_err() {
+                return shown + "!";
+            }
+            shown.push('=');
+        }
+        shown
+    };
+    writers.into_iter().map(checked).collect()
+}
+
+// Line RG-XT item qloc-ownid: what one format's check of a call notes does not answer for another
+// format, whose scope DUST's binds of a batch before are in (review RVQLY Y1), nor for one that comes
+// after a refusal.
+#[test]
+fn a_calls_later_format_asks_what_an_earlier_one_was_told() {
+    let (table, xml) = (|| FoundWriter::Table(None), || FoundWriter::Xml);
+    let unversioned = [subject("gb|KCW91010|")];
+    let batches: [&[&str]; 2] = [&["*gb|KCW91010.1|"], &["gb|KCW91010.2|"]];
+    let shown = |writers| checked_one_after_another(&unversioned, &batches, writers);
+    assert_eq!(shown(vec![table(), xml()]), ["=", "!"]);
+    assert_eq!(shown(vec![xml(), table()]), ["!", "="]);
+    // A sequence of two deflines whose ids NCBI shows in the type that it read first.
+    let two = [
+        subject("gb|KCW91010.1|"),
+        db_record(&[
+            ("gb|KCW91011.1|", "one", None),
+            ("emb|KCW91012.1|", "two", None),
+        ]),
+    ];
+    let shown = checked_one_after_another(&two, &[&["gb|KCW91010.1|"]], vec![table(), table()]);
+    assert_eq!(shown, ["=!", "=!"]);
+}
+
+// Line RG-XT item qloc-ownid: of two queries of one accession and version that differ in their names
+// alone, NCBI takes one or the other. SAM shows neither name, so LOSAT writes it; a description line of
+// the same call shows the name's title, and stays refused also after SAM's lookup.
+#[test]
+fn a_lookup_among_queries_alike_to_one_format_is_asked_again_for_another() {
+    use crate::blastinput::query_batch::BatchQueries;
+    let fasta = b">gb|KCW91004.1|KCNA one\nACGTACGT\n>gb|KCW91004.1|KCNB two\nACGTACGT\n";
+    let read = parsed_queries(fasta);
+    let mut scopes = noting_scopes("BLASTN");
+    scopes.add_batch(&read, &[false; 2], 0).unwrap();
+    let views = crate::blastinput::query_batch::repeat_views(Some(&scopes), &read, |n| n, true);
+    let read = views.unwrap_or(read);
+    let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+    let sequence = subject("gi|91011|gb|KCW91004.1|");
+    let named = id("gb|KCW91004.1|");
+    let sam = || FoundWriter::Sam {
+        target_letters: false,
+        subject_reference: false,
+    };
+    for writers in [
+        vec![sam(), FoundWriter::Pairwise],
+        vec![FoundWriter::Pairwise, sam()],
+    ] {
+        let mut seen = FoundShown::default();
+        for writer in writers {
+            let shows_title = matches!(writer, FoundWriter::Pairwise);
+            let writers = blastn_writers(writer);
+            let run = one_batch_run(&record, &writers);
+            let looked = Looked {
+                lines: Described::Yes,
+                rows: Described::Yes,
+            };
+            let keys = sequence.reported_keys();
+            seen.first_reports.note_described(keys, 0, looked);
+            let hsps = ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            };
+            let queries = BatchQueries::Shown(&scopes);
+            let named = Named::Record(&named);
+            let checked = check(
+                &mut seen,
+                &sequence,
+                named,
+                (0, 0),
+                &hsps,
+                &queries,
+                &run,
+                "BLASTN",
+            );
+            assert_eq!(checked.is_err(), shows_title);
+        }
+    }
 }

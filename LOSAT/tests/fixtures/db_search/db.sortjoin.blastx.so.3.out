@@ -1,0 +1,105 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: psort_so
+           2 sequences; 640 total letters
+
+
+
+Query= nsq1 query one
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.1 record one                                                 216     1e-72
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1     148  QWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRN  327
+JHT00001.1  216  ..MD.-.S.EEIKAC..SE.                                          234
+JHT00001.1  216  ..MD.-.S.EEIKAC..SE.                                          234
+
+Query_1     328  IKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHW  507
+JHT00001.1  1                                             ...................  19
+JHT00001.1  55                                     M..KML.LRPWM..QQSSKPQLTTKI  80
+JHT00001.1  1                                             ...................  19
+JHT00001.1  55                                     M..KML.LRPWM..QQSSKPQLTTKI  80
+
+Query_1     508  DVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTK  687
+JHT00001.1  20   .....................K...R.....M.....N.......W..............  79
+JHT00001.1  81   N.C.-L.YK------.ML..Q..MRNA                                   100
+JHT00001.1  20   .....................K...R.....M.....N.......W..............  79
+JHT00001.1  81   N.C.-L.YK------.ML..Q..MRNA                                   100
+
+Query_1     688  ISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVVNWLTISDLI  816
+JHT00001.1  80   .N..........PL........LH.......GDYCPER..F.YY.NGL..  129
+JHT00001.1  80   .N..........PL........LH.......GDYCPER..F.YY.NGL..  129
+
+For reading frame +3 of query sequence:
+
+Query_1     510  CSLEFLVRRRQTAAVSGP  563
+JHT00001.1  273  .C..-DSQKA...DSA..  289
+JHT00001.1  273  .C..-DSQKA...DSA..  289
+
+For reading frame -1 of query sequence:
+
+Query_1     837  HYAPHVINEVRYCQPIDDNMVIC  769
+JHT00001.1  190  ..C.RQTVKLQK.K---KM.F..  209
+JHT00001.1  190  ..C.RQTVKLQK.K---KM.F..  209
+
+For reading frame -2 of query sequence:
+
+Query_1     755  QYALRMQSCTLNIYLYHSQHTLIFVVNWGLLDC*SPI*GLRNSILSHMDLGEVNELLLFK  576
+JHT00001.1  17                                                A.W.VAWSSW.EGG.  31
+JHT00001.1  88   K.M.PL.D.MR.A..H                                              103
+JHT00001.1  17                                                A.W.VAWSSW.EGG.  31
+JHT00001.1  88   K.M.PL.D.MR.A..H                                              103
+
+Query_1     575  QSQSGARYGRCLPPSNQELQATSQWA*ELPSQNIMSP**SFLKTLQFQNQT*VI*PIRTW  396
+JHT00001.1  32   .RPYR.PLWK..NR..SFTMPR.M.                                     56
+JHT00001.1  32   .RPYR.PLWK..NR..SFTMPR.M.                                     56
+
+Query_1     395  NQSHWSMSSLKLICILWSL*VFMFRDFIISMG*INPVCLNMACGPS*AWSGR*GSNGRLA  216
+
+Query_1     215  DAVQSSLYEVPSVVHAPQSHTHWCGIW  135
+JHT00001.1  15                     ..A..DVA.  23
+JHT00001.1  15                     ..A..DVA.  23
+
+For reading frame -3 of query sequence:
+
+Query_1     106  KPKHLPSYCLRHRSPGSLSIHTYLREIP  23
+JHT00001.1  131  ..QGW..F----NH.TT.D.FQVTPQM.  154
+JHT00001.1  131  ..QGW..F----NH.TT.D.FQVTPQM.  154
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 165888
+
+
+  Database: psort_so
+    Posted date:  Dec 24, 2026  8:15 AM
+  Number of letters in database: 640
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

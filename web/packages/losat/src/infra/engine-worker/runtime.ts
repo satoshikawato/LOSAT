@@ -20,7 +20,7 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKeys } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type RecordKeys } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';

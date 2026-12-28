@@ -1,6 +1,5 @@
 //! `NStr::MatchesMask` with `NStr::eCase`: a file name or a word against a shell-like mask, as
-//! NCBI's directory listings (`CDir::GetEntries` with a `CMaskFileName`) and the accession guide's
-//! wildcards match them.
+//! NCBI's directory listings (`CDir::GetEntries` with a `CMaskFileName`) match them.
 
 /// What the match of a rest of the text against a rest of the mask found (`EMatchesMaskResult`):
 /// a match, no match at this place (a `*` before it may try the next), or a mismatch that no

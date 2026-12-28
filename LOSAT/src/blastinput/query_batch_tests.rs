@@ -3226,7 +3226,7 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
             "gb|AB000001.1|",
             "gb|AB000001.1|NAMEA",
             "a\nMKVL",
-            Apart::Yes,
+            Apart::Within,
         ),
         (
             "gb|AB000001.1|",

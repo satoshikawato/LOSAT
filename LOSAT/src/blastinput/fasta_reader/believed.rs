@@ -43,6 +43,9 @@ pub(crate) enum Apart {
     #[default]
     No,
     Yes,
+    /// Yes, with letters that the earlier record starts with: LOSAT searches the query in its own
+    /// letters, but of the earlier record's length.
+    Within,
     /// Yes, with the letters of the earlier record.
     SameLetters,
     /// Yes, with the letters and the title of the earlier record: the record holds all of the query's
@@ -51,13 +54,15 @@ pub(crate) enum Apart {
 }
 
 impl Apart {
-    /// Of a repeated query that NCBI keeps apart, by whether it has the letters and the title of the
-    /// earlier record.
-    pub(crate) fn of(same_letters: bool, same_title: bool) -> Self {
-        match (same_letters, same_title) {
-            (false, _) => Apart::Yes,
-            (true, false) => Apart::SameLetters,
-            (true, true) => Apart::SameRecord,
+    /// Of a repeated query of the letters `own` that NCBI keeps apart from the earlier record of the
+    /// letters `first`, by whether the two have one title.
+    pub(crate) fn of(own: &[u8], first: &[u8], same_title: bool) -> Self {
+        let starts = (first.get(..own.len())).is_some_and(|start| start.eq_ignore_ascii_case(own));
+        match (starts, own.len() == first.len(), same_title) {
+            (false, ..) => Apart::Yes,
+            (true, false, _) => Apart::Within,
+            (true, true, false) => Apart::SameLetters,
+            (true, true, true) => Apart::SameRecord,
         }
     }
 }

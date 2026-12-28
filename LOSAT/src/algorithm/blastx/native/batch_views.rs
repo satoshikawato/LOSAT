@@ -277,9 +277,11 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
     let from = view.placement().offset;
     let runs = view.whole_record_runs();
     let own = view.archive_letters();
-    let same_letters =
-        own.len() == repeat.first_length && own.eq_ignore_ascii_case(&first.whole_letters());
-    let apart = Apart::of(same_letters, view.title == first.title());
+    // A record cut without its whole letters tells nothing of them.
+    let apart = match own.len() == view.placement().length {
+        true => Apart::of(own, &first.whole_letters(), view.title == first.title()),
+        false => Apart::Yes,
+    };
     // A read past the earlier record's end reads none of its letters.
     let letters = if repeat.past_end.is_none() {
         first.letters_from(from, view.sequence.len())

@@ -351,6 +351,8 @@ struct HiddenParts {
     letters: bool,
     /// The names, as `names`, of the reporting query.
     reporter: bool,
+    /// The length of the reporting query's Bioseq.
+    reporter_length: bool,
 }
 
 impl HiddenParts {
@@ -358,6 +360,7 @@ impl HiddenParts {
         names: true,
         letters: true,
         reporter: true,
+        reporter_length: true,
     };
 }
 
@@ -1423,7 +1426,7 @@ impl FoundShown {
                 let (_, of_first) = first.get_or_insert_with(|| (holder, shown.clone()));
                 if holder >= SKIPPED_HOLDER
                     || *of_first != shown
-                    || apart == Apart::Yes && !hidden.letters
+                    || matches!(apart, Apart::Within | Apart::Yes) && !hidden.letters
                 {
                     return None;
                 }
@@ -1445,10 +1448,11 @@ impl FoundShown {
         ),
     ) -> bool {
         let own = (held.0)(query).and_then(|query| query.believed);
-        let reporter_hidden = self.hidden.reporter;
+        let hidden = self.hidden;
         let other = |own: &&BelievedIds| match own.apart {
             Apart::No | Apart::SameRecord => false,
-            Apart::SameLetters => !reporter_hidden,
+            Apart::SameLetters => !hidden.reporter,
+            Apart::Within => !(hidden.reporter && hidden.reporter_length),
             Apart::Yes => true,
         };
         let Some(own) = own.filter(other) else {
@@ -2211,7 +2215,7 @@ impl FoundShown {
         let apart = match found.believed.map_or(Apart::No, |own| own.apart) {
             Apart::No | Apart::SameRecord => false,
             Apart::SameLetters => !self.hidden.names,
-            Apart::Yes => !(self.hidden.names && self.hidden.letters),
+            Apart::Within | Apart::Yes => !(self.hidden.names && self.hidden.letters),
         };
         if apart || !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
@@ -3201,6 +3205,7 @@ impl FoundWriters<'_> {
             FoundWriter::TaxReport => organisms,
             FoundWriter::Sam { .. } => HiddenParts {
                 letters: false,
+                reporter_length: false,
                 ..HiddenParts::ALL
             },
             FoundWriter::Table(None) => HiddenParts {
@@ -3215,6 +3220,12 @@ impl FoundWriters<'_> {
                     letters: !(fields.length || fields.frames || fields.letters || fields.throws),
                     reporter: spec.kind != TabularKind::Commented
                         && !spec.has_any(&[QuerySeqId, QueryGi]),
+                    reporter_length: !spec.has_any(&[
+                        QueryLength,
+                        QueryCovSubject,
+                        QueryCovHsp,
+                        QueryCovUniqSubject,
+                    ]),
                 }
             }
             _ => HiddenParts::default(),
@@ -3224,6 +3235,7 @@ impl FoundWriters<'_> {
             hidden.names &= writer.names;
             hidden.letters &= writer.letters;
             hidden.reporter &= writer.reporter;
+            hidden.reporter_length &= writer.reporter_length;
         }
         hidden
     }
@@ -5460,13 +5472,16 @@ fn check_display_find(
     if found.is_some() {
         seen.note_hidden(Some(writers));
     }
+    // SAM wrote every database sequence itself before in a search without a range: what LOSAT does
+    // not tell of its display id stays so.
+    let sam_as_before = matches!(named, Named::Database(_)) && scopes.ids_under_range().is_none();
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
             match subject.sam_lookup() {
                 SamLookup::SeqAlign => continue,
                 SamLookup::Display => {}
                 SamLookup::Other(id) => {
-                    if finds.finds_id(id) {
+                    if !sam_as_before && finds.finds_id(id) {
                         return Err(sam_find_refusal(subject, named, id, program));
                     }
                     continue;
@@ -5540,6 +5555,9 @@ fn check_display_find(
                     let taken = taken.map(|(holder, _)| holder);
                     let bound = seen.dust_takes_other(display_id, taken, span.clone(), run, lookup);
                     if bound != Ok(None) {
+                        if sam_as_before {
+                            continue;
+                        }
                         return Err(sam_find_refusal(subject, named, display_id, program));
                     }
                 }
@@ -5554,7 +5572,7 @@ fn check_display_find(
             (lookup, to),
         );
         // What a description line does not note, the description tables refuse.
-        if let (DisplayLookup::Rows, Err(_)) = (lookup, noted) {
+        if let (DisplayLookup::Rows, Err(_), false) = (lookup, noted, sam_as_before) {
             return Err(sam_find_refusal(subject, named, display_id, program));
         }
     }

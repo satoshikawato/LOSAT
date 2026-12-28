@@ -11282,14 +11282,18 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
         let found = found_by_batch(("gb|KCW91010|", versions), table(), (false, false, false));
         assert_eq!(found, "1", "the better version");
     }
-    // The second query's own rows are the first's where it has other letters, and NCBI's where the
-    // first holds the id that it is searched by.
+    // The second query is searched in its own letters where the first starts with them (NCBI BLAST+
+    // 2.17.0 blastn -outfmt 6 of a first query and its first letters, as LOSAT's), but its reports show
+    // the first's length; NCBI's rows too where the first holds the id that it is searched by.
     let last = |batches, writer, alike| {
         found_by_reporter((own, batches), writer, (false, false, alike), true)
     };
     let batches = "gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA";
-    assert_eq!(last(batches, table(), false), "!");
+    assert_eq!(last(batches, table(), false), "0");
     assert_eq!(last(batches, table(), true), "0");
+    let length = || fields("6 saccver qlen");
+    assert_eq!(last(batches, length(), false), "!");
+    assert_eq!(last(batches, length(), true), "0");
     let named = || fields("6 qseqid saccver");
     assert_eq!(last(batches, named(), true), "!");
     assert_eq!(last(batches, FoundWriter::TaxReport, true), "!");

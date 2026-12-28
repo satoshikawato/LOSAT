@@ -2019,8 +2019,8 @@ impl RepeatQuery {
     ) {
         let own_runs = record.archive_lowercase_runs();
         let first_letters = first.archive_letters();
-        let same_letters = (record.archive_letters()).eq_ignore_ascii_case(first_letters);
-        let apart = Apart::of(same_letters, record.title == first.title);
+        let own_letters = record.archive_letters();
+        let apart = Apart::of(own_letters, first_letters, record.title == first.title);
         self.set_up_parts(
             &mut record.title,
             &mut record.sequence,

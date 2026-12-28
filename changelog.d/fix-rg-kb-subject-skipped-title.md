@@ -1,13 +1,14 @@
 - `-subject` with `-parse_deflines`: LOSAT no longer writes another title or record than NCBI BLAST+ 2.17.0, with exit
   status 0, in two cases where queries and a subject sequence share an accession:
-  - `blastp`, `psiblast` and `blastn` with `-query_loc`: the list of matches of the pairwise report (`-outfmt 0`) now
+  - `blastp`, `psiblast`, `deltablast` and `blastn` with `-query_loc`: the list of matches of the pairwise report (`-outfmt 0`) now
     names the same record as NCBI BLAST+ where a query that the range leaves out (one that ends before it) has the
     accession of a subject sequence that is given with a GI number, such as `gi|990001|gb|KCW91004|`, and is read in the
     same batch as the first searched query. LOSAT wrote the title of a searched query there, where that query has the
     accession too, for example with a version (`gb|KCW91004.1|`), or stopped with an error. It still stops where several
     searched queries have the accession, and in `blastn` where a later batch would give another record than an earlier
-    one. `blastp` and `psiblast` keep the earlier batch's record there, as NCBI BLAST+ does, and stop only where the
-    earlier query has more matches than `-num_descriptions` lists.
+    one. `blastp`, `psiblast` and `deltablast` keep the earlier batch's record there, as NCBI BLAST+ does, and stop where the
+    earlier query has more matches than `-num_descriptions` lists. `psiblast`, and `deltablast` with two iterations,
+    still stop with the error in some query orders.
   - Queries that fill more than one query batch: where a subject record has the id of a query without its version
     (subject `gb|KCW91004|`, query `gb|KCW91004.1|`) and a query of a later batch has the subject's own id, NCBI BLAST+
     shows the first of the two queries in the subject's place. LOSAT showed the subject itself there; it now refuses the

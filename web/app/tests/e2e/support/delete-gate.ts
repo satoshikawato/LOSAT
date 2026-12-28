@@ -40,18 +40,26 @@ export async function deletes(page: Page, what: 'hold' | 'release', name: string
   if (worker === undefined) throw new Error('the page has no Data worker yet');
   const gate = await worker.evaluate(() => (globalThis as { losatDeleteGate?: string }).losatDeleteGate);
   if (gate === undefined) throw new Error('the Data worker has no delete gate: call holdDeletes before the page loads');
+  await tellGate(page, DELETE_GATE, { what, name }, gate);
+}
+
+/**
+ * Sends `message` to the gates of the workers that listen on `channelName`; resolves once one has answered it: with
+ * `gate`, the one that answers with that name.
+ */
+export async function tellGate(page: Page, channelName: string, message: { readonly what: string; readonly name: string }, gate?: string): Promise<void> {
   await page.evaluate(
-    ([channelName, message, own]) =>
+    ([name, sent, own]) =>
       new Promise<void>((resolve) => {
-        const channel = new BroadcastChannel(channelName);
-        channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string; gate: string }>) => {
-          if (data.done !== message.what || data.name !== message.name || data.gate !== own) return;
+        const channel = new BroadcastChannel(name);
+        channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string; gate?: string }>) => {
+          if (data.done !== sent.what || data.name !== sent.name || (own !== undefined && data.gate !== own)) return;
           channel.close();
           resolve();
         };
-        channel.postMessage(message);
+        channel.postMessage(sent);
       }),
-    [DELETE_GATE, { what, name }, gate] as const,
+    [channelName, message, gate] as const,
   );
 }
 

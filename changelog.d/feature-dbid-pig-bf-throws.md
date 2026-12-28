@@ -33,4 +33,7 @@
   post, in a later lookup that asks the ids of the sequences loaded so far, in a later object of the archive, after
   1000 ids or more of loaded sequences, of which NCBI BLAST+ keeps 1000, or in a report (not a table) where only the
   query's own id, a later hit or a hit that a sort may move loads the sequence of such an id: with `-sorthits` or
-  `-sorthsps`, and in `-outfmt 17` (not `17 SR`), which writes the hits in the order of their starts in the query.
+  `-sorthsps`, and in `-outfmt 17` (not `17 SR`), which writes the hits in the order of their starts in the query. With
+  `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt` 0 to 4 are written in those orders too, and refused only where the description
+  table fails on the id of an alignment whose sequence the alignments then find (not with `-html`, where the report ends
+  at that failure).

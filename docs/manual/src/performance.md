@@ -10,6 +10,8 @@ LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](d
 
 Inputs, commands and tables: [v0.2.0 benchmark report](https://github.com/satoshikawato/LOSAT/blob/main/benchmarks/v0.2.0/README.md). LOSAT v0.1.0 against v0.2.0: [Coming from LOSAT v0.1.0](from-losat-v0-1.md).
 
+For what causes these speed and memory differences—and where LOSAT is not ahead—see [Why LOSAT is faster and uses less memory](why-faster.md).
+
 ## How the numbers were measured
 
 LOSAT v0.2.0 (`6739af03d`), BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1 ran on a Linux computer with two Intel Xeon Gold 6338 processors (64 cores), in turn on the same cores; the report names the exceptions.

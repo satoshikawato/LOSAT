@@ -1,0 +1,1 @@
+- Manual: adds [Why LOSAT is faster and uses less memory](docs/manual/src/why-faster.md), linked from [Threads, speed and memory](docs/manual/src/performance.md) and [README.md](README.md#documentation).

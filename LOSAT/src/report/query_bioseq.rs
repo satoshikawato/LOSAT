@@ -4728,6 +4728,12 @@ pub(crate) struct DroppedQueries {
 }
 
 impl DroppedQueries {
+    /// The run searches its batches again from the first one (BLASTP's `x_hand_over`): no batch is
+    /// open (`batch_loads`). No NCBI counterpart.
+    pub(crate) fn restart_batch_loads(&self) {
+        *(self.batch_loads.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
     /// queries), and whether the run searches one query batch alone (`one_batch`); the searches of
     /// one call (`api::run`'s, of one query set) set the same ones, and the first stays.

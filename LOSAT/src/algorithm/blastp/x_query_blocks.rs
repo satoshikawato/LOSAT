@@ -339,6 +339,7 @@
 use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 
+use super::blast_engine::x_hand_over::XWritten;
 use super::encoding::EncodedProtein;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bpclut_on, x_bplkpflat_mode, x_pool_builds, XFlatArgs, XFlatSpare, XLkpFlat, XSegmentPool,
@@ -588,8 +589,8 @@ pub(crate) fn x_query_blocks(
 /// library `File` sink is its run's file (`OutputSink::Kept`, `api::local_blast::KeptFile`),
 /// created at its first write or flush: the prolog before the search or the first block's report.
 pub(crate) enum XBlockSink<'a> {
-    Stdout(BufWriter<io::Stdout>),
-    Writer(&'a mut (dyn Write + Send)),
+    Stdout(BufWriter<io::Stdout>, &'a XWritten),
+    Writer(&'a mut (dyn Write + Send), &'a XWritten),
     /// The command line's report stream, which every block's output writes as NCBI's
     /// (`OutputSink::Report`: its regions and flushes).
     Report(&'a mut crate::report::ostream::ReportStream),
@@ -599,15 +600,16 @@ pub(crate) enum XBlockSink<'a> {
 
 impl<'a> XBlockSink<'a> {
     // No NCBI counterpart: the destination of `OutputSink::open`, kept open across the blocks.
-    pub(crate) fn new(sink: &'a mut OutputSink<'_>) -> Self {
+    /// `written` counts what the blocks write where the sink has no report stream.
+    pub(super) fn new(sink: &'a mut OutputSink<'_>, written: &'a XWritten) -> Self {
         match sink {
-            OutputSink::Stdout => Self::Stdout(BufWriter::new(io::stdout())),
+            OutputSink::Stdout => Self::Stdout(BufWriter::new(io::stdout()), written),
             OutputSink::Writer(writer) | OutputSink::Files(writer, _) => {
-                Self::Writer(&mut **writer)
+                Self::Writer(&mut **writer, written)
             }
             OutputSink::Out(out) => Self::Out(out),
             OutputSink::Report(stream) => Self::Report(stream),
-            OutputSink::Kept(kept) => Self::Writer(&mut **kept),
+            OutputSink::Kept(kept) => Self::Writer(&mut **kept, written),
             // The block search runs inside its run (`ReportOutputs::run_records`), which gives it
             // every `File` sink as `Kept`.
             OutputSink::File(_) => unreachable!("a run sees a File sink as Kept (run_records)"),
@@ -628,23 +630,33 @@ impl<'a> XBlockSink<'a> {
         }
     }
 
-    fn writer(&mut self) -> &mut dyn Write {
+    fn writer(&mut self) -> (&mut dyn Write, Option<&'a XWritten>) {
         match self {
-            Self::Stdout(stdout) => stdout,
-            Self::Writer(writer) => &mut **writer,
-            Self::Report(stream) => &mut **stream,
-            Self::Out(out) => &mut **out,
+            Self::Stdout(stdout, written) => (stdout, Some(*written)),
+            Self::Writer(writer, written) => (&mut **writer, Some(*written)),
+            Self::Report(stream) => (&mut **stream, None),
+            Self::Out(out) => (&mut **out, None),
         }
     }
 }
 
 impl Write for XBlockSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.writer().write(buf)
+        let (writer, count) = self.writer();
+        let written = writer.write(buf);
+        match count {
+            Some(count) => count.count(buf, written),
+            None => written,
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.writer().flush()
+        let (writer, count) = self.writer();
+        let flushed = writer.flush();
+        match count {
+            Some(count) => count.note(flushed),
+            None => flushed,
+        }
     }
 }
 

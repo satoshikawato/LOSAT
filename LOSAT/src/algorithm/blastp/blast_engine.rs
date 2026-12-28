@@ -8533,8 +8533,22 @@ fn search_after_formatter(
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
     }
+    let all_queries = AllQueriesSearch {
+        args: &args,
+        subject_source,
+        subject_label,
+        database,
+        batches: &batches,
+        searched_queries: &searched_queries,
+        query_input: &query_input,
+        epilog,
+    };
     if let Some((x_kinds, blocks, all_batches)) = x_plan {
         use super::x_query_blocks::{XBlockReport, XBlockSink};
+        // The run's state here and what the blocks write from here on: a block that LOSAT refuses
+        // hands the run over to the search of all queries.
+        let run_start = x_hand_over::XRunStart::of_run(&args, database, outputs);
+        let written = x_hand_over::XRunWritten::default();
         let reader_warnings = &batches.warnings;
         let ReportOutputs {
             other_outfmts,
@@ -8644,21 +8658,30 @@ fn search_after_formatter(
                 // block's output keeps.
                 let side_sinks: Vec<_> = formats
                     .iter()
-                    .map(|format| format.sink.side_files().cloned())
+                    .map(|format| (format.sink.side_files()).map(|side| written.side_sink(side)))
                     .collect();
                 let mut sinks: Vec<XBlockSink<'_>> = formats
                     .iter_mut()
-                    .map(|format| XBlockSink::new(&mut format.sink))
+                    .map(|format| XBlockSink::new(&mut format.sink, &written.report))
                     .collect();
+                let mut diagnostics = x_hand_over::XCounted {
+                    inner: &mut **diagnostics,
+                    written: &written.diagnostics,
+                };
+                let mut html_posts =
+                    (html_posts.as_deref_mut()).map(|posts| x_hand_over::XCounted {
+                        inner: posts,
+                        written: &written.html_posts,
+                    });
                 let mut writers = XBlockWriters {
                     other_outfmts,
                     sinks: &mut sinks,
                     outfmts: &outfmts,
                     side_sinks: &side_sinks,
-                    diagnostics: &mut **diagnostics,
+                    diagnostics: &mut diagnostics,
                     later_warnings: later_warnings.as_deref_mut(),
                     html_posts: html_posts
-                        .as_deref_mut()
+                        .as_mut()
                         .map(|posts| posts as &mut (dyn std::io::Write + Send)),
                 };
                 // The HSPs of the blocks before: the first index of the block's HSPs in the list
@@ -8813,25 +8836,30 @@ fn search_after_formatter(
                     error,
                 ));
             }
-            other => other?,
+            Err(error) => {
+                let handed_over = run_start.filter(|start| start.hands_over(&error, &written));
+                let Some(start) = handed_over else {
+                    return Err(error);
+                };
+                // The blocks' state goes before the search of all queries.
+                drop((x_xml2_carries, x_records, x_scores));
+                super::x_query_blocks::x_reach_block_search(false);
+                return start.restart(&args, database, outputs, &written, |outputs| {
+                    all_queries.run(outputs, &search_batches)
+                });
+            }
+            Ok(searched) => searched,
         };
+        if let Some(start) = run_start {
+            start.done();
+        }
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
             x_hand_block_records(hits, &mut x_records, observer, &mut x_scores);
             return Ok(());
         }
     }
-    AllQueriesSearch {
-        args: &args,
-        subject_source,
-        subject_label,
-        database,
-        batches: &batches,
-        searched_queries: &searched_queries,
-        query_input: &query_input,
-        epilog,
-    }
-    .run(outputs, &search_batches)?;
+    all_queries.run(outputs, &search_batches)?;
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), the lines of the
     // database's OID list where the batch's search made its first request of OIDs before its
@@ -9239,6 +9267,22 @@ fn x_query_block_plan(
         || batches.stop.is_some()
         || batches.searched_done != queries.len()
         || batches.input_done != queries.len()
+    {
+        return None;
+    }
+    // The search strategy of a `-db` run (`-export_search_strategy`): its requests are posted
+    // between the blocks' reports, so a block that LOSAT refuses is not handed over
+    // (`x_hand_over`). The search of all queries takes the runs where only the reads of the
+    // subjects' records refuse: a database with parsed Seq-ids, or a field list that reads more
+    // definition lines or the taxonomy (DECISIONS X-167-1).
+    if args.strategy.is_some()
+        && subject_source.database().is_some_and(|database| {
+            database.parsed_seqids()
+                || outputs.formats.iter().any(|format| {
+                    super::tabular::custom_tabular_spec(format.outfmt, args.app)
+                        .is_some_and(|spec| spec.needs().all_deflines || spec.needs().taxonomy)
+                })
+        })
     {
         return None;
     }
@@ -12326,6 +12370,8 @@ pub(super) mod x_lookup_ahead;
 // EXPERIMENT (LOSAT_X_BPQBLOCK): a block's final stage, prefetch and reports beside the next
 // block's search through its redo (`search_after_formatter`'s block loop).
 mod x_block_overlap;
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the search of all queries after a block that LOSAT refuses.
+pub(super) mod x_hand_over;
 
 // `-lcase_masking`: the word scan of a `-subject` with lower-case letters over its scan ranges.
 mod x_soft_subject;

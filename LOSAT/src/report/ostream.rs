@@ -430,9 +430,6 @@ struct Core {
     /// (`ReportStream::leave_out`): while there are any, `room` is 0, so that every insertion takes
     /// `insert_slow`.
     skip: u64,
-    /// The bytes inserted by the objects of other streams (`enter_object`), which a report
-    /// written again does not write again.
-    apart: u64,
     /// The report's bytes since `ReportStream::written_mark`, which those left out must equal.
     #[cfg(debug_assertions)]
     kept: Option<Vec<u8>>,
@@ -440,19 +437,10 @@ struct Core {
 
 // No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
 // search of all queries (`algorithm::blastp` `x_hand_over`), which writes the report from its start.
-/// Where a report stream is (`ReportStream::written_mark`): the bytes that its report and the
-/// objects of other streams have inserted.
+/// Where a report stream is (`ReportStream::written_mark`): the bytes that it has inserted.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WrittenMark {
     inserted: u64,
-    apart: u64,
-}
-
-/// The start of another stream's object in the report's (`Core::begin_apart`).
-struct Apart {
-    inserted: u64,
-    #[cfg(debug_assertions)]
-    kept: Option<Vec<u8>>,
 }
 
 /// Where the object whose write failed started (`Core::undecided`): NCBI's buffer and the
@@ -782,11 +770,11 @@ impl Core {
         }
     }
 
-    /// The insertion (or `put`) `buf` while bytes are left out (`skip`): the first of its bytes that
+    /// The insertion `buf` (or a `put` of one byte) while bytes are left out (`skip`): the first of its bytes that
     /// the stream took already go nowhere, the rest is inserted.
     #[cold]
     #[inline(never)]
-    fn leave_out(&mut self, buf: &[u8], put: bool) -> std::io::Result<()> {
+    fn leave_out(&mut self, buf: &[u8]) -> std::io::Result<()> {
         let out = buf
             .len()
             .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
@@ -805,7 +793,6 @@ impl Core {
         }
         match &buf[out..] {
             [] => Ok(()),
-            [_] if put => self.put(buf),
             rest => self.insert(rest),
         }
     }
@@ -851,7 +838,7 @@ impl Core {
             return Ok(());
         }
         if self.skip > 0 {
-            return self.leave_out(buf, put);
+            return self.leave_out(buf);
         }
         if self.bad {
             return self.insert_bad();
@@ -1821,25 +1808,6 @@ impl Core {
         self.set_site(report)
     }
 
-    /// The insertions from here on are another stream's object (`apart`), until `end_apart`, which
-    /// takes what this returns.
-    fn begin_apart(&mut self) -> Apart {
-        Apart {
-            inserted: self.inserted,
-            #[cfg(debug_assertions)]
-            kept: self.kept.take(),
-        }
-    }
-
-    /// The end of the insertions of `begin_apart`.
-    fn end_apart(&mut self, start: Apart) {
-        self.apart += self.inserted - start.inserted;
-        #[cfg(debug_assertions)]
-        {
-            self.kept = start.kept;
-        }
-    }
-
     /// `cerr`'s tie: standard output writes what it holds before a text on standard error. A
     /// failed `cout` while the formatter lives throws there, inside the post's destructor
     /// (`std::terminate`); the text is not written.
@@ -2004,7 +1972,6 @@ impl ReportStream {
             untied_posts: false,
             side_failed: false,
             skip: 0,
-            apart: 0,
             #[cfg(debug_assertions)]
             kept: None,
         })))
@@ -2345,7 +2312,6 @@ impl ReportHandle {
         }
         WrittenMark {
             inserted: core.inserted,
-            apart: core.apart,
         }
     }
 
@@ -2356,12 +2322,11 @@ impl ReportHandle {
     }
 
     /// The report is written again from `mark` (`written_mark`): the bytes that it has inserted
-    /// since are left out of the insertions from here on, until `end_leaving_out`. The objects of
-    /// other streams (the search strategy's requests of `-export_search_strategy -`) are not
-    /// written again.
+    /// since are left out of the insertions from here on, until `end_leaving_out`. No object of
+    /// another stream may be among them (`-export_search_strategy -`).
     pub(crate) fn leave_out(&self, mark: WrittenMark) {
         let mut core = lock(&self.0);
-        core.skip = (core.inserted - mark.inserted) - (core.apart - mark.apart);
+        core.skip = core.inserted - mark.inserted;
         if core.skip == 0 {
             core.end_leaving_out();
         } else {
@@ -5072,10 +5037,7 @@ fn insert_request(
         return Ok(());
     }
     diagnostics.flush()?;
-    let (report, apart) = {
-        let mut core = lock(core);
-        (core.enter_object()?, core.begin_apart())
-    };
+    let report = lock(core).enter_object()?;
     let mut pos = 0usize;
     let mut next_post = 0usize;
     let mut result = Ok(());
@@ -5105,7 +5067,6 @@ fn insert_request(
         }
         other => other,
     };
-    core.end_apart(apart);
     let left = core.leave_object(report);
     resolved.and(left)
 }

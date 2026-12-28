@@ -3768,6 +3768,38 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "a subject id that finds several -subject Bioseqs, next to one that names none",
     },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_gd_0sh1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_gew_17sq_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ocw_17sq_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_on_0sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where several -subject Bioseqs hold a subject id of the report",
+    },
     // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
     // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
     // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).

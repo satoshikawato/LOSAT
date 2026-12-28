@@ -1,0 +1,90 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           5 sequences; 2,000 total letters
+
+
+
+Query= AB000014.1 t2
+
+Length=400
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AB000014.1 t2                                                         217      217    30%    1e-60  99%       
+
+
+
+AB000014.1  161  CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+AB000014.1  161  ............................................................  220
+
+AB000014.1  221  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC  280
+AB000014.1  221  ............................................................  280
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 128700
+
+
+Query= AB000013.2 t1
+
+Length=400
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AB000013.2 t1                                                         217      814    55%    1e-60  99%       
+
+
+
+AB000013.2  1    TTGCCTATCCGCTGGCGAGAAGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTC  60
+AB000013.2  101  CGCAG.TGGGTA.T.TCC..GCAATCC.CTATCCT.A...CGACACGGTCT.GTGCCCA.  160
+
+AB000013.2  61   AATGAGACAAAGTCGAGACAAGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGA  120
+AB000013.2  161                                          .AT.TACT.TA..GAGA.AT  180
+AB000013.2  101                                          ....................  120
+AB000013.2  161  C..ATACTGT.A.GAGACATT.GATT.GCCA.C..TGT.AA..GCCGCCA.T.CTAGA..  220
+AB000014.1  101                                          ....................  120
+
+AB000013.2  121  GCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCACCATATACTGTAATGAGACAT  180
+AB000013.2  181  TGG..TT..C.G.AA.GTTAA.CGC..CCA.TTCTAGAGATT..GGT..G.GGTG.TGG.  240
+AB000013.2  121  ............................................................  180
+AB000014.1  121  .................C..........................................  180
+
+AB000013.2  181  TGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+AB000013.2  241  C.ACGACTGTG.TT.GTCGTG....T.G..CCCAATTG.C  280
+AB000013.2  181  ........................................  220
+AB000014.1  181  ........................................  220
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 128700
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 2,000
+  Number of sequences in database:  5
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

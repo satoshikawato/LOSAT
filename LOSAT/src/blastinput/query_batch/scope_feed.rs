@@ -235,9 +235,12 @@ impl QueryScopes {
             log.note_made(form, batch);
         }
         log.begin_batch(self.batch_starts.len() + 1);
-        (asks.loaded)(&mut |id, _| {
+        (asks.loaded)(&mut |id, sure| {
             if let Some(form) = form_of(id) {
-                log.note_loaded(&form);
+                match sure {
+                    true => log.note_loaded(&form),
+                    false => log.may_be_made(&form),
+                }
             }
         });
         self.log_feed = Some(Box::new(feed));
@@ -537,6 +540,24 @@ impl QueryScopes {
         let warnings = super::dust_binds::report_warnings(&log, asked, self.program);
         self.adding.log = Some(log);
         warnings
+    }
+
+    /// The run ends: its formatter writes the held reports (`Reports::make_held`). The warnings of
+    /// its scope then.
+    pub(crate) fn end_reports(&mut self) -> Vec<u8> {
+        if !self.follows_reports() {
+            return Vec::new();
+        }
+        let (Some(log), Some(feed)) =
+            (self.adding.log.as_deref_mut(), self.log_feed.as_deref_mut())
+        else {
+            return Vec::new();
+        };
+        if let Some(first) = feed.reports.first_mut() {
+            first.make_held(log, &|_| None);
+        }
+        let asked = log.take_asked();
+        super::dust_binds::report_warnings(log, asked, self.program)
     }
 
     /// `told` by the scope's numbers.

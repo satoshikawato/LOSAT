@@ -1,1 +1,427 @@
 //! Tests of `query_batch::scope_feed`.
+
+use super::super::{
+    none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, ToldLines,
+    ToldResults,
+};
+use super::{header_ids, Headers};
+use crate::algorithm::common::database::ReportedHeader;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::seq_range::SequenceRange;
+use crate::report::db_subject::ParsedSubject;
+use crate::report::lookup_order::{CallShape, Lookups};
+use crate::seqid::id_scope::{IdScope, RecordMark};
+use std::sync::Arc;
+
+/// A query or a `-subject` record or database sequence of a run: its ids, whether it has a title,
+/// its letters and whether DUST masks them, and the records that its report shows as hits.
+#[derive(Clone, Debug)]
+struct Case {
+    ids: String,
+    titled: bool,
+    length: usize,
+    masked: bool,
+    hits: Vec<u32>,
+}
+
+/// A record `ids` without a title, of `length` letters.
+fn untitled(ids: &str, length: usize, hits: &[u32]) -> Case {
+    Case {
+        ids: ids.to_owned(),
+        titled: false,
+        length,
+        masked: false,
+        hits: hits.to_vec(),
+    }
+}
+
+fn titled(ids: &str, length: usize, hits: &[u32]) -> Case {
+    Case {
+        titled: true,
+        ..untitled(ids, length, hits)
+    }
+}
+
+/// DUST's stand-in: it masks a run of four A.
+fn masks(letters: &[u8]) -> bool {
+    letters.windows(4).any(|four| four == b"AAAA")
+}
+
+/// The records `cases`, each with a title of its own.
+fn records(cases: &[Case], title: &str) -> Vec<FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let mut fasta = String::new();
+    for (at, case) in cases.iter().enumerate() {
+        let title = match case.titled {
+            true => format!(" {title}{at}"),
+            false => String::new(),
+        };
+        let letters = if case.masked { "AAAA" } else { "ACGT" };
+        let letters = &letters.repeat(case.length / 4 + 1)[..case.length];
+        fasta.push_str(&format!(">{}{title}\n{letters}\n", case.ids));
+    }
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+    read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+/// A run of a program that reads its batches after the reports of those before.
+struct Run<'c> {
+    outfmts: &'c [i32],
+    /// With `-subject`, else a database of `subjects`.
+    subject: bool,
+    dust: bool,
+    batch_size: u32,
+    range: Option<(usize, usize)>,
+    queries: &'c [Case],
+    subjects: &'c [Case],
+}
+
+/// How LOSAT reads the queries of a run: by input record the query that each is read as, up to the
+/// first record of a refused batch, with its refusal; the warnings of NCBI's scope.
+struct Read {
+    queries: Vec<usize>,
+    refused: Option<(std::ops::Range<usize>, String)>,
+    warnings: String,
+}
+
+fn read(run: &Run<'_>) -> Read {
+    let queries = records(run.queries, "q");
+    let subjects = records(run.subjects, "s");
+    let id_scope = IdScope::new();
+    let of_role = |record: &FastaRecord, role: &str| {
+        let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
+        id_scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
+    };
+    queries.iter().for_each(|record| of_role(record, "query"));
+    let mut headers = Headers::new();
+    for (index, record) in (0..).zip(&subjects) {
+        if run.subject {
+            of_role(record, "subject");
+        } else {
+            let subject = ParsedSubject::of_record(record.believed().unwrap(), &record.title);
+            headers.insert(index, ReportedHeader::Parsed(Arc::new(subject)));
+        }
+    }
+    let shape = CallShape {
+        subject: run.subject,
+        iterative: false,
+        archive_after_prefetch: false,
+        sorted: false,
+    };
+    let outfmts = run.outfmts.iter().map(|outfmt| outfmt.to_string());
+    let orders = Lookups::of_call(outfmts, shape);
+    let earlier = |wanted: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
+        (wanted.iter())
+            .map(|&at| EarlierQuery::of(&queries[at], masked))
+            .collect()
+    };
+    let asks = DustAsks {
+        masks: if run.dust { Some(&masks) } else { None },
+        requested: false,
+        archive: false,
+        earlier: &earlier,
+        subjects: if run.subject { &subjects[..] } else { &[] },
+        id_scope: run.subject.then_some(&id_scope),
+        orders: &orders,
+        loaded: &none_loaded,
+    };
+    let span = QueryScopeSpan::of(run.subject, run.outfmts.contains(&5));
+    let range = run.range.map(|(from, to)| SequenceRange { from, to });
+    // BLASTN reads an accession alone beside a version of it as no other program does.
+    let program = if run.dust { "BLASTN" } else { "TBLASTX" };
+    let mut scopes = QueryScopes::new(span, program)
+        .with_batch_starts(true)
+        .with_query_range(range);
+    if !run.subject {
+        scopes = scopes.with_whole_run_of(&queries);
+    }
+    let skipped: Vec<bool> = (queries.iter())
+        .map(|record| {
+            run.range
+                .is_some_and(|(from, _)| from >= record.seq().len())
+        })
+        .collect();
+    let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
+    let searched: Vec<usize> = (0..queries.len()).filter(|&at| !skipped[at]).collect();
+    let mut count = BatchCount::of(Some(&scopes));
+    let (mut start, mut first) = (0, 0);
+    let mut warnings = Vec::new();
+    let mut refused = None;
+    while start < queries.len() {
+        let (end, _) = BatchCount::next_dusted_batch(
+            Some(&mut scopes),
+            count.as_mut(),
+            &|record| queries[record].believed_shared(),
+            (&lengths, &skipped),
+            start,
+            run.batch_size,
+            Some(&asks),
+        );
+        let mut counted = count.as_mut().unwrap().take_counted();
+        let batch = &queries[start..end];
+        warnings.extend(scopes.bind_dusted(&mut counted, batch, &skipped[start..end], &asks));
+        let added = scopes.add_counted_batch(batch, &skipped[start..end], first, Some(counted));
+        if let Err(refusal) = added {
+            refused = Some((start..end, refusal.to_string()));
+            break;
+        }
+        let of_batch = first..first + skipped[start..end].iter().filter(|&&skips| !skips).count();
+        first = of_batch.end;
+        let hits = of_batch.map(|query| (query, run.queries[searched[query]].hits.clone()));
+        let lines = ToldLines {
+            descriptions: 500,
+            alignments: 250,
+            sorted: false,
+        };
+        let results = scopes.told_queries(hits, (!run.subject).then_some(&headers), lines);
+        let told = ToldResults {
+            results,
+            ids: &header_ids(&headers),
+            prefetch: (None, 1),
+        };
+        warnings.extend(scopes.tell_reports(&asks, &[told]));
+        start = end;
+    }
+    if refused.is_none() {
+        warnings.extend(scopes.end_reports());
+    }
+    let mut read: Vec<usize> = (0..queries.len()).collect();
+    for &(query, repeat) in QueryScopes::repeats_in(Some(&scopes), 0..queries.len()) {
+        read[searched[query]] = repeat.first_input;
+    }
+    Read {
+        queries: read,
+        refused,
+        warnings: String::from_utf8(warnings).unwrap(),
+    }
+}
+
+/// The run of a line of `scope_feed_cases.txt` with the record that NCBI reads each query as.
+fn parse(line: &str) -> (Vec<Case>, Vec<Case>, Vec<String>) {
+    let (mut queries, mut subjects, mut expected) = (Vec::new(), Vec::new(), Vec::new());
+    for field in line.split('\t').skip(1) {
+        let parts: Vec<&str> = field.split(' ').collect();
+        let case = |masked: bool, hits: &str| Case {
+            ids: parts[1].to_owned(),
+            titled: parts[2] == "t",
+            length: parts[3].parse().unwrap(),
+            masked,
+            hits: hits.split(',').filter_map(|hit| hit.parse().ok()).collect(),
+        };
+        match parts[0] {
+            "q" => queries.push(case(parts[4] == "m", parts[5])),
+            "s" => subjects.push(case(false, "")),
+            _ => expected = parts[1..].iter().map(|&of| of.to_owned()).collect(),
+        }
+    }
+    (queries, subjects, expected)
+}
+
+// Runs as review RVD2's simulator of NCBI's lookups plays them (`sim3.py`, which agrees with 2,129
+// runs of NCBI BLAST+ 2.17.0 over every format; the cases are `h/lead150/ST3C/p/gen3.py`'s), one a
+// line: `<outfmt> <-subject|-db> <batch size> <-query_loc> <d: DUST>`, the queries (their ids, `t`
+// with a title, letters, `m` where DUST masks them, their hits), the `-subject` records or the
+// database's sequences, and what NCBI's scope reads each query as: `q0` and so on, `.` for one
+// that the range skips, and `s0` for a record or a sequence, of which LOSAT refuses the batch.
+#[test]
+fn later_queries_are_read_as_ncbis_scope_reads_them_after_the_reports() {
+    let mut wrong = Vec::new();
+    for (at, line) in include_str!("scope_feed_cases.txt").lines().enumerate() {
+        let (queries, subjects, expected) = parse(line);
+        let head: Vec<&str> = line.split('\t').next().unwrap().split(' ').collect();
+        let range = (head[3].split_once('-'))
+            .filter(|(from, _)| !from.is_empty())
+            .map(|(from, to)| (from.parse().unwrap(), to.parse().unwrap()));
+        let found = read(&Run {
+            outfmts: &[head[0].parse().unwrap()],
+            subject: head[1] == "-subject",
+            dust: head[4] == "d",
+            batch_size: head[2].parse().unwrap(),
+            range,
+            queries: &queries,
+            subjects: &subjects,
+        });
+        let refuses = expected.iter().position(|of| of.starts_with('s'));
+        let read_to = refuses.unwrap_or(expected.len());
+        let refused = (found.refused.as_ref()).map(|(batch, _)| batch.clone());
+        let as_told = match (refuses, &refused) {
+            (None, None) => true,
+            (Some(at), Some(batch)) => batch.contains(&at),
+            _ => false,
+        };
+        let known = refused.map_or(read_to, |batch| batch.start.min(read_to));
+        let same = (expected[..known].iter().zip(&found.queries).enumerate())
+            .all(|(at, (of, &read))| of == "." && read == at || *of == format!("q{read}"));
+        if !(as_told && same) {
+            wrong.push(format!(
+                "{at}: {line}\n    {:?} {:?}",
+                found.queries, found.refused
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+fn two(first: Case, second: Case) -> [Case; 2] {
+    [first, second]
+}
+
+/// `read` of a `-subject` run without DUST whose batches hold one query each.
+fn read_subject(outfmts: &[i32], queries: &[Case], subjects: &[Case]) -> Read {
+    read(&Run {
+        outfmts,
+        subject: true,
+        dust: false,
+        batch_size: 1,
+        range: None,
+        queries,
+        subjects,
+    })
+}
+
+// Review RVD2 V13: the formats of one call read a later query alike, or the call is refused at the
+// first query whose accession their reports left otherwise: `gb|X.1|` after the untitled
+// `gb|X.1|KCNA` is that one in outfmt 5 at once, in 13 to 16 one batch later, in the tables never. A
+// query of another accession, or of an id that every format looked up alike, is read on.
+#[test]
+fn formats_that_read_a_later_query_otherwise_are_refused_at_it() {
+    let named = || untitled("gb|KCW99999.1|KCNA", 60, &[]);
+    let bare = || titled("gb|KCW99999.1|", 50, &[]);
+    let other = || titled("lcl|o", 55, &[]);
+    let subjects = [titled("lcl|s", 70, &[])];
+    let pair = two(named(), bare());
+    assert_eq!(read_subject(&[5], &pair, &subjects).queries, [0, 0]);
+    for outfmts in [&[6][..], &[7, 10], &[15], &[0], &[18, 11]] {
+        let found = read_subject(outfmts, &pair, &subjects);
+        assert_eq!((found.queries, found.refused), (vec![0, 1], None));
+    }
+    let spaced = [named(), other(), bare()];
+    assert_eq!(read_subject(&[15], &spaced, &subjects).queries, [0, 1, 0]);
+    let refused = |outfmts: &[i32], queries: &[Case]| {
+        let found = read_subject(outfmts, queries, &subjects);
+        found.refused.map(|(batch, text)| {
+            assert!(text.contains("taken for another record"), "{text}");
+            batch.start
+        })
+    };
+    for outfmts in [&[5, 6][..], &[6, 5], &[15, 5], &[0, 5, 6]] {
+        assert_eq!(refused(outfmts, &pair), Some(1), "{outfmts:?}");
+        assert_eq!(refused(outfmts, &spaced), Some(2), "{outfmts:?}");
+        // The first query's own id again, and other accessions.
+        let again = [named(), named(), titled("gb|KCW88888.1|", 40, &[])];
+        assert_eq!(refused(outfmts, &again), None, "{outfmts:?}");
+        // With a title on the first nothing is bound.
+        let with_title = [titled("gb|KCW99999.1|KCNA", 60, &[]), bare()];
+        assert_eq!(refused(outfmts, &with_title), None, "{outfmts:?}");
+        // A record found as the first query has the log follow the run from the start.
+        let same = [titled("gb|KCW99999.1|KCNA", 70, &[])];
+        let found = read_subject(outfmts, &again, &same);
+        assert_eq!((found.queries, found.refused), (vec![0, 0, 2], None));
+    }
+}
+
+// Review RVD2 V3: outfmt 5 and 13 to 16 look up and title the first query of the batch whose id
+// matches the result's own: behind the titled `gb|X.1|KCNA` the untitled `gb|X.1|` binds nothing, and
+// alone in its batch it does. V2: the report of outfmt 13 to 16 is made by the first result that
+// does not join it, after its own batch's set-up.
+#[test]
+fn a_shown_query_is_titled_and_a_held_report_later() {
+    let run = |outfmt: i32, batch_size: u32, queries: &[Case]| {
+        read(&Run {
+            outfmts: &[outfmt],
+            subject: true,
+            dust: false,
+            batch_size,
+            range: None,
+            queries,
+            subjects: &[titled("lcl|s", 70, &[])],
+        })
+        .queries
+    };
+    let queries = [
+        titled("gb|KCW99999.1|KCNA", 60, &[]),
+        untitled("gb|KCW99999.1|KCNB", 55, &[]),
+        titled("gb|KCW99999.1|", 50, &[]),
+    ];
+    assert_eq!(run(5, 115, &queries), [0, 1, 2]);
+    assert_eq!(run(5, 1, &queries), [0, 1, 1]);
+    let queries = [
+        untitled("gb|KCW99999.1|KCNA", 60, &[]),
+        titled("lcl|a", 55, &[]),
+        titled("gb|KCW99999.1|", 50, &[]),
+        titled("lcl|b", 45, &[]),
+        titled("gb|KCW99999.1|", 40, &[]),
+    ];
+    assert_eq!(run(15, 1, &queries), [0, 1, 0, 3, 0]);
+    // The third query is set up before the report that the second one's result makes.
+    assert_eq!(run(15, 60, &queries), [0, 1, 2, 3, 2]);
+    // What joins the held report leaves it held.
+    let joined = [
+        queries[0].clone(),
+        titled("gb|KCW99999.1|KCNB", 55, &[]),
+        queries[2].clone(),
+    ];
+    assert_eq!(run(15, 1, &joined), [0, 1, 2]);
+}
+
+// G4 (review RVD V7): the title of an untitled `-subject` record `gb|X.1|KCNA` binds the accession
+// alone, which no lookup of the record's own ids shows: the later query `gb|X|` is then the
+// record, and refused; where no report titles the record, or the record has a title, or no handle
+// `gb|X|` exists (an accession that does not pack before its query is read), it is itself.
+#[test]
+fn a_record_whose_title_binds_a_querys_accession_alone_is_refused() {
+    let queries =
+        |alone: &str, hits: &[u32]| two(titled("lcl|a", 60, hits), titled(alone, 50, &[]));
+    let record = |ids: &str, has_title: bool| match has_title {
+        true => [titled(ids, 70, &[])],
+        false => [untitled(ids, 70, &[])],
+    };
+    let refused = |outfmt: i32, queries: &[Case], subjects: &[Case]| {
+        read_subject(&[outfmt], queries, subjects).refused.is_some()
+    };
+    let (ids, alone) = ("gb|KCW99999.1|KCNA", "gb|KCW99999|");
+    let mut hit = queries(alone, &[0]).to_vec();
+    // Another accession of the prefix without a version makes the handle.
+    hit[0].ids = "gi|7|gb|KCW55555|".to_owned();
+    for outfmt in [0, 5, 18] {
+        assert!(refused(outfmt, &hit, &record(ids, false)), "{outfmt}");
+        assert!(!refused(outfmt, &hit, &record(ids, true)), "{outfmt}");
+        let mut unhit = hit.clone();
+        unhit[0].hits.clear();
+        assert!(!refused(outfmt, &unhit, &record(ids, false)), "{outfmt}");
+    }
+    for outfmt in [1, 6, 7, 8, 11, 17] {
+        let lines = outfmt == 1;
+        assert_eq!(refused(outfmt, &hit, &record(ids, false)), lines);
+    }
+    // One batch later in outfmt 13 to 16.
+    assert!(!refused(15, &hit, &record(ids, false)));
+    let spaced = [hit[0].clone(), titled("lcl|b", 55, &[]), hit[1].clone()];
+    assert!(refused(15, &spaced, &record(ids, false)));
+    // The handle does not exist when the title is made.
+    assert!(!refused(5, &queries(alone, &[0]), &record(ids, false)));
+}
+
+// NCBI's warning of a synonym that is another record's, which the reports write (row 11a of
+// `h/lead148/PPOD/LOOKUPS.md`), after the batch's own; of the last held report, at the run's end.
+#[test]
+fn a_title_warns_of_a_synonym_that_is_another_records() {
+    let queries = two(
+        titled("gb|KCW99999.1|", 60, &[]),
+        untitled("gb|KCW99999.1|KCNA", 50, &[]),
+    );
+    let lines = "Warning: (1202.17) [tblastx] Seq-id synonyms: Bioseq[gb|KCW99999.1|KCNA]: id \
+        gb|KCW99999.1| is resolved to another Bioseq[gb|KCW99999.1|]\n"
+        .repeat(2);
+    let subjects = [titled("lcl|s", 70, &[])];
+    let warnings = |outfmt: i32| read_subject(&[outfmt], &queries, &subjects).warnings;
+    assert_eq!(warnings(5), lines);
+    // The held report of both shows the first alone.
+    assert_eq!(warnings(15), "");
+    assert_eq!(warnings(6), "");
+    let [first, second] = queries;
+    let spaced = [first, titled("lcl|o", 55, &[]), second];
+    let found = read_subject(&[15], &spaced, &subjects);
+    assert_eq!(found.warnings, lines, "at the run's end");
+}

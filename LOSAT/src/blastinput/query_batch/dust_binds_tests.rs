@@ -1,4 +1,7 @@
-use super::super::{BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, RepeatQuery};
+use super::super::{
+    none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, RepeatQuery,
+    ToldLines, ToldResults,
+};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
 
@@ -33,40 +36,72 @@ fn read_batches(
     batches: &[Vec<FastaRecord>],
     asks: (bool, bool),
 ) -> (Vec<usize>, Option<String>, String) {
-    read_beside(scopes, &[], batches, asks)
+    read_beside(scopes, (&[], None), batches, asks)
 }
 
-/// `read_batches` of a run whose `-subject` records are `subjects`.
+/// `read_batches` of a run whose `-subject` records are `subjects`. `hits`: those that the reports
+/// of each query, in the tables, show; `None` in a run that tells the scopes of none.
 fn read_beside(
     scopes: &mut QueryScopes,
-    subjects: &[FastaRecord],
+    (subjects, hits): (&[FastaRecord], Option<&[&[u32]]>),
     batches: &[Vec<FastaRecord>],
     (requested, archive): (bool, bool),
 ) -> (Vec<usize>, Option<String>, String) {
+    use crate::report::lookup_order::{CallShape, Lookups};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let queries: Vec<&FastaRecord> = batches.iter().flatten().collect();
+    let id_scope = IdScope::new();
+    let of_role = |record: &FastaRecord, role: &str| {
+        let mark = RecordMark::new(&record.title, false, record.seq(), std::iter::empty());
+        id_scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
+    };
+    queries.iter().for_each(|record| of_role(record, "query"));
+    subjects
+        .iter()
+        .for_each(|record| of_role(record, "subject"));
+    let shape = CallShape {
+        subject: true,
+        iterative: false,
+        archive_after_prefetch: false,
+        sorted: false,
+    };
+    let orders = hits.map_or_else(Vec::new, |_| vec![Lookups::of(6, shape)]);
     let mut warnings = Vec::new();
     let earlier = |wanted: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
-        let query = |&record: &usize| {
-            let record = batches.iter().flatten().nth(record)?;
-            Some(EarlierQuery {
-                ids: record.believed_shared()?,
-                masked: masked(record.seq()),
-            })
-        };
+        let query = |&record: &usize| EarlierQuery::of(queries.get(record)?, masked);
         wanted.iter().map(query).collect::<Vec<_>>()
     };
     let asks = DustAsks {
-        masks: &masks,
+        masks: Some(&masks),
         requested,
         archive,
         earlier: &earlier,
         subjects,
-        database: false,
-        subject_found: !subjects.is_empty(),
+        id_scope: Some(&id_scope),
+        orders: &orders,
+        loaded: &none_loaded,
     };
+    let believed = |record: usize| queries[record].believed_shared();
+    scopes.open_log(&asks, &believed, queries.len());
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
     let mut first = 0;
+    let mut before = 0..0;
     for batch in batches {
+        if let Some(hits) = hits.filter(|_| !before.is_empty()) {
+            let lines = ToldLines {
+                descriptions: 500,
+                alignments: 250,
+                sorted: false,
+            };
+            let queries = before.map(|query| (query, hits[query].to_vec()));
+            let told = ToldResults {
+                results: scopes.told_queries(queries, None, lines),
+                ids: &|_| None,
+                prefetch: (None, 1),
+            };
+            warnings.extend(scopes.tell_reports(&asks, &[told]));
+        }
         letters.extend(scopes.count_dusted(&mut count, &asks, |count, scopes| {
             let mut letters = Vec::new();
             for record in batch {
@@ -87,7 +122,9 @@ fn read_beside(
             let warnings = String::from_utf8(warnings).unwrap();
             return (letters, Some(refusal.to_string()), warnings);
         }
+        let start = first;
         first += skipped.iter().filter(|&&skips| !skips).count();
+        before = start..first;
     }
     (letters, None, String::from_utf8(warnings).unwrap())
 }
@@ -280,11 +317,12 @@ fn the_search_tells_the_masks_of_the_queries_of_a_subject_record() {
     let subjects = nucleotides(b">gb|ZZZ91010.1|KCNB s\nACGTACGT\n");
     let batch = nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>lcl|o o\nACGT\n");
     let named = id("gb|ZZZ91010.1|KCNB");
+    let told = (&subjects[..], Some(&[&[][..]; 2][..]));
     for masked in [true, false] {
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
         let batches = [batch.clone()];
         assert_eq!(
-            read_beside(&mut scopes, &subjects, &batches, (false, false)).1,
+            read_beside(&mut scopes, told, &batches, (false, false)).1,
             None
         );
         assert!(scopes.defers());
@@ -296,7 +334,7 @@ fn the_search_tells_the_masks_of_the_queries_of_a_subject_record() {
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
     let batches = [batch, nucleotides(b">lcl|p p\nACGT\n")];
     assert_eq!(
-        read_beside(&mut scopes, &subjects, &batches, (false, false)).1,
+        read_beside(&mut scopes, told, &batches, (false, false)).1,
         None
     );
     assert!(scopes.dust_may_bind(&named));
@@ -527,20 +565,22 @@ fn dusts_bind_does_not_tell_the_reading_of_a_later_query_where_no_find_is_told()
 // Handles that a `-subject` record holds, or that another accession made, exist when DUST asks for
 // the synonyms of a batch's query (NCBI BLAST+ 2.17.0, `h/lead149/ST2B/p`): in the first batch each
 // is the masked query from then on; past it a report may have looked the record up before, which
-// the scopes do not know, so a later query of the record's id is refused.
+// the scopes know only where the reports are told: else a later query of the record's id is refused.
 #[test]
 fn a_later_query_is_the_masked_one_whose_synonym_existed_before_it() {
     let record = nucleotides(b">gb|ZZZ91010.1|KCNB s\nACGTT\n");
     let masked = ">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n";
-    let run = |subjects: &[FastaRecord], batches: &[&str]| {
+    let told = |subjects: &[FastaRecord], batches: &[&str], hits: Option<&[&[u32]]>| {
         let batches: Vec<_> = (batches.iter())
             .map(|batch| nucleotides(batch.as_bytes()))
             .collect();
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
-        let (letters, refusal, _) = read_beside(&mut scopes, subjects, &batches, (false, false));
+        let (letters, refusal, _) =
+            read_beside(&mut scopes, (subjects, hits), &batches, (false, false));
         let repeats = QueryScopes::repeats_in(Some(&scopes), 0..9).to_vec();
         (letters, refusal.is_some(), repeats)
     };
+    let run = |subjects: &[FastaRecord], batches: &[&str]| told(subjects, batches, None);
     let named = ">gb|ZZZ91010.1|KCNB b\nACGT\n";
     let first = |query| vec![(query, repeat_of(0, 10))];
     assert_eq!(
@@ -550,6 +590,14 @@ fn a_later_query_is_the_masked_one_whose_synonym_existed_before_it() {
     assert_eq!(run(&[], &[masked, named]), (vec![10, 4], false, vec![]));
     let other = ">lcl|o o\nACG\n";
     let (letters, refused, _) = run(&record, &[other, masked, named]);
+    assert_eq!((letters, refused), (vec![3, 10, 4], true));
+    // Told that no report showed the record, or that one did.
+    let batches = [other, masked, named];
+    assert_eq!(
+        told(&record, &batches, Some(&[&[], &[], &[]])),
+        (vec![3, 10, 10], false, vec![(2, repeat_of(1, 10))])
+    );
+    let (letters, refused, _) = told(&record, &batches, Some(&[&[0], &[], &[]]));
     assert_eq!((letters, refused), (vec![3, 10, 4], true));
     // The accession alone is refused, whether or not another accession made its handle.
     let bare = ">gb|ZZZ91010| b\nACGT\n";

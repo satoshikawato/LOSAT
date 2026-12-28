@@ -12495,7 +12495,7 @@ fn run_in_pool(
     };
     if !stream.acting() {
         reports(outputs)?;
-        return Ok(outputs.diagnostics.write_all(&asked_warnings)?);
+        return end_scope_reports(outputs, query_scopes.as_mut(), &asked_warnings);
     }
     // EXPERIMENT (LOSAT_X_RPTSTREAM): every batch's reports are written; the epilogs remain
     // (NCBI's `PrintEpilog` after its loop), written by the report code for no query, with
@@ -12526,7 +12526,20 @@ fn run_in_pool(
             None,
         )
     })?;
-    outputs.diagnostics.write_all(&asked_warnings)?;
+    end_scope_reports(outputs, query_scopes.as_mut(), &asked_warnings)
+}
+
+/// The end of the run for its scopes `scopes` (`QueryScopes::end_reports`): the warnings `asked`
+/// that NCBI's scope wrote in the reports of the last batch, and those of the reports held till now.
+fn end_scope_reports(
+    outputs: &mut ReportOutputs<'_>,
+    scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+    asked: &[u8],
+) -> Result<()> {
+    outputs.diagnostics.write_all(asked)?;
+    if let Some(scopes) = scopes {
+        outputs.diagnostics.write_all(&scopes.end_reports())?;
+    }
     Ok(())
 }
 

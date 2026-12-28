@@ -904,7 +904,8 @@ impl CountedBatch {
         let message = self.dusted_message(
             place,
             records,
-            "NCBI BLAST+'s BLASTN reads the later one as the earlier one, whose letters DUST masks",
+            "NCBI BLAST+ reads the later one as the earlier one where DUST masks that one or a report \
+             writes its title",
         );
         self.refusal.get_or_insert(message);
     }

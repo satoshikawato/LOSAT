@@ -6362,6 +6362,9 @@ fn run_batch_loop(
         return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
     }
     reports.write_batches(outputs, done, &warnings, true)?;
+    if let Some(scopes) = query_scopes.borrow_mut().as_mut() {
+        asked_warnings.extend(scopes.end_reports());
+    }
     Ok(outputs.diagnostics.write_all(&asked_warnings)?)
 }
 

@@ -496,6 +496,7 @@ impl ScopeLog {
         self.note_event('R', id);
         let form = form_of(id)?;
         self.exists(&form);
+        self.note_made(&form, self.batch);
         let answer = self.peek(id)?;
         if let Answer::Of(taken) = answer {
             if let Some(&at) = self.at.get(&taken) {

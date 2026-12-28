@@ -11019,22 +11019,18 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
                 .collect(),
         );
         let earlier = |wanted: &[usize], masked: &dyn Fn(&[u8]) -> bool| {
-            let query = |&item: &usize| {
-                Some(EarlierQuery {
-                    ids: queries[item].believed_shared()?,
-                    masked: masked(queries[item].seq()),
-                })
-            };
+            let query = |&item: &usize| EarlierQuery::of(&queries[item], masked);
             wanted.iter().map(query).collect::<Vec<_>>()
         };
         let asks = DustAsks {
-            masks: &|letters| letters == b"AAA",
+            masks: Some(&|letters| letters == b"AAA"),
             requested: false,
             archive: false,
             earlier: &earlier,
             subjects: &subjects,
-            database: false,
-            subject_found: true,
+            id_scope: None,
+            orders: &[],
+            loaded: &crate::blastinput::query_batch::none_loaded,
         };
         let lengths = vec![3; queries.len()];
         let skipped = vec![false; queries.len()];

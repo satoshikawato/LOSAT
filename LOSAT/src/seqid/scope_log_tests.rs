@@ -22,7 +22,7 @@ fn add(log: &mut ScopeLog, taken: Taken, ids: &str) {
         }
         log.note_made(&form, 1);
     }
-    log.add(taken, &ids);
+    log.add(taken, &ids, false);
 }
 
 fn shown(answer: Option<Answer>) -> String {
@@ -31,6 +31,7 @@ fn shown(answer: Option<Answer>) -> String {
         Some(Answer::Untold) => "?".to_owned(),
         Some(Answer::Of(Taken::Query(number))) => format!("q{number}"),
         Some(Answer::Of(Taken::Record(index))) => format!("s{index}"),
+        Some(Answer::Of(Taken::Sequence(ordinal))) => format!("d{ordinal}"),
     }
 }
 
@@ -130,39 +131,140 @@ fn a_synonym_that_a_report_may_have_resolved_before_is_untold() {
     log.begin_batch(2);
     query(&mut log, 1, named);
     assert!(log.take_asked().unexplained);
+    // Of a run whose reports are told, both are the later query.
+    for (record, first) in [(record, "lcl|o"), ("lcl|s", "gi|5|gb|KCW99999.1|KCNC")] {
+        let mut log = beside(record, first);
+        log.of_run(false, true, false);
+        log.look_up(&believed(first).best);
+        log.begin_batch(2);
+        query(&mut log, 1, named);
+        let held = if first == "lcl|o" {
+            record
+        } else {
+            "gb|KCW99999.1|KCNC"
+        };
+        assert_eq!(log.takes(&form(held)), Some(1), "{held}");
+        assert!(!log.take_asked().unexplained);
+    }
 }
 
 // The accession alone (`gb|X|`) exists once an accession with its prefix and number of digits was
-// read without a version, in any record of the process: not known where a loaded database sequence
-// or an earlier call of the run may have made it.
+// read without a version, in any record of the process: not known where a database sequence loaded
+// for a batch before the caller tells which, or an earlier call of the run, may have made it. The
+// readers of BLASTN are not told of it as a synonym.
 #[test]
 fn the_accession_alone_exists_by_another_of_its_prefix_and_digits() {
     let bare = form("gb|KCW99999|");
-    let asked = |others: bool, loads: bool, batch: usize, made: &str| {
-        let mut log = ScopeLog::default();
-        log.of_run(others, loads);
-        log.note_made(&form(made), 0);
-        log.begin_batch(batch);
-        add(&mut log, Taken::Query(0), "gb|KCW99999.1|KCNA");
-        log.ask_synonyms(Taken::Query(0));
-        assert_eq!(log.takes(&bare), None, "not told");
-        (log.resolved_by(&bare, batch), log.may_be_bound(&bare))
+    let asked = |others: bool, batch: usize, make: &dyn Fn(&mut ScopeLog)| {
+        let mut found = Vec::new();
+        for blastn in [true, false] {
+            let mut log = ScopeLog::default();
+            log.of_run(others, true, blastn);
+            make(&mut log);
+            log.begin_batch(batch);
+            add(&mut log, Taken::Query(0), "gb|KCW99999.1|KCNA");
+            log.ask_synonyms(Taken::Query(0));
+            let resolved = log.resolved_by(&bare, batch);
+            assert_eq!(log.takes(&bare), resolved.filter(|_| !blastn));
+            found.push((resolved, log.may_be_bound(&bare)));
+        }
+        assert_eq!(found[0], found[1]);
+        found[0]
     };
-    assert_eq!(asked(false, false, 1, "emb|KCW55555|"), (Some(0), true));
+    let made = |id: &str| asked(false, 1, &|log| log.note_made(&form(id), 0));
+    assert_eq!(made("emb|KCW55555|"), (Some(0), true));
     for unlike in [
         "gb|KCW55555.1|",
         "gb|KCW55555|A",
         "gb|KCW555555|",
         "ref|KCW55555|",
     ] {
-        assert_eq!(asked(false, false, 1, unlike), (None, false), "{unlike}");
+        assert_eq!(made(unlike), (None, false), "{unlike}");
     }
-    assert_eq!(asked(false, true, 1, "gb|KCW55555|"), (Some(0), true));
-    for (others, loads, batch) in [(false, true, 2), (true, false, 1)] {
-        for made in ["gb|KCW55555|", "lcl|o"] {
-            assert_eq!(asked(others, loads, batch, made), (None, true));
-        }
-    }
+    let other = form("gb|KCW55555|");
+    let loaded = |log: &mut ScopeLog| {
+        log.begin_batch(3);
+        log.note_loaded(&other);
+    };
+    assert_eq!(asked(false, 3, &loaded), (Some(0), true));
+    assert_eq!(asked(false, 2, &loaded), (None, true), "by batch 3");
+    let maybe = |log: &mut ScopeLog| log.may_be_made(&other);
+    assert_eq!(asked(false, 1, &maybe), (None, true));
+    assert_eq!(asked(true, 1, &|_| {}), (None, true), "a call before");
+    assert_eq!(
+        asked(true, 1, &|log| log.note_made(&other, 0)),
+        (Some(0), true)
+    );
+}
+
+// A loaded sequence is found after the queries and the `-subject` records, by its ids of the
+// accessions that the log follows; the others make their infos alone. A title made of a record
+// without one binds its synonyms, once; one that a report may make leaves them untold; that of a
+// titled record, or of a sequence, binds none.
+#[test]
+fn a_sequence_is_found_last_and_a_title_made_binds_the_synonyms() {
+    let named = "gb|KCW99999.1|KCNA";
+    let (bare, versionless) = ("gb|KCW99999.1|", "gb|KCW99999|");
+    let best = |id: &str| believed(id).best.clone();
+    let mut log = beside("lcl|s", named);
+    let sequence = believed("gb|KCW99999.1|KCNB|gb|KCW55555|");
+    log.load(Taken::Sequence(7), &sequence);
+    assert!(log.holds(Taken::Sequence(7)) && log.follows_sequence(&sequence.ids));
+    assert!(!log.follows_sequence(&believed("lcl|x").ids));
+    assert_eq!(
+        shown(log.look_up(&best("gb|KCW99999.1|KCNB"))),
+        "q0",
+        "weakly"
+    );
+    assert_eq!(shown(log.peek(&best("gb|KCW55555|"))), "-", "not followed");
+    let mut log = beside("lcl|s", "gb|KCW99999.2|");
+    log.load(Taken::Sequence(7), &believed(named));
+    assert_eq!(shown(log.look_up(&best(named))), "d7");
+    log.title(Taken::Sequence(7), true);
+    assert_eq!(
+        shown(log.look_up(&best(bare))),
+        "d7",
+        "by a lookup of its own"
+    );
+    assert!(!log.binds());
+
+    let untitled = |sure: Option<bool>| {
+        let mut log = ScopeLog::default();
+        log.begin_batch(1);
+        log.of_run(false, true, false);
+        log.note_made(&form("gb|KCW55555|"), 0);
+        log.cover(&super::link_key(&form(named)));
+        log.add(Taken::Query(0), &believed(named), sure.is_some());
+        log.look_up(&best(named));
+        log.title(Taken::Query(0), sure.unwrap_or(true));
+        log.title(Taken::Query(0), true);
+        [bare, versionless].map(|id| (log.takes(&form(id)), log.may_be_bound(&form(id))))
+    };
+    assert_eq!(untitled(None), [(None, false); 2]);
+    assert_eq!(untitled(Some(true)), [(Some(0), true); 2]);
+    assert_eq!(untitled(Some(false)), [(None, true); 2]);
+}
+
+// Two logs of one scope whose reports asked in other orders part in the accessions of which a handle
+// or an asking for synonyms differs, and tell the handles of those that both resolved alike.
+#[test]
+fn two_logs_are_apart_where_a_later_query_may_be_read_otherwise() {
+    let named = "gb|KCW99999.1|KCNA";
+    let mut log = beside("lcl|s", named);
+    let other = believed("gb|KCW88888.1|KCNA");
+    add(&mut log, Taken::Query(1), "gb|KCW88888.1|KCNA");
+    log.look_up(&believed(named).best);
+    let mut own = log.clone();
+    assert!(log.apart(&own).is_empty());
+    own.ask_synonyms(Taken::Query(0));
+    let apart = log.apart(&own);
+    let key = super::link_key(&form(named));
+    assert_eq!(apart.keys().collect::<Vec<_>>(), [&key]);
+    assert_eq!(apart[&key].iter().collect::<Vec<_>>(), [&form(named)]);
+    log.ask_synonyms(Taken::Query(0));
+    assert!(log.apart(&own).is_empty());
+    log.look_up(&other.best);
+    assert_eq!(log.apart(&own).len(), 1, "looked up in one alone");
 }
 
 // A query of a batch before that is not at hand but for its handles: what its synonyms bound, if

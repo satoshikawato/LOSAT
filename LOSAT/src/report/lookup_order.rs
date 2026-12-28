@@ -286,7 +286,7 @@ impl Reports {
                 look_up_query(log, result.query);
                 self.write_lines(log, result, ids);
                 for hit in result.hits.iter().filter(|hit| hit.reported) {
-                    let found = look_up(log, hit.subject, ids);
+                    let found = look_up_written(log, hit.subject, hit.aligned, ids);
                     if headings {
                         self.write_title(log, found, hit.aligned, result);
                     }
@@ -361,7 +361,8 @@ impl Reports {
     fn write_lines(&self, log: &mut ScopeLog, result: &QueryResult, ids: &SequenceIds<'_>) {
         let lines = |hit: &&Hit| hit.reported && hit.line != Described::No;
         for hit in result.hits.iter().filter(lines) {
-            let Some(Answer::Of(of)) = look_up(log, hit.subject, ids) else {
+            let found = look_up_written(log, hit.subject, hit.line, ids);
+            let Some(Answer::Of(of)) = found else {
                 continue;
             };
             let Some(display) = display_id(log, of) else {
@@ -370,11 +371,7 @@ impl Reports {
             let sure = hit.line == Described::Yes && self.in_order(result);
             let titled = match sure {
                 true => log.look_up(&display),
-                false => {
-                    let found = log.peek(&display);
-                    log.may_look_up(&display);
-                    found
-                }
+                false => may_look_up(log, &display),
             };
             self.write_title(log, titled, hit.line, result);
         }
@@ -425,17 +422,45 @@ fn load(log: &mut ScopeLog, subject: Taken, ids: &SequenceIds<'_>) {
     }
 }
 
+/// The Seq-align id of the hit `subject`.
+fn align_id(log: &ScopeLog, subject: Taken, ids: &SequenceIds<'_>) -> Option<ParsedSeqId> {
+    best_id(log, subject).or_else(|| match subject {
+        // A sequence that a query is found for.
+        Taken::Sequence(ordinal) => Some(ids(ordinal)?.best.clone()),
+        _ => None,
+    })
+}
+
 /// The lookup of the hit `subject` by its Seq-align id: what it finds, a sequence that nothing
 /// found before loaded as itself.
 fn look_up(log: &mut ScopeLog, subject: Taken, ids: &SequenceIds<'_>) -> Option<Answer> {
     load(log, subject, ids);
-    let best = match (best_id(log, subject), subject) {
-        (Some(best), _) => best,
-        // A sequence that a query is found for.
-        (None, Taken::Sequence(ordinal)) => ids(ordinal)?.best.clone(),
-        (None, _) => return None,
-    };
+    let best = align_id(log, subject, ids)?;
     log.look_up(&best)
+}
+
+/// `look_up` for what a report writes of the hit (`written`: a description line or an alignment).
+fn look_up_written(
+    log: &mut ScopeLog,
+    subject: Taken,
+    written: Described,
+    ids: &SequenceIds<'_>,
+) -> Option<Answer> {
+    match written {
+        Described::Yes => look_up(log, subject, ids),
+        Described::Maybe => {
+            let best = align_id(log, subject, ids)?;
+            may_look_up(log, &best)
+        }
+        Described::No => None,
+    }
+}
+
+/// A lookup of `id` that the report may make: what it finds.
+fn may_look_up(log: &mut ScopeLog, id: &ParsedSeqId) -> Option<Answer> {
+    let found = log.peek(id);
+    log.may_look_up(id);
+    found
 }
 
 /// The lookup of the query `query` by its Seq-loc id; `None` for one that the log does not hold.

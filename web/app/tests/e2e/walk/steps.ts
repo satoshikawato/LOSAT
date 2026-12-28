@@ -1230,8 +1230,9 @@ function runNative(directory: string, words: readonly string[], rename: (word: s
 /**
  * Runs each command of run `run` (format → its words, as the page shows them: `runDetails`) with the native CLI on `files`, and
  * compares what it writes with the run's stored output of that format (`stored`), the warnings that Run details shows (`warnings`;
- * '' where the page shows none) byte for byte with those that ABI v2 §5 stream 3 composes from the CLI runs of the run's outputs
- * (expectedWarnings: the standard error of the run's own command, then what each other output adds, the archive among them, which
+ * '' where the page shows none) with those that ABI v2 §5 stream 3 composes from the CLI runs of the run's outputs
+ * (warningsDifference: the standard error of the run's own command, byte for byte, then the lines that each other output adds, in
+ * their order and number, any of the copies where a line repeats, the archive among them, which
  * every search run writes with no word of the argv asking for it: the own command with -outfmt 11, archiveCommand, run here too,
  * which may fail alone), and the files that the run wrote besides its outputs, which the page offers (`offered`: -logfile,
  * -export_search_strategy, -out_pssm, -out_ascii_pssm; runFilesOf), with those that the own command writes in the CLI, both ways
@@ -1306,8 +1307,8 @@ function compareWithNative(
       walker.counts.compared += 1;
     });
   }
-  // Line WQA's sweep 4 and T-WALK1 (ad-WQA-76): the page's warnings are those that the CLI's runs of the run's outputs compose,
-  // byte for byte; the archive's run may fail alone (psiblast -subject at round 2 or more: `Empty reference for the search
+  // Line WQA's sweep 4 and T-WALK1 (ad-WQA-76): the page's warnings are those that the CLI's runs of the run's outputs compose
+  // (warningsDifference); the archive's run may fail alone (psiblast -subject at round 2 or more: `Empty reference for the search
   // database.`), its error then being one of them.
   const archive = archiveCommand(own);
   if (archive !== undefined) {

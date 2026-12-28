@@ -364,7 +364,8 @@ describe('walk oracle', () => {
     expect(expectedWarnings(own, others)).not.toBe(page);
     expect(warningsDifference(page, own, others)).toBeUndefined();
     expect(warningsDifference(expectedWarnings(own, others), own, others)).toBeUndefined();
-    // Not right: a post or a title line missing, one too many, two posts in another order, a line of no run, the own text changed.
+    // Not right: a post or a title line missing, one too many, two posts in another order, a line of no run, the own text changed,
+    // a line that the text holds already in the place of a missing one.
     const posts = linesOf(BAD_CHARS);
     const wrong = [
       W + pssm + posts.slice(0, -1).join('') + EMPTY,
@@ -376,6 +377,7 @@ describe('walk oracle', () => {
       page + EMPTY,
       pssm + W + BAD_CHARS + EMPTY,
       W + pssm,
+      W + pssm + W + posts.slice(0, -1).join('') + EMPTY,
       '',
     ];
     for (const [at, text] of wrong.entries()) expect(warningsDifference(text, own, others), `wrong text ${at}`).toBeDefined();

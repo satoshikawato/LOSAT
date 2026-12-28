@@ -1,8 +1,8 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
 // thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
 // the module loader (module-loader.ts).
-// Every message of the Engine worker carries the runtime generation it belongs to; the main
-// thread drops messages of an older one.
+// Every message of the Engine worker but `unread` carries the runtime generation it belongs to; the
+// main thread drops messages of an older one.
 import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
@@ -263,6 +263,8 @@ export interface WorkerError {
 }
 
 export type EngineEvent =
+  /** The worker could not read a command (isUnread, or its `messageerror`), whichever it was: also `init`, so it names no generation. */
+  | { readonly type: 'unread' }
   /**
    * The worker started: its script loaded and took `init`. An error before this is a worker that could not start (line
    * WQA's sweep, D1); an error after it, a worker that stopped.

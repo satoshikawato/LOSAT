@@ -721,7 +721,7 @@ export class ResultsBrowser {
     const state = this.state.get();
     if (state.loaded === undefined) return;
     for (const sIdx of sIdxs) {
-      if (!state.headings.has(sIdx) && !this.headingQueue.includes(sIdx) && !this.madeHeadingQueue.some(([made]) => made === sIdx)) {
+      if (!state.headings.get(sIdx) && !this.headingQueue.includes(sIdx) && !this.madeHeadingQueue.some(([made]) => made === sIdx)) {
         this.headingQueue.push(sIdx);
       }
     }
@@ -764,7 +764,7 @@ export class ResultsBrowser {
           }
           // A heading that cannot be read leaves its description empty; the others are read.
           const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
-          if (heading !== undefined) read.set(sIdx, heading);
+          if (heading !== undefined && heading !== state.headings.get(sIdx)) read.set(sIdx, heading);
         }
         if (token !== this.loadToken) break;
         if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
@@ -854,7 +854,7 @@ export class ResultsBrowser {
    */
   private readHeading(loaded: LoadedRun, sIdx: number, row: number): Promise<string | undefined> {
     const known = this.state.get().headings.get(sIdx);
-    if (known !== undefined) return Promise.resolve(known);
+    if (known) return Promise.resolve(known);
     const range = out0SubjectRange(loaded.index.table, row);
     // The empty heading of a skipped alignment is that row's alone: another row can have the subject's.
     if (range !== undefined) return range[1] > range[0] ? this.headingRead(loaded, sIdx, range) : Promise.resolve('');

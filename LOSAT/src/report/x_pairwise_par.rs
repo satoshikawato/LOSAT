@@ -338,9 +338,21 @@ pub(crate) struct QueryGroup<'h> {
     /// order); empty without them.
     split_subjects: Vec<u32>,
     first_split: u32,
-    /// NCBI's display before each hit (`display_before` with the ranks of the headings), made at
-    /// the first call of the query.
-    displays: std::sync::OnceLock<Vec<AlignmentDisplay<HspOfSubject>>>,
+    /// NCBI's display before each hit and inside the long ones (`display_before` with the ranks of
+    /// the headings), made at the first call of the query.
+    displays: std::sync::OnceLock<HitDisplays>,
+}
+
+/// NCBI's display before every `STEP`th HSP of each hit of a query, from its first: a part of the
+/// report that starts inside a hit reads at most that many HSPs of it, however long the hit is.
+struct HitDisplays {
+    /// Where in `before` the displays of the hit at each position start.
+    first: Vec<usize>,
+    before: Vec<AlignmentDisplay<HspOfSubject>>,
+}
+
+impl HitDisplays {
+    const STEP: usize = 256;
 }
 
 impl<'h> QueryGroup<'h> {
@@ -514,7 +526,7 @@ impl<'h> QueryGroup<'h> {
     /// the hits, for a part of the report that starts there. `same_ids`: whether the Seq-align ids
     /// of two HSPs `Match`; `starts` of a hit and the subject of one of its HSPs. With `ranked`
     /// (`-html`, whose headings' links hold their rank) the headings before are counted: from the
-    /// query's first hit once, then inside the hit. Without it, only the HSP shown last matters:
+    /// query's first hit once, then from the last place kept (`HitDisplays`). Without it, only the HSP shown last matters:
     /// that is the nearest one before whose heading can be made, continued or not, but for those
     /// after it that throw, which are read from it on. So a part reads the HSP before it, and more
     /// only where that one is not shown.
@@ -528,31 +540,38 @@ impl<'h> QueryGroup<'h> {
         let mut last = LastStarts::new();
         let mut starts_of = |key: HitKey, s_idx: u32| last.of((key, s_idx), || starts(key, s_idx));
         if ranked {
-            let mut show = |display: &mut AlignmentDisplay<_>, key: HitKey, to: usize| {
-                for own in self.displayed(key, to) {
-                    display.next(own, &same_ids, starts_of(key, own.0));
-                }
-            };
+            let mut show =
+                |display: &mut AlignmentDisplay<_>, key: HitKey, hsps: std::ops::Range<usize>| {
+                    for own in self.displayed(key, hsps) {
+                        display.next(own, &same_ids, starts_of(key, own.0));
+                    }
+                };
+            let step = HitDisplays::STEP;
             let displays = self.displays.get_or_init(|| {
                 let mut display = AlignmentDisplay::new();
-                self.subject_order
-                    .iter()
-                    .map(|key| {
-                        let before = display;
-                        show(&mut display, *key, usize::MAX);
-                        before
-                    })
-                    .collect()
+                let mut displays = HitDisplays {
+                    first: Vec::with_capacity(self.subject_order.len()),
+                    before: Vec::with_capacity(self.subject_order.len()),
+                };
+                for &key in &self.subject_order {
+                    displays.first.push(displays.before.len());
+                    for from in (0..=self.subject_hits[&key].len()).step_by(step) {
+                        displays.before.push(display);
+                        show(&mut display, key, from..from + step);
+                    }
+                }
+                displays
             });
-            let mut display = displays[position];
-            show(&mut display, self.subject_order[position], hsp);
+            let mut display = displays.before[displays.first[position] + hsp / step];
+            let from = hsp / step * step;
+            show(&mut display, self.subject_order[position], from..hsp);
             return display;
         }
         let mut read = Vec::new();
         'back: for at in (0..=position).rev() {
             let key = self.subject_order[at];
             let to = if at == position { hsp } else { usize::MAX };
-            for own in self.displayed(key, to).rev() {
+            for own in self.displayed(key, 0..to).rev() {
                 let starts = starts_of(key, own.0);
                 read.push((own, starts));
                 if starts == HeadingStarts::Once {
@@ -567,18 +586,18 @@ impl<'h> QueryGroup<'h> {
         display
     }
 
-    /// The HSPs of hit `key` before its HSP `to` that NCBI's display does not skip before its
-    /// heading (`PairwiseHit::skips_pairwise_hsp`), in their order.
+    /// The HSPs `hsps` of hit `key`, as far as it has them, that NCBI's display does not skip
+    /// before its heading (`PairwiseHit::skips_pairwise_hsp`), in their order.
     fn displayed(
         &self,
         key: HitKey,
-        to: usize,
+        hsps: std::ops::Range<usize>,
     ) -> impl DoubleEndedIterator<Item = HspOfSubject> + '_ {
         let hits = &self.subject_hits[&key];
-        let to = to.min(hits.len());
-        hits[..to]
+        let hsps = hsps.start.min(hits.len())..hsps.end.min(hits.len());
+        hits[hsps.clone()]
             .iter()
-            .zip(&self.subject_hit_indices[&key][..to])
+            .zip(&self.subject_hit_indices[&key][hsps])
             .filter(|(hit, _)| !hit.skips_pairwise_hsp())
             .map(|(hit, &index)| (hit.hit.s_idx, index))
     }

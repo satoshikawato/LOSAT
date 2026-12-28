@@ -358,6 +358,33 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     }
   });
 
+  it('takes the description of a subject whose alignments are all skipped in one query from another query that shows it', async () => {
+    const line = 'Sequence with id s2 no longer exists in database...alignment skipped\n';
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150] },
+        { q: 0, s: 2, bits: 70, e: 1e-12, coords: [7, 17, 9, 19], out0: { heading: '', section: line } },
+        { q: 1, s: 2, bits: 60, e: 1e-10, coords: [5, 45, 1, 41] },
+      ],
+    });
+    await results.open('r1');
+    results.requestHeadings([1, 2]);
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe('');
+    const asked = results.state.get();
+    results.requestHeadings([1, 2]);
+    await settle();
+    // The same answer makes no new state, at whose change the lists would ask again.
+    expect(results.state.get()).toBe(asked);
+    results.selectQuery(1);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    const { headings, detail } = results.state.get();
+    expect([headings.get(2), detail?.heading]).toEqual(Array(2).fill('> s2 subject number 2\nLength=500\n\n'));
+  });
+
   it('keeps the description of a subject that an outfmt 0 of its own search shows in one occurrence only', async () => {
     // -num_alignments 1 makes outfmt 0 a second search, which shows the first subject of each occurrence: subject 1 in
     // occurrence 1, subject 2 in occurrence 2 and not in 1.

@@ -2109,6 +2109,29 @@ fn piece_headings(
     })
 }
 
+// Review R-2271g, L3: the display before each HSP of a hit longer than what is read again for a
+// part that starts inside it (`HitDisplays::STEP`), also just before, at and past each kept place.
+#[test]
+fn a_long_hit_has_the_display_before_each_of_its_hsps() {
+    use HeadingStarts::{EachAlignment, Once};
+    let step = super::HitDisplays::STEP;
+    // Every fourth HSP is skipped; the others are two subjects' in turn, which do not match.
+    let long = |len: usize| -> Vec<(u32, bool)> {
+        (0..len)
+            .map(|at| ((at / 3 % 2) as u32, at % 4 == 1))
+            .collect()
+    };
+    for len in [step - 1, step, step + 1, 2 * step, 2 * step + 7] {
+        let hits = [&long(3)[..], &long(len)[..], &[(1, false), (2, false)][..]];
+        for starts in [[Once; 3], [Once, EachAlignment, Once]] {
+            let made = headings(&hits, |_, _| false, &starts);
+            let ranks: Vec<usize> = made.iter().filter_map(|&rank| rank).collect();
+            assert_eq!(ranks, (1..=ranks.len()).collect::<Vec<_>>());
+            assert!(ranks.len() > len / 4, "{len}");
+        }
+    }
+}
+
 // Review R-2271g, H1: a piece that starts at the end of a hit writes the next hit first, so the
 // display it starts with counts the headings of the hit before, and the HSP shown last can be that
 // hit's: of `X.1`, another sequence and `X` the third has its heading, of rank 3, wherever the

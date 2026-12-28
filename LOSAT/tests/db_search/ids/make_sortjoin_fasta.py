@@ -69,7 +69,7 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 each other in the part of the sequences found again
   psort_tx.faa  the records of psort_h2.faa, built with taxid 9606
   psort_4p.faa  gb|JHT00003.1| (residues 51-80 of Q1, 50 others, 131-155), gb|JHT00001| (those 50), gb|JHT00002.1|
-                (201-213 of Q1), gb|JHT00001.1| (18 of the 50; taxid 9606, `psort_4p.map`): the first's model finds the
+                (201-213 of Q1), gb|JHT00001.1| (18 of the 50; `psort_4p.map` gives it and the second taxid 9606): the first's model finds the
                 second and the fourth in psiblast's second round, the third, found by both rounds, between them
   psort_v0.faa, psort_v1.faa  gb|JHT00001| (residues 11-150 of Q1) and gb|JHT00001.1| (151-200); another record
                 gb|JHT00001.1| (151-190): three sequences of one hit, all ids of which match, in two databases

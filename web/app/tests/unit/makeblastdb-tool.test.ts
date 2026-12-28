@@ -28,7 +28,7 @@ import {
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { makeblastdbFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
@@ -607,6 +607,7 @@ describe('the results of a makeblastdb run', () => {
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
+      letters: new FakeLetterReader(),
       digest: sha256Hex,
       newToken: () => `t-${++tok}`,
     });

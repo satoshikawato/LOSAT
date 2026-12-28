@@ -105,7 +105,7 @@ pub(super) struct Texts<'r> {
     /// The ids of the records asked of the batches before (`DustAsks::earlier`).
     pub(super) read_earlier: &'r dyn Fn(&[usize]) -> Vec<Option<Arc<BelievedIds>>>,
     /// The ids that DUST's synonyms took without their name, in order: each its record's number
-    /// in the scope and its place among the record's ids with a handle form.
+    /// in the scope and its place among the record's ids.
     pub(super) nameless: &'r [(usize, usize)],
     /// Whether the batch's are the first Seq-ids of the run: the first batch of a database search.
     pub(super) first_ids: bool,
@@ -118,8 +118,7 @@ fn packs(handle: &[u8]) -> bool {
 
 /// Whether `handle` is the handle of the Seq-id `id`.
 fn is_handle_of(id: &ParsedSeqId, handle: &[u8]) -> bool {
-    let mut form = Vec::new();
-    crate::seqid::relation::query_handle_into(id, &mut form) && form == handle
+    crate::seqid::scope_log::form_of(id).is_some_and(|form| form == handle)
 }
 
 impl<'r> Texts<'r> {
@@ -224,12 +223,9 @@ impl<'r> Texts<'r> {
         self.ids_of(Taken::Query(record))
     }
 
-    /// The id at the place `at` of the ids of the record `record` that have a handle form.
+    /// The id at the place `at` of the ids of the record `record`.
     fn id_at(&self, record: usize, at: usize) -> Option<&ParsedSeqId> {
-        let mut form = Vec::new();
-        let ids = self.ids_of_query(record)?.ids.iter();
-        ids.filter(|id| crate::seqid::relation::query_handle_into(id, &mut form))
-            .nth(at)
+        self.ids_of_query(record)?.ids.get(at)
     }
 
     /// The Seq-id that NCBI writes of the handle of `bind`: the asking id itself or without its

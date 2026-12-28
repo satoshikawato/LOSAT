@@ -53,11 +53,10 @@ pub(crate) enum Answer {
     Untold,
 }
 
-/// Which synonyms of a Bioseq's id a handle is of; the id by its place among the record's ids with
-/// a handle form (`relation::query_handle_into`).
+/// Which synonyms of a Bioseq's id a handle is of; the id by its place among the record's ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Synonyms {
-    /// The handles that the id reverse-matches.
+    /// The id's own handle, and those that it reverse-matches.
     Matching(usize),
     /// The id without its name and release.
     Nameless(usize),
@@ -102,8 +101,8 @@ struct Peer {
     taken: Taken,
     /// `None`: not at hand.
     ids: Option<Arc<BelievedIds>>,
-    /// The handle forms of its ids that have one (`relation::query_handle_into`), in their order.
-    forms: Vec<Vec<u8>>,
+    /// The handle forms of its ids that have one, each with the id's place.
+    forms: Vec<(usize, Vec<u8>)>,
     /// Whether a lookup of one of its ids resolved to it.
     looked_up: bool,
     /// Whether its synonyms were asked.
@@ -159,7 +158,7 @@ pub(crate) struct Asked {
 }
 
 /// The handle form of `id`, whatever its kind; `None` for one without a handle of its own.
-fn form_of(id: &ParsedSeqId) -> Option<Vec<u8>> {
+pub(crate) fn form_of(id: &ParsedSeqId) -> Option<Vec<u8>> {
     let mut form = Vec::new();
     matches!(compact_handle_key_into(id, &mut form), Ok(true)).then_some(form)
 }
@@ -208,7 +207,7 @@ impl ScopeLog {
             return;
         }
         let mut forms = Vec::new();
-        for id in &ids.ids {
+        for (place, id) in ids.ids.iter().enumerate() {
             let Some(form) = form_of(id) else {
                 continue;
             };
@@ -217,14 +216,12 @@ impl ScopeLog {
                 holders.push(at);
             }
             self.hold(&form, taken);
-            if super::relation::own_key_merges(id) {
-                forms.push(form);
-            }
+            forms.push((place, form));
         }
         self.push(taken, Some(Arc::clone(ids)), forms);
     }
 
-    fn push(&mut self, taken: Taken, ids: Option<Arc<BelievedIds>>, forms: Vec<Vec<u8>>) {
+    fn push(&mut self, taken: Taken, ids: Option<Arc<BelievedIds>>, forms: Vec<(usize, Vec<u8>)>) {
         self.peers.push(Peer {
             taken,
             ids,
@@ -245,7 +242,7 @@ impl ScopeLog {
             self.holders.entry(form.clone()).or_default().push(at);
             self.hold(form, taken);
         }
-        self.push(taken, None, forms.to_vec());
+        self.push(taken, None, Vec::new());
         for id in forms.iter().filter_map(|form| AccessionForm::of(form)) {
             for form in [id.nameless(), id.versionless()].into_iter().flatten() {
                 if !self.holders.contains_key(&form) {
@@ -429,8 +426,15 @@ impl ScopeLog {
         }
         self.binds = true;
         let forms = std::mem::take(&mut self.peers[at].forms);
-        for (place, form) in forms.iter().enumerate() {
+        for &(place, ref form) in &forms {
             let Some(id) = AccessionForm::of(form) else {
+                // An id of no accession is its own synonym alone.
+                let own = Held {
+                    form: form.clone(),
+                    query: None,
+                    record: false,
+                };
+                self.bind(&own, of, Synonyms::Matching(place));
                 continue;
             };
             let accession = id.accession_key();

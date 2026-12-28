@@ -72,6 +72,8 @@ pub(crate) use filter::{DbSequence, Oid, OidMap};
 mod blob_cache_tests;
 #[cfg(test)]
 mod damaged_files_tests;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 mod mask_tests;
 // The count of the files that a search opens whatever its hits against those that the reads of a
@@ -2378,7 +2380,7 @@ impl SeqDb {
     /// exists, else the single volume `name.{p|n}in`. This is
     /// [`SeqDb::open_in`] with a search path that holds the current directory
     /// only: `BLASTDB` and the registry are not consulted.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn open(name: &str, seqtype: SeqType) -> Result<Self, SeqDbError> {
         let cwd = std::env::current_dir().unwrap_or_default();
         Self::open_in(name.as_bytes(), seqtype, &SearchPath::new(&cwd, None, None))
@@ -4158,7 +4160,7 @@ impl SeqDb {
     /// `setup_count`, NCBI's `Int8` and `Int4`. The number is 0 for an alias file's `NSEQ 0`,
     /// which NCBI's average subject length divides by (`common::database::setup_count_refused`), and
     /// negative for a negative `NSEQ` or one of 2^31 or more (for unit tests).
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn statistics_numbers(&self) -> Result<(i64, i32), SeqDbError> {
         let statistics = self.statistics()?;
         Ok((statistics.setup_total, statistics.setup_count))
@@ -5520,7 +5522,7 @@ impl SeqDb {
     }
 
     /// [`SeqDb::nucleotide_iupac_range_at`] of nucleotide `ordinal`.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn nucleotide_iupac_range(
         &self,
         ordinal: u32,

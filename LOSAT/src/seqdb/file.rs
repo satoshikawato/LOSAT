@@ -501,12 +501,16 @@ impl DbFile {
         }
         let mut buf = LENT.take();
         let lent = self.range_len(start, end).and_then(|len| {
-            buf.clear();
-            buf.reserve_exact(len);
-            buf.resize(len, 0);
-            self.read_exact_at(&mut buf, start)
+            // Only a longer range than any before writes zeros: the read overwrites the rest.
+            if buf.len() < len {
+                buf.clear();
+                buf.reserve_exact(len);
+                buf.resize(len, 0);
+            }
+            self.read_exact_at(&mut buf[..len], start)?;
+            Ok(len)
         });
-        let out = lent.map(|()| read(&buf));
+        let out = lent.map(|len| read(&buf[..len]));
         LENT.set(buf);
         out
     }

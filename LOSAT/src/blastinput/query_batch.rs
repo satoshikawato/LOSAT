@@ -1375,10 +1375,10 @@ impl SubjectFinds {
     /// holds the id's own handle, else the first added of the better weak handle), where it is in
     /// the run's first batch (`OfSeveral::FirstAdded`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0
     /// rows `db.x72g.*.sub.*`). Else (the ids tell none, the queries read do not show the ids that
-    /// NCBI's scope shows for them, [`ShownIds`], a run of several batches without the
-    /// prefetch of each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose
-    /// record an earlier batch may have looked up, or one that rule 1's mapper takes for the record, where
-    /// NCBI's remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
+    /// NCBI's scope shows for them, [`ShownIds`], a run of several batches without the prefetch of
+    /// each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose record an
+    /// earlier batch may have looked up, or one that rule 1's mapper takes for the record, where NCBI's
+    /// remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
     /// numbered: rule 2 refuses the record, and in the other formats the reports' check
     /// (`OfSeveral::Refused`). The check asks the queries by the ids that they show: a repeat of an
     /// earlier query shows that query's, so it can find several queries for a record of which the

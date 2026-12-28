@@ -190,7 +190,7 @@ Native NCBI binaries on Windows, macOS and Linux aarch64 can differ from NCBI's 
 
 ### WebAssembly memory in Node.js
 
-The threaded WebAssembly build in Node.js starts from a memory floor before any search runs: 118 MiB at 1 thread and 251 MiB at 16 threads (development build `c0f77120b9`, Node.js 26.8.2; native LOSAT: 4 MiB). Node.js, V8's copy of the module, and one worker per thread set that floor, so small searches can peak above native BLAST+ (for example `blastp`, `megablast` and `blastx` at 16 threads). Use fewer threads or run the native program to lower memory use.
+WebAssembly in Node.js needs memory before a search starts, and more with more threads: 118 MiB at 1 thread and 251 MiB at 16 threads for the threaded build (development build `c0f77120b9`, Node.js 26.8.2), against 4 MiB for native LOSAT. Most of it is Node.js itself, V8's copy of the module, and one worker for each thread after the first. In small searches it therefore peaked above native BLAST+: 2.3 to 3.0 times in `blastp`, `megablast` and `blastx` at 16 threads, and 1.3 to 2.2 times in six of eight searches at 1 thread. Some large searches are above BLAST+ too ([known differences of v0.2.0](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md#open-known-differences-at-v020)). Fewer threads lower the peak; the native program lowers it most.
 
 ## Command line and files
 

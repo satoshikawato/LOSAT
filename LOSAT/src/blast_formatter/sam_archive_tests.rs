@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::algorithm::common::database::StoredTitle;
-use crate::blast_formatter::tabular::LoaderRun;
 use crate::report::serial::seqalign::Strand;
 use crate::seqid::model::ObjectId;
 
@@ -77,7 +76,7 @@ impl SamLetters for NoLetters {
 
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-186, :208-221
 /// A database subject of 2^32 + 5 letters (the archive's reader holds a Bioseq's declared length
-/// to NCBI's `TSeqPos`) through the object's subject slot (`Slots::slot_of`, `Slots::reference`)
+/// to NCBI's `TSeqPos`) through the object's subject slot (`Slots::add`, `Slots::reference`)
 /// into the document: with the subjects as the references (`SR`) its `@SQ` line writes its true
 /// length, with the query as the reference its true length gives the record's back clip
 /// (`AddRow`), as the search's SAM writes both.
@@ -86,14 +85,13 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let mut subjects = Subjects::default();
     subjects.sources.push(database_subject());
     subjects.facts.push((true, (1 << 32) + 5));
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
     let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let text = |spec: &[u8]| {
         let spec = SamSpec::parse(spec);
         let mut slots = Slots::default();
-        let slot = slots.slot_of(&id, 0, &subjects, &scope, spec).unwrap();
+        let slot = slots.add(&id, (id.clone(), 0), &subjects, spec).unwrap();
         let subject = slots.reference(slot);
         assert_eq!(subject.length, 4294967301);
         let query = SamSequence {

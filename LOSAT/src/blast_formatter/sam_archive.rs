@@ -327,13 +327,13 @@ pub(super) fn print_object(
                         named,
                         once: named.is_some() && read_once(subject_id, sets, alignments),
                     };
-                    slots.add(
-                        (subject_id, source),
-                        &mut subjects,
-                        (inputs, &scope),
-                        reads,
-                        spec,
-                    )?
+                    let (name, renamed) = reads.name((subject_id, source), &subjects, &scope)?;
+                    let source = if renamed {
+                        subjects.index_of(inputs, &scope, &name)?
+                    } else {
+                        source
+                    };
+                    slots.add(subject_id, (name, source), &subjects, spec)?
                 }
             };
             records.push(ReadRecord {
@@ -515,6 +515,53 @@ struct Reads<'i> {
     once: bool,
 }
 
+impl Reads<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-172
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:125-136, 208-231
+    /// The name that NCBI's formatter puts in the place of the Seq-align subject id `id` of the
+    /// subject `source`, that of the id's Bioseq (`forced_accession`; without the prefetch the
+    /// data source's, `ScopeBioseqs::data_source_name`), and whether it is another id of a Bioseq
+    /// of the request. The formatter looks that name up for the length and the letters, and
+    /// another Bioseq of the request can hold it (row `wkfl3_Vc_17`, NCBI BLAST+ 2.17.0 rc 0:
+    /// `lcl|A` of a -subject Bioseq that is also `gb|ABCDE1.1|`, the query's own id).
+    fn name(
+        &self,
+        (id, source): (&ParsedSeqId, usize),
+        subjects: &Subjects<'_>,
+        scope: &ScopeBioseqs<'_, '_>,
+    ) -> Result<(ParsedSeqId, bool)> {
+        let mut name = match &subjects.sources[source] {
+            SubjectSource::Database { header, .. } => match header {
+                ReportedHeader::Parsed(subject) => {
+                    forced_accession(id, &subject.bioseq_defline().ids).clone()
+                }
+                ReportedHeader::Stored(_) => id.clone(),
+            },
+            // No Bioseq (length 0: the record has no clip after its alignment; no record at all
+            // where its handle throws, `HandleThrows`).
+            SubjectSource::NoBioseq(_) => id.clone(),
+            SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
+            SubjectSource::Query(at) => {
+                let bioseq = scope.queries[*at]
+                    .bioseq()
+                    .expect("a subject that is a query is a Bioseq of the request");
+                forced_accession(id, bioseq.ids()).clone()
+            }
+        };
+        let of_request = BioseqKey::of_subject(&subjects.sources[source]).is_some();
+        if of_request {
+            if let Some(named) = self.named.filter(|&named| named != Some(&name)) {
+                match named {
+                    Some(other) if self.once || is_acc_ver(other) => name = other.clone(),
+                    _ => return Err(refused(NAMED_OTHERWISE)),
+                }
+            }
+        }
+        let renamed = of_request && name != *id;
+        Ok((name, renamed))
+    }
+}
+
 /// [`Reads::once`] of the subject id `id`.
 fn read_once(id: &ParsedSeqId, sets: &[Range<usize>], alignments: &[V<'_>]) -> bool {
     let same = |align: &ReadAlign<'_>| align.seq_id(1).is_ok_and(|other| other == id);
@@ -561,55 +608,19 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
 }
 
 impl<'a> Slots<'a> {
-    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-172
-    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:125-136, 208-231
-    /// Makes the slot of the Seq-align subject id `id` of the subject `source`, which no Seq-align
-    /// before had. NCBI's formatter puts the name of the id's Bioseq (`forced_accession`) in the
-    /// id's place and looks that name up for the length and the letters: of the request's Bioseqs
-    /// another one can hold it (row `wkfl3_Vc_17`, NCBI BLAST+ 2.17.0 rc 0:
-    /// `lcl|A` of a -subject Bioseq that is also `gb|ABCDE1.1|`, the query's own id). Without the
-    /// prefetch (`reads`) the name is the data source's (`ScopeBioseqs::data_source_name`).
+    /// Makes the slot of the Seq-align subject id `id`, which no Seq-align before had, with its
+    /// name and the subject that the formatter reads for it (`Reads::name`).
     ///
     /// With `SR` (the subjects are the references), a subject named by a second id is refused: NCBI
     /// lists a reference in `@SQ` once per Bioseq within a query (`m_KnownRefSeqs`) and once per
     /// Seq-id across the queries (`CSAM_Headers::AddSequence`).
-    fn add<'db>(
+    fn add(
         &mut self,
-        (id, mut source): (&'a ParsedSeqId, usize),
-        subjects: &mut Subjects<'db>,
-        (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
-        reads: Reads<'_>,
+        id: &'a ParsedSeqId,
+        (name, source): (ParsedSeqId, usize),
+        subjects: &Subjects<'_>,
         spec: SamSpec,
     ) -> Result<usize> {
-        let mut name = match &subjects.sources[source] {
-            SubjectSource::Database { header, .. } => match header {
-                ReportedHeader::Parsed(subject) => {
-                    forced_accession(id, &subject.bioseq_defline().ids).clone()
-                }
-                ReportedHeader::Stored(_) => id.clone(),
-            },
-            // No Bioseq (length 0: the record has no clip after its alignment; no record at all
-            // where its handle throws, `HandleThrows`).
-            SubjectSource::NoBioseq(_) => id.clone(),
-            SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
-            SubjectSource::Query(at) => {
-                let bioseq = scope.queries[*at]
-                    .bioseq()
-                    .expect("a subject that is a query is a Bioseq of the request");
-                forced_accession(id, bioseq.ids()).clone()
-            }
-        };
-        if BioseqKey::of_subject(&subjects.sources[source]).is_some() {
-            if let Some(named) = reads.named.filter(|&named| named != Some(&name)) {
-                match named {
-                    Some(other) if reads.once || is_acc_ver(other) => name = other.clone(),
-                    _ => return Err(refused(NAMED_OTHERWISE)),
-                }
-            }
-            if name != *id {
-                source = subjects.index_of(inputs, scope, &name)?;
-            }
-        }
         if self.first_of_source.len() <= source {
             self.first_of_source.resize(source + 1, None);
         }

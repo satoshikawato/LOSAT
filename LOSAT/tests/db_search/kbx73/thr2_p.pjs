@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "thr2_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "thr2_p",
+  "number-of-letters": 168,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T19:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49698,
+  "bytes-to-cache": 275,
+  "files": [
+    "thr2_p.pdb",
+    "thr2_p.phr",
+    "thr2_p.pin",
+    "thr2_p.pog",
+    "thr2_p.pos",
+    "thr2_p.pot",
+    "thr2_p.psq",
+    "thr2_p.ptf",
+    "thr2_p.pto"
+  ]
+}

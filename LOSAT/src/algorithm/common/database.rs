@@ -6772,6 +6772,15 @@ pub(crate) struct HolderTables {
 }
 
 impl HolderTables {
+    /// What two formats' tables read of a holder.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            light_length: self.light_length || other.light_length,
+            search_identities: self.search_identities || other.search_identities,
+            places: self.places || other.places,
+        }
+    }
+
     /// What the tables `tables` of `program` read of a holder (each table's fields; `None`, the
     /// default fields).
     pub(crate) fn of<'t>(

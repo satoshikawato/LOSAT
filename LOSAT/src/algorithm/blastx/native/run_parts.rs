@@ -323,9 +323,9 @@ pub(super) fn open_database(
     .keeping_scope(
         keeps_scope,
         separate_xml2,
-        crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
-            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        )),
+        [crate::report::db_subject::FormatThrow::record_keeps_scope(
+            std::iter::once(crate::utils::os_bytes::os_str_bytes(&args.outfmt)),
+        )],
     );
     // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
     // (`BatchResults::request_space`), and its units read `-dbsize` themselves
@@ -479,7 +479,7 @@ impl ArchiveBatch<'_> {
                                 prefetch_fails: false,
                             },
                             (usize::MAX, false),
-                            (crate::report::db_subject::FormatThrow::Unread, None),
+                            (crate::report::db_subject::FormatThrow::Unread, None, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
                             &crate::algorithm::common::database::PrefetchQueries::new(

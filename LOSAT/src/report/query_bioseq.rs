@@ -4299,7 +4299,7 @@ pub(crate) fn check(
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
             if matches!(named, Named::Record(_)) {
-                scopes.refuse_unfollowed_record(display)?;
+                scopes.refuse_unfollowed_record(display, query)?;
             }
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
@@ -4360,7 +4360,7 @@ pub(crate) fn check(
             span: span.clone(),
         });
     if matches!(named, Named::Record(_)) && !seen.unreported {
-        scopes.refuse_unfollowed_record(found)?;
+        scopes.refuse_unfollowed_record(found, query)?;
     }
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report
     // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside

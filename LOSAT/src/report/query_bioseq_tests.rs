@@ -9829,8 +9829,9 @@ fn a_record_of_several_queries_is_refused_where_an_info_has_two_types() {
     }
 }
 
-// Review RVPPOL L3: a `-subject` record found as a query that a later one repeats by the own keys
-// alone, of whichever batch: read before the report that shows the record, or after it.
+// Reviews RVPPOL L3 and RVPPOR F2: a `-subject` record found as a query that a later one repeats by
+// the own keys alone: refused in the report of the later one's batch, not in one of a batch before
+// it, whether that batch is read before the first report that shows the record or after it.
 #[test]
 fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_two_types() {
     let table = || vec![FoundWriter::Table(None)];
@@ -9843,20 +9844,25 @@ fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_t
         for (other, refuses) in [("emb|KCW99998|", true), ("gb|KCW99998|", false)] {
             let subjects = format!(">{record} s\nACGTT\n>{other} t\nACG\n");
             let subjects = blastn_records(subjects.as_bytes());
-            let checked = |scopes: &_| {
-                check_in_scopes(scopes, (&subjects[0], &first), table(), false).is_err()
+            let queries = [&first[..], &later[..]].concat();
+            let checked = |scopes: &_, query| {
+                let report = (&subjects[0], &queries[..=query], query);
+                check_of_report(&mut FoundShown::default(), scopes, report, table())
             };
-            let mut read_first = blastn_subject_scopes(&subjects);
-            read_first.add_batch(&first, &[false], 0).unwrap();
-            // A run whose reports have not shown the record goes on.
-            read_first.add_batch(&later, &[false], 1).unwrap();
-            assert_eq!(checked(&read_first), refuses, "{id} {other}");
-            let mut shown_first = blastn_subject_scopes(&subjects);
-            shown_first.add_batch(&first, &[false], 0).unwrap();
-            assert!(!checked(&shown_first), "{id} {other}");
-            let refusal = shown_first.add_batch(&later, &[false], 1).err();
-            assert_eq!(refusal.is_some(), refuses, "{id} {other}");
-            assert!(refusal.is_none_or(|refusal| refusal.to_string().contains("types gb, emb")));
+            for read_first in [true, false] {
+                let mut scopes = blastn_subject_scopes(&subjects);
+                scopes.add_batch(&first, &[false], 0).unwrap();
+                if read_first {
+                    scopes.add_batch(&later, &[false], 1).unwrap();
+                }
+                assert_eq!(checked(&scopes, 0), Ok(()), "{id} {other}");
+                if !read_first {
+                    scopes.add_batch(&later, &[false], 1).unwrap();
+                }
+                let refusal = checked(&scopes, 1).err();
+                let by_types = refusal.is_some_and(|refusal| refusal.contains("types gb, emb"));
+                assert_eq!(by_types, refuses, "{id} {other}");
+            }
         }
     }
 }
@@ -9883,7 +9889,8 @@ fn a_hit_that_the_report_cuts_tells_its_find_whatever_types_an_info_has() {
 
 // Reviews RVPPON M1 and M2: a record of a query that a later one repeats, by the own keys alone or
 // whole: the run is refused where an info has two types, though the second one comes with a batch
-// after both the repeat and the report that shows the record. Without DUST, a named Seq-id is of no
+// after both the repeat and its report that shows the record. A report of the query before alone
+// refuses nothing (review RVPPOR F2). Without DUST, a named Seq-id is of no
 // info: a run whose gb ids are all named has none of two types (NCBI writes `emb|KCW99998.1|`).
 #[test]
 fn a_record_of_a_repeated_query_is_refused_where_a_later_batch_brings_the_second_type() {
@@ -9907,7 +9914,7 @@ fn a_record_of_a_repeated_query_is_refused_where_a_later_batch_brings_the_second
             let queries = format!(">{first} a\nACGT\n>{later} b\nACGT\n>{third} c\nACG\n");
             let queries = blastn_records(queries.as_bytes());
             let subjects = blastn_records(format!(">{record} s\nACGTT\n").as_bytes());
-            // The report that shows the record comes before the repeat's batch, or after it.
+            // The report that shows the record is the first query's, or its repeat's.
             for shown_at in [0, 1] {
                 let mut scopes = blastn_subject_scopes(&subjects);
                 for at in 0..=2 {
@@ -9915,12 +9922,13 @@ fn a_record_of_a_repeated_query_is_refused_where_a_later_batch_brings_the_second
                     let added = scopes.add_batch(batch, &[false], at);
                     assert_eq!(
                         added.is_err(),
-                        refuses && at == 2,
+                        refuses && at == 2 && shown_at == 1,
                         "{record} {later} {third}"
                     );
                     if at == shown_at {
-                        let report = (&subjects[0], &queries[..=at]);
-                        let checked = check_in_scopes(&scopes, report, table(), false);
+                        let report = (&subjects[0], &queries[..=at], at);
+                        let mut seen = FoundShown::default();
+                        let checked = check_of_report(&mut seen, &scopes, report, table());
                         assert_eq!(checked, Ok(()), "{record} {later}");
                     }
                 }

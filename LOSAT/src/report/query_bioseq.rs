@@ -1560,12 +1560,10 @@ impl FoundShown {
         self.joined.sam = false;
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
-            let sam = |writer: &&FoundWriter<'_>| matches!(writer, FoundWriter::Sam { .. });
-            self.joined.sam = writers.writers.iter().any(|writer| sam(&writer));
+            self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
             let beside = || {
-                let shows =
-                    |writer: &&FoundWriter<'_>| !sam(writer) && !writer.leaves_queries_out();
-                writers.writers.iter().filter(shows)
+                (writers.writers.iter())
+                    .filter(|writer| !writer.is_sam() && !writer.leaves_queries_out())
             };
             self.joined.ids_beside_sam = beside().any(FoundWriter::shows_found_ids);
             self.joined.shown_beside_sam = beside()
@@ -3004,6 +3002,10 @@ pub(crate) enum FoundWriter<'s> {
 }
 
 impl FoundWriter<'_> {
+    fn is_sam(&self) -> bool {
+        matches!(self, FoundWriter::Sam { .. })
+    }
+
     /// Whether the report leaves a hit out whose Bioseq is a query's, which has no taxid: the
     /// organism report.
     fn leaves_queries_out(&self) -> bool {

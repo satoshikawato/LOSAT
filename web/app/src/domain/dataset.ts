@@ -214,19 +214,20 @@ export function foundQueries(queries: RecordKeys, shown: ShownIds | undefined): 
   const lengths = shown?.subjectLengths;
   if (shown === undefined || lengths === undefined) return () => undefined;
   const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
-  let found: Map<string, number | null> | undefined;
+  // The names of the found subjects alone, each with its query: undefined before one is met, null after a second.
+  let found: Map<string, number | null | undefined> | undefined;
   return (subject) => {
     const length = lengths[subject];
     if (length === undefined) return undefined;
     if (found === undefined) {
-      found = new Map();
+      found = new Map(Object.entries(lengths).map(([s, l]) => [nameOf(shownId(shown, 'subject', Number(s)), l), undefined]));
       // The ID of a query of another length than the found subjects' is not decoded.
       const wanted = new Set(Object.values(lengths));
       for (let q = 0; q < shown.query.count; q++) {
         const length = queries.lengths[q];
         if (length === undefined || !wanted.has(length)) continue;
         const name = nameOf(recordId(shown.query, q), length);
-        found.set(name, found.has(name) ? null : q);
+        if (found.has(name)) found.set(name, found.get(name) === undefined ? q : null);
       }
     }
     return found.get(nameOf(shownId(shown, 'subject', subject), length)) ?? null;

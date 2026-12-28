@@ -12611,6 +12611,45 @@ fn write_reports_untimed(
                             }),
                         args.app().name(),
                     ))?;
+                // The records found in another's place by the titles of the earlier batches.
+                let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
+                if let (Some(by), Some(titles)) = (
+                    crate::report::made_titles::TitledBy::of(number),
+                    earlier.titles.format(index, || {
+                        crate::report::made_titles::MadeTitles::of_records(
+                            subject_letters.records(),
+                        )
+                    }),
+                ) {
+                    for (batch, _) in format_batches.format(index, &prefetch).report_batches() {
+                        let titled =
+                            by.records(batch.clone(), batch_records(batch.clone()), |query| {
+                                Ok(database::pairwise_read_order(
+                                    std::slice::from_ref(&hit_lists[query]),
+                                    |_| ranges.queries.placements.offset(query),
+                                    args.ungapped,
+                                    reading.expect("a pairwise report has its reading"),
+                                    |subject| {
+                                        records_parsed
+                                            .get(subject as usize)
+                                            .and_then(Option::as_deref)
+                                    },
+                                ))
+                            });
+                        let queries = &query_records[batch.clone()];
+                        format.refusal.check(titled.and_then(|titled| {
+                            titles.refuse_batch(
+                                queries
+                                    .iter()
+                                    .map(crate::report::made_titles::ids_and_title),
+                                batch_records(batch),
+                                titled,
+                                true,
+                                args.app().name(),
+                            )
+                        }))?;
+                    }
+                }
             }
         }
         earlier.add(batch_records(0..hit_lists.len()));

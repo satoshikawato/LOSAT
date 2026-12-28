@@ -1,1 +1,1 @@
-- Internal refactor: the two old 128-bit X-drop kernels (8-bit and 16-bit lanes) are deleted. The calls the old 8-bit one still ran (for example `blastn -gapopen 10 -gapextend 10`) run on the 16-bit lanes of the other kernels. Results do not change.
+- Internal refactor: the two old 128-bit X-drop kernels (8-bit and 16-bit lanes) are deleted. The calls the old 8-bit one still ran (for example `blastn -task blastn -gapopen 10 -gapextend 10`) run on the 16-bit lanes of the other kernels. Results do not change.

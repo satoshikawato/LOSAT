@@ -478,7 +478,7 @@ impl FormatObserver for RangeRecorder {
         self.parts.query_stats(q_idx, stats);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, _listed: bool) {
         self.parts.database_subjects(subjects);
     }
 
@@ -1648,6 +1648,7 @@ pub fn run(
                     start.command(),
                     archives,
                     &mut sink,
+                    None,
                     Some(&mut later_posts as &mut (dyn Write + Send)),
                     |command, outputs| {
                         // Each archive fails the call at its place, by which the call orders the

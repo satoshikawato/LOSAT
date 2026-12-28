@@ -11,7 +11,8 @@
 //! (`scope_warnings`). What is resolved to what is the scope's log (`seqid::scope_log::ScopeLog`);
 //! this module tells it what DUST asks.
 //!
-//! A scope has a log only once two of its records share an accession in two forms, or a
+//! A scope has a log only once two of its records share an accession in two forms, or in two
+//! versions beside an id of an accession alone (`QueryScopes::of_several_versions`), or a
 //! `-subject` record is found as a query with other contents or may take a query's Seq-id
 //! (`scope_feed`, which opens it before the run's first batch where it can, and tells it what the
 //! reports ask). Else the log of a scope of the run is made from the records of the batches before
@@ -37,11 +38,11 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::lookup_order::{self, Dusted, Lookups};
 use crate::report::query_bioseq::HolderRecord;
-use crate::seqid::id_scope::{subject_find_refusal, IdScope};
+use crate::seqid::id_scope::{match_form, subject_find_refusal, IdScope};
 use crate::seqid::mask_handle::AccessionForm;
 use crate::seqid::relation::{query_handle_into, OwnKeys, RecordHandles};
 use crate::seqid::scope_log::{
-    form_of, link_key, links_of, AccessionKey, Answer, Asked, ScopeLog, Taken,
+    form_of, link_parts, links_of, AccessionKey, Answer, Asked, ScopeLog, Taken,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -207,6 +208,7 @@ impl QueryScopes {
         asks: &DustAsks<'_>,
         mut read: impl FnMut(&mut BatchCount, &Self) -> T,
     ) -> T {
+        count.follows = true;
         if self.defers() {
             // The search did not tell DUST's masks (`ask_deferred`).
             self.dust_deferred(asks);
@@ -306,6 +308,10 @@ impl QueryScopes {
 
     /// `DustAsks::earlier` of the queries `numbers`, whose letters in the run's range DUST reads.
     fn read_earlier(&self, numbers: &[usize], asks: &DustAsks<'_>) -> Vec<Option<EarlierQuery>> {
+        if numbers.is_empty() {
+            // The input may be read again for them.
+            return Vec::new();
+        }
         let masked = |letters: &[u8]| {
             let (from, to) = self.reading.interval(letters.len());
             from < to && asks.masks.is_some_and(|masks| masks(&letters[from..to]))
@@ -364,8 +370,11 @@ impl QueryScopes {
                 numbers.extend(finds.iter().map(|&(_, _, query)| query));
                 told.extend(finds);
             }
+            let wanted_forms: FxHashSet<(u8, &[u8])> = (new.iter())
+                .map(|(kind, accession)| (*kind, &accession[..]))
+                .collect();
             for (record, form) in self.adding.handles.each() {
-                if new.contains(&link_key(form)) {
+                if wanted_forms.contains(&link_parts(form)) {
                     forms.entry(record).or_default().push(form.to_vec());
                     numbers.insert(record);
                     numbers.extend(self.first_of_repeat(record));
@@ -611,6 +620,14 @@ impl QueryScopes {
         warnings
     }
 
+    /// The forms (`id_scope::match_form`) of the `-subject` records' Seq-ids.
+    pub(super) fn subject_forms(&mut self, asks: &DustAsks<'_>) -> u8 {
+        *self.subject_forms.get_or_insert_with(|| {
+            let ids = asks.subjects.iter().filter_map(FastaRecord::believed);
+            (ids.flat_map(|ids| &ids.ids)).fold(0, |forms, id| forms | match_form(id))
+        })
+    }
+
     /// The accessions that a record of the batch `records` has with another version than an earlier
     /// record of the scope, in a scope with an id of an accession alone (a query's or a `-subject`
     /// record's), which may make the handle of each accession alone (`ScopeLog::note_made`): of two
@@ -625,10 +642,11 @@ impl QueryScopes {
         asks: &DustAsks<'_>,
     ) -> FxHashSet<AccessionKey> {
         use crate::seqid::id_scope::{version_key, MATCH_FORMS_ACCESSION};
+        let subject_forms = self.subject_forms(asks);
         let earlier = (self.span == QueryScopeSpan::Run).then_some(&self.adding);
         let forms = counted.scope.as_ref().map_or(0, |scope| scope.forms)
             | earlier.map_or(0, |scope| scope.forms)
-            | self.subject_forms;
+            | subject_forms;
         let mut several = FxHashSet::default();
         let loaded_alone = || {
             let mut alone = false;
@@ -871,6 +889,9 @@ impl QueryScopes {
         (query, first): (usize, usize),
         id: &ParsedSeqId,
     ) -> Option<HolderRecord> {
+        if !self.dust_binds() {
+            return None;
+        }
         let of_scope = |starts: &[(usize, usize)], query: usize| {
             starts.partition_point(|&(start, _)| start <= query)
         };

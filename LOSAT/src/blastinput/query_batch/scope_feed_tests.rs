@@ -129,10 +129,7 @@ fn read(run: &Run<'_>) -> Read {
     // BLASTN reads an accession alone beside a version of it as no other program does.
     let program = if run.dust { "BLASTN" } else { "TBLASTX" };
     let mut scopes = QueryScopes::new(span, program)
-        .with_subject_types(
-            crate::seqid::mask_handle::TypesWritten::None,
-            (subjects.iter().filter(|_| run.subject)).map(FastaRecord::believed),
-        )
+        .with_subject_types(crate::seqid::mask_handle::TypesWritten::None, [])
         .with_batch_starts(true)
         .with_query_range(range);
     if !run.subject {

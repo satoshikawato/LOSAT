@@ -352,6 +352,9 @@ pub(crate) struct BatchCount {
     /// which the log of the run's scope does not know yet which query they are
     /// (`dust_binds::note_unfollowed`).
     unfollowed: Vec<Vec<u8>>,
+    /// Whether `unfollowed` is asked: of a loop that reads its batches by the scope's log
+    /// (`QueryScopes::count_dusted`).
+    follows: bool,
 }
 
 /// What a `BatchCount` read of the records of one batch, its one reader, for the batch's scope in
@@ -459,6 +462,7 @@ impl BatchCount {
             key_ends_here: false,
             size_follows: false,
             unfollowed: Vec::new(),
+            follows: false,
         }
     }
 
@@ -596,7 +600,7 @@ impl BatchCount {
             // The titles of its reports may read a later query as this one (`tell_reports`).
             self.met |= other_form && self.span == QueryScopeSpan::Run;
         }
-        if let Some(run) = earlier.filter(|_| other_form) {
+        if let Some(run) = earlier.filter(|_| other_form && self.follows) {
             let handles = (&believed.ids[..], &self.handles);
             dust_binds::note_unfollowed(&mut self.unfollowed, run, self.scope.first, handles);
         }
@@ -2852,9 +2856,8 @@ pub(crate) struct QueryScopes {
     /// types of which its output writes one (`types_written`, `unfollowed_ids`).
     types: std::sync::Mutex<crate::seqid::mask_handle::InfoTypes>,
     types_written: crate::seqid::mask_handle::TypesWritten,
-    /// The forms (`id_scope::match_form`) of the `-subject` records' Seq-ids
-    /// (`with_subject_types`).
-    subject_forms: u8,
+    /// `Self::subject_forms`, once asked.
+    subject_forms: Option<u8>,
     /// The first query's Seq-id that its record has twice.
     doubled: Option<crate::seqid::ParsedSeqId>,
     handles_read: bool,
@@ -4085,7 +4088,7 @@ impl QueryScopes {
             dust_warnings: None,
             types: Default::default(),
             types_written: Default::default(),
-            subject_forms: 0,
+            subject_forms: None,
             doubled: None,
             handles_read: false,
             key_repeated: rustc_hash::FxHashSet::default(),
@@ -4097,9 +4100,9 @@ impl QueryScopes {
     }
 
     /// With the Seq-ids `subjects` of the `-subject` records (`None`: a record without ids of its
-    /// own), which NCBI's scope holds before the first query (`types`, `subject_forms`), in a run
-    /// whose output writes the types `written` (`report::query_bioseq::FoundWriters::types_written`;
-    /// a PSSM or strategy file writes all).
+    /// own), which NCBI's scope holds before the first query (`types`), in a run whose output writes
+    /// the types `written` (`report::query_bioseq::FoundWriters::types_written`; a PSSM or strategy
+    /// file writes all).
     pub(crate) fn with_subject_types<'r>(
         mut self,
         written: crate::seqid::mask_handle::TypesWritten,
@@ -4109,8 +4112,6 @@ impl QueryScopes {
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
         for believed in subjects.into_iter().flatten() {
-            let forms = believed.ids.iter().map(crate::seqid::id_scope::match_form);
-            self.subject_forms = forms.fold(self.subject_forms, |forms, form| forms | form);
             types.note((&believed.ids, &believed.best), written, (false, true));
         }
         self

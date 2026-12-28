@@ -92,7 +92,13 @@ pub(crate) type AccessionKey = (u8, Vec<u8>);
 
 /// The key by which the handle `form` links the records that share it or its accession.
 pub(crate) fn link_key(form: &[u8]) -> AccessionKey {
-    AccessionForm::of(form).map_or_else(|| (u8::MAX, form.to_vec()), |form| form.accession_key())
+    let (kind, link) = link_parts(form);
+    (kind, link.to_vec())
+}
+
+/// The parts of [`link_key`], of `form` itself.
+pub(crate) fn link_parts(form: &[u8]) -> (u8, &[u8]) {
+    AccessionForm::of(form).map_or((u8::MAX, form), |id| id.link())
 }
 
 /// The keys ([`link_key`]) of the ids `ids`, each once.

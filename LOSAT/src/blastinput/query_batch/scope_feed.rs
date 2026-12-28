@@ -175,7 +175,7 @@ impl QueryScopes {
         let of_records = (asks.id_scope)
             .is_some_and(|scope| scope.differs() || scope.binds_query(records()))
             || (asks.orders.iter()).any(|order| order.asks_every_record())
-                && self.subject_forms & both == both;
+                && self.subject_forms(asks) & both == both;
         let asks_synonyms = || {
             (asks.orders.iter()).any(|order| order.titles_queries().is_some())
                 || records().any(|(_, titled)| !titled)

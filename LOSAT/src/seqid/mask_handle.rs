@@ -610,7 +610,13 @@ impl<'f> AccessionForm<'f> {
     /// The accession, whatever its tree: a lookup finds an id of it in every tree
     /// (`GetMatchingHandles`), and ids that differ in it match nothing of each other but by a name.
     pub(crate) fn accession_key(&self) -> (u8, Vec<u8>) {
-        (0, self.accession.to_vec())
+        let (kind, accession) = self.link();
+        (kind, accession.to_vec())
+    }
+
+    /// The parts of [`Self::accession_key`].
+    pub(crate) fn link(&self) -> (u8, &'f [u8]) {
+        (0, self.accession)
     }
 
     /// The accession without case, and its version.

@@ -11482,7 +11482,8 @@ fn run_in_pool(
             return Err(refusal);
         }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
-            write_reports_before!(SamAtStop::of(&refusal, &mut stream), Some(&refusal));
+            let sam = SamAtStop::of(&refusal, &mut stream);
+            write_reports_before!(sam, Some(&refusal));
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
@@ -11733,7 +11734,8 @@ fn run_in_pool(
                     batch_warnings_slice!()[0].write(&mut *outputs.diagnostics, archive)?;
                     return Err(error);
                 }
-                write_reports_before!(SamAtStop::of(&error, &mut stream), Some(&error));
+                let sam = SamAtStop::of(&error, &mut stream);
+                write_reports_before!(sam, Some(&error));
                 batch_warnings_slice!()[0].write(&mut *outputs.diagnostics, archive)?;
                 return Err(error);
             }

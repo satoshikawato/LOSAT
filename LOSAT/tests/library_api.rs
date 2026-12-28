@@ -6997,209 +6997,275 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
     assert_eq!(tables[0][0][3], "100%");
 }
 
-/// The rows of the description table (`Inputs::subject_rows`) of two database sequences that
-/// follow each other in a query's hits and have Seq-align ids that NCBI BLAST+ takes for one
-/// sequence but are not copies of one record, which its table shows in one row (the
-/// `losat-rejection` rows `db.id.<program>.joined.*` of tests/db_search_manifest: gb|AF000040.1|
-/// and gb|AF000040| of njoined, gb|DDD00004| and gb|DDD00004.1| of pfound_v5), are refused with
-/// the refusal of the row's own format, also beside a table that does not join them, which a call
-/// that does not ask for the rows writes, and in `run_batches` (whose batches write outfmt 6). The
-/// table of pfound_v5 is one of fields that read nothing of the subject, as in
-/// src/api/local_blast_tests/blastp.rs (`formats_of_one_answer_write_or_refuse_as_alone`).
-#[test]
-fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0() {
-    let (nucleotides, proteins) = ("db_search/ids/njoined", "db_search/ids/pfound_v5");
-    for (case, outfmt, table) in [
-        (
-            DatabaseCase {
-                program: Program::Blastn,
-                query: "seqid/fasta/qnucl.fa",
-                db: nucleotides,
-                options: &[],
-            },
-            "5",
-            "6",
-        ),
-        (
-            DatabaseCase {
-                program: Program::Tblastn,
-                query: "seqid/fasta/qprot.fa",
-                db: nucleotides,
-                options: &[],
-            },
-            "0",
-            "6 qseqid evalue",
-        ),
-        (
-            DatabaseCase {
-                program: Program::Tblastx,
-                query: "seqid/fasta/qnucl.fa",
-                db: nucleotides,
-                options: &["-max_hsps", "1"],
-            },
-            "16",
-            "6",
-        ),
-        (
-            DatabaseCase {
-                program: Program::Blastp,
-                query: "db_search/ids/pfound_q4.faa",
-                db: proteins,
-                options: &["-evalue", "1e-20"],
-            },
-            "5",
-            "6 qseqid evalue",
-        ),
-        (
-            DatabaseCase {
-                program: Program::Blastx,
-                query: "db_search/ids/pfound_q4.fna",
-                db: proteins,
-                options: &["-evalue", "1e-20"],
-            },
-            "5",
-            "6 qseqid evalue",
-        ),
-        (
-            DatabaseCase {
-                program: Program::Psiblast,
-                query: "db_search/ids/pfound_q4.faa",
-                db: proteins,
-                options: &["-evalue", "1e-20"],
-            },
-            "0",
-            "6 qseqid evalue",
-        ),
-    ] {
-        let context = format!("{} {}", case.program, case.db);
-        let (_, records, search) = case.read();
-        let db = engine_tests(case.db);
-        let call = |formats: &[&str], asked: bool| {
-            run_collect(
-                &search,
-                Inputs::database(&records, &db).subject_rows(asked),
-                formats,
-            )
+/// The search of one section of tests/fixtures/db_search/joined_rows.ncbi.txt, and the
+/// description table that NCBI BLAST+ 2.17.0 writes for it.
+struct NcbiTable<'a> {
+    /// The section's name: the kind of the pair, `.`, and the program.
+    name: &'a str,
+    program: Program,
+    db: String,
+    query: String,
+    /// The command's other options.
+    options: Vec<&'a str>,
+    /// Each query's rows: the title's first word and the cells (`NcbiTable::cells`).
+    queries: Vec<Vec<(String, Vec<String>)>>,
+}
+
+impl<'a> NcbiTable<'a> {
+    fn new(section: &'a str) -> NcbiTable<'a> {
+        let (name, section) = section.split_once("]\n$ ").unwrap();
+        let (command, report) = section.split_once('\n').unwrap();
+        let words: Vec<&str> = command.split(' ').collect();
+        let program = Program::ALL
+            .into_iter()
+            .find(|program| program.name() == words[0])
+            .unwrap();
+        let path = |at: usize, option: &str| {
+            assert_eq!(words[at], option, "{command}");
+            engine_tests(words[at + 1].strip_prefix("tests/").unwrap())
         };
-        let refusal = call(&[outfmt], false).expect_err(&context);
-        let error = call(&[table], true).expect_err(&context);
-        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
-        assert_eq!(
-            String::from_utf8_lossy(error.message()),
-            String::from_utf8_lossy(refusal.message()),
-            "{context}"
-        );
-        // The words of the manifest rows' `expect:`.
-        assert!(
-            String::from_utf8_lossy(error.message())
-                .contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
-            "{context}: {error}"
-        );
-        // `run_batches` asks so too (pylosat's `Search.batches`, and `Search.run` without
-        // `outfmt`): its first batch fails with the same refusal.
-        let batch = run_batches(&search, Inputs::database(&records, &db).subject_rows(true))
-            .and_then(|mut batches| batches.next().expect(&context))
-            .expect_err(&context);
-        assert!(matches!(batch, Error::Search(_)), "{context}: {batch:?}");
-        assert_eq!(
-            String::from_utf8_lossy(batch.message()),
-            String::from_utf8_lossy(refusal.message()),
-            "{context}: run_batches"
-        );
-        let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
-        assert!(
-            outcome.queries().any(|query| query.subjects().count() > 0),
-            "{context}"
-        );
+        let queries = if program == Program::Psiblast {
+            // Its table has the highest score and the E-value alone.
+            report
+                .split("Query= ")
+                .skip(1)
+                .map(|query| {
+                    query
+                        .lines()
+                        .skip(3)
+                        .filter(|line| !line.is_empty())
+                        .map(|line| {
+                            let words: Vec<String> =
+                                line.split_whitespace().map(str::to_string).collect();
+                            (words[0].clone(), words[words.len() - 2..].to_vec())
+                        })
+                        .collect()
+                })
+                .collect()
+        } else {
+            table_rows(report)
+                .into_iter()
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|[name, cells @ ..]| (name, cells.to_vec()))
+                        .collect()
+                })
+                .collect()
+        };
+        NcbiTable {
+            name,
+            program,
+            db: path(1, "-db"),
+            query: path(3, "-query"),
+            options: words[5..].to_vec(),
+            queries,
+        }
     }
-    // Without the rows, BLASTN's table of njoined is NCBI's (manifest row db.id.blastn.joined.6).
-    let case = DatabaseCase {
-        program: Program::Blastn,
-        query: "seqid/fasta/qnucl.fa",
-        db: nucleotides,
-        options: &[],
-    };
-    let (_, records, search) = case.read();
-    let db = engine_tests(case.db);
-    let outcome = run_collect(
-        &search,
-        Inputs::database(&records, &db).subject_rows(false),
-        &["6"],
-    )
-    .unwrap();
-    let frozen =
-        std::fs::read(engine_tests("fixtures/db_search/db.id.blastn.joined.6.out")).unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&outcome.reports[0].bytes),
-        String::from_utf8_lossy(&frozen)
-    );
+
+    /// The cells of `row` that the program's table has.
+    fn cells(&self, row: &TableRow) -> Vec<String> {
+        if self.program == Program::Psiblast {
+            let text = row.text();
+            vec![text.max_score, text.e_value]
+        } else {
+            table_cells(row).to_vec()
+        }
+    }
+
+    /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
+    /// the bit scores of NCBI's `-outfmt 6` for them add up to the row's Total Score.
+    fn sequences(&self, shown: &str) -> &'static [&'static str] {
+        let (kind, program) = self.name.split_once('.').unwrap();
+        match (kind, shown) {
+            ("joined", "AF000040.1") => &["gb|AF000040.1|", "gb|AF000040|"],
+            ("joined", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
+            ("m2", "JHT00001") => &["gb|JHT00001.1|", "gb|JHT00001|"],
+            ("m2" | "kb12i", "JHT00002.1") => &["gb|JHT00002.1|"],
+            ("kb12i", "1ABC" | "1ABC_A") => &["Unknown", "pdb|1ABC|A"],
+            // The second record's Seq-align id is gb|JHT00001|, which matches the ids of both
+            // others, whose versions differ; NCBI's lookup of it finds the first record.
+            ("so", "JHT00001.1") => &["gb|JHT00001.1|"; 2],
+            ("hs", "JHT00001.1") if program == "tblastx" => &["gb|JHT00001.1|"; 2],
+            ("hs", "JHT00001.2") if program == "tblastx" => &["gb|JHT00001.2|"],
+            ("hs" | "hs3", "JHT00001.1") => &["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"],
+            _ => panic!("{}: {shown}", self.name),
+        }
+    }
+
+    /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
+    fn refusal(&self) -> Option<&'static str> {
+        let by_id = "have Seq-align ids that NCBI BLAST+ takes for one sequence";
+        let by_sort = "as -sorthits and -sorthsps sort them";
+        match self.name.split_once('.').unwrap() {
+            ("so", _) | ("hs", "tblastx") => None,
+            ("joined" | "hs3", _) => Some(by_id),
+            _ => Some(by_sort),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+/// The rows of the description table (`Inputs::subject_rows`) of database sequences whose
+/// Seq-align ids NCBI BLAST+ takes for one sequence and that follow each other in the table's
+/// order, which are one row of NCBI's table: each has that row's cells, those of NCBI BLAST+
+/// 2.17.0, whether or not the sequences are copies of one record. The pairs, by the search's
+/// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
+/// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
+/// `-sorthsps 2` (`hs`). The call is not refused, whatever tables it writes, and writes what a
+/// call that does not ask writes; the batches, which write outfmt 6, have the same rows (those
+/// of `kb12i` are refused by that format, asked or not). A call whose own format is 0,
+/// which writes the names and the letters of the sequences, is refused as without the rows where
+/// they are not copies.
+#[test]
+fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
+    let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
+    let tables = std::fs::read_to_string(tables).unwrap();
+    let mut differences = Vec::new();
+    let sections = tables.split("\n[").skip(1).map(NcbiTable::new);
+    let mut compared = 0;
+    for table in sections {
+        let context = table.name;
+        let bytes = std::fs::read(&table.query).unwrap();
+        let search = validate(table.program, &table.options).unwrap();
+        let (records, _) = read_inputs(&search, &bytes, b"").unwrap();
+        let call = |formats: &[&str], asked: bool| {
+            let inputs = Inputs::database(&records, &table.db).subject_rows(asked);
+            run_collect(&search, inputs, formats)
+        };
+        let written = |formats: &[&str], asked: bool| {
+            call(formats, asked).unwrap_or_else(|error| panic!("{context} {formats:?}: {error}"))
+        };
+
+        // Format 6 has a line for each HSP, with the subject's name.
+        let named = written(&["6 sseqid"], true);
+        let names = String::from_utf8(named.reports[0].bytes.clone()).unwrap();
+        let names: Vec<&str> = names.lines().collect();
+        assert_eq!(names.len(), named.hsps.len(), "{context}");
+        let mut expected: Vec<(usize, &str, Vec<String>)> = Vec::new();
+        for (q_idx, rows) in table.queries.iter().enumerate() {
+            for (shown, cells) in rows {
+                let sequences = table.sequences(shown);
+                expected.extend(sequences.iter().map(|name| (q_idx, *name, cells.clone())));
+            }
+        }
+        expected.sort();
+        let rows: Vec<(usize, usize, TableRow)> = named
+            .queries()
+            .flat_map(|query| query.subjects())
+            .map(|subject| {
+                let row = named.subject_row(&subject).expect(context);
+                (subject.q_idx, subject.s_idx, *row)
+            })
+            .collect();
+        let mut first = 0;
+        let mut found = Vec::new();
+        for (subject, (q_idx, _, row)) in named
+            .queries()
+            .flat_map(|query| query.subjects())
+            .zip(&rows)
+        {
+            found.push((*q_idx, names[first], table.cells(row)));
+            first += subject.hsps.len();
+        }
+        found.sort();
+        if found != expected {
+            differences.push(format!(
+                "{context}\n  LOSAT {found:?}\n  NCBI  {expected:?}"
+            ));
+        }
+
+        let mut formats = vec!["6 qseqid evalue"];
+        if table.program == Program::Blastn {
+            formats.extend(["11", "8"]);
+        }
+        for format in formats {
+            let asked = written(&[format], true);
+            let again: Vec<(usize, usize, TableRow)> = asked
+                .queries()
+                .flat_map(|query| query.subjects())
+                .map(|subject| {
+                    let row = asked.subject_row(&subject).expect(context);
+                    (subject.q_idx, subject.s_idx, *row)
+                })
+                .collect();
+            assert_eq!(again, rows, "{context} {format}");
+            assert!(
+                asked.reports[0].bytes == written(&[format], false).reports[0].bytes,
+                "{context} {format}"
+            );
+        }
+        let batches =
+            |asked: bool| {
+                let mut found = Vec::new();
+                let inputs = Inputs::database(&records, &table.db).subject_rows(asked);
+                for batch in run_batches(&search, inputs)? {
+                    let batch = batch?;
+                    found.extend(batch.queries().flat_map(|query| query.subjects()).map(
+                        |subject| {
+                            let row = batch.subject_row(&subject).copied();
+                            (subject.q_idx, subject.s_idx, row)
+                        },
+                    ));
+                }
+                Ok::<_, Error>(found)
+            };
+        if context.starts_with("kb12i.") {
+            // The batches write outfmt 6, whose `saccver` NCBI stops at for the id that it finds
+            // no Bioseq for: refused, whether or not the call asks for the rows.
+            let refusal = batches(false).expect_err(context);
+            let message = String::from_utf8_lossy(refusal.message());
+            assert!(
+                message.contains("at the sacc or saccver of its row"),
+                "{context}: {message}"
+            );
+            let asked = batches(true).expect_err(context);
+            assert_eq!(asked.message(), refusal.message(), "{context}");
+        } else {
+            let batched = batches(true).unwrap_or_else(|error| panic!("{context}: {error}"));
+            let rows: Vec<_> = rows.iter().map(|&(q, s, row)| (q, s, Some(row))).collect();
+            assert_eq!(batched, rows, "{context}: run_batches");
+        }
+
+        // Outfmt 0 is refused in any place among the formats, and asking changes nothing.
+        let calls = [
+            call(&["0"], false),
+            call(&["0"], true),
+            call(&["6 qseqid evalue", "0"], false),
+            call(&["6 qseqid evalue", "0"], true),
+        ];
+        let Some(words) = table.refusal() else {
+            for outcome in calls {
+                outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+            }
+            compared += 1;
+            continue;
+        };
+        let errors = calls.map(|outcome| outcome.expect_err(context));
+        for error in &errors {
+            assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+            assert_eq!(error.message(), errors[0].message(), "{context}");
+        }
+        let message = String::from_utf8_lossy(errors[0].message());
+        assert!(message.contains(words), "{context}: {message}");
+        compared += 1;
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    assert_eq!(compared, 31);
 }
 
 /// The rows of the description table of a database sequence for whose Seq-align id NCBI finds no
-/// Bioseq (`pdb|1ABC|` of tests/db_search/kb12i `pv4` and `nv4`, whose lookup gives `pdb|1ABC|A`
-/// first), where `-sorthits` puts it next to that other hit, whose id matches its own: NCBI's
-/// table shows the two in one row, and a call that asks for the rows is refused with the refusal
-/// of outfmt 0 (the `losat-rejection` rows `db.kb12i.<program>.[np]v4.f0s2` of
-/// tests/db_search_manifest) beside a table that reads nothing of the subject, which a call that
-/// does not ask writes. Where the sort keeps them apart (`-sorthits 1`), the three rows are those
-/// of NCBI's table (row `db.kb12i.blastp.pv4.f0s1`).
+/// Bioseq (`pdb|1ABC|` of tests/db_search/kb12i `pv4`, whose lookup gives `pdb|1ABC|A` first),
+/// where `-sorthits 1` keeps it apart from that other hit, whose id matches its own: the three
+/// rows are those of NCBI's table (row `db.kb12i.blastp.pv4.f0s1` of tests/db_search_manifest).
+/// The sort that joins the two is `kb12i` of
+/// `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
 #[test]
-fn the_rows_of_an_empty_handle_that_the_sort_joins_are_refused_as_outfmt_0() {
-    let (nucleotides, proteins) = ("db_search/kb12i/nv4", "db_search/kb12i/pv4");
-    let (query, coding) = ("db_search/kb12i/pq.faa", "db_search/kb12i/pq.fna");
-    let table = "6 qseqid evalue";
-    for (program, query, db) in [
-        (Program::Blastp, query, proteins),
-        (Program::Blastx, coding, proteins),
-        (Program::Blastn, coding, nucleotides),
-        (Program::Tblastn, query, nucleotides),
-        (Program::Tblastx, coding, nucleotides),
-    ] {
-        let case = DatabaseCase {
-            program,
-            query,
-            db,
-            options: &["-sorthits", "2"],
-        };
-        let context = format!("{} {}", case.program, case.db);
-        let (_, records, search) = case.read();
-        let db = engine_tests(case.db);
-        let call = |formats: &[&str], asked: bool| {
-            run_collect(
-                &search,
-                Inputs::database(&records, &db).subject_rows(asked),
-                formats,
-            )
-        };
-        let refusal = call(&["0"], false).expect_err(&context);
-        let error = call(&[table], true).expect_err(&context);
-        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
-        assert_eq!(
-            String::from_utf8_lossy(error.message()),
-            String::from_utf8_lossy(refusal.message()),
-            "{context}"
-        );
-        assert!(
-            String::from_utf8_lossy(error.message()).contains("the -sorthits order of NCBI BLAST+"),
-            "{context}: {error}"
-        );
-        // Outfmt 0 is refused in any place among the formats, also where the call does not ask.
-        let second = call(&[table, "0"], false).expect_err(&context);
-        assert_eq!(
-            String::from_utf8_lossy(second.message()),
-            String::from_utf8_lossy(refusal.message()),
-            "{context}"
-        );
-        let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
-        assert!(
-            outcome.queries().any(|query| query.subjects().count() == 3),
-            "{context}"
-        );
-    }
+fn the_rows_of_an_empty_handle_that_the_sort_keeps_apart_are_its_own() {
     let case = DatabaseCase {
         program: Program::Blastp,
-        query,
-        db: proteins,
+        query: "db_search/kb12i/pq.faa",
+        db: "db_search/kb12i/pv4",
         options: &["-sorthits", "1"],
     };
     let (_, records, search) = case.read();
@@ -7207,7 +7273,7 @@ fn the_rows_of_an_empty_handle_that_the_sort_joins_are_refused_as_outfmt_0() {
     let outcome = run_collect(
         &search,
         Inputs::database(&records, &db).subject_rows(true),
-        &[table],
+        &["6 qseqid evalue"],
     )
     .unwrap();
     let mut rows: Vec<(String, String)> = outcome
@@ -7228,6 +7294,54 @@ fn the_rows_of_an_empty_handle_that_the_sort_joins_are_refused_as_outfmt_0() {
             cells("372", "61%")
         ]
     );
+}
+
+/// The rows of two database sequences that only `-sorthits 2` puts next to each other, and that
+/// NCBI's table shows in one row: the copies of JHS00001.1 of `ids/[np]sort_ab`, and
+/// `gb|JHT00001|` of `ids/[np]sort_m1`, whose id NCBI finds as `gb|JHT00001.1|`. Each of the two
+/// has that row's values, those of NCBI BLAST+ 2.17.0 (rows `db.sortjoin.<program>.sh2.0` and
+/// `.m1.sh2.0` of tests/db_search_manifest), in the five programs, beside a table that reads
+/// nothing of the subject, an archive and a Seq-annot.
+#[test]
+fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
+    let sort = &["-sorthits", "2"];
+    for (program, molecule, query) in [
+        (Program::Blastn, "n", "db_search/ids/nsort_q.fna"),
+        (Program::Blastp, "p", "db_search/ids/psort_q.faa"),
+        (Program::Blastx, "p", "db_search/ids/nsort_q.fna"),
+        (Program::Tblastn, "n", "db_search/ids/psort_q.faa"),
+        (Program::Tblastx, "n", "db_search/ids/nsort_q.fna"),
+    ] {
+        for (db, row, joined) in [("ab", "", "JHS00001.1"), ("m1", ".m1", "JHT00001.1")] {
+            let context = format!("{program} {db}");
+            let report = format!("fixtures/db_search/db.sortjoin.{program}{row}.sh2.0.out");
+            let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
+            let mut expected = Vec::new();
+            for [name, cells @ ..] in table_rows(&report).concat() {
+                if name == joined {
+                    expected.push(cells.clone());
+                }
+                expected.push(cells);
+            }
+            expected.sort();
+            let bytes = std::fs::read(engine_tests(query)).unwrap();
+            let search = validate(program, sort).unwrap();
+            let (records, _) = read_inputs(&search, &bytes, b"").unwrap();
+            let db = engine_tests(&format!("db_search/ids/{molecule}sort_{db}"));
+            for formats in [["6 qseqid evalue"], ["11"], ["8"]] {
+                let inputs = Inputs::database(&records, &db).subject_rows(true);
+                let outcome = run_collect(&search, inputs, &formats)
+                    .unwrap_or_else(|error| panic!("{context} {formats:?}: {error}"));
+                let mut rows: Vec<[String; 5]> = outcome
+                    .queries()
+                    .flat_map(|query| query.subjects().collect::<Vec<_>>())
+                    .map(|subject| table_cells(outcome.subject_row(&subject).unwrap()))
+                    .collect();
+                rows.sort();
+                assert_eq!(rows, expected, "{context} {formats:?}");
+            }
+        }
+    }
 }
 
 /// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under

@@ -514,14 +514,18 @@ fn start_order(a: (Option<i32>, f64), b: (Option<i32>, f64)) -> std::cmp::Orderi
 
 /// Whether the sort of the default mode keeps the records of one query's `aligns` in their order.
 pub(crate) fn in_start_order(aligns: &[SamAlign<'_>]) -> bool {
+    start_keys(aligns).is_sorted_by(|&a, &b| start_order(a, b).is_le())
+}
+
+/// What `start_order` compares of each of one query's `aligns`.
+fn start_keys(aligns: &[SamAlign<'_>]) -> Vec<(Option<i32>, f64)> {
     let mut segments = Segments::default();
     let keys = aligns.iter().map(|align| {
         segments.set_dense_seg(align.dense_seg);
         let start = query_row_start(&segments, 0, true);
         (start, align.sort_evalue.unwrap_or(-1.0))
     });
-    let keys: Vec<(Option<i32>, f64)> = keys.collect();
-    keys.is_sorted_by(|&a, &b| start_order(a, b).is_le())
+    keys.collect()
 }
 
 /// A rendered record of one query, before the sort of the default mode.
@@ -776,6 +780,17 @@ impl SamDocument {
         })();
         self.keep_scratch(scratch);
         result
+    }
+
+    /// The order in which the formatter makes the records of `aligns` (`query_aligns`), and so
+    /// reads the subjects' ids: indices into `aligns`.
+    pub fn record_order(&self, aligns: &[SamAlign<'_>]) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..aligns.len()).collect();
+        if !self.spec.subject_as_reference {
+            let keys = start_keys(aligns);
+            order.sort_by(|&a, &b| start_order(keys[a], keys[b]));
+        }
+        order
     }
 
     /// The buffers of a query's records, emptied.

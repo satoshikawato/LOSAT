@@ -351,6 +351,22 @@ pub(super) fn print_object(
                 return refusal;
             }
         }
+        // Without the prefetch the records load the subjects, in their order.
+        if subjects.awaits_reads() {
+            for at in document.record_order(&aligns) {
+                let ReadRecord {
+                    slot, dense_seg, ..
+                } = &records[at];
+                let named = (&slots.names[*slot], slots.sources[*slot]);
+                let ranges = Vec::from_iter(subject_range(dense_seg));
+                // With `SR` a reference is listed once per Bioseq.
+                subjects.record_read(inputs.formats(), &scope, named, |own, other| {
+                    spec.subject_as_reference
+                        || own.length() != other.length()
+                        || spec.sequence && !same_letters(own, other, &ranges)
+                })?;
+            }
+        }
         let mut letters = ArchiveLetters {
             scope: &scope,
             lookups: &lookups,

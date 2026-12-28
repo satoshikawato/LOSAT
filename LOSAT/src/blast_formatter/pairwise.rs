@@ -677,6 +677,29 @@ impl<'a> JoinedBioseqs<'a> {
         self.joined.iter().map(|&(run, source, _)| (run, source))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+    /// Whether the sort of `inputs` changes a hit that shows a noted Bioseq: heads it with that
+    /// Bioseq instead of its run's, or puts two of its Seq-aligns whose ids do not match next to
+    /// each other, where NCBI splits the hit. Also where the sort does not reach its end.
+    fn changes_in_sort(&self, inputs: SortInputs<'_, '_>) -> bool {
+        if self.aligns.is_empty() {
+            return false;
+        }
+        let Some(groups) = sorted_order(inputs) else {
+            return true;
+        };
+        let noted: FxHashSet<usize> = self.aligns.iter().map(|&(align, _)| align).collect();
+        let id = |at: usize| inputs.aligns[at].seq_id(1).ok();
+        let matches = |pair: &[usize]| match (id(pair[0]), id(pair[1])) {
+            (Some(a), Some(b)) => compare(a, b) == Sic::Yes,
+            _ => false,
+        };
+        groups
+            .iter()
+            .filter(|group| group.iter().any(|at| noted.contains(at)))
+            .any(|group| noted.contains(&group[0]) || !group.windows(2).all(matches))
+    }
+
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
     /// and gives their Seq-aligns (`PlannedQuery::joined_aligns`).
     fn append_to(
@@ -1925,9 +1948,6 @@ pub(super) fn print_object(
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
             // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
             let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
-                if sort.sorts() {
-                    subjects.note_joined_in_sort();
-                }
                 joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]
@@ -1971,10 +1991,6 @@ pub(super) fn print_object(
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }
-        if let Err(error) = subjects.end_query(inputs.formats(), &scope) {
-            catch_up_tables!(runs.len());
-            return Err(error);
-        }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         let sort_inputs = SortInputs {
@@ -1984,6 +2000,13 @@ pub(super) fn print_object(
             sort,
             tblastx,
         };
+        if sort.sorts() && joined.changes_in_sort(sort_inputs) {
+            subjects.note_joined_in_sort();
+        }
+        if let Err(error) = subjects.end_query(inputs.formats(), &scope) {
+            catch_up_tables!(runs.len());
+            return Err(error);
+        }
         // Whether the first Seq-align after the sort is `type global` (`front_global`; `None`
         // where the sort does not reach its end: the report then ends at the sort, before any
         // table or alignment).

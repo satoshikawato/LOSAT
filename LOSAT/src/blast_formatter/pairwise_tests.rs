@@ -733,6 +733,7 @@ fn plan_of(
         hsp_queries: Vec::new(),
         hits,
         hits_by_runs,
+        sort_joins: Vec::new(),
         joined_aligns,
         end: None,
         unread_from: usize::MAX,
@@ -984,7 +985,19 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
     // Runs of the sources 0 and 2: two hits, as NCBI's.
     let mut apart = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
     apart.run_ids = vec![&copy_id, &other_id];
-    assert!(refuse_writer_groups(&[apart], &shown).is_ok());
+    // Hits that a sort joins in NCBI (`sort_joins`) are refused where the writer keeps them apart.
+    let sort_joins_refused = |mut plan: PlannedQuery<'_>| {
+        plan.sort_joins = vec![(0, 1)];
+        let refusal = refuse_writer_groups(&[plan], &shown, false).err();
+        refusal.is_some_and(|refusal| refusal.to_string().contains("puts next to each other"))
+    };
+    let mut joined = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
+    joined.run_ids = vec![&copy_id, &other_id];
+    assert!(sort_joins_refused(joined));
+    let mut joined = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    joined.run_ids = vec![&copy_id, &copy_id];
+    assert!(!sort_joins_refused(joined));
+    assert!(refuse_writer_groups(&[apart], &shown, false).is_ok());
     // Runs of the copies 0 and 1 follow each other, each found by its own id: the writer joins
     // them.
     let mut copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
@@ -994,19 +1007,21 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
         rank_joins_in_hit(&parsed, order[0], order[1])
     };
     assert!(hits_of(&copies, [0, 1]));
-    assert!(refuse_writer_groups(&[copies], &shown).is_err());
+    assert!(refuse_writer_groups(&[copies], &shown, false).is_err());
     // The second copy found by another id (`RUN_ID`), which does not match the first's: two hits,
     // as NCBI's, whichever a sort puts first (archive rs138 of line WQA-AR, `-sorthits 2`).
     let mut further = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
     further.run_ids[0] = &copy_id;
     assert!(!further.hits_by_runs);
     assert!(!hits_of(&further, [0, 1]) && !hits_of(&further, [1, 0]));
-    assert!(refuse_writer_groups(&[further], &shown).is_ok());
+    assert!(refuse_writer_groups(std::slice::from_ref(&further), &shown, false).is_ok());
+    // Under a sort whose reads load the Bioseqs the subjects' own ids are compared.
+    assert!(refuse_writer_groups(&[further], &shown, true).is_err());
     // Two runs of the source 0 (ids of one Bioseq that do not match) follow each other: two hits,
     // as NCBI's, which the writer keeps apart by their hits (`hits_by_runs`).
     let one_bioseq = plan_of(vec![0, 1], vec![0, 0], 2, Vec::new());
     assert!(one_bioseq.hits_by_runs);
-    assert!(refuse_writer_groups(&[one_bioseq], &shown).is_ok());
+    assert!(refuse_writer_groups(&[one_bioseq], &shown, false).is_ok());
 }
 
 #[test]

@@ -390,6 +390,10 @@ struct PlannedQuery<'a> {
     /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
     /// DBID s7wk-a11).
     hits_by_runs: bool,
+    /// Under a sort, the hits (runs) that NCBI joins as they follow each other in the sort's order,
+    /// where the report shows it (`sorted_join_shows`): refused unless the writers join the two
+    /// (`refuse_writer_groups`).
+    sort_joins: Vec<(u32, u32)>,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -576,9 +580,21 @@ impl PlannedQuery<'_> {
         &'s self,
         shown: &'s [SourceShown],
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        self.subjects_in_hits(shown, self.hits_by_runs || self.other_ids_found(shown))
+    }
+
+    /// Whether another id than the subject's own found a run of a query of several (`runs_differ`).
+    fn other_ids_found(&self, shown: &[SourceShown]) -> bool {
         let own = |&source: &u32| shown[source as usize].parsed.as_deref();
-        let by_runs =
-            self.hits_by_runs || self.hits > 1 && self.runs_differ(self.runs.iter().map(own));
+        self.hits > 1 && self.runs_differ(self.runs.iter().map(own))
+    }
+
+    /// `subjects_parsed`, each subject that of its hit where `by_runs`.
+    fn subjects_in_hits<'s>(
+        &'s self,
+        shown: &'s [SourceShown],
+        by_runs: bool,
+    ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
         self.runs.iter().enumerate().map(move |(at, &source)| {
             let parsed =
                 self.under_lists(at, run_parsed(&shown[source as usize], self.run_ids[at])?);
@@ -886,7 +902,8 @@ fn shown_sources<'a>(
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_mixed_hits(planned, subjects, (table.0, table.1, display.0))?;
-    refuse_writer_groups(planned, &shown)?;
+    let order_decides = scope.own_finds.at_reads || scope.own_finds.locations;
+    refuse_writer_groups(planned, &shown, table.0.sorts() && order_decides)?;
     let hit_reads = lines.into_inner().map_or_else(Vec::new, |(_, reads)| reads);
     Ok((shown, records.own_lines, hit_reads))
 }
@@ -2099,7 +2116,8 @@ pub(super) fn print_object(
         );
         let hits_shown = (&runs[..], &run_ids[..], &joined);
         let held_by = (&mut subjects, inputs, &scope);
-        let (held_in_hits, refusal) = hits_as_shown(hits_shown, held_by, sort_inputs, how);
+        let (held_in_hits, sort_joins, refusal) =
+            hits_as_shown(hits_shown, held_by, sort_inputs, how);
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -2120,6 +2138,7 @@ pub(super) fn print_object(
             hits,
             joined_aligns,
             hits_by_runs,
+            sort_joins,
             end: end.map(Box::new),
             unread_from,
             placeholders,
@@ -3934,7 +3953,10 @@ fn write_query_range(
 
 /// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the
 /// Bioseqs joined to them), then `refuse_hits` (`read_hits`, `table_runs`): under a sort its hits are in the
-/// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
+/// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds: the
+/// hits joined are given with the plan (`PlannedQuery::sort_joins`), but refused here where the
+/// order of the reads decides and one loads a Bioseq that the id of the next matches
+/// (`joins_loaded_match`).
 /// Without the prefetch (`OwnHandleFinds::at_reads`) a subject in two hits is refused
 /// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
 /// shown is not looked up, and another id may find another Bioseq for the one that is. So is one
@@ -3956,7 +3978,7 @@ fn hits_as_shown<'db>(
         (i64, &ReadHits, bool),
         &super::formatting::Formatting,
     ),
-) -> (bool, Result<()>) {
+) -> (bool, Vec<(u32, u32)>, Result<()>) {
     let shown = (described, formatting.counts.num_alignments);
     let anchored = view != PairwiseView::Pairwise;
     let views = (view, inputs.sort);
@@ -3976,9 +3998,10 @@ fn hits_as_shown<'db>(
             subjects.unheld_at_reads((object, scope), sorted_reads(groups, inputs, shown))
         });
     let subjects = &*subjects;
+    let mut sort_joins = Vec::new();
     let sorted = || {
         let groups = groups()?;
-        let join = ids_shared
+        let mut join = ids_shared
             && sorted_join_shows(groups, inputs, (shown, query_length), |id| {
                 !anchored
                     || match &unheld {
@@ -3986,10 +4009,19 @@ fn hits_as_shown<'db>(
                         None => !subjects.finds_no_bioseq(id),
                     }
             });
-        let order = groups
+        let order: Vec<usize> = groups
             .iter()
             .filter_map(|group| Some(inputs.s_idxs[*group.first()?] as usize))
             .collect();
+        if join {
+            let joins = sorted_joins(groups, inputs);
+            join = order_decides && joins_loaded_match(subjects, scope, (&order, &joins), run_ids);
+            let pairs = order.windows(2).zip(joins);
+            sort_joins = pairs
+                .filter(|(_, joins)| *joins)
+                .map(|(pair, _)| (pair[0] as u32, pair[1] as u32))
+                .collect();
+        }
         Some((order, join))
     };
     let (held_in_hits, refusal) =
@@ -4011,7 +4043,28 @@ fn hits_as_shown<'db>(
             object,
         )
     });
-    (held_in_hits, refusal)
+    (held_in_hits, sort_joins, refusal)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3368
+/// Whether, of the hits `order` that a sort joins (`joins`, of each and the next: `sorted_joins`),
+/// one has an id (`run_ids`) that matches the `-subject` Bioseq of one before it in the joined hit:
+/// where the reads load the Bioseqs, NCBI's scope finds that loaded one for it, not the id's own.
+fn joins_loaded_match(
+    subjects: &Subjects<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+    (order, joins): (&[usize], &[bool]),
+    run_ids: &[&ParsedSeqId],
+) -> bool {
+    let mut start = 0;
+    (1..order.len()).any(|at| {
+        if !joins[at - 1] {
+            start = at;
+        }
+        let id = run_ids[order[at]];
+        let mut before = order[start..at].iter().map(|&hit| run_ids[hit]);
+        before.any(|loaded| subjects.matches_bioseq_of(scope, loaded, id))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
@@ -4076,16 +4129,17 @@ fn hits_of_one_subject(
         );
     }
     if join {
-        return (
-            held_in_hits,
-            Err(refused(
-                "a query with two hits of matching subject ids that the sort of -sorthits or \
-                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
-                 hit",
-            )),
-        );
+        return (held_in_hits, Err(sorted_join_refusal()));
     }
     (held_in_hits, Ok(()))
+}
+
+/// The refusal of a query's hits that a sort joins in NCBI and not in LOSAT's report.
+fn sorted_join_refusal() -> anyhow::Error {
+    refused(
+        "a query with two hits of matching subject ids that the sort of -sorthits or -sorthsps \
+         (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one hit",
+    )
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
@@ -4228,10 +4282,26 @@ fn refuse_bioseq_in_hits(
 /// subjects whose hits follow each other by `db_subject::rank_joins_in_hit` of their parsed
 /// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
 /// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
-/// the writer's hits: the plan's counts, sorts and reads take a run as a hit.
-fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
+/// the writer's hits: the plan's counts, sorts and reads take a run as a hit. Refuses too the hits
+/// that a sort joins in NCBI and the writers do not (`PlannedQuery::sort_joins`). `own_ids`: under
+/// a sort whose reads load the Bioseqs the subjects are compared by their own ids also where
+/// another id found one, as LOSAT's Bioseq of an id may there be another than the loaded one that
+/// NCBI shows.
+fn refuse_writer_groups(
+    planned: &[PlannedQuery<'_>],
+    shown: &[SourceShown],
+    own_ids: bool,
+) -> Result<()> {
     for pq in planned {
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
+        let mut parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
+        let joined =
+            |&(hit, next): &(u32, u32)| rank_joins_in_hit(&parsed, hit as usize, next as usize);
+        if !pq.sort_joins.iter().all(joined) {
+            return Err(sorted_join_refusal());
+        }
+        if own_ids && !pq.hits_by_runs && pq.other_ids_found(shown) {
+            parsed = pq.subjects_in_hits(shown, false).collect();
+        }
         let hits = crate::report::x_pairwise_par::shown_subjects(
             (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),

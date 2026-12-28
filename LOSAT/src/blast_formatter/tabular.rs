@@ -4540,6 +4540,25 @@ impl<'db> Subjects<'db> {
         })
     }
 
+    /// Whether the subject id `id` matches the `-subject` Bioseq that the id `loaded` found, which
+    /// is not its own.
+    pub(super) fn matches_bioseq_of(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        loaded: &ParsedSeqId,
+        id: &ParsedSeqId,
+    ) -> bool {
+        let bioseq = |id: &ParsedSeqId| match self.sources[self.keys[*self.key_at.get(id)?].1] {
+            SubjectSource::Bioseq(at) => Some(at),
+            _ => None,
+        };
+        let Some(at) = bioseq(loaded).filter(|&at| bioseq(id) != Some(at)) else {
+            return false;
+        };
+        let mut held = scope.subjects[at].ids();
+        held.any(|held| may_match(scope, held, id))
+    }
+
     /// Whether the own keys of `id`, for which LOSAT takes the `-subject` Bioseq `at`, find another
     /// one by another handle, which the report has looked up (`loaded_by_own_key`): under a sort
     /// LOSAT does not know which of the two NCBI's scope loads first.

@@ -165,3 +165,103 @@ fn a_hard_chunk_finds_its_seeds() {
         }][..]
     );
 }
+
+/// An index of `volumes` (path and number of sequences), each with an index.
+fn loaded(old_style: bool, volumes: &[(&std::path::Path, u32)]) -> LoadedIndex {
+    let mut start_oid = 0;
+    let volumes = volumes
+        .iter()
+        .map(|&(path, n_oids)| {
+            let volume = crate::dbindex::search::IndexedVolume {
+                path: crate::utils::os_bytes::path_bytes(path).into_owned(),
+                start_oid,
+                n_oids,
+                has_index: true,
+            };
+            start_oid += n_oids;
+            volume
+        })
+        .collect();
+    LoadedIndex::new(old_style, volumes)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:413-433
+/// The search of a new-style index ends before the first sequence of the volume whose load throws
+/// (volume 1: version 7, a header's Nmer length word of 16), and no later volume is read (volume
+/// 2: no file).
+#[test]
+fn a_new_style_volume_that_does_not_load_ends_the_search_at_its_first_sequence() {
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let letters = crate::dbindex::test_letters(300, 7);
+    let fasta = format!(
+        ">s1\n{letters}\n>s2\n{}\n",
+        crate::dbindex::test_letters(120, 11)
+    );
+    let (_dir, good) = crate::dbindex::test_volume("nidx", &fasta, &options);
+    let bad = good.with_file_name("bad.idx");
+    let missing = good.with_file_name("missing.idx");
+    let query: Vec<u8> = letters
+        .bytes()
+        .map(|letter| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8)
+        .collect();
+    let contexts = [QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: query.len(),
+        masks: Vec::new(),
+    }];
+    let search_options = SearchOptions {
+        word_size: 28,
+        two_hits: 0,
+    };
+    for (at, word, what) in [
+        (0, 7u32, b"wrong index version".as_slice()),
+        (16, 16, b"index header validation failed"),
+    ] {
+        let mut bytes = std::fs::read(&good).unwrap();
+        bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        std::fs::write(&bad, bytes).unwrap();
+        let index = loaded(false, &[(&good, 2), (&bad, 2), (&missing, 2)]);
+        let mut seeds = IndexSeeds::new(
+            &index,
+            OidMap::unrestricted(),
+            &query,
+            &contexts,
+            &[true],
+            search_options,
+            None,
+            index.next_search(),
+            6,
+        );
+        assert_eq!(seeds.end(), u32::MAX);
+        seeds.search_volumes(&SearchPool::x_serial());
+        assert_eq!(seeds.end(), 2);
+        let thrown = seeds.failure().expect("volume 1 does not load");
+        assert!(thrown.get_msg().starts_with(what));
+        assert!(seeds.has_seeds(0));
+        assert!((2..6).all(|ordinal| !seeds.has_seeds(ordinal)));
+        assert!(seeds.check("BLASTN").is_ok());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1059-1065
+/// A later search of an old-style index of fewer sequences than the database throws at the first
+/// sequence past the index; a first one, one of a whole index and one of a new-style index do not.
+#[test]
+fn a_later_search_of_a_short_old_style_index_throws_past_its_sequences() {
+    let path = std::path::Path::new("o.00.idx");
+    let end = |old_style: bool, sequences: u32, search: u32, num_seqs: u32| {
+        let index = loaded(old_style, &[(path, sequences)]);
+        null_results(&index, OidMap::unrestricted(), search, num_seqs).map(|(end, _)| end)
+    };
+    assert_eq!(end(true, 3, 2, 6), Some(3));
+    assert_eq!(end(true, 3, u32::MAX, 6), Some(3));
+    for (old_style, sequences, search) in [(true, 3, 0), (true, 3, 1), (true, 6, 2), (false, 3, 2)]
+    {
+        assert_eq!(end(old_style, sequences, search, 6), None);
+    }
+    let index = loaded(true, &[(path, 3)]);
+    assert_eq!([index.next_search(), index.next_search()], [1, 2]);
+}

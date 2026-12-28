@@ -27,6 +27,14 @@
 //! volume before such a volume keeps the first search's results, every list moved out and empty,
 //! and the later searches find no seeds there or, when the scan of the volume without an index
 //! saves initial hits into that empty list, free it and crash.
+//!
+//! NCBI reads a volume of a new-style index when the search reaches it. Where that load throws
+//! (another index version, a header whose Nmer length word is over 15), the run ends there with
+//! the engine error: the preliminary stage searches the sequences before the volume
+//! ([`IndexSeeds::end`]), then the search raises the exception ([`IndexSeeds::failure`]). An index
+//! volume with no searched sequence is not read. A later search of an old-style index of fewer
+//! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread
+//! is LOSAT's at any `-num_threads`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -38,7 +46,8 @@ use super::{
 };
 use crate::algorithm::blastn::lookup::build_unmasked_ranges;
 use crate::dbindex::search::{search, LoadedIndex, SearchOptions, Seed, VolumeSeeds};
-use crate::dbindex::volume::IndexVolume;
+use crate::dbindex::volume::{IndexVolume, Unread};
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::seqdb::OidMap;
 use crate::utils::threading::SearchPool;
 
@@ -49,7 +58,8 @@ use crate::utils::threading::SearchPool;
 /// not search such a batch, see `IndexSeeds::new` for a chunk), whether the search reaches each
 /// volume (a database sequence of it is searched), each index volume's seeds once searched for
 /// this search (or the refusal of its search, which is kept when a reader reaches the volume),
-/// and LOSAT's refusal of the search, the first by volume and kind.
+/// LOSAT's refusal of the search, the first by volume and kind, and where NCBI's search throws:
+/// the ordinal id of the first searched sequence that it does not reach, and the exception.
 pub(super) struct IndexSeeds<'a> {
     index: &'a LoadedIndex,
     oids: OidMap<'a>,
@@ -60,6 +70,7 @@ pub(super) struct IndexSeeds<'a> {
     visited: Vec<bool>,
     volumes: Vec<OnceLock<Result<VolumeSeeds, String>>>,
     error: Mutex<Option<((usize, u8), String)>>,
+    failure: Option<(u32, NcbiException)>,
     /// `-db_hard_mask`: the database and the algorithm whose masked letters the search of each
     /// volume reads.
     hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
@@ -73,7 +84,10 @@ impl<'a> IndexSeeds<'a> {
     /// `BLAST_ComplementMaskLocations` gives them to the lookup table and to the index), and the
     /// word size (`lut_options->word_size`) and two-hit window (`word_options->window_size`, 0
     /// for the one-hit search) of `options`, and with `-db_hard_mask` the database and the
-    /// algorithm of its masks (`hard_masks`).
+    /// algorithm of its masks (`hard_masks`). `search` is the number of the index's search
+    /// (`LoadedIndex::next_search`; 0 for a batch that NCBI does not search) and `num_seqs` the
+    /// database's number of sequences.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         index: &'a LoadedIndex,
         oids: OidMap<'a>,
@@ -82,19 +96,9 @@ impl<'a> IndexSeeds<'a> {
         context_valid: &[bool],
         options: SearchOptions,
         hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
+        search: u32,
+        num_seqs: u32,
     ) -> Self {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
-        // NCBI runs neither the preliminary search nor `DoPreSearch` for a batch without a valid
-        // context. A query chunk without one gets 0 here too, where NCBI runs its `PreSearch`
-        // (`pre_search`): a gap kept for line RL4's item mbidx-invalid-chunk-presearch.
-        let search = if context_valid.iter().any(|&valid| valid) {
-            index
-                .searches
-                .fetch_add(1, Ordering::Relaxed)
-                .wrapping_add(1)
-        } else {
-            0
-        };
         let visited: Vec<bool> = index
             .volumes
             .iter()
@@ -115,6 +119,7 @@ impl<'a> IndexSeeds<'a> {
             visited,
             volumes: index.volumes.iter().map(|_| OnceLock::new()).collect(),
             error: Mutex::new(None),
+            failure: null_results(index, oids, search, num_seqs),
             hard_masks,
         }
     }
@@ -135,7 +140,11 @@ impl<'a> IndexSeeds<'a> {
     /// error, which is kept for [`Self::check`]. The preliminary stage searches the volumes before
     /// the sequences ([`Self::search_volumes`]); a volume searched here runs on one thread.
     fn volume(&self, at: usize) -> Option<&VolumeSeeds> {
-        match self.volumes[at].get_or_init(|| self.search_volume(at, &SearchPool::x_serial())) {
+        let search = || {
+            self.search_volume(at, &SearchPool::x_serial())
+                .map_err(|unread| unread.why)
+        };
+        match self.volumes[at].get_or_init(search) {
             Ok(seeds) => Some(seeds),
             Err(what) => {
                 self.fail(at, 0, what.clone());
@@ -145,11 +154,10 @@ impl<'a> IndexSeeds<'a> {
     }
 
     /// The search of index volume `at` on `pool`: the volume read, searched and unmapped, or
-    /// the refusal of its search.
-    fn search_volume(&self, at: usize, pool: &SearchPool<'_>) -> Result<VolumeSeeds, String> {
+    /// the refusal of its search, with NCBI's exception where its load of the volume throws one.
+    fn search_volume(&self, at: usize, pool: &SearchPool<'_>) -> Result<VolumeSeeds, Unread> {
         let path = &self.index.volumes[at].path;
         IndexVolume::open(&crate::utils::os_bytes::path_of_bytes(path))
-            .map_err(|unread| unread.why)
             .and_then(|volume| {
                 let masks = self.volume_masks(at);
                 search(
@@ -160,13 +168,15 @@ impl<'a> IndexSeeds<'a> {
                     &masks,
                     pool,
                 )
-                .map_err(|_| "a list or an offset outside its sections".to_string())
+                .map_err(|_| Unread::from("a list or an offset outside its sections".to_string()))
             })
-            .map_err(|why| {
-                format!(
-                    "a MegaBLAST index volume that LOSAT does not read ({}: {why})",
-                    String::from_utf8_lossy(path)
-                )
+            .map_err(|unread| Unread {
+                why: format!(
+                    "a MegaBLAST index volume that LOSAT does not read ({}: {})",
+                    String::from_utf8_lossy(path),
+                    unread.why
+                ),
+                thrown: unread.thrown,
             })
     }
 
@@ -177,16 +187,44 @@ impl<'a> IndexSeeds<'a> {
     /// before the sequences of the volume): one volume after another, each on the whole of `pool`,
     /// before the stage; none for a batch that NCBI does not search. What a volume's search finds
     /// does not depend on when it runs, and its refusal is kept only when a reader reaches the
-    /// volume ([`Self::volume`]), as without this step.
-    pub(super) fn search_volumes(&self, pool: &SearchPool<'_>) {
+    /// volume ([`Self::volume`]), as without this step. The volume whose load throws in NCBI ends
+    /// the search before its first searched sequence ([`Self::end`]); no later one is read.
+    pub(super) fn search_volumes(&mut self, pool: &SearchPool<'_>) {
         if self.search == 0 {
             return;
         }
         for (at, volume) in self.index.volumes.iter().enumerate() {
-            if volume.has_index && self.visited[at] {
-                self.volumes[at].get_or_init(|| self.search_volume(at, pool));
+            if !(volume.has_index && self.visited[at]) {
+                continue;
             }
+            let searched = match self.search_volume(at, pool) {
+                Err(Unread {
+                    thrown: Some(thrown),
+                    ..
+                }) => {
+                    let reached = self.oids.ordinals_in(
+                        volume.start_oid,
+                        volume.start_oid.saturating_add(volume.n_oids),
+                    );
+                    self.failure = Some((reached.start, *thrown));
+                    return;
+                }
+                searched => searched.map_err(|unread| unread.why),
+            };
+            self.volumes[at] = OnceLock::from(searched);
         }
+    }
+
+    /// The ordinal id at which NCBI's search ends with an exception ([`Self::failure`]): the
+    /// preliminary stage searches the sequences before it; `u32::MAX` without one.
+    pub(super) fn end(&self) -> u32 {
+        self.failure.as_ref().map_or(u32::MAX, |&(end, _)| end)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-256
+    /// The exception that ends NCBI's search at [`Self::end`] (`BLAST engine error`).
+    pub(super) fn failure(&self) -> Option<&NcbiException> {
+        self.failure.as_ref().map(|(_, thrown)| thrown)
     }
 
     /// With `-db_hard_mask`: the masked letters of the database sequences of index volume `at`
@@ -230,37 +268,10 @@ impl<'a> IndexSeeds<'a> {
     /// reads nor searches a sequence without. A sequence of a volume without an index is searched
     /// (`eNotIndexed`).
     pub(super) fn has_seeds(&self, ordinal: u32) -> bool {
-        let oid = self.oids.oid(ordinal).get();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:224-232
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:260-267
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1059-1065
-        // Each search of an old-style index appends the ends of its volumes to those of the
-        // searches before and leaves their results null: in a later search an OID past the
-        // index's sequences, below their number times the searches, finds a null result, and
-        // NCBI's search fails ("Attempt to access NULL pointer").
-        if self.index.old_style && self.search > 1 {
-            let sequences: u64 = self
-                .index
-                .volumes
-                .iter()
-                .map(|volume| u64::from(volume.n_oids))
-                .sum();
-            if u64::from(oid) >= sequences
-                && u64::from(oid) < sequences.saturating_mul(u64::from(self.search))
-            {
-                let first = String::from_utf8_lossy(&self.index.volumes[0].path);
-                self.fail(
-                    usize::MAX,
-                    0,
-                    format!(
-                        "an old-style MegaBLAST index of fewer sequences than the database \
-                         ({first}) and more than one query batch or query chunk"
-                    ),
-                );
-                return false;
-            }
+        if ordinal >= self.end() {
+            return false;
         }
-        let (at, subj) = self.index.locate(oid);
+        let (at, subj) = self.locate(ordinal);
         if !self.index.volumes[at].has_index {
             return true;
         }
@@ -373,8 +384,8 @@ impl<'a> IndexSeeds<'a> {
     }
 
     /// After the preliminary stage: LOSAT's refusal of the search, the first by volume (an index
-    /// volume that did not read or search, an index not made from the database, or a later
-    /// search of an old-style index past its sequences), naming `program`.
+    /// volume that did not read or search, or an index not made from the database), naming
+    /// `program`.
     pub(super) fn check(&self, program: &str) -> anyhow::Result<()> {
         match self
             .error
@@ -386,6 +397,42 @@ impl<'a> IndexSeeds<'a> {
             None => Ok(()),
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
+/// `CObject::ThrowNullPointerException`, which reads through a `CRef` of no object throw.
+const NULL_RESULTS: ThrowSite = ThrowSite {
+    file: "src/corelib/ncbiobj.cpp",
+    line: 1010,
+    kind: "CCoreException::eNullPtr",
+    function: Some("ncbi::CObject::ThrowNullPointerException"),
+};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:224-232
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:260-267
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1059-1065
+/// Where search number `search` of an old-style index of fewer sequences than the database throws:
+/// each search appends the ends of the index's volumes to those of the searches before and leaves
+/// their results null, so in a later search `CheckOid` of an OID past the index's sequences and
+/// below their number times the searches reads a null result.
+fn null_results(
+    index: &LoadedIndex,
+    oids: OidMap<'_>,
+    search: u32,
+    num_seqs: u32,
+) -> Option<(u32, NcbiException)> {
+    if !index.old_style || search < 2 {
+        return None;
+    }
+    let sequences = index
+        .volumes
+        .iter()
+        .fold(0u32, |sum, volume| sum.saturating_add(volume.n_oids));
+    let nulls = oids.ordinals_in(sequences, sequences.saturating_mul(search));
+    (nulls.start < nulls.end.min(num_seqs)).then(|| {
+        let thrown = NcbiException::new(NULL_RESULTS, crate::ncbi_exception::NULL_POINTER);
+        (nulls.start, thrown)
+    })
 }
 
 /// One hard chunk of a database sequence ([`HardSeeds`]): its offset, residual and length (the

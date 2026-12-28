@@ -743,6 +743,15 @@ impl SubjectPasses<'_> {
                         })
                     }
                 };
+                // NCBI's search ends where the MegaBLAST database index throws: only a read error
+                // of a sequence before that place comes before the index's error
+                // (`IndexSeeds::failure`).
+                let searched = match self.prelim_batch.mb_index {
+                    Some(index) if searched.is_err() && index.failure().is_some() => {
+                        database::first_read_error(database, index.end()).map_or(Ok(()), Err)
+                    }
+                    _ => searched,
+                };
                 // The re-evaluation's fetches read every sequence with HSPs, in the order of
                 // the subject loop: the first that took a UTF8String for a VisibleString
                 // (`FetchExcluded::excludes`) is the batch's first read of one.

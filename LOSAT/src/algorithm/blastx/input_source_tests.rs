@@ -334,7 +334,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
     assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);
     // The skipped `b` counts among the batch's input records, so the second batch starts after
-    // four records, not after the two searched ones: the generated ids that NCBI's scope holds at
+    // three records, not after the two searched ones: the generated ids that NCBI's scope holds at
     // each batch's prefetch.
     let numbers: Vec<_> = batches.iter().map(|batch| input_numbers(batch)).collect();
     assert_eq!(numbers, [Some(0..3), Some(3..5)]);

@@ -16,13 +16,16 @@
   takes the query's record and reads no taxonomy for it, as `blastp`, `blastn` and `tblastx` already
   did. The same holds where the sequence's description line has a field of the ASN.1 type
   `UTF8String`.
-- `blastx` with `-parse_deflines` now writes NCBI's table where the first query has the id of a
-  database sequence that also carries a reported sequence's id as a second entry (such as
-  `-outfmt "6 qseqid sseqid stitle"`). LOSAT refused it.
+- `blastx` with `-parse_deflines` now writes NCBI's report where a query has the id of a database
+  sequence that also carries a reported sequence's id as a second entry (`-outfmt 0`, `18`, and tables
+  such as `-outfmt "6 qseqid sseqid stitle"`). LOSAT refused it. The table with the default fields is
+  still refused, and so is a run whose later query batch has that id (`BATCH_SIZE=1`).
 - `blastx` and `rpstblastn` with `-query_loc`, without `-parse_deflines`: where the range starts past
   the end of a query and leaves that query out, and the database (made with `-parse_seqids`) has a
   sequence whose id is the one that BLAST+ gives to a query of the file (`Query_2` for the second),
-  LOSAT 0.2.0 wrote a table (`-outfmt 6`, `7`, `10`) or an organism report (`18`) with
-  that sequence's title, length or tax id and exit status 0, where NCBI takes the query for the
-  sequence and writes the query's, or stops with an error. LOSAT now refuses such a run with a
-  message that names the sequence, as it does without `-query_loc`.
+  LOSAT 0.2.0 could write a wrong report with exit status 0. NCBI takes the query for the sequence
+  and writes the query's record, or stops with an error; LOSAT 0.2.0 wrote the sequence's own title,
+  length or tax id. This was so in the tables (`-outfmt 6`, `7`, `10`), the JSON and XML2 formats
+  (`13` to `16`) and the organism report (`18`), and, where the id is that of the query left out,
+  also in the pairwise and query-anchored formats (`0` to `4`) and in BLAST XML (`5`). LOSAT now
+  refuses such a run with a message that names the sequence, as it does without `-query_loc`.

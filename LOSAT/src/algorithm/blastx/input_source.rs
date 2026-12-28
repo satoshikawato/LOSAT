@@ -323,10 +323,11 @@ pub(crate) struct QueryStream<R: Read> {
     /// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`); 0 for none.
     pub(crate) around: usize,
     /// Whether the reader keeps the records that the `-query_loc` range skips
-    /// (`FastaRecord::skipped`): NCBI's scope of a batch's prefetch holds them, which only the
-    /// stop of a prefetch asks (`common::database::PrefetchQueries`), so the caller sets it where
-    /// a prefetch of the run can stop (`BlastxDatabase::prefetch_can_stop`; review 5 of line DBID
-    /// loadord, L2).
+    /// (`FastaRecord::skipped`): NCBI's scope of a batch holds them, which a stop of the batch's
+    /// prefetch (`common::database::PrefetchQueries`) and the check of the reported sequences ask
+    /// (`BatchScopes::of_batch`), and they count among the batch's input records
+    /// (`input_numbers`). The caller sets it for every database with parsed Seq-ids, and
+    /// `QueryStreamSettings::stream` under `-parse_deflines`.
     pub(crate) keep_skipped: bool,
     /// Whether the reader keeps each record that it keeps for the scopes (`keep_skipped`) whole
     /// too (`SkippedRecord::held`): a later record with its ids reads its title, Seq-ids and

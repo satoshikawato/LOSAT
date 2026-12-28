@@ -1279,6 +1279,10 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.blastp.found.fl.b1.6` (`psort_fl`; `psort_ql.faa`; a batch for each query, the prefetch off):
   `gb|JHT00001.2|` is the hit before `gb|JHT00001|`, and the lookup of `gb|JHT00001|` gives `gb|JHT00001.1|`, which is no
   hit and whose title holds a byte 0xE9. Neither program reads that sequence.
+- Rows `db.sortjoin.blastp.found.two.b1.0` (`psort_hr psort_h2`; `psort_qn.faa`; `-num_alignments 0`) and `.pf2.two.b1.1`
+  (`psort_h2 psort_hr`; `psort_qb.faa`; `PRE_FETCH_SEQS_LIMIT=2`): the two records in each of two databases, a batch for
+  each query. The loads of one query's batch alone do not show that LOSAT can write the hit, those of both do, so blocks
+  of one batch hand the run to the search of all queries.
 - Row `db.sortjoin.psiblast.apart.it2.0.reject` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part.

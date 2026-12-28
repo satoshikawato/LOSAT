@@ -2905,7 +2905,7 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
 /// NCBI BLAST+ takes for one sequence, and another query's batch loads the sequence that decides
 /// whether LOSAT writes the report: the call of a block of one batch cannot tell, and the run is
 /// handed to the search of all queries (decision X-166-1).
-const HANDED_OVER_ROWS: [&str; 7] = [
+const HANDED_OVER_ROWS: [&str; 9] = [
     "db.sortjoin.blastp.found.b1.sp2.0",
     "db.sortjoin.blastp.found.first.b1.0",
     "db.sortjoin.blastp.found.first.b1.6.qcov",
@@ -2913,6 +2913,8 @@ const HANDED_OVER_ROWS: [&str; 7] = [
     "db.sortjoin.blastp.found.hr.b1.6.qcov",
     "db.sortjoin.blastp.found.fl.b1.6",
     "db.sortjoin.blastp.found.hs.b1.0",
+    "db.sortjoin.blastp.found.two.b1.0",
+    "db.sortjoin.blastp.pf2.two.b1.1",
 ];
 
 // Review 13 of PR #2201: the rows of `HANDED_OVER_ROWS` in the search of all queries, in blocks of

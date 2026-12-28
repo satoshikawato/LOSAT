@@ -480,6 +480,18 @@ fn dust_binds(
     keys.any(|keys| keys.contains(&bound))
 }
 
+/// Whether NCBI's scope finds a sequence of the ids `ids` for the id `own` of a query that it dropped
+/// (`QueryScopes::finds_own_handles_alone`) by more than the id's own handle, which LOSAT does not
+/// follow.
+fn takes_dropped_query<'i>(
+    ids: impl Iterator<Item = &'i crate::seqid::model::ParsedSeqId> + Clone,
+    own: &crate::seqid::model::ParsedSeqId,
+) -> bool {
+    let of_own = |held: &_| has_handle_of(std::slice::from_ref(held), own);
+    !ids.clone().any(of_own)
+        && (ids.clone()).any(|held| crate::seqid::relation::scope_finds(held, own))
+}
+
 /// The query that a lookup of a `-subject` record's display id takes among the queries read by then
 /// ([`FoundShown::read_pick`]): whether it matches the id weakly alone, and its holder
 /// ([`SpanHolders`]), `Err` where LOSAT does not tell which of several queries NCBI takes.
@@ -1256,7 +1268,8 @@ impl FoundShown {
             let made = self.holder_bioseq(taken, reported, &of, protein)?;
             Ok((taken.0, made))
         });
-        let bound_before = made.is_err() && (apart || taken.is_err());
+        let bound_before =
+            made.is_err() && several == OfSeveral::FirstAdded && (apart || taken.is_err());
         let mut by_dust = false;
         if bound_before {
             let looked_up = first_lookup(span.clone());
@@ -1485,6 +1498,34 @@ impl FoundShown {
         let holders = self.span_holders(span, known, (record, skipped))?;
         let found = find(&holders.index);
         holders.taken(found, (record, skipped), several)
+    }
+
+    /// Whether another query of `span` than the one that the Seq-align id of the keys `keys` finds has
+    /// one of its ids in another handle ([`QueryRecordRef::is_apart`]).
+    #[cold]
+    fn repeats_found<'r>(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> bool {
+        use crate::seqid::relation::{Found, ReportedKeys};
+        let first = span.start;
+        let Ok(holders) = self.span_holders(span, known, held) else {
+            return false;
+        };
+        let Some(Found::Query { item, .. }) = holders.index.found(keys) else {
+            return false;
+        };
+        let found = holder_record(holders.holder(item), first, held.0, held.1);
+        let ids = found.map_or(&[][..], QueryRecordRef::bioseq_ids);
+        ids.iter().any(|id| {
+            let found = holders.index.found(&ReportedKeys::of(id, None));
+            matches!(found, Some(Found::Several { weak: false }))
+        })
     }
 
     /// Whether NCBI's scope surely takes the query `holder` of `span` ([`Self::note_found`]) for the
@@ -4762,7 +4803,7 @@ pub(crate) fn check(
     run: &SeenRun<'_, '_>,
     program: &str,
 ) -> anyhow::Result<()> {
-    use crate::blastinput::query_batch::BatchQueries;
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopes};
     // A walk that notes each scope apart (`FoundWriters::split`, decision KB-65-PERFMT) of
     // formats of both scopes: each scope's formats are checked apart, as their command lines
     // alone, into that scope's notes (`FoundShown::notes_to`), with the verdict of that part's
@@ -4894,7 +4935,11 @@ pub(crate) fn check(
     };
     if let (Named::Database(oid), Some(ranged)) = (named, scopes.ranged()) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
-        if ranged.refuses_sequence(&mut ids) {
+        let takes_query = scopes.finds_own_handles_alone()
+            && (run.record)(query)
+                .and_then(|own| own.believed)
+                .is_some_and(|own| takes_dropped_query(ids.clone(), &own.best));
+        if ranged.refuses_sequence(&mut ids, takes_query) {
             return Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
                 crate::blastinput::shown_ids::REFUSED,
@@ -4975,10 +5020,18 @@ pub(crate) fn check(
     let noted = notes.then(|| {
         // The scope in which the query's own Seq-id finds an earlier record (`own_id_holder`):
         // the find's, not the queries held at the sequence's first lookup (`first_lookup`).
-        let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(scopes), query)
-            .map(|_| span.clone());
+        let repeat = QueryScopes::repeat(Some(scopes), query).map(|_| span.clone());
         let first_lookup =
             |span| FirstReports::held_span(first, span, |query| scopes.batch_span_of(query));
+        // Another query that repeats the found one's ids shows as that one, which LOSAT wrote for no
+        // record found as either.
+        let held = (&record, run.skipped);
+        if matches!(named, Named::Record(_))
+            && !QueryScopes::repeats_in(Some(scopes), span.clone()).is_empty()
+            && seen.repeats_found(keys, (span.clone(), run.known.clone()), held)
+        {
+            return Err(NotNoted::NoHolder);
+        }
         seen.note_letters_alone(run.writers);
         seen.note_found(
             (query, repeat),

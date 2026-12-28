@@ -14,7 +14,7 @@ fn query(text: &str) -> BelievedIds {
 fn refused(sequences: &str, queries: &str) -> bool {
     let shown = ShownIds::default();
     for sequence in sequences.split_whitespace() {
-        assert!(!shown.refuses_sequence(query(sequence).ids.iter()));
+        assert!(!shown.refuses_sequence(query(sequence).ids.iter(), false));
     }
     for text in queries.split_whitespace() {
         let id = text.trim_start_matches(['-', '=']);
@@ -87,6 +87,6 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     shown.end_scope();
     shown.note_query(&query("gb|KCW91010.1|"), read);
     assert!(!shown.refuses_batch());
-    assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter()));
+    assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter(), false));
     assert!(shown.refuses_batch());
 }

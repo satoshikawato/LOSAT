@@ -11058,7 +11058,8 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
 /// after a `*` where DUST masks the query), in the scope of the run (`xml`) or of one batch, for a
 /// table: by batch, the number of the query whose Bioseq it writes, `=` the sequence itself, `!`
 /// LOSAT's refusal, which ends the run. `ranged`: under a `-query_loc` range. Each query has as many
-/// letters as its number tells, or with `alike` as every other.
+/// letters as its number tells, or with `alike` as every other. After a `=`, `sequence` is a
+/// `-subject` record, whose scope is the run's.
 fn found_by_batch(
     (sequence, batches): (&str, &str),
     writer: FoundWriter<'static>,
@@ -11075,7 +11076,9 @@ fn found_by_batch(
         })
         .collect();
     let mut read = parsed_queries(fasta.as_bytes());
-    let span = if xml {
+    let is_record = sequence.starts_with('=');
+    let sequence = sequence.trim_start_matches('=');
+    let span = if xml || is_record {
         QueryScopeSpan::Run
     } else {
         QueryScopeSpan::Batch
@@ -11087,6 +11090,10 @@ fn found_by_batch(
     let writers = blastn_writers(writer);
     let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
     let sequence = subject(sequence);
+    let named = match is_record {
+        true => Named::Record(sequence.alignment_id()),
+        false => Named::Database(&oid),
+    };
     let (mut seen, mut start, mut shown) = (FoundShown::default(), 0, String::new());
     for batch in &batches {
         let records = &read[start..start + batch.len()];
@@ -11106,7 +11113,7 @@ fn found_by_batch(
         let checked = check(
             &mut seen,
             &sequence,
-            Named::Database(&oid),
+            named,
             (start, 0),
             &ReportedHsps {
                 num_ident: 1,
@@ -11184,6 +11191,29 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
             let found = found_by_batch((sequence, batches), table(), (false, false, false));
             assert_eq!(found, wanted, "{sequence}: {batches}");
         }
+    }
+}
+
+// Line RG-XT item qloc-ownid: a `-subject` record found as a query is refused, as before the item,
+// where another query repeats that one's ids in another handle (NCBI BLAST+ 2.17.0 shows the two
+// apart; probe `z0.plan` deltablast 87 of h/lead149/QLU).
+#[test]
+fn a_record_found_as_a_query_that_another_repeats_is_refused() {
+    let record = "=gi|91011|gb|KCW91004.1|";
+    for (batches, wanted) in [
+        ("gi|91011|gb|KCW91004.1| lcl|o", "0"),
+        ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.1|KCNA", "!"),
+        ("gi|91011|gb|KCW91004.1| | gb|KCW91004.1|KCNA", "0!"),
+        ("gi|91011|gb|KCW91004.1| lcl|o gb|KCW91004.2|KCNA", "0"),
+        // Two other queries' ids.
+        (
+            "gi|91011|gb|KCW91004.1| gb|KCW91010.1| gb|KCW91010.1|KCNA",
+            "0",
+        ),
+    ] {
+        let run = (record, batches);
+        let shown = found_by_batch(run, FoundWriter::Table(None), (false, false, false));
+        assert_eq!(shown, wanted, "{batches}");
     }
 }
 

@@ -19,7 +19,9 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   handle (`gb|X.1|` after `gb|X.1|NAMEA`), which NCBI's scope holds beside it, or with another
 ///   best id, which NCBI's messages show;
 /// - of a handle that NCBI read before in another spelling, which the handle gives back
-///   ([`handle_gives_back`]).
+///   ([`handle_gives_back`]);
+/// - of a query that NCBI dropped from its scope before its report, which its own id finds as a
+///   database sequence.
 ///
 /// A run without a find writes them as before (line RG-XT item query-repeat-other-handle). Two kinds
 /// of finds are refused beside them, where the second of the two comes, the find or the id:
@@ -154,10 +156,16 @@ impl ShownIds {
         ids.iter().for_each(|id| noted.note_spelling(id));
     }
 
-    /// Notes the ids `ids` of a database sequence that a report shows; whether the run is refused
+    /// Notes the ids `ids` of a database sequence that a report shows, and with `takes_query` that
+    /// NCBI shows it for the reporting query, which its scope dropped; whether the run is refused
     /// there.
-    pub(crate) fn refuses_sequence<'i>(&self, ids: impl Iterator<Item = &'i ParsedSeqId>) -> bool {
+    pub(crate) fn refuses_sequence<'i>(
+        &self,
+        ids: impl Iterator<Item = &'i ParsedSeqId>,
+        takes_query: bool,
+    ) -> bool {
         let mut noted = self.noted();
+        noted.misread |= takes_query;
         ids.for_each(|id| noted.note_spelling(id));
         noted.refused()
     }

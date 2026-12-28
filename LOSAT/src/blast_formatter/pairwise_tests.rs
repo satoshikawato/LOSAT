@@ -1547,7 +1547,7 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
         // The table of two hits, the alignments of one.
         let set = aligns.iter().copied();
         let order = match sort {
-            Some(sort) => sorted_read_hits(set, sort, false, 2, (2, 1)).map(|(_, order)| order),
+            Some(sort) => sorted_read_hits(set, sort, false, (2, 1)),
             None => LookupOrder::unsorted(set, (2, 1)),
         };
         let expected = (!table.is_empty()).then(|| LookupOrder {
@@ -2379,6 +2379,16 @@ fn identity_align(
 fn identity_align_of(
     subject_id: &str,
     num_ident: u32,
+    values: (Option<u32>, bool),
+) -> crate::report::serial::asn_types::Value {
+    identity_align_typed("partial", subject_id, num_ident, values)
+}
+
+/// `identity_align_of` of the Seq-align type `kind`.
+fn identity_align_typed(
+    kind: &str,
+    subject_id: &str,
+    num_ident: u32,
     (seq, int_bits): (Option<u32>, bool),
 ) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
@@ -2392,7 +2402,7 @@ fn identity_align_of(
         "real { 100, 10, 0 }"
     };
     let text = format!(
-        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
+        "Seq-align ::= {{ type {kind}, dim 2, score {{ {{ id str \"score\", value int 61 }}, \
          {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
          {{ id str \"bit_score\", value {bits} }}, \
          {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
@@ -2402,6 +2412,67 @@ fn identity_align_of(
     let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     value.unwrap()
+}
+
+// Without the prefetch, the Seq-aligns that NCBI's report looks up (`LookupOrder::reads`; none
+// past the last): of a hit that only the description table shows its first alone, every one of a
+// hit that the alignments show. No table runs where the first Seq-align is `type global`. Under a
+// sort that parts a run (`X.1`, `X`, `X.2` becomes the hits `X.1` and `X.2`, `X`), of the run's
+// Seq-aligns those of the hits shown.
+#[test]
+fn a_hit_that_only_the_table_shows_is_read_at_its_first_seq_align() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let genbank = |version: &str| format!("genbank {{ accession \"X\"{version} }}");
+    let (x1, x, x2) = (genbank(", version 1"), genbank(""), genbank(", version 2"));
+    let y = "genbank { accession \"Y\", version 1 }".to_string();
+    let hsps = Some(crate::report::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(3),
+    });
+    for (sort, counts, kind, read) in [
+        (None, (5, 0), "partial", vec![true, false, false, true]),
+        (None, (5, 1), "partial", vec![true, true, true, true]),
+        (None, (1, 0), "partial", vec![true]),
+        (None, (5, 0), "global", vec![]),
+        (None, (5, 1), "global", vec![true, true, true]),
+        (hsps, (1, 0), "partial", vec![true]),
+        (hsps, (2, 0), "partial", vec![true, false, true]),
+        (hsps, (2, 1), "partial", vec![true, false, true]),
+        (hsps, (3, 0), "partial", vec![true, false, true, true]),
+        (hsps, (0, 2), "partial", vec![true, true, true]),
+    ] {
+        let values: Vec<_> = [&x1, &x, &x2, &y]
+            .iter()
+            .zip([10, 2, 5, 9])
+            .map(|(id, num_ident)| identity_align_typed(kind, id, num_ident, (None, false)))
+            .collect();
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false).into_iter();
+        let order = match sort {
+            Some(sort) => sorted_read_hits(aligns, sort, false, counts),
+            None => LookupOrder::unsorted(aligns, counts),
+        };
+        assert_eq!(
+            order.map(|order| order.reads()),
+            Some(read),
+            "{sort:?} {counts:?} {kind}"
+        );
+    }
+    // Where the order is the Seq-aligns', the hits past those read are no table's either.
+    for (kind, unread_from) in [("partial", 5), ("global", 1)] {
+        let value = identity_align_typed(kind, &x1, 10, (None, false));
+        let set = [V::new(named::SEQ_ALIGN, &value)];
+        let sort = crate::report::hit_sort::ReportSort {
+            hits: None,
+            hsps: None,
+        };
+        let hits = ReadHits::of_query(&set, (false, false), (sort, false), false, (5, 1));
+        assert!(hits.order.is_none());
+        assert_eq!(hits.unread_from, unread_from, "{kind}");
+    }
 }
 
 // Under `-sorthits 3` without the prefetch, the hits that NCBI's report reads (`ReadHits`) follow
@@ -2417,7 +2488,7 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
     };
     for (seq, read) in [
         ([Some(50), Some(95)], vec![false, true]),
-        ([None, None], vec![true, false]),
+        ([None, None], vec![true]),
     ] {
         let values = [
             identity_align("s1", 9, (seq[0], false)),
@@ -2429,7 +2500,7 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, 1, (1, 1)).map(|(read, _)| read),
+            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1)).map(|order| order.reads()),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
@@ -2457,10 +2528,10 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
     );
     let y = genbank("Y", ", version 1");
     for (ids, shown, read) in [
-        ([&x1, &x1, &x1, &y], 2, [true, true]),
-        ([&x1, &x1, &x1, &y], 1, [true, false]),
-        ([&x1, &x, &x2, &y], 2, [true, false]),
-        ([&x1, &x, &x2, &y], 3, [true, true]),
+        ([&x1, &x1, &x1, &y], 2, 4),
+        ([&x1, &x1, &x1, &y], 1, 3),
+        ([&x1, &x, &x2, &y], 2, 3),
+        ([&x1, &x, &x2, &y], 3, 4),
     ] {
         let values: Vec<_> = ids
             .iter()
@@ -2473,9 +2544,9 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, shown, (shown, shown))
-                .map(|(read, _)| read),
-            Some(read.to_vec()),
+            sorted_read_hits(aligns.into_iter(), sort, false, (shown, shown))
+                .map(|order| order.reads()),
+            Some(vec![true; read]),
             "{ids:?} {shown}"
         );
     }
@@ -2506,7 +2577,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
                 hits: None,
                 hsps: Some(1),
             },
-            Some(vec![true, false]),
+            Some(vec![true]),
         ),
         (
             ReportSort {
@@ -2517,7 +2588,8 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, 1, (1, 1)).map(|(read, _)| read),
+            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1))
+                .map(|order| order.reads()),
             read,
             "{sort:?}"
         );

@@ -1246,9 +1246,11 @@ leaves the second out); `psr_jn` the same with `sp||NAMEH` and `sp|P00009.1|NAME
 pair in two databases (`-num_iterations 3`); `psr_jctl` the same letters under ids that never Match (the control: another
 PSSM); `psr_self` a Match pair both identical to the query, purged as self hits (the empty row). `psr_cul.pal` (`gb|ABC00001.1|`,
 then `gb|abc00001.1|`) and `psr_cue.pal` (`gb|ABC00001.1|`, then `emb|ABC00001.1|`) are one handle to NCBI and one key to
-LOSAT (`db.id.psr.case.i2.6`, `db.id.psr.gbemb.i2.6`). `psr_k.pal` (`psr_ka`:
+LOSAT (`db.id.psr.case.i2.q6`, `db.id.psr.gbemb.i2.q6`: tables that read nothing of the subject; the default table shows the
+record that NCBI finds for the second id, which LOSAT refuses: `db.id.psr.case.i2.6.reject`, `db.id.psr.gbemb.i2.6.reject`). `psr_k.pal` (`psr_ka`:
 `gb|SSS00001.1|` identical to the query, `gb|AAA00001.1|`, `gb|ABC00001.1|`; `psr_kb`: `emb|ABC00001.1|`) puts that pair in
-a search where neither is included in the PSSM nor shown (`db.id.psr.k.i2.6`, `-inclusion_ethresh 1e-150 -max_target_seqs 1`). `psr_gim` holds `gim|123` (a giim id) in front of
+a search where neither is included in the PSSM nor shown (`db.id.psr.k.i2.6`, `-inclusion_ethresh 1e-150
+-max_target_seqs 1`). `psr_gim` holds `gim|123` (a giim id) in front of
 `gb|BBB00001.1|` and `gb|CCC00001.1|`: NCBI's handles never take a giim id for one with an equal id, so NCBI writes
 `Unknown` for it and does not converge in 4 rounds, and LOSAT refuses (`db.id.psr.gim.i4.6.reject`).
 Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA00001.1|`, `gim|123`; `ids/psr_gimn.fna`: `gim|456`
@@ -4345,6 +4347,11 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   -parse_deflines -max_target_seqs 1`: `qa`'s batch has 3 Seq-aligns (prefetch on) and `qb`'s 4 (prefetch off), but both
   records first have hits in `qa`'s batch, so NCBI shows each as itself and LOSAT does not stop
   (`db.x7.s7.v.ps.u.qab.pf3`, review 2 of s7v-mts; probes in `blastdb-ids-20261021/R/ad115/s7v/rv2/work/p/`).
+- The PSSM of the next round (line DBID item s7v fix 15, review 9 B1): a Seq-align whose id `Match`es the one before it
+  joins its row of the multiple alignment, for `-subject` records too. `db.x7.s7.v.ps.{sp,v3,nv,s3}.it2.6` show it in the
+  e-values and scores of round 2 (`v_sp.fa`, `s_v3.fa`, `s_nv.fa`, `s3.fa`), `db.x7.s7.v.ps.sp.save` in the ASCII PSSM of
+  round 1, and `db.x7.s7.v.dl.{sp,s3}.it3.6` in deltablast's third iteration (its second is the first that includes
+  subjects). In `s3.fa` `emb||LOCUS3` and `gb||LOCUS3` are two handles: a name alone is one only within its type.
 
 ## `kb12ic/`: a `pir` accession alone of up to 4 letters then 2 to 12 digits and a line that holds that name alone (line RG-KB item 12i-c)
 

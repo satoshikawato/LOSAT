@@ -19,9 +19,7 @@
   or of its `use_this_seqid` list, else the last) shows another id, with `-show_gis` or `-html` another GI, or under
   `-html` a link of `[LOCAL_ID] TOOL_URL` with a taxid, or a set with a line without a Seq-id; the `-outfmt 0`
   alignment heading of several lines (those that its `use_this_seqid` list keeps), of one that shows another title,
-  id or, as in a description line, GI or link, or of an id `lcl|Subject_N` (also `gnl|BL_ORD_ID|N` without `-html`
-  unless `-show_gis` shows a GI, and a versioned accession without a GI under `-html`), or of a set with a line
-  without a Seq-id; and either of a Bioseq whose
+  id or, as in a description line, GI or link, or of a set with a line without a Seq-id; and either of a Bioseq whose
   title LOSAT does not make. Every hit of a PSI-BLAST archive counts as shown in each of the two that the report
   prints (no heading with `-num_alignments 0`, no description line with `-num_descriptions 0`). Also refused: the organism report of
   definition lines NCBI's reader cannot read, or of a line without a title whose Bioseq has a title that LOSAT does

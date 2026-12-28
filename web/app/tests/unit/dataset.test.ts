@@ -237,6 +237,8 @@ describe('record names in the results', () => {
       null, // No query of this ID.
       null, // The ID, with another length.
     ]);
+    // The next question about the run does not go through its queries again.
+    expect(foundQueries(queries, shown)).toBe(foundQueries(queries, shown));
     expect(foundQueries(queries, undefined)(0)).toBeUndefined();
     expect(foundQueries(queries, { query: shown.query, subject: shown.subject })(1)).toBeUndefined();
     // The shown ID, not the ID of the record table, which can be another with -parse_deflines.

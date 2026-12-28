@@ -6932,6 +6932,9 @@ pub(crate) struct ShownHolders<'d> {
     texts: std::sync::OnceLock<LookupTexts>,
     /// The run's lookups that the loads of the holders meet ([`PrefetchLookups`]).
     lookups: PrefetchLookups<'d>,
+    /// The ordinal ids of the listed sequences that no report reads
+    /// ([`ShownHolders::with_unread`]; `None`: the reports read all).
+    unread: Option<&'d std::collections::BTreeSet<usize>>,
 }
 
 impl<'d> ShownHolders<'d> {
@@ -6954,7 +6957,41 @@ impl<'d> ShownHolders<'d> {
             writers,
             texts: std::sync::OnceLock::new(),
             lookups,
+            unread: None,
         }
+    }
+
+    /// These holders where the formatter's cut leaves the listed sequences `unread` to no report
+    /// (`blastx::database::ReportCut`: RPSTBLASTN's).
+    pub(crate) fn with_unread(self, unread: &'d std::collections::BTreeSet<usize>) -> Self {
+        Self {
+            unread: Some(unread),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+    /// Whether the reports write the holder `holder` (its record `record`) for the subject `key`
+    /// (`subject`) alike where a query's scope finds the holder's own Seq-align id: a holder that
+    /// no report reads (`unread`) is in the batch's prefetch alone, which leaves it out, and the
+    /// walk of the loads has none of it, so the lookup of the subject's own Seq-align id, or a
+    /// load of a batch before, gives it, whatever its own id finds. Not where a description line
+    /// looks its title up by an id of the holder's, which the query can take.
+    fn apart_from_its_find(
+        &self,
+        loads: crate::report::db_subject::ScopeLoads<'_>,
+        key: usize,
+        subject: &crate::report::db_subject::ParsedSubject,
+        (holder, record): (
+            crate::seqdb::DbSequence,
+            &crate::report::db_subject::ParsedSubject,
+        ),
+    ) -> bool {
+        self.unread
+            .is_some_and(|unread| unread.contains(&(holder.ordinal() as usize)))
+            && (loads.described_line(key).is_none()
+                || !record.titled_by_other_id(subject.alignment_id()))
     }
 
     /// Whether the database holds proteins (BLASTP's and BLASTX's).
@@ -7084,7 +7121,9 @@ impl<'d> ShownHolders<'d> {
                 "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not, and a report writes a value of that record that differs from the subject's own (NCBI writes that query's record in the first query's batch)",
             ));
         }
-        if queries.finds(holder.ordinal()) {
+        if queries.finds(holder.ordinal())
+            && !self.apart_from_its_find(loads, key, subject, (holder, &record))
+        {
             return Err(refuse(HOLDER_FOUND_BY_QUERY));
         }
         if !own && (subject.header_utf8() || record.header_utf8()) {

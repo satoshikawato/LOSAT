@@ -861,12 +861,13 @@ impl BatchFinds {
 /// besides its record (`shared::HolderTables`). The reports read the holder's letters
 /// (`read_oid`), the gap residue past the end of a holder shorter than the aligned range
 /// (`report::row_letters::shown_subject_letter`), on which every table counts its identities
-/// (from its rows, `tabular::write_tabular`), as NCBI.
+/// (from its rows, `tabular::write_tabular`), as NCBI. `past_cut`: the ordinal ids that no report
+/// reads (`ReportCut`).
 fn shown_records(
     database: &BlastxDatabase,
     parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
     loads: &HitLoads,
-    holder_tables: shared::HolderTables,
+    (holder_tables, past_cut): (shared::HolderTables, &std::collections::BTreeSet<usize>),
     (finds, seen): (
         &BTreeMap<u32, crate::report::query_bioseq::ScopeFinds>,
         crate::report::query_bioseq::FoundFrom<'_>,
@@ -883,7 +884,8 @@ fn shown_records(
         (crate::blastinput::app::Program::Blastx, None),
         database.program,
         shared::PrefetchLookups::now(&database.taxdb),
-    );
+    )
+    .with_unread(past_cut);
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
@@ -1316,7 +1318,7 @@ impl ReportedSubjects {
                 database,
                 &parsed,
                 &loads,
-                holder_tables,
+                (holder_tables, &past_cut),
                 (&scope_finds, seen),
             )?
         } else {

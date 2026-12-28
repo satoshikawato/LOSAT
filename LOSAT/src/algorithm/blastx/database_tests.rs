@@ -182,6 +182,81 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
     assert_eq!(oids(batch.cut_lists(0, 2)), [0, 1, 2, 3]);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
+// A sequence with a query's id past the formatter's cut is read by the batch's prefetch alone,
+// which leaves it out: no refusal of the find, and nothing of it is loaded (`BatchFinds::unread`).
+// Within the cut, or where the reports read every list, the find is refused (`can_show` off).
+#[test]
+fn a_query_found_past_the_cut_is_not_refused() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let subject = |accession: &[u8]| {
+        let id = ParsedSeqId::Other(TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..Default::default()
+        });
+        let line = BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![id],
+            ..BlastDefline::default()
+        };
+        let set = DeflineSet {
+            deflines: vec![line],
+            utf8: false,
+        };
+        Arc::new(ParsedSubject::new(set).unwrap())
+    };
+    let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTX", false, false)
+        .with_parse_deflines(true);
+    let fasta = format!(">ref|XX_000009.1| q\n{}\n", "ACGT".repeat(15));
+    let mut source =
+        crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+    let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
+    scopes.add_batch(&records, &[false], 0).unwrap();
+    let database = open_with_taxdb("x16_taxid", None, std::path::Path::new("."));
+    let titles = BatchTitles {
+        listed: (0..2)
+            .map(|oid| (oid, Some(Arc::from(&b"t"[..]))))
+            .collect(),
+        parsed: [(0, subject(b"XX_000001")), (1, subject(b"XX_000009"))].into(),
+        sources: BTreeMap::new(),
+        utf8: None,
+    };
+    let check = |cut: usize, every_list: bool| {
+        let mut batches = one_query(&[(0, 90), (1, 80)]);
+        let shown = titles.cut_to_shown(&database, &mut batches, (cut, every_list));
+        let mut finds = BatchFinds::of_batch(0, 1);
+        let run = crate::report::query_bioseq::SeenRun {
+            can_show: false,
+            known: 0..usize::MAX,
+            record: &|_| None,
+            skipped: &crate::report::query_bioseq::no_skipped,
+            protein: false,
+            writers: None,
+            shown: Default::default(),
+            taxdb: false,
+            found: crate::report::query_bioseq::NOT_COMPARED,
+            other_batches: None,
+        };
+        let checked = titles.refuse_ids_of_queries(
+            &database,
+            (&batches, true, &shown),
+            &BatchQueries::Shown(&scopes),
+            &mut finds,
+            &run,
+            "BLASTX",
+        );
+        (checked.is_ok(), shown.past, finds.unread)
+    };
+    assert_eq!(check(1, false), (true, [1].into(), [1].into()));
+    assert_eq!(check(1, true), (false, [].into(), [].into()));
+    assert_eq!(check(usize::MAX, false), (false, [].into(), [].into()));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTX's model joins two `-subject` records whose
 // Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does

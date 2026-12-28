@@ -5834,6 +5834,14 @@ impl ParsedSubject {
         display_other_id_of(&self.set, &self.alignment_id)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+    /// Whether the description table looks up the title of this record, written for the subject
+    /// with the Seq-align id `alignment_id` as its holder, by another id than that one
+    /// ([`display_other_id_of`]).
+    pub fn titled_by_other_id(&self, alignment_id: &ParsedSeqId) -> bool {
+        display_other_id_of(&self.set, alignment_id).is_some()
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
     // `algorithm::psiblast::pssm::input_msa`)
     /// The reason of LOSAT's refusal of psiblast's PSSM read of this subject where NCBI's places

@@ -7613,7 +7613,7 @@ fn write_blastn_description_table<W: Write>(
                 parsed,
                 s_idx,
                 protein,
-                loads.describes_thrown_in(report, s_idx as usize),
+                loads.describes_thrown(s_idx as usize),
             )
         },
         place,

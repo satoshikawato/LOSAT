@@ -52,7 +52,8 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{
-    forced_accession, is_acc_ver, pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk,
+    forced_accession, is_acc_ver, pass_pieces, HitLoad, LineFinds, LoadsBefore, ParsedSubject,
+    ScopeWalk,
 };
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
@@ -5105,9 +5106,147 @@ pub(super) struct Subjects<'db> {
     /// (`refuse_registered_later`).
     query_start: usize,
     first_reads: Vec<usize>,
+    /// How `ScopeWalk` of `db_readers` got its loads.
+    walked: Walked,
 }
 
+/// Whether the loads of the object's `ScopeWalk` are in the order of NCBI's (`Subjects`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Walked {
+    /// One by one, as the plan reads the Seq-aligns: not the report's order, whose description
+    /// lines come between the loads.
+    #[default]
+    ByReads,
+    /// The prefetch's, before any description line.
+    ByPrefetch,
+    /// Those of a prefetch that a throw ended: not known.
+    Unsure,
+}
+
+/// The lookups of subjects that the pairwise report of one query makes, in NCBI's order: each
+/// description line's (the hit's Seq-align id, then the display id), then the alignments'.
+pub(super) struct ReportReads<'p> {
+    /// The block's query, by index in the object's queries (`PlannedQuery::block`).
+    pub(super) block: usize,
+    pub(super) lines: Vec<LineRead<'p>>,
+    pub(super) aligned: Vec<&'p ParsedSeqId>,
+}
+
+/// One description line: its hit's subject (by index in `Subjects::sources`), the subject id and
+/// the "use this seqid" list of the hit's first Seq-align.
+pub(super) type LineRead<'p> = (usize, &'p ParsedSeqId, Vec<Cow<'p, [u8]>>);
+
 impl<'db> Subjects<'db> {
+    /// Whether the display id of the database sequence `subject` can find another sequence of the
+    /// object (`ScopeWalk::displays_own`).
+    pub(super) fn shares_display_id(&self, subject: &ParsedSubject) -> bool {
+        (self.db_readers.as_ref()).is_some_and(|(_, _, walk)| !walk.displays_own(subject))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// The database subjects whose description lines show the title of another database sequence,
+    /// each with that sequence's record: NCBI looks the title up by the line's display id, and its
+    /// scope keeps the sequence that an earlier lookup of that id found (a Seq-align's of this or
+    /// an earlier line, or an earlier line's display id). `ScopeWalk` answers it, over the lookups
+    /// `reads` in the report's order (`None` where that is not known). They are asked only where
+    /// two sequences of the object hold one display id ([`Self::shares_display_id`]) or, without a
+    /// prefetch, one Seq-align id finds either (`ScopeWalk::loads_own`): the report, a sorted one
+    /// above all, looks them up in another order than the plan read them; else this costs one
+    /// look-up of each subject's ids. Line RG-F3, review 18 H-3 (cells `r18_dm_p`, `r18_db1_82`,
+    /// NCBI BLAST+ 2.17.0 rc 0).
+    pub(super) fn titles_of_others<'p>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        reads: impl FnOnce() -> Option<Vec<ReportReads<'p>>>,
+    ) -> Result<Vec<(usize, Arc<ParsedSubject>)>> {
+        fn parsed(source: &SubjectSource) -> Option<&ParsedSubject> {
+            database_load(source).and_then(|(_, subject)| subject)
+        }
+        let loads_other = |subject: &ParsedSubject| {
+            self.walked == Walked::ByReads
+                && (self.db_readers.as_ref()).is_some_and(|(_, _, walk)| !walk.loads_own(subject))
+        };
+        let mut subjects = self.sources.iter().filter_map(parsed);
+        if !subjects.any(|subject| self.shares_display_id(subject) || loads_other(subject)) {
+            return Ok(Vec::new());
+        }
+        let refuse = || refused_in(inputs.formats(), LINE_FINDS_UNKNOWN);
+        let reads = reads().ok_or_else(refuse)?;
+        let mut replay = (self.walked == Walked::ByReads)
+            .then(|| ScopeWalk::new(LoadsBefore::none(), Some(false)));
+        let mut found: Vec<(usize, Arc<ParsedSubject>)> = Vec::new();
+        for query in reads {
+            if let (Some(walk), Some(entry)) = (&mut replay, scope.queries.get(query.block)) {
+                load_located(walk, entry, inputs.formats())?;
+            }
+            for (at, id, list) in query.lines {
+                let own = match &mut replay {
+                    Some(walk) => self.load_again(inputs, scope, walk, id)?,
+                    None => parsed(&self.sources[at]).cloned().map(Arc::new),
+                };
+                let Some(mut subject) = own else { continue };
+                if !list.is_empty() {
+                    subject = Arc::new(subject.under_hit_lists::<Cow<'_, [u8]>>(&[], &list));
+                }
+                let walk = match (&mut replay, &mut self.db_readers) {
+                    (Some(walk), _) | (None, Some((_, _, walk))) => walk,
+                    (None, None) => continue,
+                };
+                match walk.display_line(&subject) {
+                    LineFinds::Own => {}
+                    LineFinds::Other(sequence, line) if self.walked != Walked::Unsure => {
+                        // A line under a list has its own title (`pairwise::describe_listed`).
+                        if !list.is_empty() || found.iter().any(|&(before, _)| before == at) {
+                            continue;
+                        }
+                        let queries = scope.queries.iter().filter_map(|q| q.loaded.as_deref());
+                        let holder = (self.sources.iter().filter_map(parsed))
+                            .chain(queries)
+                            .find(|holder| holder.database_sequence() == Some(sequence))
+                            .ok_or_else(refuse)?;
+                        let record = ParsedSubject::shown_by(holder, line, &subject);
+                        found.push((at, Arc::new(record.map_err(|_| refuse())?)));
+                    }
+                    LineFinds::Other(..) | LineFinds::Unknown => return Err(refuse()),
+                }
+            }
+            if let Some(walk) = &mut replay {
+                for id in query.aligned {
+                    self.load_again(inputs, scope, walk, id)?;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The database subject that the Seq-align subject id `id` finds, loaded in `walk` (the report's
+    /// lookups in their order, `titles_of_others`); `None` for another subject. Refused where the
+    /// walk gives another sequence, as `load_found` refuses it.
+    fn load_again(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        walk: &mut ScopeWalk,
+        id: &ParsedSeqId,
+    ) -> Result<Option<Arc<ParsedSubject>>> {
+        let (source, kept) = inputs
+            .loaders
+            .unregistered(|| self.source_of(inputs, scope, id))?;
+        let SubjectSource::Database {
+            header: ReportedHeader::Parsed(mut subject),
+            ..
+        } = source
+        else {
+            return Ok(None);
+        };
+        ParsedSubject::drop_positive_list(&mut subject);
+        match walk.report_load(&subject, kept) {
+            Some(HitLoad::Loaded | HitLoad::Placed) => Ok(Some(subject)),
+            _ => Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE)),
+        }
+    }
+
     /// The start of a query's report: the number of the subjects before it.
     pub(super) fn begin_query(&mut self) -> usize {
         self.query_start = self.sources.len();
@@ -5553,6 +5692,10 @@ impl<'db> Subjects<'db> {
                 (order, answers) = walk.bulk_in_order(parsed);
                 answers.values().any(elsewhere)
             };
+            self.walked = match throws {
+                true => Walked::Unsure,
+                false => Walked::ByPrefetch,
+            };
             if given_elsewhere {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
@@ -5880,6 +6023,11 @@ fn failed_no_bioseq(subject: &ParsedSubject) -> String {
          holds, by which NCBI BLAST+'s scope gets no Bioseq"
     )
 }
+
+/// LOSAT's words for a description line whose title lookup finds a sequence that LOSAT does not
+/// know (`Subjects::titles_of_others`).
+pub(super) const LINE_FINDS_UNKNOWN: &str = "database sequences of one display id, whose \
+     description lines may show each other's titles in NCBI BLAST+";
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.

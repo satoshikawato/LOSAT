@@ -350,7 +350,9 @@ fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
         })
         .collect();
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &ordered, 0, Default::default(), &mut titles).unwrap();
+    let mut subjects = shared::BatchSubjects::default();
+    let read = (&mut titles, &mut subjects);
+    read_titles(&database, &ordered, 0, Default::default(), read).unwrap();
     let counts: [usize; 3] = [0, 2, 3];
     let prefetch = shared::BatchPrefetch::at(
         Some(2),

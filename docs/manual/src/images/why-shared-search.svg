@@ -7,14 +7,14 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;f
 .e{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:.8}.d{fill:none;stroke:#94A3B8;stroke-dasharray:4 3}
 .n1{fill:#CBD5E1}.n2{fill:#94A3B8}.n3{fill:#475569}.nt{fill:#334155}.ns{fill:none;stroke:#475569;stroke-width:1.6}
 .l1{fill:#F9CDBD}.l2{fill:#EE9A7A}.l3{fill:#D94E1F}.lt{fill:#B93E14}.ls{fill:none;stroke:#D94E1F;stroke-width:1.6}
-.k{fill:#0F172A}.inv{fill:#FFFFFF;font-weight:700}.thin{stroke-width:.9}.o{paint-order:stroke;stroke:#F4F6F9;stroke-width:7px}
+.t{fill:#475569}.k{fill:#0F172A}.inv{fill:#FFFFFF;font-weight:700}.thin{stroke-width:.9}.o{paint-order:stroke;stroke:#F4F6F9;stroke-width:7px}
 @media (prefers-color-scheme:dark){
 text{fill:#CBD5E1}.m{fill:#94A3B8}
 .bg{fill:#0F1117;stroke:#334155}.p{fill:#181D28}.box{fill:#0F1117;stroke:#64748B}
 .e{fill:#0F1117;stroke:#3A465A}.d{stroke:#64748B}
 .n1{fill:#3F4C61}.n2{fill:#64748B}.n3{fill:#B6C2D3}.nt{fill:#E2E8F0}.ns{stroke:#B6C2D3}
 .l1{fill:#5E2E1C}.l2{fill:#A34C29}.l3{fill:#F27441}.lt{fill:#F58A5E}.ls{stroke:#F27441}
-.k{fill:#F8FAFC}.inv{fill:#0F1117}.o{stroke:#181D28}}
+.t{fill:#7C93B8}.k{fill:#F8FAFC}.inv{fill:#0F1117}.o{stroke:#181D28}}
 </style>
 <defs><marker id="an" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="n3" d="M0 0L8 4L0 8z"/></marker><marker id="al" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="l3" d="M0 0L8 4L0 8z"/></marker></defs>
 <rect class="bg" x=".5" y=".5" width="759" height="299" rx="8"/>

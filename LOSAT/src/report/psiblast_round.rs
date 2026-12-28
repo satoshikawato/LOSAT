@@ -195,16 +195,14 @@ impl<'a> RoundSections<'a> {
 
     /// The description-table label of hit `key` of `group` (`BlastpSections::head`), its
     /// description line's subject's (`QueryGroup::description_subject`): a found query's record in
-    /// its place (`pairwise::FoundRecords::parsed_at`).
+    /// its place (`pairwise::FoundRecords::parsed_in_hit`).
     fn label(&self, group: &QueryGroup<'_>, key: HitKey) -> super::DescriptionLabel {
         let s_idx = group.description_subject(key);
         let title = group
             .subject_titles
             .get(&key)
             .map_or(&[][..], Vec::as_slice);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         super::subject_description_label(
             title,
             super::stored_source(self.subject_sources, s_idx),
@@ -362,10 +360,7 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
@@ -559,10 +554,7 @@ impl QuerySections for RoundSections<'_> {
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,

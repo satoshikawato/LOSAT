@@ -4278,55 +4278,42 @@ fn section_hsps_of(
     // and asked one test per subject, where the scope finds none (`FoundRecords::record`).
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
-    for &key in aligned {
-        let s_idx = group.subject(key);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
-        if finds_no_bioseq(&shown, s_idx) {
-            continue;
-        }
-        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-        // The row of the subject whose Bioseq this one's loads give, in the section.
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    // The row of the Bioseq of subject `subject`, whichever hit shows it: the first subject's that
+    // the scope finds as the same query, else that of the subject whose Bioseq its loads give.
+    let mut row_of = |subject: u32| {
         debug_assert!(
             loads.is_none_or(
-                |(loads, query)| loads.anchored_row_in(query, s_idx as usize) != Some(None)
+                |(loads, query)| loads.anchored_row_in(query, subject as usize) != Some(None)
             ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let row = match found
-            .record(q_idx, s_idx)
+        match found
+            .record(q_idx, subject)
             .and_then(|record| record.record_bioseq_ids())
         {
-            Some(ids) => *found_rows.entry(ids).or_insert(s_idx),
-            None => anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx),
-        };
-        // The query's own Bioseq is one sequence too, whichever subjects are found as it.
-        if is_query(s_idx) {
-            hsps.set_query_bioseq(row);
+            Some(ids) => *found_rows.entry(ids).or_insert(subject),
+            None => anchored_section_row(group, aligned, parsed, subject, loads).unwrap_or(subject),
         }
+    };
+    for &key in aligned {
+        let s_idx = group.subject(key);
+        // The last HSP's Bioseq by its subject, with its row (`None`: the scope finds no Bioseq).
+        let mut last: Option<(u32, Option<u32>)> = None;
         for (hit, &hsp) in group.subject_hits[&key]
             .iter()
             .zip(&group.subject_hit_indices[&key])
         {
-            let strands = segments_of(hsp, hit, &mut segments);
-            // A query row that is a subject's Bioseq has that subject's row (as a subject does).
-            let query = match query_of(hsp) {
-                super::query_anchored::SeqKey::Subject(subject) => {
-                    super::query_anchored::SeqKey::Subject(
-                        anchored_section_row(group, aligned, subject, loads).unwrap_or(subject),
-                    )
-                }
-                query => query,
-            };
-            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
-            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
-            // own record's (`parsed`): a found query's record in a database subject's place
-            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
-            // id gives, and a holder's is a database sequence's. So is a database sequence that
-            // is no copy of the hit's subject, shown in its hit by the reread after a sort, or a
-            // Bioseq that blast_formatter finds by a Seq-align's own id
-            // (`db_subject::rank_own_bioseq_in_hit`).
+            // The subject whose Bioseq the HSP shows: the hit's, whose copies are one Bioseq, or
+            // the HSP's own where that is another (`db_subject::rank_own_bioseq_in_hit`: a
+            // `-subject` record shown in another record's hit, a database sequence that is no copy
+            // of the hit's subject, which the reread after a sort shows there, or a Bioseq that
+            // blast_formatter finds by a Seq-align's own id). Whether a subject is one is its own
+            // record's (`parsed`): a found query's record in a database subject's place
+            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align id
+            // gives, and a holder's is a database sequence's.
             let own = hit.hit.s_idx;
-            let row = if own != s_idx
+            let subject = if own != s_idx
                 && crate::report::db_subject::rank_own_bioseq_in_hit(
                     parsed,
                     s_idx as usize,
@@ -4334,7 +4321,35 @@ fn section_hsps_of(
                 ) {
                 own
             } else {
-                row
+                s_idx
+            };
+            let row = match last {
+                Some((before, row)) if before == subject => row,
+                _ => {
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
+                    let row = (!finds_no_bioseq(&shown, subject)).then(|| row_of(subject));
+                    // The query's own Bioseq is one sequence too, whichever subjects are found as
+                    // it, in whichever hit.
+                    if let Some(row) = row.filter(|_| is_query(subject)) {
+                        hsps.set_query_bioseq(row);
+                    }
+                    last = Some((subject, row));
+                    row
+                }
+            };
+            let Some(row) = row else {
+                continue;
+            };
+            let strands = segments_of(hsp, hit, &mut segments);
+            // A query row that is a subject's Bioseq has that subject's row (as a subject does).
+            let query = match query_of(hsp) {
+                super::query_anchored::SeqKey::Subject(subject) => {
+                    super::query_anchored::SeqKey::Subject(
+                        anchored_section_row(group, aligned, parsed, subject, loads)
+                            .unwrap_or(subject),
+                    )
+                }
+                query => query,
             };
             hsps.push_dense_seg(
                 query,
@@ -4361,6 +4376,7 @@ fn section_hsps_of(
 fn anchored_section_row(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     aligned: &[HitKey],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
     loads: Option<(&crate::report::db_subject::HitLoads, usize)>,
 ) -> Option<u32> {
@@ -4375,20 +4391,33 @@ fn anchored_section_row(
     if aligned.iter().any(|&key| group.subject(key) == row) {
         return Some(row);
     }
-    let shows = |shown: &HitKey, of: &dyn Fn(u32) -> bool| {
-        group.subject_hits[shown]
-            .iter()
-            .any(|hit| of(hit.hit.s_idx))
+    // The row of the HSPs of `subject` in the hit `key`: its own where it is another Bioseq than the
+    // hit's subject's, else the hit's subject's.
+    let row_in = |key: HitKey, subject: u32| {
+        let shown = group.subject(key);
+        let own = subject != shown
+            && crate::report::db_subject::rank_own_bioseq_in_hit(
+                parsed,
+                shown as usize,
+                subject as usize,
+            );
+        if own {
+            subject
+        } else {
+            shown
+        }
     };
-    aligned
-        .iter()
-        .find(|shown| shows(shown, &|subject| subject == row))
-        .or_else(|| {
-            aligned
+    let of_bioseq = |of: &dyn Fn(u32) -> bool| {
+        aligned.iter().find_map(|&key| {
+            group.subject_hits[&key]
                 .iter()
-                .find(|shown| shows(shown, &|subject| row_of(subject) == Some(row)))
+                .map(|hit| hit.hit.s_idx)
+                .find(|&subject| of(subject))
+                .map(|subject| row_in(key, subject))
         })
-        .map(|&key| group.subject(key))
+    };
+    of_bioseq(&|subject| subject == row)
+        .or_else(|| of_bioseq(&|subject| row_of(subject) == Some(row)))
 }
 
 /// `section_hsps` of a BLASTP section (`seqalign::protein_row_segments`: no strands).
@@ -5015,7 +5044,7 @@ pub(crate) fn section_group_ends<E>(
 }
 
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`):
-/// `None` without a merge where it aligns no subject that `merged` names (the query's own Bioseq,
+/// `None` without a merge where its hits show no subject that `merged` names (the query's own Bioseq,
 /// or one found of the other molecule, `anchored_section_stop`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_merge_stop(
@@ -5041,11 +5070,14 @@ pub(crate) fn section_merge_stop(
     ) else {
         return Ok(None);
     };
-    if !group
-        .aligned(num_alignments)
-        .iter()
-        .any(|&key| merged(group.subject(key)))
-    {
+    if !group.aligned(num_alignments).iter().any(|&key| {
+        // The HSPs' own subjects too: a hit can show those of another Bioseq
+        // (`section_hsps_of`).
+        merged(group.subject(key))
+            || group.subject_hits[&key]
+                .iter()
+                .any(|hit| merged(hit.hit.s_idx))
+    }) {
         return Ok(None);
     }
     super::query_anchored::merge_stop(&hsps_of(&group))
@@ -5540,10 +5572,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let s_idx = group.heading_subject(key);
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         write_blastp_subject_part(
             writer,
             probe,
@@ -6462,25 +6491,31 @@ impl<'a> FoundRecords<'a> {
             .map(|index| &self.0[index].1)
     }
 
-    /// `parsed` as the heading and the alignments of the subject `s_idx` in the report of the
-    /// call's query `q_idx()` (asked only where some subject is found) read it (`parsed_of` of that one subject): a copy only where the scope
-    /// of that query finds it.
-    pub(crate) fn parsed_at<'p>(
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+    /// `parsed` as the headings and the alignments of the hit `key` of `group` read it: a copy with
+    /// the found queries' records in their places (`parsed_of`) only where the scope of the
+    /// group's query finds a subject whose HSPs the hit shows. A hit of several subjects (whose
+    /// ids `Match`) tries the heading of each HSP's own subject until one is made
+    /// (`x_pairwise_par::heading_state`), and a line in place of an alignment names that HSP's.
+    pub(crate) fn parsed_in_hit<'p>(
         self,
         parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        q_idx: impl FnOnce() -> usize,
-        s_idx: u32,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
     ) -> std::borrow::Cow<'p, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
         if self.0.is_empty() {
             return std::borrow::Cow::Borrowed(parsed);
         }
-        let q_idx = q_idx();
-        match self
-            .0
-            .binary_search_by_key(&(q_idx as u32, s_idx), |&(pair, _)| pair)
-        {
-            Ok(index) => FoundRecords(&self.0[index..=index]).parsed_of_found(parsed, q_idx),
-            Err(_) => std::borrow::Cow::Borrowed(parsed),
+        let q_idx = group_query(group);
+        let mut last = None;
+        let shows_found = group.subject_hits[&key].iter().any(|hit| {
+            let s_idx = hit.hit.s_idx;
+            last.replace(s_idx) != Some(s_idx) && self.record(q_idx, s_idx).is_some()
+        });
+        if shows_found {
+            self.parsed_of_found(parsed, q_idx)
+        } else {
+            std::borrow::Cow::Borrowed(parsed)
         }
     }
 
@@ -7781,7 +7816,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
         let parsed = self
             .found
-            .parsed_at(&report.parsed_subjects, || group_query(group), s_idx);
+            .parsed_in_hit(&report.parsed_subjects, group, key);
         let (parsed, sources) = (&parsed[..], &report.subject_sources[..]);
         let (database, gapped) = (report.database.is_some(), report.gapped);
         write_subject_part(
@@ -8627,9 +8662,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of one
         // with parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
         // `FoundRecords`).
-        let parsed =
-            self.found
-                .parsed_at(&self.report.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self
+            .found
+            .parsed_in_hit(&self.report.parsed_subjects, group, key);
         let (parsed, sources) = (&parsed[..], &self.report.subject_sources[..]);
         let database = self.database.is_some();
         write_subject_part(
@@ -9063,9 +9098,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
         // parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
         // `FoundRecords`).
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
         let (parsed, sources) = (&parsed[..], self.subject_sources);
         let database = self.database.is_some();
         let hits = &group.subject_hits[&key];
@@ -9546,11 +9579,7 @@ impl BlastxSections<'_> {
         // The parsed subjects that the headings read: the database's, else the `-subject` records'
         // (also the ids of the lines of skipped HSPs, `write_hsp_skipped`), a found query's record
         // in its subject's place (line RG item X7-3, `FoundRecords`).
-        let found = self.found.parsed_at(
-            self.database_parsed(),
-            || group_query(group),
-            group.heading_subject(key),
-        );
+        let found = self.found.parsed_in_hit(self.database_parsed(), group, key);
         let subjects = &found[..];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310
         // A parsed subject is headed as the other programs' writers head it (`group_heading`;

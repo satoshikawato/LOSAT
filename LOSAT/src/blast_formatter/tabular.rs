@@ -9243,7 +9243,7 @@ impl SubjectScope {
             }
         }
         if !by_accession.is_empty() {
-            for handle in 0..self.states.len() as u32 {
+            for handle in (0u32..).take(self.states.len()) {
                 // A handle key of another id than a local one: `1`, then `mask_handle_key_into`'s.
                 let [1, key @ ..] = self.ids.handle_key(handle) else {
                     continue;

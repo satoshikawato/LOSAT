@@ -523,7 +523,7 @@ calculates none of them. The records do not carry them: they belong to a subject
   those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `-sorthits` and
   `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two databases,
   `gb|X00001|` and `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`). A subject whose HSPs
-  are in two rows has the first of them.
+  are in more than one row has the first of them.
 - A subject whose total is above 99999 bits has its values too, where the `-sorthits` table itself does not get past the total
   (NCBI writes spaces without end after it, and LOSAT refuses that table).
 - TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.

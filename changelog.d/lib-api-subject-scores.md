@@ -20,8 +20,8 @@
   formats: those whose HSPs follow each other in the order in which the table reads them (the
   search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align IDs NCBI BLAST+ takes for
   one sequence (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). A
-  subject whose HSPs are in two rows has the first of them. LOSAT Web's description table has these
-  values too. The row is empty (`None`) where the search was not asked and where NCBI's table has no
+  subject whose HSPs are in more than one row has the first of them. LOSAT Web's description table
+  has these values too. The row is empty (`None`) where the search was not asked and where NCBI's table has no
   row for the subject. In the PHI-BLAST round, `QueryHits::subjects()` / `QueryHits.subjects()` now
   give a subject one entry for each occurrence, whether the search asks or not; before, two
   occurrences' entries that follow each other were one. Otherwise a search that does not ask runs as

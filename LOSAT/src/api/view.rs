@@ -186,7 +186,7 @@ impl Outcome {
     /// formats: those whose HSPs follow each other in the order in which the table reads them (the
     /// search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes
     /// for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    /// `gb|X00001.1|`). A subject whose HSPs are in two rows has the first of them.
+    /// `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them.
     /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
     /// -sorthits 0` writes for each round, and a subject of each round has that round's. The
     /// PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a

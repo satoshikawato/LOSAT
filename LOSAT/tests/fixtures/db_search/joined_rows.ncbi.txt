@@ -3,7 +3,8 @@
 # (`the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`), which runs the command of each section.
 # Each section: its name, `$` and the command, run in LOSAT/ with `-outfmt 0 -num_threads 1` added (2026-12-28), then the
 # `Query=` lines and the tables of the report as written; the rest of the report is left out. In `hs3-3` and `hs3-4`
-# `-sorthsps` puts HSPs of two ids that do not match next to each other, where the table starts a new row.
+# `-sorthsps` puts HSPs of two ids that do not match next to each other, where the table starts a new row (not in
+# `hs3-3.blastn`, which stays one row).
 
 [joined.blastn]
 $ blastn -db tests/db_search/ids/njoined -query tests/seqid/fasta/qnucl.fa -sorthits 0

@@ -7092,8 +7092,8 @@ impl<'a> NcbiTable<'a> {
         }
     }
 
-    /// For three hits whose ids match in a chain that `-sorthsps` parts (`hs3-3`, `hs3-4`): the
-    /// first row, from 0, that holds an HSP of each of them, in the search's order gb|JHT00001.1|,
+    /// For three hits whose ids match in a chain, searched with `-sorthsps 3` or `4` (`hs3-3`,
+    /// `hs3-4`): the first row, from 0, that holds an HSP of each, in the search's order gb|JHT00001.1|,
     /// gb|JHT00001| (which NCBI's lookup names as the first) and gb|JHT00001.2|. The scores and
     /// ranges of the HSPs in NCBI's report, whose alignments are in the table's order, say which
     /// HSP is in which row.
@@ -7102,6 +7102,7 @@ impl<'a> NcbiTable<'a> {
             // The HSPs of the first two are in both rows, those of the third in the first row: the
             // second row is no sequence's.
             ("hs3-3", "tblastx") => Some([0, 0, 0]),
+            // One row: the sort leaves the HSPs' order.
             ("hs3-3", "blastn") => Some([0, 0, 0]),
             ("hs3-3", _) => Some([1, 1, 0]),
             ("hs3-4", _) => Some([0, 1, 1]),
@@ -7150,8 +7151,9 @@ impl<'a> NcbiTable<'a> {
 /// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
 /// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
 /// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
-/// `hs3-4`), where a sequence that has HSPs in both has the values of the first. The call is not
-/// refused, whatever tables it writes, and writes what a call that does not ask writes; the
+/// `hs3-4`; blastn's `hs3-3` stays one row), where a sequence that has HSPs in both has the values
+/// of the first. The call is not refused, whatever tables it writes, and writes what a call that
+/// does not ask writes; the
 /// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
 /// sequences, is refused as without the rows where they are not copies.

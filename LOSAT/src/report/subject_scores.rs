@@ -143,7 +143,7 @@ impl SubjectScores {
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
     /// whose HSPs NCBI's table shows in the row of another (their Seq-align ids match and their HSPs
     /// follow each other as `report.sort` orders them) has that row's values; one whose HSPs are in
-    /// two rows has the first of them.
+    /// more than one row has the first of them.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,
@@ -232,7 +232,7 @@ fn push_table(
         tblastx: report.tblastx,
     };
     // NCBI's loop over the sorted Seq-aligns: a row ends where an id does not match the one before
-    // it, also inside a hit, whose ids match in a chain that `-sorthsps` can part.
+    // it, also inside a hit, whose ids match in a chain that the sort can part.
     let mut hits_of: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> = Default::default();
     let mut row_of = std::collections::HashMap::new();
     let (mut row, mut before) = (0, None);
@@ -243,7 +243,7 @@ fn push_table(
         }
         before = Some(own);
         hits_of.entry(row).or_default().push(hit);
-        // A subject whose HSPs are in two rows has the first of them.
+        // A subject whose HSPs are in more than one row has the first of them.
         row_of.entry(own).or_insert(row);
     }
     let rows: Vec<Option<TableRow>> = (0..=row)

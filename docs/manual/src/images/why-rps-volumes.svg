@@ -92,7 +92,7 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="l1" x="658" y="107" width="62" height="22" rx="3"/>
 <text x="689" y="122.5" text-anchor="middle">buffers</text>
 <rect class="l1" x="412" y="135" width="308" height="25" rx="3"/>
-<text x="566" y="152" text-anchor="middle">memory kept ready for every query</text>
+<text x="566" y="152" text-anchor="middle">all queries and their results</text>
 <rect class="d" x="412.5" y="166" width="307" height="27" rx="3"/>
 <text x="566" y="184" text-anchor="middle">volume 1, for all threads; then the next one</text>
 <text class="b lt" x="406" y="248">one volume at a time for all threads</text>

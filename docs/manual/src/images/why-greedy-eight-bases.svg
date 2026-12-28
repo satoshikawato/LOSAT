@@ -125,7 +125,7 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="ls" d="M709 97V118" marker-end="url(#al)"/>
 <text x="597" y="114" text-anchor="middle">unpacked once, around the hit</text>
 <text class="b lt" x="597" y="220" text-anchor="middle">1</text>
-<text class="b lt" x="406" y="248">8 bases per step: 1 step here</text>
+<text class="b lt" x="406" y="248">8 bases per step: 1 step, once unpacked</text>
 <rect class="l3" x="406" y="263" width="10" height="10"/>
 <text class="m" x="421" y="272">this step</text>
 <text class="b lt" x="488" y="272.5">≠</text>

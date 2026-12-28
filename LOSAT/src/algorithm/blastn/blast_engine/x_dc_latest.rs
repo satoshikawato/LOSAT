@@ -82,17 +82,21 @@
 //!   where this fails: a subject of `-db` with `-db_soft_mask` keeps its stored masks' order
 //!   (`subject_split.rs`), so its ranges can step back (S goes back to a range's start after a
 //!   later range), and NCBI scans them in that order; which cells its chains still hold then
-//!   depends on the order of their take-overs, so no per-diagonal map can follow them. The stage
-//!   sends such a chunk to the chains (`x_pair_seed_disc.rs` `latest_ranges_ascend`), on every
-//!   path that folds on the maps (the owner's fold, the partitions', one thread or many), as it
-//!   does a chunk without the bounds of (ii). `put` asserts the order in debug builds.
+//!   depends on the order of their take-overs, also on the dead cells that earlier chunks left
+//!   there, so no per-diagonal map can follow them, and a chunk folded on a map would leave no
+//!   cells for a later chunk that steps back. So the stage sends every chunk of such a search to
+//!   the chains, those whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`,
+//!   decided once for the search), on every path that folds on the maps (the owner's fold, the
+//!   partitions', one thread or many), as it does a chunk without the bounds of (ii). `put`
+//!   asserts the order in debug builds.
 //! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the subject
 //!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,
 //!   so at the next stage every entry lies below the bound of its first position: dead for the
 //!   whole stage, like every cell NCBI's chains carry over from earlier chunks (also those that
 //!   the reference fold inserted between the stages, which the map never sees; and the map's
-//!   inserts never reach the chains, whose cells of the chunk are dead at the next chunk too).
+//!   inserts never reach the chains, whose cells of the chunk are dead at the next chunk too, and
+//!   dead cells decide nothing in a search whose ranges ascend, (iii)).
 //!   `begin` checks this at each stage's start with `top`, an upper bound of the levels the map
 //!   holds, and empties the map where it fails. That happens only after the offset was cleared
 //!   (at a quarter of the largest Int4, where NCBI empties its table: there the old levels lie
@@ -145,7 +149,7 @@ pub(super) const MISS: u32 = 7;
 pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
-// the chains because their scan ranges step back, the map's growths, its largest size and the
+// the chains because the search's scan ranges can step back, the map's growths, its largest size and the
 // calls of the fold in registers of LOSAT_X_DCFOLDREG).
 static STAGES: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
@@ -919,8 +923,8 @@ impl Drop for Hot<'_> {
 }
 
 /// No NCBI counterpart: counts a chunk of the strips stage that has the level bounds
-/// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when its scan ranges `ascend`, else
-/// sent to the chains (`latest_ranges_ascend`).
+/// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when the search's scan ranges always
+/// `ascend`, else sent to the chains (`PrelimBatch::ranges_can_step_back`).
 pub(super) fn count_stage(ascend: bool) {
     let counter = if ascend { &STAGES } else { &BACK };
     counter.fetch_add(1, Ordering::Relaxed);
@@ -934,7 +938,7 @@ pub(super) fn count_reg_call() {
 
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's
 /// `x_pairpardisc_seed:` line while the switch is on): the stages folded on the maps, the chunks
-/// whose scan ranges step back (sent to the chains), the maps' growths, the most buckets a map
+/// of a search whose scan ranges can step back (sent to the chains), the maps' growths, the most buckets a map
 /// had, and the calls of the fold in registers (`LOSAT_X_DCFOLDREG`).
 pub(super) fn timing_fields() -> String {
     format!(

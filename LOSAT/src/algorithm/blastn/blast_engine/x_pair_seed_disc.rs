@@ -180,9 +180,9 @@ fn latest_bound(x: &Inputs<'_>) -> Option<i32> {
 /// step back: each range with positions starts at or past the last position of the one before.
 /// The maps need S never decreasing (module comment of `x_dc_latest.rs`, (vi)). A subject of
 /// `-db` with `-db_soft_mask` has the complement of its stored masks in their stored order
-/// (`subject_split.rs`), which can step back (masks stored 600-699 then 100-199); NCBI scans them
-/// in that order, and which cells its chains still hold after the step back depends on the order
-/// of their take-overs, so such a chunk goes to the chains. One pass over the chunk's ranges.
+/// (`subject_split.rs`), which can step back (masks stored 600-699 then 100-199): every chunk of
+/// such a search goes to the chains (`PrelimBatch::ranges_can_step_back`), and the chunks of every
+/// other search must ascend, which `run` checks here in debug builds.
 fn latest_ranges_ascend(x: &Inputs<'_>, template_length: usize) -> bool {
     if x.subject_seq_ranges.is_empty() {
         return true;

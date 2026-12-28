@@ -1501,7 +1501,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
 // of `-db` with `-db_soft_mask` keeps its stored masks' order (`subject_split.rs`): `mask_case`'s
 // ranges rotated, reversed, two swapped, or one starting a position before the last position of
 // the one before. The seeds' S then steps back, and the decision of `run` (`latest_bound`, then
-// `latest_ranges_ascend`) sends the chunk to the chains. At the edges of the rule the ranges in
+// `ranges_can_step_back`, set here for these ranges) sends the chunk to the chains. At the edges of the rule the ranges in
 // order, unmasked, touching (a range starting at the last position of the one before) or with a
 // range too short to scan placed out of order keep S from stepping back and take the maps. Seed by
 // seed the fold the decision picks makes the reads, inserts and hits of the reference fold on the

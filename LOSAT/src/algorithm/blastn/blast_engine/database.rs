@@ -53,6 +53,7 @@ use crate::seqdb::{
     SequenceBlock,
 };
 use crate::sequence::packed_subject::PackedNucleotide;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 use super::BlastnSubjectRef;
@@ -1465,14 +1466,21 @@ fn block_subject<'a>(
 /// The one loop over a block's sequences, for one thread, the rounds and the window
 /// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
 /// per sequence.
+///
+/// Once the call's caller asked to stop (`stop`), a block is not read and ends the scan as one
+/// that stopped at a negative length does; `run::search_query_batch_inner` drops the results.
 fn search_block<T, R>(
     database: &BlastnDatabase,
+    stop: Stop<'_>,
     range: BlockRange,
     bytes: &mut Vec<u8>,
     scratch: &mut T,
     search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
     mut found: impl FnMut(u32, R),
 ) -> Result<bool> {
+    if stop.asked() {
+        return Ok(true);
+    }
     let read_error = |error| search_read_error(error, database.program);
     let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -1633,6 +1641,7 @@ where
                         let mut kept = Vec::new();
                         let stopped = search_block(
                             database,
+                            pool.stop(),
                             range,
                             bytes,
                             scratch,
@@ -1691,6 +1700,8 @@ where
         // EXPERIMENT (LOSAT_X_BNDBSTREAM): `x_db_stream.rs`.
         if x_db_stream::x_bn_db_stream() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", true);
+            #[cfg(test)]
+            pool.stop().note("db window");
             return x_db_stream::x_search_blocks_stream(
                 database,
                 pool,
@@ -1731,6 +1742,7 @@ where
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let stopped = search_block(
             database,
+            pool.stop(),
             range,
             &mut bytes,
             &mut scratch,
@@ -1852,6 +1864,11 @@ where
     let partial =
         !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
+        // A stopped search reads no more sequences (`run::search_query_batch_inner` drops
+        // what was traced).
+        if pool.stop().asked() {
+            return Ok(None);
+        }
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
@@ -1972,6 +1989,8 @@ where
     ))]
     if parallel {
         // No NCBI counterpart (scheduling only): the scratches that no worker holds.
+        #[cfg(test)]
+        pool.stop().note("listed");
         let scratches: std::sync::Mutex<Vec<T>> = std::sync::Mutex::new(Vec::new());
         let idle = || {
             scratches

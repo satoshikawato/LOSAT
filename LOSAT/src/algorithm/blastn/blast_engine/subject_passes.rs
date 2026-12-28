@@ -158,7 +158,11 @@ impl SubjectPasses<'_> {
         let (gap_scratch, subject_scratch) = state;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // With no valid context, NCBI does not search.
-        if !any_valid_context {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1149
+        // A subject of a search that its caller stopped gives no list, in either stage; the
+        // batch drops the other subjects' after the stage (`run::search_query_batch_inner`).
+        if !any_valid_context || prelim_batch.parallel_pool.stop().asked() {
             return (None, Vec::new());
         }
 
@@ -349,6 +353,8 @@ impl SubjectPasses<'_> {
             {
                 if x_bnstream() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
+                    #[cfg(test)]
+                    self.prelim_batch.parallel_pool.stop().note("window");
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {

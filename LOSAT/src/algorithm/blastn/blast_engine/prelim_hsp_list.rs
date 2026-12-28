@@ -417,8 +417,18 @@ pub(super) fn gapped_score_list(
     // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in
     // NCBI order; the other threads of the pool only evaluate values ahead (`utils/xahead.rs`).
     // Process each ungapped hit in score order
+    let stop = batch.parallel_pool.stop();
+    #[cfg(test)]
+    if x_ahead.is_some() {
+        stop.note("gapped ahead");
+    }
     crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_prelim_compute, || {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
+            // No NCBI counterpart: NCBI looks once per chunk (blast_engine.c:571); a chunk of a
+            // long repetitive pair has many hits to extend. The list so far is dropped.
+            if stop.asked() {
+                break;
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919
             // The owner offers later indexes to the helpers, leaving out the ones the tree already contains.
             // The tree is only read here. A wrong guess costs time only, because the loop decides each index

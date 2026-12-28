@@ -309,6 +309,11 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
     // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains to walk.
     if let Some(csr) = disc.x_csr() {
         // EXPERIMENT (LOSAT_X_DCEMITHOIST): its runs through `DcPairs`.
@@ -2093,6 +2098,8 @@ pub(super) fn run(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
+    #[cfg(test)]
+    x.stop.note("disc strips");
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
     // the stage has the bounds, `latest_bound`), unless the chunk's scan ranges step back
@@ -2575,6 +2582,8 @@ fn run_array(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", true);
+    #[cfg(test)]
+    x.stop.note("disc array strips");
     reach_lean(true);
     let timing = x.timing;
     let timed = timing.is_some() || timing_env();

@@ -1773,8 +1773,8 @@ impl FoundShown {
     /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
-    /// ([`check_replaced_queries`]), or a query of several that hold the id in a run whose reports show
-    /// an id another way than NCBI's (`QueryScopes::refuses_shown_find`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
+    /// ([`check_replaced_queries`]), or a query of several that hold the id, or one that the range
+    /// skips, in a run whose reports show an id another way than NCBI's (`QueryScopes::refuses_shown_find`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
     /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
     /// contents are the record's. Nothing where no report looked the id up
     /// ([`Described::No`]).
@@ -1791,23 +1791,23 @@ impl FoundShown {
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
         use crate::seqid::relation::Found;
-        // A title found among several of the queries that the caller holds, which LOSAT refused
-        // before in every run, also where no line writes it (`-num_descriptions 0`), or beside a
-        // query of the id itself, in another batch.
-        let several = |found: Option<Found>| matches!(found, Some(Found::Several { .. }));
-        let several = !twin
-            && lookup == DisplayLookup::Lines
-            && (several(Some(found))
-                || !found.weak()
-                    && !keys.display_weak.is_empty()
-                    && several(scopes.of_query(query).display_found_weakly(keys)));
-        if several && scopes.refuses_shown_find() {
+        // A title found among several of the queries that the caller holds, or at a record that the
+        // range skips, which LOSAT refused before in every run, also where no line writes it
+        // (`-num_descriptions 0`).
+        let line = !twin && lookup == DisplayLookup::Lines;
+        let of_several = line && matches!(found, Found::Several { .. });
+        let refused_before = of_several && {
             let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
             let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
-            match self.span_find(span, run.known.clone(), held, find) {
-                Ok(None | Some(Found::Query { .. })) => {}
-                _ => return Err(NotNoted::NoHolder),
-            }
+            let held = self.span_find(span, run.known.clone(), held, find);
+            !matches!(held, Ok(None | Some(Found::Query { .. })))
+        } || line && scopes.ids_under_range().is_some() && {
+            let pick = self.read_pick((display, keys, found), query, (scopes, query), run);
+            let searched = |pick: ReadPick| pick.holder.is_ok_and(|holder| holder < SKIPPED_HOLDER);
+            pick.map_or(true, |pick| !pick.is_none_or(searched))
+        };
+        if refused_before && scopes.refuses_shown_find() {
+            return Err(NotNoted::NoHolder);
         }
         let first = self.first_reports.described(keys, query, lookup);
         if first.possible > query {

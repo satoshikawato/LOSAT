@@ -7265,7 +7265,8 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// a run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9`
 /// the version of the display id's accession, `.` the id itself, `g` it after a gi, by which NCBI
 /// looks the query up, `t` the record's two ids, a
-/// repeat of the record, `q` another id, after a `*` where DUST masks the query (`ahead` false
+/// repeat of the record, `q` another id, `x` and `y` two that NCBI tells apart and LOSAT does not,
+/// after a `*` where DUST masks the query (`ahead` false
 /// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id);
 /// then `s` a record
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
@@ -7306,6 +7307,8 @@ fn described_over_batches(
                 "g" => "gi|5|gb|KCW91004|".to_string(),
                 "q" => format!("lcl|q{n}"),
                 "t" => record_id.to_string(),
+                "x" => "gb|KCW91010.1|KCNA".to_string(),
+                "y" => "gb|KCW91010.1|".to_string(),
                 version => format!("gb|KCW91004{version}|"),
             };
             format!(">{id} q\n{}\n", "M".repeat(n + 1))
@@ -7554,6 +7557,24 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
             };
             assert_first_lookup(batches, wanted, lookup);
         }
+    }
+}
+
+// Line RG-XT item qloc-ownid: a title found at a record that the range skips was refused before in
+// every run, so it is refused beside two queries that LOSAT shows as one (`ShownIds`; cell 247 of
+// plan `wytblaps` of h/lead150/QLX), also where no line writes it. One found at a searched query was
+// written.
+#[test]
+fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one() {
+    for (batches, wanted) in [
+        (".1s qr xu yu", "!"),
+        ("xu yu .1s qr", "!"),
+        (".s .1u qn xu yu", "!"),
+        (".1s qr xu", "0"),
+        (".1r xu yu", "0"),
+        ("qr xu yu", "="),
+    ] {
+        assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
 }
 

@@ -29,7 +29,8 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   (`report::query_bioseq::check`), at a later batch's reading
 ///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
 /// - of a `-subject` record whose display id finds one query of a later batch than the run's first
-///   (`query_batch::SubjectFinds::resolve`), or at a later batch's reading.
+///   (`query_batch::SubjectFinds::resolve`), several queries, or a record that the range skips
+///   (`report::query_bioseq::FoundShown::describe_record`), or at a later batch's reading.
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs

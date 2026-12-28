@@ -28,8 +28,8 @@
   earlier one), NCBI BLAST+ finds it by its own ID after all, and LOSAT writes its own IDs, title,
   length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
   LOSAT still refuses this in `-outfmt 17`. It also refuses a run where the sequence is `Unknown`
-  in one query batch and written as itself in a later one: `tblastn` with `-outfmt 0` to `4`,
-  `13` to `16`, `18` and every table; `tblastx` with `-outfmt 13` to `16`, `18` and every table;
+  in one query batch and written as itself in a later one: `tblastn` with `-outfmt 1` to `4`,
+  `13` to `16`, `18` and tables with a taxonomy field; `tblastx` with `-outfmt 13` to `16`, `18` and every table;
   `blastp` with `-outfmt 13` to `16`, `18` and tables with a taxonomy name (`ssciname`,
   `scomname`, `sblastname`, `sskingdom` and their plural fields); `psiblast` with `-outfmt 18` and
   those tables in a run of one iteration, and with `13` to `16` where `-num_iterations` is above 1;

@@ -1740,6 +1740,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "heads the hit by another",
     },
+    // Review 15 of the same item: the title of the Bioseq that names a hit after a sort.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Utk_p1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title LOSAT's makeblastdb does not make either",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "e6_bx_0",
@@ -2220,19 +2229,10 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     // One Bioseq the subject of two hits of a query (ids of it that do not match, NCBI's archive of
     // a search of subject records it takes for one sequence): NCBI's query-anchored rows are per
-    // Bioseq (`CAlnMix`), and after a sort it joins hits whose ids match where they follow each
-    // other; LOSAT's hits stay the runs of the Seq-aligns (line DBID s7wk-a11 fix 3).
+    // Bioseq (`CAlnMix`); LOSAT's hits stay the runs of the Seq-aligns (line DBID s7wk-a11 fix 3).
     RefusedRow {
         program: "blast_formatter",
         name: "a11_x9_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "a11_x9_0s4",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
@@ -2521,60 +2521,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
-    // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses
-    // them since #1936's `refuse_bioseq_in_hits`; D63-sh1 lifts it with NCBI's join (WQA DECISIONS 204).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pw0_l2_s3split_sh1_nd0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pw0_l4_reg_s3split_sh1_nd0_html",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pw0_r4_hsp_sh1_hs1_nd0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
-    },
-    // The rows of #1995 (item 6h-D of line RG-F3) whose one subject Bioseq is in two hits under
-    // `-sorthsps 1` or `-sorthits 1`, as the three above: NCBI writes them (exit status 0, its bytes
-    // stay in `ncbi/`), LOSAT refuses them since #1936; D63-sh1 lifts it (WQA DECISIONS 204).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "6hd_subj_ctl_sp1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "6hd_gi_s_sh1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "6hd_reg_gi_s_sh1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
     },
     // Two hits of a query whose subject no sequence holds (the local id `nowhere`, apart in the
     // archive), which `-sorthits 1` puts next to each other: NCBI joins them in one hit after the

@@ -4682,6 +4682,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   masks, so that it takes the ids of both; `qnn_apart_dust_names.fna`: so with the names `KCNB` and `KCNA`;
   `qnn_apart_dust_disp.fna`: so for the display ID of `sn_sevd.fa` (`gb|AAQ00004.1|NMX`, then `gb|AAQ00004.1|`), as a
   `-subject` record and as a database sequence (rows `db.qlo.bn.sub.apart.dust.f17sq`, `db.qlo.bn.apart.dust.disp.{f0,f17sq}`).
+  `qnn_apart_within.fna`: bases 1-360 and 1-240, of which the default table shows neither names nor lengths (row
+  `db.qlo.bn.apart.within.f6`).
   `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
   letters of `lcl|kcb5`: NCBI's third section is the second query's, LOSAT refuses the run (rows
   `db.qlo.{bp,tx}.apart.loc.f6.reject`, `db.qlo.bn.sub.apart.after.f6.reject`, there after the first batch).

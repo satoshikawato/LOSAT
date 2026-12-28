@@ -1543,11 +1543,11 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     use crate::report::query_bioseq::{
         check, per_format, FormatWalk, FoundWriters, QueryRecordRef, ReportedHsps, SeenRun,
     };
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
     let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
     else {
-        return Ok(seen);
+        return Ok(Default::default());
     };
+    let mut seen = crate::report::query_bioseq::FoundShown::of_batch_after(records.several.get());
     let first = scopes.first();
     let record = |query: usize| {
         let record = queries.get(query.checked_sub(first)?)?;
@@ -1618,9 +1618,10 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                 }
             }
         }
-        Ok(())
+        seen.refuse_shown_otherwise(finds, writers, options.program().refusal)
     };
     per_format(records.writers(), refusals, walk)?;
+    records.several.set(seen.several_written());
     Ok(seen)
 }
 
@@ -2488,6 +2489,9 @@ pub(super) struct SubjectRecords<'a> {
     /// and a later batch's resolve reads them, as the batch no longer holds them. Unset in a run
     /// without such a find.
     archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
+    /// Whether the batches so far wrote one of several queries that find a record
+    /// (`query_bioseq::SeveralWritten`), which each batch's check takes and leaves, in their order.
+    several: std::cell::Cell<crate::report::query_bioseq::SeveralWritten>,
 }
 
 impl<'a> SubjectRecords<'a> {
@@ -2507,6 +2511,7 @@ impl<'a> SubjectRecords<'a> {
             writers: std::cell::OnceCell::new(),
             program,
             archived: std::cell::OnceCell::new(),
+            several: Default::default(),
         }
     }
 

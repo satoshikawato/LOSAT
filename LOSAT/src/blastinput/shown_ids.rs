@@ -11,7 +11,9 @@ use rustc_hash::FxHashMap;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::{is_acc_ver, text_accession};
 use crate::report::query_bioseq::{ButIn, OfSeveral, QueryRecordRef};
-use crate::seqid::mask_handle::{info_spelling, packed_genbank_family, PackedGenbankFamily};
+use crate::seqid::mask_handle::{
+    general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
+};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, KeptHandles, OwnKeys, QueryFinds};
 
@@ -27,7 +29,7 @@ use crate::seqid::relation::{exact_handle_key, KeptHandles, OwnKeys, QueryFinds}
 ///   NCBI read first ([`Noted::shows_otherwise`]): the type of a packed GenBank, EMBL or DDBJ
 ///   accession is that of the first id of its prefix, number of digits and version (`gb|Y.1|` for
 ///   `emb|Y.1|` after `gb|X.1|`), the letters of a name or a patent those of the first (`NAMEA` for
-///   `namea`).
+///   `namea`), and so those of a general id past its first 64, whatever its number.
 ///
 /// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling
 /// shows only in the formats of [`ButIn`] ([`OfSeveral::FirstAddedBut`]).
@@ -50,8 +52,9 @@ struct Noted {
     /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
     /// accessions of one prefix, digit count and version, which keep one.
     types: FxHashMap<PackedGenbankFamily, u8>,
-    /// By its key, of another handle that does not give back all of an id, what it keeps of the first
-    /// id read (`mask_handle::info_spelling`).
+    /// By its key, of the info of another handle that does not give back all of an id (a general id's
+    /// for every number, `mask_handle::general_info_id`), what it keeps of the first id read
+    /// (`mask_handle::info_spelling`).
     first: FxHashMap<u64, u64>,
     /// From which number of queries read on (0: of a record's id) an id shows another way: in every
     /// report, and in the formats of [`ButIn`].
@@ -80,7 +83,11 @@ impl Noted {
             let read = id.alternative();
             return *self.types.entry(family).or_insert(read) != read;
         }
-        match info_spelling(id).zip(exact_handle_key(id)) {
+        if handle_fasta_is_own(id) {
+            return false;
+        }
+        let info = general_info_id(id);
+        match info_spelling(&info).zip(exact_handle_key(&info)) {
             Some((spelling, handle)) => *self.first.entry(handle).or_insert(spelling) != spelling,
             None => false,
         }

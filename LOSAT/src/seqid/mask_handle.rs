@@ -494,6 +494,27 @@ pub(crate) fn handle_seq_id(first: &ParsedSeqId, id: &ParsedSeqId) -> ParsedSeqI
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2156-2181, 2262-2357, 2590-2640
+/// One Seq-id for all whose handles share the info of the general id `id`, whatever their numbers:
+/// an integer tag's info is that of the database, and that of a string tag that packs
+/// (`general_str_packed_split`) of the database, the prefix, the suffix and the number of digits.
+/// `id` with zeros for its number; any other Seq-id as it is (a packed accession's info keeps none
+/// of its letters but in [`PackedGenbankFamily`]'s sense).
+pub(crate) fn general_info_id(id: &ParsedSeqId) -> ParsedSeqId {
+    let mut info = id.clone();
+    if let ParsedSeqId::General(dbtag) = &mut info {
+        match &mut dbtag.tag {
+            ObjectId::Id(tag) => *tag = 0,
+            ObjectId::Str(text) => {
+                if let Some((prefix, digits)) = general_str_packed_split(text) {
+                    text[prefix..prefix + digits].fill(b'0');
+                }
+            }
+        }
+    }
+    info
+}
+
 /// What the info of `id`'s handle keeps of the Seq-id `id` that made it and the handle does not give
 /// back for another one ([`handle_seq_id`]), as its hash: two Seq-ids of one handle, whichever made
 /// its info, show alike exactly where theirs are equal. `None` where the handle gives back all

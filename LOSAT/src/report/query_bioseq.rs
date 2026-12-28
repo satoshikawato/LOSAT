@@ -324,11 +324,11 @@ pub struct FoundShown {
 /// a `-subject` record's is written only in a run that shows its ids as NCBI does
 /// (`shown_ids::ShownIds`), whichever batch brings the one that is shown otherwise (line RG-XT item
 /// X7-2g-R3, NCBI BLAST+ 2.17.0 probe `late.py` of 2026-12-28), so a run that reads its queries
-/// batch by batch (BLASTN's and TBLASTX's) is refused at the batch at which both have come, after
-/// the reports of the batches before it ([`FoundShown::refuse_shown_otherwise`]). BLASTX writes such
-/// a find in the archive alone, whose batches `SubjectFinds::resolve` refuses.
+/// batch by batch (BLASTN's, TBLASTX's and BLASTX's) is refused at the batch at which both have come,
+/// after the reports of the batches before it ([`FoundShown::refuse_shown_otherwise`]; the batches of
+/// BLASTX's archive alone in `SubjectFinds::resolve`).
 #[derive(Clone, Copy, Debug, Default)]
-struct SeveralWritten {
+pub(crate) struct SeveralWritten {
     /// By the sequence's Seq-align id.
     found: bool,
     /// By its display id: a description line wrote the query's title.
@@ -1018,6 +1018,20 @@ impl FoundShown {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The finds of one batch, none yet, of a caller whose batches each hold a [`FoundShown`] of
+    /// their own (BLASTX's), after batches that wrote `several` ([`Self::several_written`]).
+    pub(crate) fn of_batch_after(several: SeveralWritten) -> Self {
+        FoundShown {
+            several,
+            ..Default::default()
+        }
+    }
+
+    /// What the run's batches so far wrote of finds of several queries.
+    pub(crate) fn several_written(&self) -> SeveralWritten {
+        self.several
     }
 
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]

@@ -82,6 +82,22 @@ fn a_run_shows_an_id_as_its_handle_was_first_read() {
     let (first, other) = (long("b"), long("B"));
     assert_eq!(told(&first, &other), REFUSED);
     assert_eq!(told("gnl|DB|ab", "gnl|db|AB"), FIRST);
+    // The first 64 letters are each id's own; the rest is that of the first id of the database, the
+    // tag's letters and its number of digits (review RVR3I I3, blastp).
+    let general = |end| format!("gnl|{}|{}{end}", "d".repeat(23), "p".repeat(44));
+    for (other, wanted) in [
+        ("ABC125", REFUSED),
+        ("abc125", FIRST),
+        ("ABC1250", FIRST),
+        ("ABD125", FIRST),
+        ("ABC12", FIRST),
+    ] {
+        let queries = format!("{0} {0} {1}", general("abc123"), general(other));
+        assert_eq!(told(&general("abc123"), &queries), wanted, "{other}");
+    }
+    let database = |end, tag| format!("gnl|{}{end}|{tag}", "d".repeat(64));
+    assert_eq!(told(&database("a", 7), &database("A", 9)), REFUSED);
+    assert_eq!(told(&database("a", 7), &database("a", 9)), FIRST);
 }
 
 // Review RVR3H H1 (NCBI BLAST+ 2.17.0, 2026-12-28, blastn -outfmt 17): SAM names a query that

@@ -1375,7 +1375,8 @@ impl SubjectFinds {
     /// holds the id's own handle, else the first added of the better weak handle), where it is in
     /// the run's first batch (`OfSeveral::FirstAdded`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0
     /// rows `db.x72g.*.sub.*`). Else (the ids tell none, the queries read do not show the ids that
-    /// NCBI's scope shows for them, [`ShownIds`], a run of several batches without the prefetch of
+    /// NCBI's scope shows for them, [`ShownIds`], LOSAT finds another record otherwise than NCBI's
+    /// scope, a run of several batches without the prefetch of
     /// each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose record an
     /// earlier batch may have looked up, or one that rule 1's mapper takes for the record, where NCBI's
     /// remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
@@ -1432,6 +1433,39 @@ impl SubjectFinds {
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         let records = (subjects.clone().into_iter()).flat_map(|(_, subject)| subject.bioseq_ids());
         resolved.several = shown.read_to(read.end, records, record);
+        // The query that NCBI's scope takes of those that find a record, by its Seq-align id (`own`)
+        // or its display id.
+        let taken = |subject: &crate::report::db_subject::ParsedSubject, own: bool| {
+            let id = match own {
+                true => subject.alignment_id(),
+                false => subject.display_id()?,
+            };
+            shown.first_added(queries, id, read.end, record)
+        };
+        let found = |subject: &crate::report::db_subject::ParsedSubject| {
+            queries.record_found(subject.reported_keys())
+        };
+        let finds = || {
+            (subjects.clone().into_iter())
+                .filter_map(|(_, subject)| Some((subject, found(subject)?)))
+        };
+        // Whether LOSAT shows a find as NCBI does. One query found by the accession and version that it
+        // shares with the record is not the one that NCBI's scope takes where the record's id matches
+        // another better (`gb|X.1|` beside `gb|X|` for `emb|X|NAMEA`; on dev too, line RG-XT item
+        // subj-weak-better-version). Where several queries of a later batch find a record that an
+        // earlier batch looked up, NCBI shows the record itself for those queries (on dev too, item
+        // later-batch-repeat-finds-record).
+        let told_find = |(subject, find): (_, RecordFound)| match find.found {
+            Found::Query { item, .. } => taken(subject, find.own) == Some(item),
+            Found::Several { .. } => taken(subject, find.own).is_some_and(|item| item < read.start),
+            _ => true,
+        };
+        if resolved.several != OfSeveral::Refused
+            && finds().any(|(_, find)| matches!(find.found, Found::Several { .. }))
+            && !finds().all(told_find)
+        {
+            resolved.several = OfSeveral::Refused;
+        }
         // Read one by one (no prefetch), a later batch's report can be the first to look the id up:
         // which query NCBI shows then changes with the length of a title.
         let looked_up_first = read.is_empty()
@@ -1452,7 +1486,7 @@ impl SubjectFinds {
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
-            let found = queries.record_found(keys);
+            let found = found(subject);
             let unseen = found.is_none();
             if unseen && read.start > 0 {
                 continue;
@@ -1470,13 +1504,7 @@ impl SubjectFinds {
                 Some(RecordFound {
                     found: Found::Several { .. },
                     ..
-                }) => (if own {
-                    Some(subject.alignment_id())
-                } else {
-                    subject.display_id()
-                })
-                .and_then(|id| shown.first_added(queries, id, read.end, record))
-                .filter(|&item| {
+                }) => taken(subject, own).filter(|&item| {
                     item < read.start && !mapped(subject, item) && told != OfSeveral::Refused
                 }),
                 _ => None,

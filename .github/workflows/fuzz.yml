@@ -18,7 +18,7 @@ name: Fuzz
 # Time: 6 minutes for each target, and for all ten targets (four on 2026-12-29, six more in work)
 # under 2 hours of runner time a week by estimate, with the build and, in each job, the checkout and
 # two passes over the corpus. libFuzzer reads the corpus a third time inside the 6 minutes, before
-# `-fork` searches: about 95 seconds for the largest corpus on a busy laptop (2026-12-28).
+# `-fork` searches: about 95 seconds for seqdb_volume on a busy laptop (2026-12-28).
 #
 # The corpus is kept as the artifact `corpus-<target>` (30 days, the most that the repository's setting
 # allows) and not in the Actions cache: that is full (10.7 GB of 10 GB on 2026-12-29) and dropped entries
@@ -157,8 +157,8 @@ jobs:
       # and still has the target's corpus, whatever its result: a run with a finding is red and kept
       # its corpus. That is this run itself when its jobs are run again, so a finding of the first
       # attempt stays. When GitHub does not give a corpus that is there, or the list of them, the
-      # search goes on from the seeds, but keeps nothing (the old corpus stays the newest), and
-      # step `Result` fails.
+      # search goes on from the seeds, but keeps nothing (the old corpus stays the newest; a new
+      # finding is then only in this run's `findings-` artifact), and step `Result` fails.
       - name: Corpus of the earlier runs
         id: corpus
         env:

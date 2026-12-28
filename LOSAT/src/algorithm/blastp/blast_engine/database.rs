@@ -2682,9 +2682,6 @@ pub(super) struct ShownRecords {
     /// the subject (`report_prep::HeldLetters::recounted`); LOSAT refuses them where a format
     /// that reads a subject's record by rank is written (`report_prep::refuse_scoped_records`).
     pub(super) scoped: Vec<(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)>,
-    /// The subjects that the scope of every report that lists them finds as a query, by an id of
-    /// the query's own: what `ListedTitles::join_found` joins.
-    pub(super) found: Vec<usize>,
 }
 
 /// The record that a subject's checks made in a scope (`ScopeLoads::scope`; `None`: the call's
@@ -3871,6 +3868,55 @@ impl ListedTitles<'_> {
             }
         }
         found
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+    // (cited at `report::db_subject::joined_in_reports`)
+    /// Marks the subjects whose Seq-align id the scope of every report that lists them (`hit_lists`)
+    /// finds as a query, by an id of the query's own, and that a report lists with another sequence
+    /// of a matching id that is no copy: the reports join them by the ids alone, as NCBI does
+    /// (`ParsedSubject::joined_by_id`). They write the query in such a subject's place and read no
+    /// database record of it, so neither its record nor what another query batch loads for it can
+    /// tell whether the two are one. Called once the call's finds are noted (`seen`), before its
+    /// checks, walks and writers, which all join by the subjects' places.
+    pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
+        use crate::report::db_subject::{joined_in_reports, joins_as_copy};
+        let found = self.found_keys(hit_lists, &[]);
+        if found.is_empty() {
+            return;
+        }
+        let seen = self.seen();
+        let own = |query, rank: usize| {
+            found.contains(&(query, rank))
+                && !(seen.scope_finds([query], self.listed.ordinals[rank])).generated
+        };
+        let mut every: std::collections::HashSet<_> = found.iter().map(|&(_, rank)| rank).collect();
+        for (query, rank) in Self::walked_subjects(hit_lists, &[]) {
+            if !own(query, rank) {
+                every.remove(&rank);
+            }
+        }
+        let mut joined = std::collections::BTreeSet::new();
+        for hit_list in hit_lists {
+            let ranks = || Self::reported_ranks(std::slice::from_ref(hit_list));
+            for rank in ranks().filter(|rank| every.contains(rank)) {
+                let apart = |subject: &ParsedSubject, other: &ParsedSubject| {
+                    joined_in_reports(subject.alignment_id(), other.alignment_id())
+                        && !joins_as_copy(subject, other)
+                };
+                if self.parsed_subject(rank).is_some_and(|subject| {
+                    (ranks().filter(|&other| other != rank))
+                        .filter_map(|other| self.parsed_subject(other))
+                        .any(|other| apart(subject, other))
+                }) {
+                    joined.insert(rank);
+                }
+            }
+        }
+        for rank in joined {
+            let subject = self.parsed_subject(rank).expect("a joined subject");
+            self.parsed[rank] = Some(Arc::new(subject.clone().joined_by_id()));
+        }
     }
 
     /// The subjects of the call's one walk, by report and rank: those of the final hit lists
@@ -6785,9 +6831,6 @@ impl ListedTitles<'_> {
                     if let Some((_, Some(shown))) = refused_before {
                         return Err(refuse_shown(shown));
                     }
-                    if finds.every && !finds.generated {
-                        shown_records.found.push(rank);
-                    }
                     self.keep_shown(
                         &mut shown_records,
                         (rank, subject),
@@ -6909,60 +6952,6 @@ impl ListedTitles<'_> {
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
         holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-    // (cited at `report::db_subject::joined_in_reports`)
-    /// Joins the subjects that every report finds as a query (`ShownRecords::found`) with those of
-    /// a matching Seq-align id beside them in a report by the ids alone, as NCBI does
-    /// (`ParsedSubject::joined_by_id`): the reports write the query in such a subject's place and
-    /// read no database record of it, so that record cannot tell whether the two are one, and the
-    /// record that another query batch's load gives it must not. Asked where `check_joined_hits`
-    /// refuses the call's records `shown`; returns whether a subject was joined.
-    pub(super) fn join_found(
-        &self,
-        shown: &mut ShownRecords,
-        hit_lists: &[Option<BlastpHitList>],
-    ) -> bool {
-        let mut joined = false;
-        for rank in std::mem::take(&mut shown.found) {
-            let Some((subject, sequence)) = (self.parsed_subject(rank))
-                .and_then(|subject| Some((subject, subject.database_sequence()?)))
-            else {
-                continue;
-            };
-            let matches = |listed: usize| {
-                listed != rank
-                    && self.parsed_subject(listed).is_some_and(|other| {
-                        crate::report::db_subject::joined_in_reports(
-                            subject.alignment_id(),
-                            other.alignment_id(),
-                        )
-                    })
-            };
-            let beside = |hit_list: &BlastpHitList| {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                let ranks =
-                    || (hit_list.hsplist_array[..count].iter()).map(|list| list.oid as usize);
-                ranks().any(|listed| listed == rank) && ranks().any(matches)
-            };
-            if !hit_lists.iter().flatten().any(beside) {
-                continue;
-            }
-            joined = true;
-            let by_id = |record: &ParsedSubject| Arc::new(record.clone().joined_by_id());
-            match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
-                Ok(at) => shown.call[at].1.record = by_id(&shown.call[at].1.record),
-                Err(at) => {
-                    let own = crate::report::shown_bioseq::ShownBioseq {
-                        record: by_id(subject),
-                        source: sequence,
-                    };
-                    shown.call.insert(at, (rank, own));
-                }
-            }
-        }
-        joined
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at

@@ -93,11 +93,11 @@ Sbjct  81  IMT  83
 
 
  Score = 100 bits (248),  Expect = 8e-33, Method: Compositional matrix adjust.
- Identities = 46/50 (92%), Positives = 46/50 (92%), Gaps = 0/50 (0%)
+ Identities = 1/50 (2%), Positives = 1/50 (2%), Gaps = 0/50 (0%)
 
 Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  105
-            G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM
-Sbjct  46   GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIM  95
+                                                M             
+Sbjct  46   EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPF  95
 
 
 

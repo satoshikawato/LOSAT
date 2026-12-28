@@ -15191,6 +15191,9 @@ fn prefetch_call<'a>(
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
+    if let Some(titles) = listed_titles.as_mut() {
+        titles.join_found(&hit_lists);
+    }
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

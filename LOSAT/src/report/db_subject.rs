@@ -5486,7 +5486,7 @@ impl ParsedSubject {
             show_gis: holder.show_gis,
             source: holder.source.clone(),
             kind: SubjectKind::Database,
-            joined_by_id: false,
+            joined_by_id: subject.joined_by_id,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),

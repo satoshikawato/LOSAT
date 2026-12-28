@@ -637,7 +637,7 @@ fn the_answers_records_and_reads_are_made_only_where_a_check_made_reads_or_answe
     let (a, b) = two_holders();
     let records = |holder: &ShownBioseq| database::ShownRecords {
         call: vec![(3, holder.clone())],
-        ..Default::default()
+        scoped: Vec::new(),
     };
     let made = [RankReads::Never, RankReads::Loaded];
     let call_of =

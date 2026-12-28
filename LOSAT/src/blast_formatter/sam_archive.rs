@@ -101,12 +101,13 @@ struct ReadRecord {
     sort_evalue: Option<f64>,
 }
 
-/// The subjects' names of the object: one slot per distinct Seq-align subject id, its name
+/// The subjects' names of the object: one slot per distinct Seq-align subject id, the id, its name
 /// (`forced_accession` of the id and its Bioseq's ids, owned), its subject index and its length
 /// (`subject_reference_length`).
 #[derive(Default)]
 struct Slots<'a> {
     of_id: BTreeMap<&'a ParsedSeqId, usize>,
+    ids: Vec<&'a ParsedSeqId>,
     names: Vec<ParsedSeqId>,
     sources: Vec<usize>,
     lengths: SubjectLengths,
@@ -352,19 +353,29 @@ pub(super) fn print_object(
             }
         }
         // Without the prefetch the records load the subjects, in their order.
-        if subjects.awaits_reads() {
+        let named = |slot: usize| (&slots.names[slot], slots.sources[slot]);
+        if subjects.records_decide(&scope, local_slots.iter().map(|&slot| named(slot))) {
             for at in document.record_order(&aligns) {
                 let ReadRecord {
                     slot, dense_seg, ..
                 } = &records[at];
-                let named = (&slots.names[*slot], slots.sources[*slot]);
-                let ranges = Vec::from_iter(subject_range(dense_seg));
+                let ((name, index), id) = (named(*slot), slots.ids[*slot]);
                 // With `SR` a reference is listed once per Bioseq.
-                subjects.record_read(inputs.formats(), &scope, named, |own, other| {
+                let differs = |own: Bioseq<'_>, other: Bioseq<'_>| {
                     spec.subject_as_reference
                         || own.length() != other.length()
-                        || spec.sequence && !same_letters(own, other, &ranges)
-                })?;
+                        || spec.sequence
+                            && !same_letters(own, other, subject_range(dense_seg).as_slice())
+                };
+                let written = |id: &ParsedSeqId| {
+                    let mut text = Vec::new();
+                    SeqId::Db(id).sam_name(&mut text);
+                    text
+                };
+                let renames =
+                    |kept: Bioseq<'_>| written(forced_accession(id, kept.ids())) != written(name);
+                let read = (id, name, index);
+                subjects.record_read(inputs.formats(), &scope, read, differs, renames)?;
             }
         }
         let mut letters = ArchiveLetters {
@@ -554,6 +565,7 @@ impl<'a> Slots<'a> {
         }
         let slot = self.names.len();
         self.of_id.insert(id, slot);
+        self.ids.push(id);
         self.names.push(name);
         self.sources.push(source);
         self.lengths.push(subject_reference_length(

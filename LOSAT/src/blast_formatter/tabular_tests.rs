@@ -4021,28 +4021,57 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
     with_bioseqs(&seqs, |bioseqs| {
         without_prefetch(bioseqs, false, |inputs, scope| {
             // Whether the records that read `ids` in the order `order` are written, and whether a
-            // subject is still not read then.
-            let records = |ids: &[&str], order: &[usize], differs: bool| {
+            // subject is still not read then: `differs`, whether the Bioseqs' letters do, and
+            // `renames`, whether a Bioseq kept for an id has another accession.
+            let records = |ids: &[&str], order: &[usize], (differs, renames): (bool, bool)| {
                 let mut subjects = Subjects::default();
                 let when = When::Unordered;
                 let ids: Vec<_> = ids.iter().map(|text| seq_id(text)).collect();
                 let of = |id| subjects.index_when(inputs, scope, id, when).unwrap();
                 let slots: Vec<usize> = ids.iter().map(of).collect();
                 subjects.end_query(inputs.formats(), scope).unwrap();
-                assert!(subjects.awaits_reads());
+                assert!(!subjects.late.is_empty());
                 let written = order.iter().all(|&at| {
-                    let named = (&ids[at], slots[at]);
-                    let read = subjects.record_read(inputs.formats(), scope, named, |_, _| differs);
+                    let (named, formats) = ((&ids[at], &ids[at], slots[at]), inputs.formats());
+                    let read =
+                        subjects.record_read(formats, scope, named, |_, _| differs, |_| renames);
                     read.is_ok()
                 });
-                (written, subjects.awaits_reads())
+                (written, !subjects.late.is_empty())
             };
-            assert_eq!(records(&["lcl|b", best], &[1, 0, 1], true), (true, false));
-            assert_eq!(records(&[best, bare], &[0], true), (true, true));
-            assert_eq!(records(&[best, bare], &[0, 1], true), (false, true));
-            assert_eq!(records(&[best, bare], &[0, 1], false), (true, true));
+            let (no, letters, name) = ((false, false), (true, false), (false, true));
+            assert_eq!(
+                records(&["lcl|b", best], &[1, 0, 1], letters),
+                (true, false)
+            );
+            assert_eq!(records(&[best, bare], &[0], letters), (true, true));
+            assert_eq!(records(&[best, bare], &[0, 1], letters), (false, true));
+            assert_eq!(records(&[best, bare], &[0, 1], no), (true, true));
             // The Bioseq of an id that no record reads is still not read.
-            assert_eq!(records(&["lcl|b", best, bare], &[1, 0], true), (true, true));
+            assert_eq!(
+                records(&["lcl|b", best, bare], &[1, 0], letters),
+                (true, true)
+            );
+            // The second record of an id has the name of the Bioseq kept for it (probe `ubd`).
+            assert_eq!(records(&[best, bare], &[0, 1], name), (true, true));
+            assert_eq!(records(&[best, bare], &[0, 1, 1], name), (false, true));
+            assert_eq!(records(&[best, bare], &[0, 1, 1], no), (true, true));
+            assert_eq!(records(&[best, bare], &[1, 0, 1], name), (true, false));
+
+            // The order of the records decides only where a name matches another Bioseq.
+            let decide = |ids: &[&str]| {
+                let mut subjects = Subjects::default();
+                let ids: Vec<_> = ids.iter().map(|text| seq_id(text)).collect();
+                let of = |id| {
+                    let index = subjects.index_when(inputs, scope, id, When::Unordered);
+                    (id, index.unwrap())
+                };
+                let named: Vec<_> = ids.iter().map(of).collect();
+                let decide = subjects.records_decide(scope, named.into_iter());
+                (decide, subjects.late.len())
+            };
+            assert_eq!(decide(&["lcl|b", best]), (false, 0));
+            assert_eq!(decide(&["lcl|b", best, bare]), (true, 3));
 
             let own_key = |ids: &[(&str, When)]| {
                 let mut subjects = Subjects::default();

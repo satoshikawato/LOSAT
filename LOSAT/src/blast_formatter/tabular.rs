@@ -4151,7 +4151,7 @@ pub(super) struct Subjects<'db> {
     /// Whether the id looked up now did so.
     took_own_key: bool,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
-    /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request, or of each
+    /// equal letters (`end_query`, `record_read`): the index of that `-subject` Bioseq in the request, or of each
     /// that it may be.
     shown_by: FxHashMap<FoundKey, Vec<usize>>,
     /// The handles of the ids found that several `-subject` Bioseqs hold, of the first
@@ -4402,29 +4402,44 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 208-245
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-    /// The read of the subject `index` by a SAM record that writes it as `name`, without the
-    /// prefetch, once the driver knows the order of the query's records: it loads the subject,
-    /// but where a Bioseq that a record before loaded matches `name` NCBI's scope gives that one
-    /// (`gb|AB000013|` after `gb|AB000013.1|LOCN`). Refused where the record `differs` with it.
+    /// The read of the subject `index` by a SAM record of the Seq-align subject id `id` that writes
+    /// it as `name`, without the prefetch, once the driver knows the order of the query's records:
+    /// it loads the subject, but where a Bioseq that a record before loaded matches `name` NCBI's
+    /// scope gives that one (`gb|AB000013|` after `gb|AB000013.1|LOCN`), and keeps it for `name`
+    /// (`shown_by`). Refused where the record `differs` with it. The next record of the id `name`
+    /// itself is written with the accession of the Bioseq kept: refused where it `renames` it.
     pub(super) fn record_read(
         &mut self,
         formats: FormatsName,
         scope: &ScopeBioseqs<'_, '_>,
-        (name, index): (&ParsedSeqId, usize),
+        (id, name, index): (&ParsedSeqId, &ParsedSeqId, usize),
         differs: impl Fn(Bioseq<'_>, Bioseq<'_>) -> bool,
+        renames: impl Fn(Bioseq<'_>) -> bool,
     ) -> Result<()> {
         let SubjectSource::Bioseq(at) = self.sources[index] else {
             return Ok(());
         };
-        if !self.late.contains(&index) {
-            return Ok(());
+        let kept = self.kept_other(id).unwrap_or_default();
+        if kept.iter().any(|&other| renames(scope.subjects[other])) {
+            return Err(loaded_match_refusal(formats));
         }
-        let others = self
-            .loaded_others(scope, name, at)
-            .map_err(|_| loaded_match_refusal(formats))?;
-        if others.is_empty() {
-            self.late.remove(&index);
-        }
+        let kept = self.kept_other(name).map(<[usize]>::to_vec);
+        let others = match kept {
+            Some(kept) => kept,
+            None if !self.late.contains(&index) => return Ok(()),
+            None => {
+                let others = self
+                    .loaded_others(scope, name, at)
+                    .map_err(|_| loaded_match_refusal(formats))?;
+                if others.is_empty() {
+                    self.late.remove(&index);
+                    return Ok(());
+                }
+                let key = FoundKey::of(name).ok_or_else(|| loaded_match_refusal(formats))?;
+                self.shown_by.insert(key, others.clone());
+                others
+            }
+        };
         let own = scope.subjects[at];
         if others
             .iter()
@@ -4435,9 +4450,25 @@ impl<'db> Subjects<'db> {
         Ok(())
     }
 
-    /// Whether the report has looked up subjects that it has not read yet (`late`).
-    pub(super) fn awaits_reads(&self) -> bool {
-        !self.late.is_empty()
+    /// Whether the order of a query's SAM records, which write the subjects of `named` as the
+    /// names beside them, decides which Bioseqs NCBI's scope gives them (`record_read`). Where no
+    /// name matches another `-subject` Bioseq, it does not, and the records load the subjects.
+    pub(super) fn records_decide<'n>(
+        &mut self,
+        scope: &ScopeBioseqs<'_, '_>,
+        named: impl Iterator<Item = (&'n ParsedSeqId, usize)> + Clone,
+    ) -> bool {
+        if self.late.is_empty() && self.shown_by.is_empty() {
+            return false;
+        }
+        let mut names = named.clone();
+        if names.any(|(name, _)| scope.subjects_matched_weakly(name).is_some()) {
+            return true;
+        }
+        for (_, index) in named {
+            self.late.remove(&index);
+        }
+        false
     }
 
     /// Whether the choice among all matches of `id` is another Bioseq than `at` (that of the id's

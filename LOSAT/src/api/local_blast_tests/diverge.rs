@@ -1336,34 +1336,50 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The BLAST archive (outfmt 11) as the first written format, where outfmt 6 and 7 before it, whose
-/// batches prefetch their subjects, are refused alone (finding L5 of round 5 of PR #2426's
-/// review): NCBI's archive run makes no prefetch, so its text holds none of the prefetch's lines
-/// (`FormatBatches::answers_by_other`). `line` is a line of that prefetch, which outfmt 6's run
-/// alone writes and the archive's does not, as in NCBI BLAST+ 2.17.0.
-fn assert_archive_without_prefetch_lines(argv: &[&str], refused: &str, line: &str) {
-    let holds = |posts: &[u8]| String::from_utf8_lossy(posts).contains(line);
-    let runs = alone(argv, &[refused, "11"]);
-    assert!(holds(&runs[0].1), "outfmt {refused} alone writes {line:?}");
-    assert!(
-        !holds(&runs[1].1),
-        "outfmt 11 alone does not write {line:?}"
-    );
+/// The BLAST archive and the Seq-align text (outfmt 11 and 8) after formats whose batches
+/// prefetch their subjects: no run of theirs prefetches, so their text holds none of the prefetch's
+/// lines (`FormatBatches::answers_by_other`), also as the first written format after outfmt 6 and 7,
+/// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
+/// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
+/// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
+/// 255; LOSAT refuses them); 8 and 11 write no such line.
+fn assert_archive_without_prefetch_lines(argv: &[&str]) {
+    let served = "6 qseqid evalue bitscore";
+    let outfmts = [served, "8", "11"];
+    for (outfmt, (result, posts)) in outfmts.iter().zip(alone(argv, &outfmts)) {
+        assert!(result.is_ok(), "{argv:?}: outfmt {outfmt} alone");
+        assert_eq!(
+            String::from_utf8_lossy(&posts).contains("Error pre-fetching sequence data"),
+            *outfmt == served,
+            "{argv:?}: the prefetch's line in the run of outfmt {outfmt} alone"
+        );
+    }
+    // Every format fails alone: the first ones are refused, and the last is written.
     for outfmts in [&["6", "7", "11"][..], &["6", "11"], &["6", "8"]] {
-        ended_alone(argv, outfmts, false);
-        ended_alone(argv, outfmts, true);
+        let marked: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, true)).collect();
+        let (called, _) = call_with_receivers_as_alone(argv, &marked);
+        let refused: Vec<bool> = called.refused.iter().map(Option::is_some).collect();
+        let last = outfmts.len() - 1;
+        let expected: Vec<bool> = (0..=last).map(|at| at < last).collect();
+        assert_eq!(refused, expected, "{argv:?}, outfmt {outfmts:?}: refused");
+    }
+    // After a written format that prefetches.
+    for outfmt in ["11", "8"] {
+        for web in [true, false] {
+            ended_alone(argv, &[served, outfmt], web);
+        }
     }
 }
 
-/// [`assert_archive_without_prefetch_lines`] of TBLASTN (row `db.x73.tbn.thr.b1.f0.reject`: the
-/// prefetch throws at a subject's id).
+/// [`assert_archive_without_prefetch_lines`] of TBLASTN (the query and database of row
+/// `db.x73.tbn.thr.b1.f0.reject`: the prefetch throws at a subject's id).
 #[test]
 fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn() {
     let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    let argv = [
+    assert_archive_without_prefetch_lines(&[
         "losat",
         "tblastn",
         "-db",
@@ -1373,41 +1389,48 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn() {
         "-evalue",
         "1e-5",
         "-parse_deflines",
-    ];
-    assert_archive_without_prefetch_lines(&argv, "6", "Error pre-fetching sequence data");
+    ]);
 }
 
-/// [`assert_archive_without_prefetch_lines`] of BLASTX and TBLASTX (rows
-/// `db.t5d.blastx.dup5.pig.b2.6e` and `db.t5d.tblastx.dup5.pig.b2.6e`).
+/// [`assert_archive_without_prefetch_lines`] of `program`, whose queries are translated, against
+/// `db`.
+fn assert_translated_archive_without_prefetch_lines(program: &str, db: &str) {
+    assert_archive_without_prefetch_lines(&[
+        "losat",
+        program,
+        "-db",
+        db,
+        "-query",
+        "tests/db_search/t5/hd_q10.fna",
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]);
+}
+
+/// [`assert_archive_without_prefetch_lines`] of BLASTX (row `db.t5d.blastx.dup5.pig.b2.6e`).
 #[test]
-fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_translated_queries() {
-    let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_translated_queries";
+fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_blastx() {
+    let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_blastx";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "720")]) {
         return;
     }
-    let dbs = [
-        (
-            "blastx",
-            "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
-        ),
-        (
-            "tblastx",
-            "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 tests/db_search/t5/npig1",
-        ),
-    ];
-    for (program, db) in dbs {
-        let argv = [
-            "losat",
-            program,
-            "-db",
-            db,
-            "-query",
-            "tests/db_search/t5/hd_q10.fna",
-            "-evalue",
-            "1e-5",
-            "-max_target_seqs",
-            "1",
-        ];
-        assert_archive_without_prefetch_lines(&argv, "6", "Error pre-fetching sequence data");
+    assert_translated_archive_without_prefetch_lines(
+        "blastx",
+        "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
+    );
+}
+
+/// [`assert_archive_without_prefetch_lines`] of TBLASTX (row `db.t5d.tblastx.dup5.pig.b2.6e`).
+#[test]
+fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
+    let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "720")]) {
+        return;
     }
+    assert_translated_archive_without_prefetch_lines(
+        "tblastx",
+        "tests/db_search/t5/ndo5_same tests/db_search/t5/nds5 tests/db_search/t5/npig1",
+    );
 }

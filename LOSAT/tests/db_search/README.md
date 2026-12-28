@@ -3640,11 +3640,11 @@ translations of ndq and nb3 hit `ids/pdupe_at`'s `gb|EEE00006.1|` copies and `id
 `.nvw.6s` run under `-negative_taxids 999999 -no_taxid_expansion`, a taxid list that applies (without
 `-no_taxid_expansion` and without `taxonomy4blast.sqlite3` both programs drop it), under which LOSAT refuses a title
 that a reached batch's Seq-aligns read: so they tell a subject that the run never reads from one that they read.
-`q_nhpa.fna` (row `db.runend.tx.nhpa.6s.reject`, line WPUB SORT) is a query without hits (`ids/nsort_q4.fna`'s q0),
+`q_nhpa.fna` (row `db.runend.tx.nhpa.6s`, line WPUB SORT) is a query without hits (`ids/nsort_q4.fna`'s q0),
 then one of FAM A's letters and the first 90 of `ENST00000320868.9`'s, each a batch of its own (`BATCH_SIZE=1`):
 TBLASTX writes a custom table in one report call for all batches, and a query without hits keeps its number there, so
 the second batch is the one in which the run ends, not one after it. NCBI writes the rows of FAM A, with an error
-message for each 0xE9 in a title, before the load throws (exit status 2); LOSAT refuses such a title. The queries `q_ej*` are those
+message for each 0xE9 in a title, before the load throws (exit status 2). The queries `q_ej*` are those
 of the rows `db.sortjoin.<program>.end.*` ("Two records that match, in a run that a load ends", above).
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)

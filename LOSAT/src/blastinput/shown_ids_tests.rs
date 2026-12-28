@@ -1,0 +1,92 @@
+use super::*;
+
+fn query(text: &str) -> BelievedIds {
+    let ids = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap();
+    BelievedIds::new(
+        ids.into_iter().flatten().collect(),
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    )
+}
+
+/// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after
+/// a `-` skipped by the range; `=`: a repeat of an earlier query) and, before them, the sequences or
+/// records `sequences`.
+fn refused(sequences: &str, queries: &str) -> bool {
+    let shown = ShownIds::default();
+    for sequence in sequences.split_whitespace() {
+        assert!(!shown.refuses_sequence(query(sequence).ids.iter()));
+    }
+    for text in queries.split_whitespace() {
+        let id = text.trim_start_matches(['-', '=']);
+        let read = ReadAs {
+            searched: !text.starts_with('-'),
+            repeats: text.starts_with('='),
+        };
+        shown.note_query(&query(id), read);
+    }
+    // Without a find no batch is refused.
+    assert!(!shown.refuses_batch());
+    let refused = shown.refuses_find();
+    assert_eq!(shown.refuses_batch(), refused);
+    refused
+}
+
+// Line RG-XT item qloc-ownid, reviews PN5 (D1) and PPOX (T): NCBI BLAST+ 2.17.0 holds two queries of
+// one accession and version in two handles beside each other, and writes the type, or the name's
+// letters, that a handle was first read with (probes `fz/c.plan` of h/lead148/PPOX and `q1.py` of
+// h/lead148/PN5).
+#[test]
+fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
+    for (sequences, queries, wanted) in [
+        ("", "gb|KCW91010.1| =gb|KCW91010.1|", false),
+        ("", "gb|KCW91010.1|KCNA =gb|KCW91010.1|", true),
+        ("", "gb|KCW91010.1|KCNA =gb|KCW91010.1|KCNB", true),
+        ("", "ref|KCW91010.1| =gb|KCW91010.1|", true),
+        ("", "pir|KCPIR7| =pir|KCPIR7|NAME", true),
+        // Another version, or a name and an accession: queries of their own.
+        ("", "gb|KCW91010.1|KCNA gb|KCW91010.2|", false),
+        // A record that the range skips is shown nowhere, but a query searched in its letters is.
+        ("", "gb|KCW91010.1|KCNA -gb|KCW91010.1|", false),
+        ("", "-gb|KCW91010.1|KCNA =gb|KCW91010.1|", true),
+        // NCBI's messages show the best id of the query's own record.
+        ("", "gi|91014|lcl|kcd8 =lcl|kcd8", true),
+        ("", "lcl|kcd8 =lcl|KCD8", true),
+        ("", "lcl|kcd8 =lcl|kcd8", false),
+        // One type for the accessions of a prefix, digit count and version.
+        ("", "gb|KCW91010.1| emb|KCW91011.1|", true),
+        ("", "gb|KCW91010.1| emb|KCW91011.2|", false),
+        ("", "gb|KCW91010.1| emb|CAA00030.1|", false),
+        ("gb|KCW91010.1|", "emb|KCW91010.1|", true),
+        ("gb|KCW91010.1|", "gb|kcw91010.1|", false),
+        ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna", true),
+        ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|", false),
+        ("pat|US|5|1", "pat|us|5|1", true),
+        ("lcl|a", "lcl|A", false),
+        // A repeat of a query that the caller no longer holds.
+        ("", "=gb|KCW91010.1|", true),
+    ] {
+        assert_eq!(
+            refused(sequences, queries),
+            wanted,
+            "{sequences}; {queries}"
+        );
+    }
+}
+
+// The find may come first: the batch or the sequence that brings the id is refused then.
+#[test]
+fn an_id_after_the_find_is_refused_where_it_comes() {
+    let read = ReadAs {
+        searched: true,
+        repeats: false,
+    };
+    let shown = ShownIds::default();
+    shown.note_query(&query("gb|KCW91010.1|KCNA"), read);
+    assert!(!shown.refuses_find());
+    // One batch's scope ends with it: the accession's other handle is no repeat there.
+    shown.end_scope();
+    shown.note_query(&query("gb|KCW91010.1|"), read);
+    assert!(!shown.refuses_batch());
+    assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter()));
+    assert!(shown.refuses_batch());
+}

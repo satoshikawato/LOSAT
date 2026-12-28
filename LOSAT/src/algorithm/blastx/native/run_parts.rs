@@ -379,7 +379,7 @@ impl ArchiveBatch<'_> {
     /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
     /// as TBLASTN's: the archive writes the finds that `SubjectRecords::resolve` decided, but a
     /// run whose reports show an id another way than NCBI's is refused
-    /// (`blastinput::ranged_finds::RangedFinds`). The command line's one format fails the run
+    /// (`blastinput::shown_ids::ShownIds`). The command line's one format fails the run
     /// (`FormatRefusal::FailsCall`).
     pub(super) fn check_ranged_finds(
         &self,

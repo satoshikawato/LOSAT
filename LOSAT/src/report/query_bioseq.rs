@@ -4826,7 +4826,7 @@ pub(crate) fn check(
         if ranged.refuses_sequence(&mut ids) {
             return Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
-                crate::blastinput::ranged_finds::REFUSED,
+                crate::blastinput::shown_ids::REFUSED,
                 program,
             ));
         }

@@ -1984,7 +1984,7 @@ impl SubjectFound {
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
         // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
         // X7-6c, lead decision 5), but under `-query_loc`, where a run whose reports show an id
-        // another way than NCBI's is refused (`blastinput::ranged_finds::RangedFinds`).
+        // another way than NCBI's is refused (`blastinput::shown_ids::ShownIds`).
         let archive_alone = outputs.formats.iter().all(|format| {
             format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
         });

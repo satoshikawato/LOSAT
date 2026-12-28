@@ -1464,6 +1464,12 @@ impl SubjectFinds {
                 Some(SamLookup::Other(id)) => Some(id).filter(|id| queries.finds_id(id)),
                 _ => None,
             };
+            // Without a range SAM writes the record itself, as before the item.
+            let sam_other = sam_other.filter(|_| {
+                let shown = reads.shown.filter(|_| !reads.ranged);
+                shown.into_iter().for_each(ShownIds::note_otherwise);
+                reads.ranged
+            });
             if unseen && read.start > 0 && sam_other.is_none() {
                 continue;
             }
@@ -1850,6 +1856,8 @@ pub(crate) struct RunReads<'s> {
     from: usize,
     holders: Option<&'s std::sync::Mutex<QueryHolders>>,
     shown: Option<&'s ShownIds>,
+    /// Whether the run has a `-query_loc` range.
+    ranged: bool,
 }
 
 /// The queries of a run that hold a key by which one of its `-subject` records is looked up
@@ -3637,8 +3645,8 @@ impl QueryScopes {
         (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(FindOf::Lines))
     }
 
-    /// Notes that BLASTN's archive shows an id another way than NCBI's; its refusal in a run with a
-    /// find (`shown_batch`).
+    /// Notes that BLASTN's archive or SAM shows an id another way than NCBI's, or that LOSAT does not
+    /// tell; its refusal in a run with a find that every format writes (`shown_batch`).
     pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
         self.shown.iter().for_each(|shown| shown.note_otherwise());
         self.shown_batch(false)
@@ -3703,6 +3711,7 @@ impl QueryScopes {
             from,
             holders: Some(&self.holders),
             shown: self.shown.as_deref(),
+            ranged: self.reading.query_range.is_some(),
         };
         (self.first_end..end, reads)
     }

@@ -32,7 +32,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds};
+use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds, UnlikeLetters};
 use crate::blastinput::query_batch::BatchOfFind;
 use crate::blastinput::shown_ids::FindOf;
 use crate::report::db_subject::{ParsedSubject, SamLookup};
@@ -347,11 +347,12 @@ pub struct FoundShown {
 /// alone give the same bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct HiddenParts {
-    /// The found query's title, and its ids beyond an accession and its version.
-    names: bool,
-    /// The found query's length and letters.
+    /// The found query's ids beyond an accession and its version.
+    ids: HiddenIds,
+    title: bool,
+    length: bool,
     letters: bool,
-    /// The names, as `names`, of the reporting query.
+    /// The title of the reporting query.
     reporter: bool,
     /// The ids of the reporting query, which a table writes as those of the query that it repeats.
     reporter_ids: bool,
@@ -359,14 +360,68 @@ struct HiddenParts {
     reporter_length: bool,
 }
 
+/// [`HiddenParts::ids`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum HiddenIds {
+    #[default]
+    None,
+    /// The types and the names, not the GI.
+    Names,
+    All,
+}
+
 impl HiddenParts {
     const ALL: Self = Self {
-        names: true,
+        ids: HiddenIds::All,
+        title: true,
+        length: true,
         letters: true,
         reporter: true,
         reporter_ids: true,
         reporter_length: true,
     };
+
+    /// What the lookups `lookup` of a display id do not show of the query found: the description
+    /// lines (outfmt 0 to 4) show its title alone, SAM its length and with `SQ` (`letters`) its
+    /// letters.
+    fn of_lookup(lookup: DisplayLookup, letters: bool) -> Self {
+        match lookup {
+            DisplayLookup::Lines => Self {
+                title: false,
+                ..Self::ALL
+            },
+            DisplayLookup::Rows => Self {
+                length: false,
+                letters: !letters,
+                ..Self::ALL
+            },
+        }
+    }
+
+    /// Whether the reports show nothing that the Bioseq of a found query has unlike the record that
+    /// LOSAT holds for it (`apart`).
+    fn hides(self, apart: Apart) -> bool {
+        match apart {
+            Apart::No => true,
+            Apart::Yes(unlike) => {
+                (self.title || !unlike.title)
+                    && (self.length || !unlike.length)
+                    && (self.letters || unlike.letters == UnlikeLetters::Same)
+            }
+        }
+    }
+
+    fn of_both(self, other: Self) -> Self {
+        Self {
+            ids: self.ids.min(other.ids),
+            title: self.title && other.title,
+            length: self.length && other.length,
+            letters: self.letters && other.letters,
+            reporter: self.reporter && other.reporter,
+            reporter_ids: self.reporter_ids && other.reporter_ids,
+            reporter_length: self.reporter_length && other.reporter_length,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
@@ -375,11 +430,13 @@ impl HiddenParts {
 /// query's masks to its Seq-loc at the batch's set-up, which asks the scope for the synonyms of the
 /// query's Bioseq: every id that an id of it reverse-matches (`relation::reverse_match_keys`) and
 /// that nothing looked up yet (`gb|X|` of a query `gb|X.1|`) is bound to that Bioseq then, before
-/// any report, whatever better version the scope holds. LOSAT does not follow that bind in the
-/// reports: it refuses the sequence where the bind decides ([`FoundShown::dust_takes_other`]), and
-/// the archive where an id is bound to another query already ([`check_dusted_archive`]). A query of
-/// the bound id itself beside such a query is refused before its batch's search
-/// (`fasta_reader::believed::duplicate_id`: an accession with and without a version).
+/// any report, whatever better version the scope holds, where NCBI has read that id. LOSAT follows
+/// the bind for the display ids of `-subject` records ([`FoundShown::dust_takes_other`]) and among
+/// queries of one accession and version ([`FoundShown::dusts_first`]), and refuses the sequence where
+/// it may decide otherwise ([`FoundShown::surely_takes`]), and the archive where an id is bound to
+/// another query already ([`check_dusted_archive`]). A query of the bound id itself beside such a
+/// query is refused before its batch's search (`fasta_reader::believed::duplicate_id`: an accession
+/// with and without a version).
 #[derive(Clone, Debug, Default)]
 struct DustedQueries {
     /// The searched queries masked, ascending.
@@ -1387,17 +1444,19 @@ impl FoundShown {
             let read_later =
                 |(holder, _): (usize, bool)| holder < SKIPPED_HOLDER && holder >= looked_up.end;
             let refused = refused || taken.is_ok_and(read_later);
-            by_dust = taken.is_ok_and(|(holder, _)| holder < looked_up.end) || taken.is_err();
-            let bound = if by_dust {
-                // Not where a report before the query's batch looked the id up and found none.
-                let bound = self
-                    .dusts_first(reported, (span, known.clone()), held)
-                    .filter(|&holder| holder < looked_up.end);
-                bound.map(|holder| (holder, true)).ok_or(NotNoted::NoHolder)
-            } else {
-                self.span_holder(looked_up, known.clone(), held, several, |holders| {
+            let read_by_then = taken.is_ok_and(|(holder, _)| holder < looked_up.end);
+            // Not where a report before the query's batch looked the id up and found none.
+            let dusted = (read_by_then || taken.is_err())
+                .then(|| self.dusts_first(reported, (span, known.clone()), held))
+                .flatten()
+                .filter(|&holder| holder < looked_up.end);
+            by_dust = dusted.is_some();
+            let bound = match dusted {
+                Some(holder) => Ok((holder, true)),
+                None if read_by_then => Err(NotNoted::NoHolder),
+                None => self.span_holder(looked_up, known.clone(), held, several, |holders| {
                     (holders.found(keys), reported)
-                })
+                }),
             };
             let another = |bound: (usize, bool)| taken != Ok(bound);
             if refused || bound.is_ok_and(another) {
@@ -1453,24 +1512,23 @@ impl FoundShown {
         ),
     ) -> Option<usize> {
         let hidden = self.hidden;
-        if !hidden.names {
+        if hidden.ids == HiddenIds::None {
             return None;
         }
         let start = span.start;
         let holders = &self.span_holders(span, known, held).ok()?.holders;
-        let mut first: Option<(usize, (Vec<u8>, Option<i32>))> = None;
+        let mut first = None;
         for &holder in holders {
             let query = holder_record(holder, start, held.0, held.1)?;
             let found = |held: &&_| crate::seqid::relation::scope_finds(held, id);
             for held in query.bioseq_ids().iter().filter(found) {
                 let text = held.textseq()?;
-                let shown = (text.accession.as_ref()?.to_ascii_uppercase(), text.version);
-                let apart = query.believed.map_or(Apart::No, |own| own.apart);
+                let own = query.believed?;
+                let gi = (hidden.ids == HiddenIds::Names).then_some(own.gi);
+                let accession = text.accession.as_ref()?.to_ascii_uppercase();
+                let shown = (accession, text.version, gi);
                 let (_, of_first) = first.get_or_insert_with(|| (holder, shown.clone()));
-                if holder >= SKIPPED_HOLDER
-                    || *of_first != shown
-                    || matches!(apart, Apart::Within | Apart::Yes) && !hidden.letters
-                {
+                if holder >= SKIPPED_HOLDER || *of_first != shown || !hidden.hides(own.apart) {
                     return None;
                 }
             }
@@ -1494,10 +1552,12 @@ impl FoundShown {
         let hidden = self.hidden;
         let other = |own: &&BelievedIds| match own.apart {
             Apart::No => false,
-            Apart::SameRecord => !hidden.reporter_ids,
-            Apart::SameLetters => !hidden.reporter,
-            Apart::Within => !(hidden.reporter && hidden.reporter_length),
-            Apart::Yes => true,
+            Apart::Yes(unlike) => {
+                !hidden.reporter_ids
+                    || unlike.title && !hidden.reporter
+                    || unlike.length && !hidden.reporter_length
+                    || unlike.letters == UnlikeLetters::Other
+            }
         };
         let Some(own) = own.filter(other) else {
             return false;
@@ -1802,6 +1862,37 @@ impl FoundShown {
         }))
     }
 
+    /// Whether the display id of the keys `keys` finds several searched queries of `span`, whatever
+    /// records that the range skips it finds beside them; `true` where `known` does not hold the span.
+    fn finds_several_searched<'r>(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> bool {
+        use crate::seqid::relation::{Found, QueryIndex};
+        let several = |found| !matches!(found, None | Some(Found::Query { .. }));
+        let Ok(holders) = self.span_holders(span, known, held) else {
+            return true;
+        };
+        let is_searched = |holder: &usize| *holder < SKIPPED_HOLDER;
+        if !several(holders.index.display_found(keys)) || holders.holders.iter().all(is_searched) {
+            return several(holders.index.display_found(keys));
+        }
+        let mut searched = QueryIndex::default();
+        for (place, &query) in
+            (holders.holders.iter().enumerate()).filter(|&(_, holder)| is_searched(holder))
+        {
+            for id in (held.0)(query).map_or(&[][..], QueryRecordRef::bioseq_ids) {
+                searched.add(place, id);
+            }
+        }
+        several(searched.display_found(keys))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// [`Self::note_described`] of the `-subject` record `ordinal`, whose display id `display` (not
@@ -1812,8 +1903,8 @@ impl FoundShown {
     /// ([`FirstReports`]) among the queries that the scope held then
     /// (`QueryScopes::read_span_of`): the first added of the records that hold the id, skipped or
     /// searched, or where none did, the record itself, which every later lookup then gives too
-    /// (nothing is noted). Where BLASTN's DUST bound the id to another query before, LOSAT refuses
-    /// the find ([`FoundShown::dust_takes_other`]). Where the caller does not know which report
+    /// (nothing is noted). Where BLASTN's DUST bound the id to another query before, that query
+    /// ([`FoundShown::dust_takes_other`]). Where the caller does not know which report
     /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
@@ -1835,17 +1926,15 @@ impl FoundShown {
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
         use crate::seqid::relation::Found;
-        // A title found among several of the queries that the caller holds, or at a record that the
-        // range skips, which LOSAT refused before in every run, also where no line writes it
+        // A title found among several of the searched queries that the caller holds, or at a record
+        // that the range skips, which LOSAT refused before in every run, also where no line writes it
         // (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
-        let several = line && matches!(found, Found::Several { .. });
-        if several && scopes.refuses_shown_line() {
-            let (span, held) = (scopes.batch_span_of(query), (&run.record, run.skipped));
-            let find = |queries: &crate::seqid::relation::QueryIndex| queries.display_found(keys);
-            match self.span_find(span, run.known.clone(), held, find) {
-                Ok(None | Some(Found::Query { .. })) => {}
-                _ => return Err(NotNoted::NoHolder),
+        if line && matches!(found, Found::Several { .. }) {
+            let span = (scopes.batch_span_of(query), run.known.clone());
+            let held = (&run.record, run.skipped);
+            if self.finds_several_searched(keys, span, held) && scopes.refuses_shown_line() {
+                return Err(NotNoted::NoHolder);
             }
         }
         if line && scopes.skips_records() {
@@ -1873,18 +1962,13 @@ impl FoundShown {
                 if !pick.is_some_and(|pick| pick.alone) {
                     let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
                     let span = scopes.read_span_of(of);
-                    bound[at] = self.dust_takes_other(display, taken, span, run, lookup)?;
+                    bound[at] = self.dust_takes_other(display, taken, &span, &run.record)?;
                 }
             }
         }
-        let last = lookups.len() - 1;
-        if bound[0] != bound[last] {
-            return Err(NotNoted::NoHolder);
-        }
-        let bound = bound[0];
         let took_other =
             |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
-        if twin && bound.is_none() && !lookups.iter().any(took_other) {
+        if twin && bound == [None; 2] && !lookups.iter().any(took_other) {
             return Ok(());
         }
         if !dusted {
@@ -1892,13 +1976,17 @@ impl FoundShown {
                 picks[at] = self.read_pick((display, keys, found), of, (scopes, query), run)?;
             }
         }
-        let (pick, sure) = (picks[0], picks[last]);
+        let taken = |at: usize| {
+            let (weak, holder) = picks[at].map(ReadPick::taken)?;
+            Some((bound[at].map_or(holder, Ok), weak))
+        };
+        let (pick, shown) = (picks[0], taken(0));
         let took_another = pick.is_none_or(|pick| pick.weak);
         // NCBI looks a later repeat of the record up by the record's own id, so this lookup takes
         // no other query's place there; a query of the display id alone is looked up by that, and
         // so is the repeat's own SAM record.
         let repeat = lookup == DisplayLookup::Lines && twin && repeats_alone(scopes, query, keys);
-        if pick.map(ReadPick::taken) != sure.map(ReadPick::taken)
+        if shown != taken(lookups.len() - 1)
             || !found.weak()
                 && took_another
                 && !repeat
@@ -1908,14 +1996,14 @@ impl FoundShown {
         {
             return Err(NotNoted::NoHolder);
         }
-        let Some((weak, holder)) = pick.map(ReadPick::taken) else {
+        let Some((holder, weak)) = shown else {
             return Ok(());
         };
         let start = scopes.read_span_of(first.possible).start;
         let record = |holder| holder_record(holder, start, &run.record, run.skipped);
         self.note_display_holder(
             (query, ordinal),
-            ((bound.map_or(holder, Ok)?, weak), display),
+            ((holder?, weak), display),
             &record,
             run.protein,
             (lookup, to),
@@ -1953,68 +2041,60 @@ impl FoundShown {
 
     /// The query that NCBI shows for the display id `id` in the place of `taken`, the holder that the
     /// rule of the first added gives among the queries of `span`, since DUST bound the id before
-    /// ([`DustedQueries::bound_to`]): `None` where it is `taken`, or where a report cannot tell the
-    /// two apart; `Err` where LOSAT does not write it. SAM (`lookup`) does not tell them apart where
-    /// the two give the row the same length and, where it writes the target's letters, the same
-    /// letters; but with `SR`, whose `@SQ` lines tell the Bioseqs of several records apart (one line
-    /// for the records of one Bioseq, `sam::SamKey::Found`), the caller writes the query given. In the
-    /// place of a query that repeats another's accession and version to LOSAT, whose record does not
-    /// hold its own contents ([`QueryRecordRef::is_apart`]), or of one that the range skips, the
-    /// query is given in every report where the bind is sure ([`Self::dusts_first`]).
-    fn dust_takes_other(
+    /// ([`DustedQueries::bound_to`]); `None` where it is `taken`. In a `-subject` search the bind is
+    /// sure: NCBI read the records' ids before its queries, so that every query's set-up finds them.
+    fn dust_takes_other<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
         taken: Result<usize, NotNoted>,
-        span: std::ops::Range<usize>,
-        run: &SeenRun<'_, '_>,
-        lookup: DisplayLookup,
+        span: &std::ops::Range<usize>,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Result<Option<usize>, NotNoted> {
         let Some(dusted) = self.dusted.of(span.start) else {
             return Ok(None);
         };
-        let Some(bound) = dusted.bound_to(id, span.end, &run.record)? else {
-            return Ok(None);
+        let bound = dusted.bound_to(id, span.end, record)?;
+        Ok(bound.filter(|&bound| taken != Ok(bound)))
+    }
+
+    /// Whether SAM of a database search (`target_letters`: with `SQ`) tells the query that DUST may
+    /// have bound the display id `id` to ([`Self::dust_takes_other`]) from `taken`: LOSAT does not
+    /// tell whether the id was known to NCBI before. The two may be one Bioseq to `SR`, whose `@SQ`
+    /// lines tell those of several records apart (`sam::SamKey::Found`).
+    fn dust_may_show<'r>(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        taken: Result<usize, NotNoted>,
+        span: &std::ops::Range<usize>,
+        run: &SeenRun<'_, 'r>,
+    ) -> bool {
+        let bound = match self.dust_takes_other(id, taken, span, &run.record) {
+            Ok(None) => return false,
+            Ok(Some(bound)) => bound,
+            Err(_) => return true,
         };
-        let holder = bound;
-        if taken == Ok(bound) {
-            return Ok(None);
-        }
-        let start = span.start;
-        let record = |holder| holder_record(holder, start, &run.record, run.skipped);
-        // A query that repeats another's accession and version to LOSAT, or one that the range skips.
-        let repeats = |taken: usize| {
-            taken >= SKIPPED_HOLDER || record(taken).is_some_and(QueryRecordRef::is_apart)
+        let record = |holder| holder_record(holder, span.start, &run.record, run.skipped);
+        let (Ok(taken), Some(bound), Some(writers)) = (taken, record(bound), run.writers) else {
+            return true;
         };
-        if taken.is_ok_and(repeats) {
-            let held = (&run.record, run.skipped);
-            let bound = self.dusts_first(id, (span, run.known.clone()), held);
-            if bound.is_some() {
-                return Ok(bound);
-            }
-        }
-        let taken = taken?;
-        let (DisplayLookup::Rows, Some(taken), Some(bound), Some(writers)) =
-            (lookup, record(taken), record(bound), run.writers)
-        else {
-            return Err(NotNoted::NoHolder);
+        let Some(taken) = record(taken).filter(|_| taken < SKIPPED_HOLDER) else {
+            return true;
         };
-        let (mut letters, mut reference) = (false, false);
-        for writer in &writers.writers {
-            if let FoundWriter::Sam {
+        writers.writers.iter().any(|writer| {
+            let FoundWriter::Sam {
                 target_letters,
                 subject_reference,
             } = *writer
-            {
-                letters |= target_letters;
-                reference |= subject_reference;
-            }
-        }
-        let same = !letters
-            || !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
-        if taken.length != bound.length || !same {
-            return Err(NotNoted::NoHolder);
-        }
-        Ok(reference.then_some(holder))
+            else {
+                return false;
+            };
+            let same_letters =
+                !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
+            subject_reference
+                || taken.length != bound.length
+                || taken.is_apart()
+                || target_letters && !same_letters
+        })
     }
 
     /// The query that the lookup of the display id `id` of a `-subject` record (of the reported keys
@@ -2253,12 +2333,8 @@ impl FoundShown {
         let Some(found) = record(holder) else {
             return Err(NotNoted::NoHolder);
         };
-        let apart = match found.believed.map_or(Apart::No, |own| own.apart) {
-            Apart::No | Apart::SameRecord => false,
-            Apart::SameLetters => !self.hidden.names,
-            Apart::Within | Apart::Yes => !(self.hidden.names && self.hidden.letters),
-        };
-        if apart || !holder_taken(weak, reported, found.believed) {
+        let apart = found.believed.map_or(Apart::No, |own| own.apart);
+        if !self.hidden.hides(apart) || !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
         let not_made = || match found.unmade_titles() {
@@ -3244,23 +3320,32 @@ impl FoundWriters<'_> {
         let of = |writer: &FoundWriter<'_>| match *writer {
             FoundWriter::Annots => HiddenParts::ALL,
             FoundWriter::TaxReport => organisms,
-            FoundWriter::Sam { .. } => HiddenParts {
-                letters: false,
+            FoundWriter::Sam { target_letters, .. } => HiddenParts {
+                length: false,
+                letters: !target_letters,
                 reporter_length: false,
                 ..HiddenParts::ALL
             },
-            FoundWriter::Table(None) => HiddenParts {
-                letters: self.program == crate::blastinput::app::Program::Blastn,
-                ..HiddenParts::ALL
-            },
+            FoundWriter::Table(None) => {
+                let blastn = self.program == crate::blastinput::app::Program::Blastn;
+                HiddenParts {
+                    length: blastn,
+                    letters: blastn,
+                    ..HiddenParts::ALL
+                }
+            }
             FoundWriter::Table(Some(spec)) if spec.kind == TabularKind::TaxReport => organisms,
             FoundWriter::Table(Some(spec)) => {
                 let fields = found_fields(spec, self.program, 1);
                 HiddenParts {
-                    names: !spec.has_any(FOUND),
-                    letters: !(fields.length || fields.frames || fields.letters || fields.throws),
-                    reporter: spec.kind != TabularKind::Commented
-                        && !spec.has_any(&[QuerySeqId, QueryGi]),
+                    ids: match spec.has_any(FOUND) {
+                        true => HiddenIds::None,
+                        false => HiddenIds::All,
+                    },
+                    title: true,
+                    length: !(fields.length || fields.frames || fields.throws),
+                    letters: !(fields.letters || fields.throws),
+                    reporter: spec.kind != TabularKind::Commented,
                     reporter_ids: !spec.has_any(&[QuerySeqId, QueryGi]),
                     reporter_length: !spec.has_any(&[
                         QueryLength,
@@ -3270,20 +3355,20 @@ impl FoundWriters<'_> {
                     ]),
                 }
             }
-            _ => HiddenParts {
+            // Their labels are an accession and its version, or with `-show_gis` the GI.
+            FoundWriter::Pairwise | FoundWriter::Anchored => HiddenParts {
+                ids: HiddenIds::Names,
                 reporter_ids: true,
                 ..HiddenParts::default()
             },
+            FoundWriter::Xml | FoundWriter::Structured | FoundWriter::SubjectArchive => {
+                HiddenParts {
+                    reporter_ids: true,
+                    ..HiddenParts::default()
+                }
+            }
         };
-        let mut hidden = HiddenParts::ALL;
-        for writer in self.writers.iter().map(of) {
-            hidden.names &= writer.names;
-            hidden.letters &= writer.letters;
-            hidden.reporter &= writer.reporter;
-            hidden.reporter_ids &= writer.reporter_ids;
-            hidden.reporter_length &= writer.reporter_length;
-        }
-        hidden
+        (self.writers.iter().map(of)).fold(HiddenParts::ALL, HiddenParts::of_both)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
@@ -5555,19 +5640,20 @@ fn check_display_find(
     // None where the display id is the Seq-align id: that lookup is the one of `check`.
     let found = finds.display_found(keys);
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
-    if found.is_some() {
-        seen.hidden = run.verdict().hidden;
-    }
-    // SAM wrote every database sequence itself before in a search without a range: what LOSAT does
-    // not tell of its display id stays so.
-    let sam_as_before = matches!(named, Named::Database(_)) && scopes.ids_under_range().is_none();
+    let letters = |writer: &FoundWriter<'_>| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters);
+    let letters = writers.writers.iter().any(letters);
+    // SAM wrote every reported sequence itself before in a search without a range, but in a run of a
+    // `-subject` record that a query of a later batch is found for (`SubjectFinds::resolve`): what
+    // LOSAT does not tell of its display id stays so.
+    let sam_as_before =
+        || scopes.ids_under_range().is_none() && scopes.note_shown_otherwise().is_ok();
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
             match subject.sam_lookup() {
                 SamLookup::SeqAlign => continue,
                 SamLookup::Display => {}
                 SamLookup::Other(id) => {
-                    if !sam_as_before && finds.finds_id(id) {
+                    if finds.finds_id(id) && !sam_as_before() {
                         return Err(sam_find_refusal(subject, named, id, program));
                     }
                     continue;
@@ -5577,6 +5663,7 @@ fn check_display_find(
         let Some((display, display_id)) = found else {
             continue;
         };
+        seen.hidden = HiddenParts::of_lookup(lookup, letters);
         let Named::Database(oid) = named else {
             // A `-subject` record has no description table that refuses what the line does not
             // note (several queries whose first added NCBI's walk does not determine, a weak or
@@ -5584,14 +5671,16 @@ fn check_display_find(
             // ids LOSAT refuses): the check refuses it, as the read did before line RG-XT item
             // X7-6 (fix round F2, review R-a2 B1).
             let twin = matches!(named, Named::Twin(_));
-            seen.describe_record(
+            let described = seen.describe_record(
                 (query, ordinal),
                 (display_id, keys, display),
                 scopes,
                 run,
                 (lookup, twin, to),
-            )
-            .map_err(|_| named.generated_refusal(subject, program, ""))?;
+            );
+            if described.is_err() && !(lookup == DisplayLookup::Rows && sam_as_before()) {
+                return Err(named.generated_refusal(subject, program, ""));
+            }
             continue;
         };
         // The query that the lookup finds is one of the batch's span, also where the run's scope
@@ -5639,9 +5728,8 @@ fn check_display_find(
                         |holders| (holders.display_found(keys), display_id),
                     );
                     let taken = taken.map(|(holder, _)| holder);
-                    let bound = seen.dust_takes_other(display_id, taken, span.clone(), run, lookup);
-                    if bound != Ok(None) {
-                        if sam_as_before {
+                    if seen.dust_may_show(display_id, taken, &span, run) {
+                        if sam_as_before() {
                             continue;
                         }
                         return Err(sam_find_refusal(subject, named, display_id, program));
@@ -5658,7 +5746,7 @@ fn check_display_find(
             (lookup, to),
         );
         // What a description line does not note, the description tables refuse.
-        if let (DisplayLookup::Rows, Err(_), false) = (lookup, noted, sam_as_before) {
+        if lookup == DisplayLookup::Rows && noted.is_err() && !sam_as_before() {
             return Err(sam_find_refusal(subject, named, display_id, program));
         }
     }
@@ -5909,8 +5997,8 @@ pub(crate) fn check_dusted_archive<'s>(
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1301-1328, 1581-1628
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
 /// Of the queries `record` of one batch of a `-db` search, from the searched query `first`, which
-/// BLASTN writes to its archive, LOSAT's refusal of a run with a find that was refused before (`shown_ids::ShownIds`) where DUST masks two
-/// queries `gb|X.1|` and `gb|X.2|`: NCBI posts the warning of [`check_dusted_archive`] for `gb|X|`,
+/// BLASTN writes to its archive, LOSAT's refusal of a run with a find that was refused before
+/// (`shown_ids::ShownIds`) where DUST masks two queries `gb|X.1|` and `gb|X.2|`: NCBI posts the warning of [`check_dusted_archive`] for `gb|X|`,
 /// which no record has, once the process has read any GenBank, EMBL or DDBJ id without a version of
 /// that prefix and number of digits. A run without such a find is written without the warning, as
 /// before.

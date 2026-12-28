@@ -3205,7 +3205,14 @@ fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
 #[test]
 fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
     use super::RepeatQuery;
-    use crate::blastinput::fasta_reader::believed::Apart;
+    use crate::blastinput::fasta_reader::believed::{Apart, Unlike, UnlikeLetters};
+    let apart = |title, length, letters| {
+        Apart::Yes(Unlike {
+            title,
+            length,
+            letters,
+        })
+    };
     let repeat = RepeatQuery {
         past_end: None,
         first_input: 0,
@@ -3216,25 +3223,25 @@ fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
             "gb|AB000001.1|",
             "ref|AB000001.1|",
             "b\nMKVLA",
-            Apart::SameLetters,
+            apart(true, false, UnlikeLetters::Same),
         ),
         (
             "gb|AB000001.1|",
             "gb|AB000001.1|NAMEA",
             "a\nmKVLA",
-            Apart::SameRecord,
+            apart(false, false, UnlikeLetters::Same),
         ),
         (
             "gb|AB000001.1|",
             "gb|AB000001.1|NAMEA",
             "a\nMKVL",
-            Apart::Within,
+            apart(false, true, UnlikeLetters::Start),
         ),
         (
             "gb|AB000001.1|",
             "gb|AB000001.1|NAMEA",
             "b\nMKVLK",
-            Apart::Yes,
+            apart(true, false, UnlikeLetters::Other),
         ),
         ("gb|AB000001.1|", "emb|AB000001.1|", "b\nMKVLA", Apart::No),
         (

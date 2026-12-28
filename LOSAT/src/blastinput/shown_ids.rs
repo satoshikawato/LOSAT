@@ -24,7 +24,9 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   database sequence;
 /// - in BLASTN's archive, of a masked query whose accession without its version is bound to another
 ///   one, of which NCBI posts a warning that the archive holds
-///   (`report::query_bioseq::check_unposted_synonyms`).
+///   (`report::query_bioseq::check_unposted_synonyms`);
+/// - in SAM without a `-query_loc` range, of a sequence written as itself whose display id finds a
+///   query of which LOSAT does not tell that NCBI shows it (`report::query_bioseq::check`).
 ///
 /// A run without a find writes them as before (line RG-XT item query-repeat-other-handle). Two kinds
 /// of finds are refused beside them, where the second of the two comes, the find or the id:

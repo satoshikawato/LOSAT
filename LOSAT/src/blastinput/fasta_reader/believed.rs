@@ -42,28 +42,50 @@ pub(crate) enum Apart {
     /// No, or the ids are not a repeated query's.
     #[default]
     No,
-    Yes,
-    /// Yes, with letters that the earlier record starts with: LOSAT searches the query in its own
-    /// letters, but of the earlier record's length.
-    Within,
-    /// Yes, with the letters of the earlier record.
-    SameLetters,
-    /// Yes, with the letters and the title of the earlier record: the record holds all of the query's
-    /// own Bioseq but its ids.
-    SameRecord,
+    /// Yes: what the query's own Bioseq has unlike the earlier record, whose title, length and letters
+    /// LOSAT holds for the query, but for its ids.
+    Yes(Unlike),
+}
+
+/// What a query's own Bioseq has unlike the earlier record of its accession and version ([`Apart`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Unlike {
+    pub(crate) title: bool,
+    pub(crate) length: bool,
+    pub(crate) letters: UnlikeLetters,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnlikeLetters {
+    Same,
+    /// The earlier record starts with them: LOSAT searches the query in its own letters, but of the
+    /// earlier record's length.
+    Start,
+    Other,
 }
 
 impl Apart {
+    /// Of a repeated query of which nothing is known.
+    pub(crate) const UNKNOWN: Self = Apart::Yes(Unlike {
+        title: true,
+        length: true,
+        letters: UnlikeLetters::Other,
+    });
+
     /// Of a repeated query of the letters `own` that NCBI keeps apart from the earlier record of the
     /// letters `first`, by whether the two have one title.
     pub(crate) fn of(own: &[u8], first: &[u8], same_title: bool) -> Self {
         let starts = (first.get(..own.len())).is_some_and(|start| start.eq_ignore_ascii_case(own));
-        match (starts, own.len() == first.len(), same_title) {
-            (false, ..) => Apart::Yes,
-            (true, false, _) => Apart::Within,
-            (true, true, false) => Apart::SameLetters,
-            (true, true, true) => Apart::SameRecord,
-        }
+        let length = own.len() != first.len();
+        Apart::Yes(Unlike {
+            title: !same_title,
+            length,
+            letters: match (starts, length) {
+                (false, _) => UnlikeLetters::Other,
+                (true, true) => UnlikeLetters::Start,
+                (true, false) => UnlikeLetters::Same,
+            },
+        })
     }
 }
 

@@ -58,7 +58,7 @@ macro_rules! xdrop_row_zero {
 // skip the best and fence steps below it.
 // `fill_cols`, `build_row`, `finish`, `PAD` and `TAB` are those in scope in the calling file (AVX2
 // has its own `fill_cols` and `build_row`). `clear`'s last value: whether the blocks already
-// store E = -inf for dropped cells (`LOSAT_X_DPEMASK`).
+// store E = -inf for dropped cells (the AVX2 kernels; the 8-bit one unless `LOSAT_X_DPEMASK=0`).
 macro_rules! xdrop_rows {
     (
         trace($tb:ident, $nib:ident),

@@ -40,14 +40,14 @@
 //!   why the first and last survivors then give NCBI's next band. A 32-lane step is taken while
 //!   more than 16 lanes of the band are left, so a row may run up to 16 lanes past that point.
 //!   Those lanes lie past the band with a row gap below the threshold and nothing above it from the
-//!   previous row, so they are dropped (H = 0; E 0 from the clearing at the row end, or from the
-//!   block itself in the 8-bit `EM` instances) and change nothing: not the survivors, the cell
-//!   count, the best cell or the traceback rows the walk (`finish`) reads.
-//! - Row end of the 8-bit lanes (`LOSAT_X_DPEMASK`, the `EM` instances of `align8`; on by
-//!   default): each block stores the E of a dropped cell as 0 (minus infinity) instead of
-//!   `max(H - gap_open_extend, E - gap_extend)`, and the row no longer clears E right of its last
-//!   survivor (it also keeps the high-water mark `dirty8` as a max, the same value). A dropped
-//!   cell has `H < thr` and `E <= H`, so the E it passes down is below the threshold in both
+//!   previous row, so they are dropped (H = 0; E 0 from the block itself, or from the clearing at
+//!   the row end in the 8-bit instances without `EM`) and change nothing: not the survivors, the
+//!   cell count, the best cell or the traceback rows the walk (`finish`) reads.
+//! - Row end (the 16-bit lanes always; the 8-bit lanes in the `EM` instances of `align8`,
+//!   `LOSAT_X_DPEMASK`, on by default): each block stores the E of a dropped cell as 0 (minus
+//!   infinity) instead of `max(H - gap_open_extend, E - gap_extend)`, and the row no longer clears E
+//!   right of its last survivor (it also keeps the high-water mark `dirty` / `dirty8` as a max, the
+//!   same value). A dropped cell has `H < thr` and `E <= H`, so the E it passes down is below the threshold in both
 //!   forms. What differs downstream is gap states below the threshold, and the gap-extension
 //!   script bits that only such gap states decide; the walk reads such a bit only where it enters
 //!   a cell through a gap whose state is at least the threshold, so no surviving cell's score,
@@ -56,8 +56,8 @@
 //!   this row did not write lies right of the band of the row after the one that wrote it), so it
 //!   holds 0 without the clearing. Without the clearing the next row's E loads no longer overlap
 //!   a store whose address the end of the row decides, which made them wait until that store was
-//!   written (line R, R1). The 16-bit lanes keep the clearing: there the store-forward blocks
-//!   were 0.1-0.2 per row and the change gained nothing.
+//!   written (line R, R1). On the 16-bit lanes that store ran once or more per row at a place and
+//!   for a count the row's data decide, which showed on narrow bands (one block per row).
 //! - Edge of the matrix on the 8-bit lanes (`LOSAT_X_DPEDGE`, the `LM` instances of `align8`; on
 //!   by default): the lanes at and past `limit` (the end of `B`, or the fence) are masked to 0 in
 //!   the one block that crosses `limit` only; the other blocks of the row skip the mask, which was
@@ -493,13 +493,13 @@ struct Row {
 // SAFETY: the enclosing AVX2 loop reserves a padded row and supplies the lane mask.
 macro_rules! avx_block {
     (
-        $name:ident($lane:ident, $costs:ident $(, $em:ident)?)
+        $name:ident($lane:ident, $costs:ident)
         score($adds:ident, $max:ident, $sub:ident, $gt:ident, $add:ident)
         gap($adds_u:ident, $gapmax:ident, $prefix:ident, $up:ident, $last:ident, $kb:ident, $ge:ident)
         index($rm:ident => $idx:expr)
     ) => {
         #[inline(always)]
-        unsafe fn $name<const TB: bool $(, const $em: bool)?>(
+        unsafe fn $name<const TB: bool, const EM: bool>(
             c: &$costs,
             rs: &mut Row,
             hr: *const $lane,
@@ -545,8 +545,12 @@ macro_rules! avx_block {
             }
             let drop = $gt(thr, hh);
             st(hw.add(b), _mm256_andnot_si256(drop, hh));
-            // LOSAT_X_DPEMASK: the E of a dropped cell as minus infinity
-            $(let en = if $em { _mm256_andnot_si256(drop, en) } else { en };)?
+            // the E of a dropped cell as minus infinity
+            let en = if EM {
+                _mm256_andnot_si256(drop, en)
+            } else {
+                en
+            };
             st(e.add(b), en);
             let scr = if TB {
                 let me = $gt(ep, d);
@@ -636,7 +640,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
         table(static_tabs, ncols),
         band(b_size, num_extra, bias, first, bend, limit),
         buffers(ha, hb, e, dirty, true),
-        clear(st, zero, 16, false),
+        clear(st, zero, 16, true),
         row(t, hr, hw, e, sb, base, best_rel),
         blocks(b0, lo_surv, hi_surv),
         {
@@ -696,7 +700,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 } else {
                     Some(ld(LANE_MASK16.as_ptr().add(32 - (limit - b0))))
                 };
-                let (d0, r0) = block16::<TB>(
+                let (d0, r0) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -708,7 +712,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                     hpm,
                 );
                 hpm = zero;
-                let (d1, r1) = block16::<TB>(
+                let (d1, r1) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -759,7 +763,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 } else {
                     Some(ld(LANE_MASK16.as_ptr().add(16 - (limit - b0))))
                 };
-                let (d0, r0) = block16::<TB>(
+                let (d0, r0) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -819,7 +823,7 @@ struct C8 {
 }
 
 avx_block! {
-    block8(u8, C8, EM)
+    block8(u8, C8)
     score(_mm256_adds_epi8, _mm256_max_epi8, _mm256_subs_epu8, _mm256_cmpgt_epi8, _mm256_add_epi8)
     gap(_mm256_adds_epu8, _mm256_max_epu8, pmax8, up1_8, last8, kb15, ge32)
     index(rm => (31 - rm.leading_zeros()))

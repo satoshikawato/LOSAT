@@ -367,10 +367,10 @@ export class CountsLoader {
           token = await begin(true);
           replacing = true;
         } catch (retryError) {
-          return this.refusedBegin(retryError, taxid);
+          return this.refusedBegin(retryError, taxid, true);
         }
       } else {
-        return this.refusedBegin(error, taxid);
+        return this.refusedBegin(error, taxid, replace);
       }
     }
 
@@ -448,18 +448,25 @@ export class CountsLoader {
   }
 
   /**
-   * A save whose start failed. For a reason that is not one of the store's own refusals the start may have been made and its
-   * answer lost on the way (beginWriting), with the copy of before overwritten: shows what is kept now.
+   * A save whose start failed (`replace`: what the start was given). For a reason that is not one of the store's own refusals
+   * the start may have been made and its answer lost on the way (beginWriting): where it overwrote the copy of before, the
+   * page and the other tabs drop that, and the reason says so.
    */
-  private async refusedBegin(error: unknown, taxid: number): Promise<Extract<SaveCountsResult, { ok: false }>> {
+  private async refusedBegin(error: unknown, taxid: number, replace: boolean): Promise<Extract<SaveCountsResult, { ok: false }>> {
     const refused = refusedSave(error, taxid, this.writerOf(taxid));
-    if (refused.reason !== 'failed') return refused;
-    const whole = () => this.state.get().saved[taxid]?.complete === true;
-    const before = whole();
+    // Only a Replace overwrites a copy, and never one that this tab holds itself.
+    if (refused.reason !== 'failed' || !replace || this.local.has(taxid)) return refused;
+    try {
+      // A copy that was begun again and closed is none.
+      if ((await this.deps.store.readCounts(taxid)) !== undefined) return refused;
+    } catch {
+      // What is kept cannot be read: nothing is said of it.
+      return refused;
+    }
     await this.reread(taxid);
     this.deps.changes?.announce(taxid);
     await this.reloadList();
-    return before && !whole() ? { ...refused, message: `${refused.message}${goneSentence(taxid)}` } : refused;
+    return { ...refused, message: `${refused.message}${goneSentence(taxid)}` };
   }
 
   /** Waits until no Delete of the ID runs, this tab's or another tab's, also one heard while it waits. */
@@ -839,12 +846,12 @@ function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string 
   return undefined;
 }
 
-/** A save that could not start: refused in place (the ID's lock is held), or failed. */
 /** Said after the reason of a save that failed once the copy of before was overwritten. */
 function goneSentence(taxid: number): string {
   return ` The counts saved before for ${taxid} are no longer kept.`;
 }
 
+/** A save that could not start: refused in place (the ID's lock is held), or failed. */
 function refusedSave(error: unknown, taxid: number, writer: BusyWriter): Extract<SaveCountsResult, { ok: false }> {
   const name = failureName(error);
   if (name === COUNTS_IN_USE) return { ok: false, reason: 'in-use', message: inUseSentence(taxid, 'replace') };

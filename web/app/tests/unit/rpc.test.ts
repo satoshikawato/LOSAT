@@ -390,7 +390,8 @@ describe('rpc', () => {
 
     it('stops asking a served side that can read nothing', async () => {
       let unread = 0;
-      const unreadable = (message: unknown) => 'check' in (message as object) || 'method' in (message as object);
+      // An exchange without end would run in microtasks, where no timeout of the test acts: it can be read again after a while.
+      const unreadable = (message: unknown) => unread < 2 * UNREAD_LIMIT && ('check' in (message as object) || 'method' in (message as object));
       const client = connect(undefined, { unread: () => unread++ }, undefined, unreadable, unreadAs);
       await expect(client.add(2, 3)).rejects.toMatchObject(LOST);
       // The call, then the checks.

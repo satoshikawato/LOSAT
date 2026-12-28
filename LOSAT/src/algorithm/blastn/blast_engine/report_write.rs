@@ -287,6 +287,9 @@ fn query_rows<'h>(
 /// `made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
 /// `made_title_finds`: of each format of `output_formats` over its batches (`batches`, by format),
 /// in a call whose first query is the run's searched query `first`. `None` where there is none.
+/// With them the texts of NCBI's warnings of the titles that the reports make, those of the epilog's
+/// too where the call writes it (`epilog`), by subject index. `run_titles`: the run's scope before
+/// its first batch (`run::subject_scopes`).
 #[cold]
 #[inline(never)]
 pub(super) fn made_title_finds<'b>(
@@ -295,8 +298,9 @@ pub(super) fn made_title_finds<'b>(
         &mut Vec<crate::api::local_blast::FormatOutput<'_>>,
         &[BlastnOutputFormat],
     ),
-    (titles, seen): (
+    (titles, run_titles, seen): (
         &mut crate::report::made_titles::RunTitles,
+        Option<&crate::report::made_titles::MadeTitles>,
         &crate::report::query_bioseq::FoundShown,
     ),
     batches: impl Fn(usize) -> &'b crate::algorithm::common::database::BatchPrefetch,
@@ -309,7 +313,12 @@ pub(super) fn made_title_finds<'b>(
         &[Option<BlastnHitList>],
         &crate::blastinput::seq_range::Placements,
     ),
-) -> Result<Option<crate::report::query_bioseq::FoundShown>> {
+    epilog: bool,
+) -> Result<(
+    Option<crate::report::query_bioseq::FoundShown>,
+    crate::report::made_titles::TitleTexts,
+)> {
+    use crate::report::made_titles::TitleTexts;
     let program = args.app().name();
     let mut finds = Vec::with_capacity(formats.len());
     for (index, (format, output_format)) in formats.iter().zip(output_formats).enumerate() {
@@ -320,7 +329,7 @@ pub(super) fn made_title_finds<'b>(
         );
         finds.push(titles.call_finds(
             (index, format.outfmt),
-            || crate::report::made_titles::MadeTitles::of_records(records, false),
+            || run_titles.cloned(),
             (
                 batches(index).report_batches().map(|(batch, _)| batch),
                 |at| crate::report::made_titles::ids_and_title(&queries[at]),
@@ -345,8 +354,10 @@ pub(super) fn made_title_finds<'b>(
             (true, program),
         )?);
     }
+    let warnings = titles.call_warnings(&mut finds, (epilog, hit_lists.len()), program);
+    let name = |subject: usize| Some(subject as u32);
     if finds.iter().all(|format| format.finds.is_empty()) {
-        return Ok(None);
+        return Ok((None, TitleTexts::of_first_live(warnings, formats, name)));
     }
     let reported = |queries: std::ops::Range<usize>, subject: usize| {
         let reports = |query: &usize| {
@@ -364,7 +375,10 @@ pub(super) fn made_title_finds<'b>(
     };
     let mut seen = seen.clone();
     seen.note_made_titles(finds, &mut formats[..], reported, record, false)?;
-    Ok(Some(seen))
+    Ok((
+        Some(seen),
+        TitleTexts::of_first_live(warnings, formats, name),
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498

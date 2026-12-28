@@ -2729,7 +2729,8 @@ fn archive_data<'a>(
 /// `made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
 /// `made_title_finds`: of each format over its batches (`batches`, by format). `None` where there
 /// is none. A format that translates the rows past the end of the record found is refused by name
-/// ([`refuse_rows_past_made_title_find`]).
+/// ([`refuse_rows_past_made_title_find`]). With them the texts of NCBI's warnings of the titles that
+/// the reports make, those of the epilog's too where the call writes it, by subject index.
 #[cold]
 #[inline(never)]
 fn made_title_finds<'b>(
@@ -2741,8 +2742,12 @@ fn made_title_finds<'b>(
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
     batches: impl Fn(usize) -> &'b crate::algorithm::common::database::BatchPrefetch,
-) -> Result<Option<crate::report::query_bioseq::FoundShown>> {
+) -> Result<(
+    Option<crate::report::query_bioseq::FoundShown>,
+    crate::report::made_titles::TitleTexts,
+)> {
     use super::super::database::{pairwise_read_order, pairwise_reading, query_hits, subject_hsps};
+    use crate::report::made_titles::{titles_queries, MadeTitles, TitleTexts};
     let program = run.args.app().name();
     let mut finds = Vec::with_capacity(formats.len());
     for (index, format) in formats.iter().enumerate() {
@@ -2753,7 +2758,10 @@ fn made_title_finds<'b>(
         );
         finds.push(run.record_hits.borrow_mut().titles.call_finds(
             (index, format.outfmt),
-            || crate::report::made_titles::MadeTitles::of_records(run.subjects, false),
+            || {
+                let queries = (run.ranges.input_records, titles_queries(formats));
+                MadeTitles::of_run_records(run.subjects, queries, false)
+            },
             (
                 batches(index).report_batches().map(|(batch, _)| batch),
                 |at| crate::report::made_titles::ids_and_title(&run.queries[at]),
@@ -2769,8 +2777,14 @@ fn made_title_finds<'b>(
             (true, program),
         )?);
     }
+    let warnings = run.record_hits.borrow_mut().titles.call_warnings(
+        &mut finds,
+        (run.epilog, run.queries.len()),
+        program,
+    );
+    let name = |subject: usize| Some(subject as u32);
     if finds.iter().all(|format| format.finds.is_empty()) {
-        return Ok(None);
+        return Ok((None, TitleTexts::of_first_live(warnings, formats, name)));
     }
     refuse_rows_past_made_title_find(hits, formats, run, &mut finds)?;
     let reported = |queries: std::ops::Range<usize>, subject: usize| {
@@ -2790,7 +2804,10 @@ fn made_title_finds<'b>(
     };
     let mut seen = seen.clone();
     seen.note_made_titles(finds, &mut formats[..], reported, record, false)?;
-    Ok(Some(seen))
+    Ok((
+        Some(seen),
+        TitleTexts::of_first_live(warnings, formats, name),
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
@@ -2875,6 +2892,8 @@ fn write_tblastx_outputs(
     // calls'). The batches before were written (`BatchReports::queries_written`), as before the
     // stream's other refusals.
     let made_seen;
+    let title_posts;
+    let mut title_texts = crate::report::made_titles::TitleTexts::default();
     let mut run = run;
     if !records_parsed.is_empty() {
         let believed: Vec<_> = run
@@ -2975,19 +2994,29 @@ fn write_tblastx_outputs(
                     ))?;
             }
         }
-        if let Some(seen) = made_title_finds(
+        let (seen, texts) = made_title_finds(
             &hits,
             &mut outputs.formats,
             &run,
             (shown_finds, &records_parsed),
             |format| format_batches.format(format, &prefetch),
-        )? {
+        )?;
+        title_texts = texts;
+        if let Some(seen) = seen {
             made_seen = seen;
             run.seen = made_seen.numbered_from(run.queries_before);
         }
         run.record_hits
             .borrow_mut()
             .add(hits.iter().map(|hsp| hsp.hit.s_idx as usize));
+    }
+    if let Some(posts) = title_texts.query_posts(run.warnings) {
+        title_posts = posts;
+        run.warnings = &title_posts;
+    }
+    // The loads of `-subject` records write no texts, only the titles made of them.
+    if !title_texts.reads.queries().is_empty() {
+        run.query_reads = title_texts.reads.queries();
     }
     let run = &run;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1220
@@ -3321,7 +3350,9 @@ fn write_tblastx_outputs(
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`TblastxReportRun::query_reads`).
             match first {
-                Some(_) => warnings.with_subject_reads(run.query_reads),
+                Some(_) => warnings
+                    .with_subject_reads(run.query_reads)
+                    .with_held_arrivals(&title_texts.held),
                 None => warnings,
             }
         });

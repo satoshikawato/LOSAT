@@ -5067,6 +5067,9 @@ struct SamTarget<'a> {
 struct BlastnReportInputs<'a> {
     /// The pairwise report's name of the subjects (`ShownSubjects::pairwise_name`).
     pairwise_subject_title: &'a [u8],
+    /// NCBI's warnings of the titles that a held `-subject` report makes where NCBI makes it (outfmt
+    /// 13 to 16), which the first format posts (`QueryWarnings::with_held_arrivals`).
+    held_arrivals: &'a [crate::report::blast_xml2::HeldArrival],
     queries: &'a [FastaRecord],
     /// The pairs of `queries` and `-subject`'s records whose Seq-aligns `-subject_loc`'s remap
     /// keeps at the searched coordinates (`serial::seqalign::subject_remap_kept_pairs`, line WUX
@@ -6153,7 +6156,9 @@ fn post_process_hits_and_write(
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`BlastnReportInputs::query_reads`).
             match first {
-                Some(_) => warnings.with_subject_reads(report.query_reads),
+                Some(_) => warnings
+                    .with_subject_reads(report.query_reads)
+                    .with_held_arrivals(report.held_arrivals),
                 None => warnings,
             }
         });
@@ -10475,6 +10480,53 @@ fn found_check_database<'a>(
     }
 }
 
+/// Of the run's `-subject` records, before the search (none for `-db`): the archive's listing
+/// (`db_subject::archive_listed`), whose refusal the run's refusal of the archive raises, and the
+/// scope of the titles that the reports make (`made_titles::MadeTitles`), which knows the run's
+/// queries while `queries` holds them all; `None` where no title looks up another id.
+fn subject_scopes(
+    args: &BlastnArgs,
+    source: SubjectSource<'_>,
+    queries: &x_query_stream::Queries<'_>,
+    outputs: &ReportOutputs<'_>,
+) -> (
+    crate::report::db_subject::ArchiveListing,
+    Option<crate::report::made_titles::MadeTitles>,
+) {
+    use crate::report::made_titles::{ids_and_title, makes_titles, titles_queries, MadeTitles};
+    let SubjectSource::Prepared(prepared) = source else {
+        return Default::default();
+    };
+    let listing = crate::report::db_subject::ArchiveListing::of_run(
+        prepared.records.iter().map(FastaRecord::believed),
+        outputs.writes_archive(),
+        crate::report::db_subject::ArchiveQueries::Unknown,
+    );
+    if !args.parse_deflines || args.hits_only || !makes_titles(&outputs.formats) {
+        return (listing, None);
+    }
+    let titles = match queries {
+        x_query_stream::Queries::Records { input, .. } => MadeTitles::of_run_records(
+            prepared.records,
+            (input, titles_queries(&outputs.formats)),
+            false,
+        ),
+        // The store holds the records of the formats that read no query letter
+        // (`x_query_drop::Rule`), which make no query's title.
+        x_query_stream::Queries::Streamed(_) | x_query_stream::Queries::Taken(_) => {
+            let ids: Vec<_> = (0..queries.total_input_records().unwrap_or(0))
+                .filter_map(|ordinal| queries.believed(ordinal))
+                .collect();
+            MadeTitles::of_run(
+                prepared.records.iter().map(ids_and_title),
+                (ids.iter().map(|ids| (Some(&**ids), &b""[..])), false),
+                false,
+            )
+        }
+    };
+    (listing, titles)
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10501,16 +10553,7 @@ fn run_in_pool(
         mut sizes,
     } = prolog;
     let subject_metadata = source.metadata();
-    // The archive's listing of the `-subject` records, made once before the search
-    // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
-    let listing = match source {
-        SubjectSource::Prepared(prepared) => crate::report::db_subject::ArchiveListing::of_run(
-            prepared.records.iter().map(FastaRecord::believed),
-            outputs.writes_archive(),
-            crate::report::db_subject::ArchiveQueries::Unknown,
-        ),
-        SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
-    };
+    let (listing, run_titles) = subject_scopes(&args, source, &queries, outputs);
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
@@ -10549,6 +10592,7 @@ fn run_in_pool(
                 titles: &titles,
                 seen: &query_bioseqs,
                 listing: &listing,
+                run_titles: run_titles.as_ref(),
                 found: $found,
             }
         };
@@ -12242,6 +12286,8 @@ struct ReportSubjects<'a> {
     /// The archive's listing of the run's `-subject` records (`db_subject::archive_listed`), made
     /// once in `run_in_pool` before the search; each its own for a database.
     listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The scope of the titles that the run's reports make (`subject_scopes`).
+    run_titles: Option<&'a crate::report::made_titles::MadeTitles>,
     /// The queries whose Bioseqs the call's `-subject` archive writes in the places of the records
     /// that NCBI's scope finds as them (`SubjectFindRun::archive_found`, line RG-XT item X7-6c);
     /// none in an ordinary run and for a call that writes no batch.
@@ -12511,6 +12557,7 @@ fn write_reports_untimed(
     // `Written::record_hits`). A stream's batch is refused before its reports, after those of the
     // batches before (`x_rpt_stream`), as the stream's other refusals.
     let made_seen;
+    let mut title_texts = crate::report::made_titles::TitleTexts::default();
     let mut subjects = subjects;
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_letters
@@ -12615,15 +12662,18 @@ fn write_reports_untimed(
                     ))?;
             }
         }
-        if let Some(seen) = report_write::made_title_finds(
+        let (seen, texts) = report_write::made_title_finds(
             args,
             (&mut outputs.formats, output_formats),
-            (&mut earlier.titles, subjects.seen),
+            (&mut earlier.titles, subjects.run_titles, subjects.seen),
             |format| format_batches.format(format, &prefetch),
             (query_records, written.queries),
             (subject_letters.records(), &records_parsed),
             (&hit_lists, &ranges.queries.placements),
-        )? {
+            epilog,
+        )?;
+        title_texts = texts;
+        if let Some(seen) = seen {
             made_seen = seen;
             subjects.seen = &made_seen;
         }
@@ -12635,8 +12685,11 @@ fn write_reports_untimed(
         Some(reported) => {
             crate::report::query_warnings::reads_by_rank(results.reads, &reported.ordinals)
         }
+        // The loads of `-subject` records write no texts, only the titles made of them.
+        None if !title_texts.reads.queries().is_empty() => title_texts.reads.queries().to_vec(),
         None => results.reads.to_vec(),
     };
+    let title_posts = title_texts.query_posts(results.warnings);
     // The kept repeat hits are those of the reported queries, one for each (the archive reads
     // them by query index and would take a missing one for a query without hits).
     debug_assert!(
@@ -12650,6 +12703,7 @@ fn write_reports_untimed(
     let report_inputs = BlastnReportInputs {
         pairwise_subject_title: &subjects.shown.pairwise_name,
         query_reads: &query_reads,
+        held_arrivals: &title_texts.held,
         queries: query_records,
         subject_kept: crate::report::serial::seqalign::subject_remap_kept_pairs(
             query_records,
@@ -12787,7 +12841,7 @@ fn write_reports_untimed(
         None,
         &report_inputs,
         results.unsearched,
-        results.warnings,
+        title_posts.as_deref().unwrap_or(results.warnings),
         sam_targets,
     )
 }

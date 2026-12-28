@@ -1021,6 +1021,18 @@ pub fn write_document_posts(
     write_hit_posts(report, &hits, 0, writer, warnings)
 }
 
+/// The making of the held report of a `-subject` run at the call's arrival `at`, where a title that
+/// it makes warns (`QueryWarnings::held_arrival`).
+pub(crate) fn arrive_with_titles<D: crate::report::blast_xml::writer::StructuredXml + ?Sized>(
+    document: &mut D,
+    warnings: Option<&QueryWarnings<'_>>,
+    at: usize,
+) {
+    if let Some(arrival) = warnings.and_then(|warnings| warnings.held_arrival(at)) {
+        document.arrive(Some(arrival));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2230
 /// Writes `report`, the end of a structured document or a held report written there
 /// (`StructuredXml::finish`, `StructuredXml::unwritten`), whose writing returned `written`, as

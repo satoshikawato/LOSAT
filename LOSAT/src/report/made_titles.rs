@@ -11,7 +11,9 @@
 
 use super::db_subject::PairwiseReads;
 use super::defline::{bioseq_facts, bioseq_title_from_source, generate_bioseq_defline};
+use super::diag_log::Posts;
 use super::query_warnings::{SubjectRead, SubjectReads};
+use crate::api::local_blast::FormatOutput;
 use crate::blastinput::fasta_reader::{believed::BelievedIds, FastaRecord};
 use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
@@ -69,6 +71,34 @@ pub(crate) struct TitleTexts {
 }
 
 impl TitleTexts {
+    /// [`TitleTexts::of`] the warnings of the first format of `formats` that writes a report
+    /// (`warnings` by format, [`RunTitles::call_warnings`]).
+    pub fn of_first_live(
+        mut warnings: Vec<Vec<TitleWarning>>,
+        formats: &[FormatOutput<'_>],
+        name: impl Fn(usize) -> Option<u32>,
+    ) -> Self {
+        let first = formats.iter().position(|format| !format.refusal.refused());
+        match first.and_then(|first| warnings.get_mut(first)) {
+            Some(warnings) if !warnings.is_empty() => Self::of(std::mem::take(warnings), name),
+            _ => TitleTexts::default(),
+        }
+    }
+
+    /// The posts `posts` before each query's report with the lines of the queries' own titles after
+    /// them, which the first format makes itself (`Posts::first_format`); `None` without such lines.
+    pub fn query_posts(&self, posts: &[Posts]) -> Option<Vec<Posts>> {
+        let (last, _) = self.queries.last()?;
+        let mut posts = posts.to_vec();
+        if posts.len() <= *last {
+            posts.resize_with(last + 1, Posts::new);
+        }
+        for (query, text) in &self.queries {
+            posts[*query].first_format_lines(text);
+        }
+        Some(posts)
+    }
+
     /// Of the warnings `warnings` of one format; `name`: the name that the program's writers give
     /// the run's record of an index (`SubjectRead::subject`). The line of a record that they do
     /// not name goes before its query's report.
@@ -319,6 +349,27 @@ pub struct MadeTitles {
     warned: Vec<(TitledAt, SynonymWarning)>,
 }
 
+/// Whether a format of `formats` makes titles of which `test` holds.
+fn any_titled(formats: &[FormatOutput<'_>], test: impl Fn(TitledBy) -> bool) -> bool {
+    formats.iter().any(|format| {
+        crate::blastinput::app::parse_formatting_string(format.outfmt)
+            .ok()
+            .and_then(|outfmt| TitledBy::of(outfmt.number))
+            .is_some_and(&test)
+    })
+}
+
+/// Whether a format of `formats` makes the titles of the queries themselves
+/// ([`TitledBy::titles_queries`]).
+pub(crate) fn titles_queries(formats: &[FormatOutput<'_>]) -> bool {
+    any_titled(formats, TitledBy::titles_queries)
+}
+
+/// Whether a format of `formats` makes a title.
+pub(crate) fn makes_titles(formats: &[FormatOutput<'_>]) -> bool {
+    any_titled(formats, |_| true)
+}
+
 /// The scopes of a run's formats (`MadeTitles`), each its command line's; nothing where no made
 /// title looks up another id.
 #[derive(Clone, Debug, Default)]
@@ -384,6 +435,28 @@ impl RunTitles {
                 .extend(titles.take_warnings(batch.start, program));
         }
         Ok(call)
+    }
+
+    /// The warnings taken out of a call's finds `finds`, by format ([`RunTitles::call_finds`]), with
+    /// those of the reports that the run's epilog makes where the call of `queries` queries writes
+    /// it (`epilog`). Empty in a run without such titles.
+    pub(crate) fn call_warnings(
+        &mut self,
+        finds: &mut [FormatFinds],
+        (epilog, queries): (bool, usize),
+        program: &str,
+    ) -> Vec<Vec<TitleWarning>> {
+        if self.formats.is_empty() {
+            return Vec::new();
+        }
+        let of_format = |(index, format): (usize, &mut FormatFinds)| {
+            let mut warnings = std::mem::take(&mut format.warnings);
+            if epilog {
+                warnings.extend(self.epilog(index, queries, program));
+            }
+            warnings
+        };
+        finds.iter_mut().enumerate().map(of_format).collect()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216

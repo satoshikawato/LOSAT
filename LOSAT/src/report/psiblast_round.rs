@@ -23,7 +23,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
-use crate::report::x_pairwise_par::{HitKey, QueryGroup, QuerySections};
+use crate::report::x_pairwise_par::{DisplayAt, HitKey, QueryGroup, QuerySections};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -350,12 +350,14 @@ impl<'a> RoundSections<'a> {
     /// The alignments of hit `key` in a PHI-BLAST round (`phi_round`): all its HSPs, their rows
     /// with the query feature of `decoration` (`phi_round::PatternRow`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2189
+    #[allow(clippy::too_many_arguments)]
     fn phi_subject<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         group: &QueryGroup<'_>,
         key: HitKey,
+        display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
         decoration: &D,
     ) -> io::Result<()> {
@@ -375,6 +377,7 @@ impl<'a> RoundSections<'a> {
             key,
             0..group.subject_hits[&key].len(),
             HtmlRowMasks::new(None, 0),
+            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
             place,
             decoration,
         )
@@ -560,6 +563,7 @@ impl QuerySections for RoundSections<'_> {
         group: &QueryGroup<'_>,
         key: HitKey,
         part: std::ops::Range<usize>,
+        display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let parsed = self.found.parsed_in_hit(self.parsed_subjects, group, key);
@@ -576,6 +580,7 @@ impl QuerySections for RoundSections<'_> {
             key,
             part,
             HtmlRowMasks::new(None, 0),
+            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
             place,
             &super::PlainRows,
         )

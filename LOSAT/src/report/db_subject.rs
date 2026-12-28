@@ -10081,7 +10081,7 @@ impl PairwiseReads {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700 (cited at
     // `HitLoads::pairwise_report`)
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984 (cited at
-    // `report::x_pairwise_par::heading_state`)
+    // `report::x_pairwise_par::AlignmentDisplay`)
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:525-548
     // (`x_SplitSeqAlign`: each Seq-align goes to a part by its own subject id, and each part is a
     // table of its own)

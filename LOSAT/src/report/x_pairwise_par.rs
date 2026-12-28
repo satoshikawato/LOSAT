@@ -498,8 +498,7 @@ impl<'h> QueryGroup<'h> {
         starts: impl Fn(HitKey, u32) -> HeadingStarts,
     ) -> AlignmentDisplay<HspOfSubject> {
         let mut last = LastStarts::new();
-        let mut starts_of =
-            |key: HitKey, s_idx: u32| last.of((key, s_idx), || starts(key, s_idx));
+        let mut starts_of = |key: HitKey, s_idx: u32| last.of((key, s_idx), || starts(key, s_idx));
         if ranked {
             let mut show = |display: &mut AlignmentDisplay<_>, key: HitKey, to: usize| {
                 for own in self.displayed(key, to) {

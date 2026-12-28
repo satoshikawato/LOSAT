@@ -6186,7 +6186,7 @@ where
 /// Whether the checks of a query's joined hits meet a sequence that the reports write as a found
 /// query (`ParsedSubject::found_as_query`): `None` where the call marks none (the checks then store
 /// nothing, and refuse every hit of sequences that are not copies of one record); else whether a
-/// report loads the sequence of an ordinal id as itself, which the other sequences of such a hit
+/// report's load of the sequence of an ordinal id throws, which the other sequences of such a hit
 /// are asked (`report::db_subject::writes_hit_with_find`).
 pub(crate) type FindsInHits<'f> = Option<&'f dyn Fn(u32) -> bool>;
 
@@ -6222,13 +6222,13 @@ impl<'s> ReadHit<'s> {
         {
             self.apart = Some(((with.0, subject.0), place));
         }
-        if let Some(loaded) = finds {
+        if let Some(throws) = finds {
             if self.subjects.is_empty() {
                 self.subjects.push(with);
             }
             self.subjects.push(subject);
             if self.apart.is_some()
-                && crate::report::db_subject::writes_hit_with_find(&self.subjects, loaded)
+                && crate::report::db_subject::writes_hit_with_find(&self.subjects, throws)
             {
                 return None;
             }
@@ -6282,7 +6282,7 @@ fn refuse_joined_hits<'a>(
     let mut hit = 0;
     // The hits of the two joins that end at `previous`.
     let (mut by_previous, mut by_first) = (ReadHit::default(), ReadHit::default());
-    let unread = |_: u32| true;
+    let unread = |_: u32| false;
     let coverage_finds: FindsInHits<'_> = finds.map(|_| &unread as &dyn Fn(u32) -> bool);
     for subject in subjects {
         if hit > hits && !joined.by_first {

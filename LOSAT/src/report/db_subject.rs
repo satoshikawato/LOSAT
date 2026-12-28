@@ -8251,28 +8251,26 @@ pub fn copies_of_one_record(earlier: &ParsedSubject, later: &ParsedSubject) -> b
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
 /// Whether LOSAT writes the hit that NCBI's reports make of the subjects `hit` (each with its
-/// ordinal id, in the order of the hit), which are not all copies of one record, as NCBI does: one
-/// of them is found as a query ([`ParsedSubject::found_as_query`]) and the others are copies of one
-/// record, each of which a report loads as itself (`loaded` of its ordinal id: no throw, and a
-/// Bioseq handle that is not empty) or finds as a query too. The writers show such a hit as two
-/// Bioseqs. Of any other, NCBI may part the hit again (a sort can put two subjects next to each
-/// other whose ids match only that of a third), and its alignments show a Bioseq, or the line of a
-/// load that throws, for each subject, which the writers ask of the hit's first only.
-pub fn writes_hit_with_find(hit: &[(u32, &ParsedSubject)], loaded: impl Fn(u32) -> bool) -> bool {
+/// ordinal id, in the order of the hit), which are not all copies of one record, as NCBI does: some
+/// are found as a query ([`ParsedSubject::found_as_query`]), the others are copies of one record,
+/// whose reads give a Bioseq (`throws` of the ordinal id is false, and the Bioseq handle is not
+/// empty), and the ids of every two match. Of any other, NCBI may part the hit again (a sort can
+/// put two subjects next to each other whose ids match only that of a third), and its alignments
+/// show a Bioseq, or the line of a load that throws, for each subject, which the writers ask of the
+/// hit's first only.
+pub fn writes_hit_with_find(hit: &[(u32, &ParsedSubject)], throws: impl Fn(u32) -> bool) -> bool {
     let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
-    (0..hit.len())
-        .filter(|&find| found(hit[find].1))
-        .any(|find| {
-            let mut others = (hit.iter().enumerate())
-                .filter(|&(at, _)| at != find)
-                .map(|(_, &subject)| subject);
-            let Some((_, record)) = others.clone().next() else {
-                return true;
-            };
-            others.all(|(ordinal, subject)| {
-                copies_of_one_record(record, subject)
-                    && (found(subject) || (loaded(ordinal) && !subject.empty_handle()))
-            })
+    let mut others = hit.iter().filter(|(_, subject)| !found(subject));
+    let record = others.clone().next();
+    others.clone().count() < hit.len()
+        && others.all(|&(ordinal, subject)| {
+            record.is_some_and(|(_, record)| copies_of_one_record(record, subject))
+                && !throws(ordinal)
+                && !subject.empty_handle()
+        })
+        && hit.iter().enumerate().all(|(at, (_, subject))| {
+            (hit[..at].iter())
+                .all(|(_, before)| joined_in_reports(&before.alignment_id, &subject.alignment_id))
         })
 }
 

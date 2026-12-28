@@ -1378,8 +1378,11 @@ impl ReportedSubjects {
             for batch in batches.iter() {
                 for (qidx, report) in (0..batch.queries.len()).zip(&mut report) {
                     let lists = batch.cut_lists(qidx, cut);
-                    let loaded = |oid: u32| loads.loaded_at(report, oid as usize);
-                    let finds = finds.then_some(&loaded as &dyn Fn(u32) -> bool);
+                    let throws = |oid: u32| {
+                        loads.load_in(report, oid as usize)
+                            == crate::report::db_subject::HitLoad::Throws
+                    };
+                    let finds = finds.then_some(&throws as &dyn Fn(u32) -> bool);
                     shared::check_joined_hits(
                         batch.query_ordinal + qidx,
                         (&loads, report, joined, finds),

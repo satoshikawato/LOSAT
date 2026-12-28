@@ -914,8 +914,9 @@ fn scored_refusal(
         .unwrap()
         .sorts();
     let asked = std::cell::Cell::new(false);
-    let loaded = |ordinal: u32| loads.loaded(ordinal as usize);
-    let finds: FindsInHits<'_> = Some(&loaded);
+    let throws =
+        |ordinal: u32| loads.load(ordinal as usize) == crate::report::db_subject::HitLoad::Throws;
+    let finds: FindsInHits<'_> = Some(&throws);
     let result = check_joined_hits(
         1,
         (loads, 1, BY_PREVIOUS, finds),
@@ -1098,6 +1099,9 @@ fn a_found_sequence_is_joined_to_copies_of_one_record_alone() {
         &[(0, &found), (1, &first)],
         &[(0, &first), (1, &found), (2, &first)],
         &[(0, &found), (1, &found)],
+        // Two sequences found as a query and two copies of the record that matches both.
+        &[(0, &found), (1, &first), (2, &first), (3, &found)],
+        &[(0, &first), (1, &found), (2, &found), (3, &first)],
     ] {
         for sort in sorts {
             for outfmt in [0, 1] {

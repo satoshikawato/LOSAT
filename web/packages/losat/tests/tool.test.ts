@@ -7,6 +7,7 @@ import { closeSync, openAsBlob, openSync, readdirSync, readFileSync, readSync } 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { recordKeys } from '../src/domain/dataset.ts';
 import { parseToolDescription } from '../src/domain/tool-description.ts';
 import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type DirectoryFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
 import { RunCancelledError, type EngineGateway, type EngineRunRequest, type ToolFileSink } from '../src/ports/engine.ts';
@@ -19,6 +20,7 @@ import { WasmEngine } from '../src/infra/engine-worker/gateway.ts';
 import { BLOB_FOLD_BYTES, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
 import type { EngineCommand, EngineEvent, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
+import { answer, keyFrames, send } from './support/record-frames.ts';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -525,8 +527,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 21 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(21);
+  it('speaks ABI version 23 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(23);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -669,11 +671,9 @@ describe('ReactorAbi.tool and validateTool', () => {
       losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, _bPtr: number, bLen: number) => {
         const program = text(new Uint8Array(memory.buffer, ptr, len).slice());
         registerCalls.push([program, role, dataLoaders, parseDeflines, bLen]);
-        const resp = encode('{"handle":1,"records":[{"id":"s","length":6}]}');
         const outPtr = next;
-        next += resp.length;
-        new Uint8Array(memory.buffer, outPtr, resp.length).set(resp);
-        ref.abi!.emit(2, outPtr, resp.length);
+        next += 1000;
+        send(memory, outPtr, ref.abi!.emit, answer('{"handle":1,"record_count":1}', keyFrames([{ id: 's', length: 6 }])));
         return registerCalls.length;
       },
       losat_web2_release: () => 0,
@@ -685,16 +685,16 @@ describe('ReactorAbi.tool and validateTool', () => {
       ['blastp', 1, 1, 0],
       ['blastn', 0, 0, 1],
     ]);
-    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.register.
+    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.registerRead.
     const checker = new ReactorInputChecker(async () => abi);
     const bytes = encode('>s\nACGTAC\n');
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({
       ok: true,
-      records: [{ id: 's', length: 6 }],
+      records: recordKeys([{ id: 's', length: 6 }]),
     });
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: true }, bytes)).toEqual({
       ok: true,
-      records: [{ id: 's', length: 6 }],
+      records: recordKeys([{ id: 's', length: 6 }]),
     });
     expect(registerCalls).toEqual([
       ['blastn', 1, 1, 0, bytes.length],

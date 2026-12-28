@@ -69,7 +69,7 @@ use super::super::lookup::{x_dc_csr, x_mb_lut_keep};
 use super::super::pairwise::{pairwise_hits, pairwise_windows, DisplayMasks, Rows as PairwiseRows};
 use super::super::query_split::{
     masked_before_part, restrict_masks, restrict_masks_with_letter_before, split_query_batch,
-    splits, ChunkQuery, ChunkStep, QueryChunk, SplitBatchSteps, SplitSizes,
+    splits, ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
 };
 use super::super::repeat_filter::MasksOutside;
 use super::super::scoring::{check_losat_limits, check_scoring_options, ContextKarlin};
@@ -153,6 +153,10 @@ mod x_rpt_stream;
 // types).
 #[path = "database.rs"]
 mod database;
+
+// No NCBI counterpart: NCBI runs one format in a process.
+#[path = "other_answer.rs"]
+mod other_answer;
 // `-use_index true`: NCBI's loader of the MegaBLAST database index, its error lines and its
 // warning, the index that the search uses, and LOSAT's refusals of the indexed searches it does
 // not run (line RG item D5b).
@@ -3846,7 +3850,7 @@ type PrelimHitLists = Vec<Option<HitList<PrelimHspList>>>;
 /// holds at most `prelim_hitlist_size` subjects (`Blast_HitListUpdate` drops the list with
 /// the worst preliminary e-value).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
 #[cfg(test)]
 fn collect_prelim_hit_lists(
     subject_hits: Vec<Vec<PrelimHit>>,
@@ -3884,13 +3888,106 @@ const X_BNSTREAM_SUBJECTS_PER_THREAD: usize = 64;
 /// go to lists kept by the collector and only the queries of those HSPs are visited, instead of a
 /// new list per query of the batch, each visited: that cost a 24-byte cell and a visit per query
 /// for every subject with an HSP, on the thread that takes the subjects in OID order (reads 1e6 x
-/// 16S, 33,000 queries per batch x 28,036 subjects: 53 % of the cycles at 8 threads). The hit
-/// lists are the same.
-// No NCBI counterpart: reads the switch once; it does not change any value NCBI computes. NCBI
-// visits every query per subject (hspfilter_collector.c, above); AGENTS.md rule 9 allows less work.
+/// 16S, 33,000 queries per batch x 28,036 subjects: 53 % of the cycles at 8 threads). The final
+/// hit lists likewise (`update_hitlists_with_subject_hits`, `x_update_grouped`): a subject's
+/// final HSPs in one list of every query made a count and a list per query of the batch, each
+/// visited, on the thread that adds the subjects (the same reads at 16 threads: 36,577 listed
+/// subjects, est. 41 % of the wall from a profile). The hit lists are the same. Both split a
+/// subject's hits by query with the batch's `XQuerySlots`.
+// No NCBI counterpart: reads the switch once; it does not change any value NCBI computes. NCBI's
+// preliminary collector visits every query of the batch per subject (hspfilter_collector.c:105-153);
+// AGENTS.md rule 9 allows less work. NCBI's traceback puts a subject's final lists into the hit
+// lists one list at a time, a list per query of the subject (blast_traceback.c:1632-1708), as
+// the grouped form of the final hit lists does.
 fn x_bnhitgroup() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNHITGROUP"))
+}
+
+/// EXPERIMENT (LOSAT_X_BNHITGROUP): a batch's scratch that splits a subject's hits by query
+/// (`split`), so that only the queries of those hits are visited: the collector's
+/// (`PrelimHitCollector::x_add_grouped`) and the final hit lists' (`x_update_grouped`), kept for
+/// the subjects of one batch.
+struct XQuerySlots<T> {
+    /// One empty list per query of the batch from the first subject with hits (a slot gives its
+    /// list away, so each subject starts it empty).
+    slots: Vec<Vec<T>>,
+    /// The hits of each query in the subject being split (0 between calls).
+    counts: Vec<usize>,
+    /// The queries of the subject being split, in the order of their first hit (empty between
+    /// calls).
+    touched: Vec<u32>,
+}
+
+impl<T> Default for XQuerySlots<T> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            counts: Vec::new(),
+            touched: Vec::new(),
+        }
+    }
+}
+
+impl<T> XQuerySlots<T> {
+    /// A subject's `hits` split by their query (`query_of`): `each(query, hits)` once for each
+    /// query of the hits below `num_queries`, in the order of the query's first hit, with the
+    /// query's hits in their order in a list made at their count; the hits of a query past the
+    /// batch are dropped. The cost follows the hits (h) and their queries (t), O(h + t), not
+    /// the batch's queries. A query's list does not depend on the order the queries are visited
+    /// in, so the callers' lists are those of a list per query of the batch, visited in order.
+    // No NCBI counterpart: the queries' lists are made at their sizes, so that no hit is copied as
+    // a list grows (a slot gives its list away, so each subject starts it empty).
+    #[inline]
+    fn split(
+        &mut self,
+        num_queries: usize,
+        hits: Vec<T>,
+        query_of: impl Fn(&T) -> u32,
+        mut each: impl FnMut(usize, Vec<T>),
+    ) {
+        if self.slots.len() < num_queries {
+            self.slots.resize_with(num_queries, Vec::new);
+            self.counts.resize(num_queries, 0);
+        }
+        let (slots, counts) = (
+            &mut self.slots[..num_queries],
+            &mut self.counts[..num_queries],
+        );
+        let touched = &mut self.touched;
+        for hit in &hits {
+            if let Some(count) = counts.get_mut(query_of(hit) as usize) {
+                *count += 1;
+            }
+        }
+        // One test per hit, whether its query's list has room: it has none only at the query's
+        // first hit (the slot has no buffer then, and one of the query's count after it).
+        let mut hits = hits.into_iter();
+        while let Some(query) = hits.as_slice().first().map(&query_of) {
+            let Some(slot) = slots.get_mut(query as usize) else {
+                hits.next();
+                continue;
+            };
+            if slot.len() < slot.capacity() {
+                if let Some(hit) = hits.next() {
+                    slot.push(hit);
+                }
+            } else {
+                let mut list = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
+                if let Some(hit) = hits.next() {
+                    list.push(hit);
+                }
+                *slot = list;
+                touched.push(query);
+            }
+        }
+        // The subject's emptied list is freed before the lists go to the hit lists.
+        drop(hits);
+        for &query in touched.iter() {
+            each(query as usize, std::mem::take(&mut slots[query as usize]));
+        }
+        touched.clear();
+    }
 }
 
 /// The preliminary hit lists of a batch filled one subject at a time, in OID order
@@ -3899,12 +3996,8 @@ fn x_bnhitgroup() -> bool {
 struct PrelimHitCollector {
     hit_lists: PrelimHitLists,
     prelim_hitlist_size: usize,
-    /// LOSAT_X_BNHITGROUP: one empty list per query from the first subject with an HSP, and the
-    /// queries of the subject being added.
-    x_slots: Vec<Vec<PrelimHit>>,
-    x_touched: Vec<u32>,
-    /// LOSAT_X_BNHITGROUP: the HSPs of each query in the subject being added (0 between calls).
-    x_counts: Vec<usize>,
+    /// LOSAT_X_BNHITGROUP: the batch's lists of a subject's HSPs by query.
+    x_slots: XQuerySlots<PrelimHit>,
 }
 
 impl PrelimHitCollector {
@@ -3914,9 +4007,7 @@ impl PrelimHitCollector {
         Self {
             hit_lists,
             prelim_hitlist_size,
-            x_slots: Vec::new(),
-            x_touched: Vec::new(),
-            x_counts: Vec::new(),
+            x_slots: XQuerySlots::default(),
         }
     }
 
@@ -3940,48 +4031,43 @@ impl PrelimHitCollector {
         }
         for (query, hsps) in per_query.into_iter().enumerate() {
             if !hsps.is_empty() {
-                self.update(query, oid, hsps);
+                Self::update(
+                    &mut self.hit_lists[query],
+                    self.prelim_hitlist_size,
+                    oid,
+                    hsps,
+                );
             }
         }
     }
 
-    /// EXPERIMENT (LOSAT_X_BNHITGROUP): the same lists, made in the collector's slots: only the
-    /// queries of the subject's HSPs are visited. A query's hit list does not read another's, so
-    /// that the queries may come in the order of their first HSPs; the HSPs of a query keep their
-    /// order. A slot gives its list away, so that the lists grow as those of `add_per_query`.
+    /// EXPERIMENT (LOSAT_X_BNHITGROUP): the same lists, made in the collector's slots
+    /// (`XQuerySlots::split`): only the queries of the subject's HSPs are visited. A query's hit
+    /// list does not read another's, so that the queries may come in the order of their first
+    /// HSPs; the HSPs of a query keep their order. A slot gives its list away, so each subject's
+    /// list is a new one, made at its count (`add_per_query`'s grow by push).
     fn x_add_grouped(&mut self, oid: usize, hits: Vec<PrelimHit>) {
-        if self.x_slots.is_empty() {
-            self.x_slots.resize_with(self.hit_lists.len(), Vec::new);
-            self.x_counts.resize(self.hit_lists.len(), 0);
-        }
-        let mut touched = std::mem::take(&mut self.x_touched);
-        // No NCBI counterpart: the queries' lists are made at their sizes, so that no HSP is
-        // copied as a list grows (a slot gives its list away, so each subject starts it empty).
-        for hit in &hits {
-            let count = &mut self.x_counts[hit.query_idx as usize];
-            if *count == 0 {
-                touched.push(hit.query_idx);
-            }
-            *count += 1;
-        }
-        for &query in &touched {
-            let count = std::mem::take(&mut self.x_counts[query as usize]);
-            self.x_slots[query as usize].reserve_exact(count);
-        }
-        for hit in hits {
-            self.x_slots[hit.query_idx as usize].push(hit);
-        }
-        for &query in &touched {
-            let hsps = std::mem::take(&mut self.x_slots[query as usize]);
-            self.update(query as usize, oid, hsps);
-        }
-        touched.clear();
-        self.x_touched = touched;
+        let Self {
+            hit_lists,
+            prelim_hitlist_size,
+            x_slots,
+        } = self;
+        x_slots.split(
+            hit_lists.len(),
+            hits,
+            |hit| hit.query_idx,
+            |query, hsps| Self::update(&mut hit_lists[query], *prelim_hitlist_size, oid, hsps),
+        );
     }
 
-    fn update(&mut self, query: usize, oid: usize, hsps: Vec<PrelimHit>) {
-        let prelim_hitlist_size = self.prelim_hitlist_size;
-        self.hit_lists[query]
+    /// A query's HSPs of subject `oid` into the query's hit list.
+    fn update(
+        hit_list: &mut Option<HitList<PrelimHspList>>,
+        prelim_hitlist_size: usize,
+        oid: usize,
+        hsps: Vec<PrelimHit>,
+    ) {
+        hit_list
             .get_or_insert_with(|| HitList::new(prelim_hitlist_size))
             .update(PrelimHspList {
                 oid: oid as u32,
@@ -4937,8 +5023,12 @@ fn blastn_timing_text(
     text
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:121-161
-/// A subject's final HSPs (`SubjectPasses::search_subject`'s traceback).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:591-611
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1632-1708
+/// A subject's final HSPs (`SubjectPasses::search_subject`'s traceback). NCBI's traceback reads
+/// the subject's HSP lists alone, at most one per query (`BlastHSPStreamBatchRead`), and puts
+/// each list that keeps an HSP into its query's hit list, one list at a time
+/// (`Blast_HSPResultsInsertHSPList`).
 #[derive(Debug)]
 enum SubjectHits {
     /// The HSPs of every query in one list, in any order.
@@ -4976,10 +5066,14 @@ impl SubjectHits {
     }
 }
 
+/// A subject's final HSPs into the batch's final hit lists, a list per query of its HSPs;
+/// `scratch` is the batch's (`XQuerySlots`), the same for each subject of the batch.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3554-3569
 fn update_hitlists_with_subject_hits(
     hit_lists: &mut [Option<BlastnHitList>],
     hits: SubjectHits,
     prelim_hitlist_size: usize,
+    scratch: &mut XQuerySlots<BlastnHsp>,
 ) {
     let hits = match hits {
         SubjectHits::Mixed(hits) => hits,
@@ -5013,7 +5107,21 @@ fn update_hitlists_with_subject_hits(
     if hits.is_empty() {
         return;
     }
+    if x_bnhitgroup() {
+        x_update_grouped(hit_lists, hits, prelim_hitlist_size, scratch);
+    } else {
+        update_per_query(hit_lists, hits, prelim_hitlist_size);
+    }
+}
 
+/// `LOSAT_X_BNHITGROUP=0`: LOSAT's former split of the subject's joined list, a list per query
+/// of the batch, each visited, modelled on NCBI's preliminary collector (`hsp_list_array`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
+fn update_per_query(
+    hit_lists: &mut [Option<BlastnHitList>],
+    hits: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+) {
     // Each query's HSPs get a vector of their exact count (LOSAT's memory: a vector grown by
     // `push` holds four HSPs from the first one, and most subjects give a query one HSP).
     let mut counts = vec![0usize; hit_lists.len()];
@@ -5030,26 +5138,61 @@ fn update_hitlists_with_subject_hits(
         }
     }
 
-    for (q_idx, mut hsps) in per_query.into_iter().enumerate() {
-        if hsps.is_empty() {
-            continue;
+    for (q_idx, hsps) in per_query.into_iter().enumerate() {
+        if !hsps.is_empty() {
+            update_query_hit_list(&mut hit_lists[q_idx], q_idx, hsps, prelim_hitlist_size);
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:555
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1382
-        sort_hsps_by_score(&mut hsps);
-
-        let oid = hsps[0].s_idx;
-        let hsp_list = BlastnHspList {
-            oid,
-            query_index: q_idx as u32,
-            hsps,
-            best_evalue: i32::MAX as f64,
-        };
-
-        let hit_list =
-            hit_lists[q_idx].get_or_insert_with(|| BlastnHitList::new(prelim_hitlist_size));
-        hit_list.update(hsp_list);
     }
+}
+
+/// EXPERIMENT (LOSAT_X_BNHITGROUP): the lists of `update_per_query`, made for the queries of the
+/// subject's HSPs alone by the batch's `scratch` (`XQuerySlots::split`, the collector's form):
+/// a count per query, its exact reservation, the HSPs in their order, and the queries in the
+/// order of their first HSP. The cost follows the subject's HSPs (h) and queries (t), O(h + t),
+/// instead of the batch's queries. Each query's list holds the same HSPs in the same order with
+/// the same capacity. The queries are visited in another order than `update_per_query`'s, which
+/// changes no list: a query's hit list takes that query's HSP lists alone (`HitList::update`).
+// No NCBI counterpart for the split: NCBI's traceback has the subject's lists one per query
+// already and puts them into the hit lists one list at a time, a list per query of the subject
+// (blast_traceback.c:1632-1708, above), as this does.
+fn x_update_grouped(
+    hit_lists: &mut [Option<BlastnHitList>],
+    hits: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+    scratch: &mut XQuerySlots<BlastnHsp>,
+) {
+    scratch.split(
+        hit_lists.len(),
+        hits,
+        |hit| hit.q_idx,
+        |q_idx, hsps| {
+            update_query_hit_list(&mut hit_lists[q_idx], q_idx, hsps, prelim_hitlist_size)
+        },
+    );
+}
+
+/// One query's HSPs of a subject, sorted by score, into the query's hit list.
+fn update_query_hit_list(
+    hit_list: &mut Option<BlastnHitList>,
+    q_idx: usize,
+    mut hsps: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:555
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1382
+    sort_hsps_by_score(&mut hsps);
+
+    let oid = hsps[0].s_idx;
+    let hsp_list = BlastnHspList {
+        oid,
+        query_index: q_idx as u32,
+        hsps,
+        best_evalue: i32::MAX as f64,
+    };
+
+    hit_list
+        .get_or_insert_with(|| BlastnHitList::new(prelim_hitlist_size))
+        .update(hsp_list);
 }
 
 /// The SAM document that a report call adds its queries to (outfmt 17): the stream's, which
@@ -6053,12 +6196,11 @@ fn post_process_hits_and_write(
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
     )?;
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
+    let by_other = other_answer::by_other(output_formats);
+    let lead_posts = outputs.lead_posts(query_warnings, |format| by_other[format]);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6071,7 +6213,7 @@ fn post_process_hits_and_write(
         }
     }
     // The warnings are written once, with the first format (`QueryWarnings`).
-    let mut warning_lines = Some(query_warnings);
+    let mut warning_lines = Some(&*lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastn_xml`).
     let xml_only_xml2 = output_formats
@@ -6100,20 +6242,31 @@ fn post_process_hits_and_write(
         let mut probe = observer
             .as_deref_mut()
             .map(|observer| FormatProbe::new(observer, format_index));
-        // The taxonomy database's messages of XML2 and JSON go to the diagnostics at every
-        // format.
+        // The taxonomy database's messages of XML2 and JSON go to the format's standard error
+        // (`stderr`: the diagnostics, or a later format's receiver where the caller gives one) at
+        // every format.
         // So do those of the formatters of a tabular field list that shows a taxonomy name
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (
+                output_format == BlastnOutputFormat::Archive,
+                by_other[format_index],
+            ),
+            &shared_posts,
+            report.archive,
         );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
         // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that
@@ -6124,7 +6277,7 @@ fn post_process_hits_and_write(
             None => Default::default(),
         };
         let mut format_warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -6138,10 +6291,10 @@ fn post_process_hits_and_write(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 report.archive,
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(query_warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(query_warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -6150,12 +6303,8 @@ fn post_process_hits_and_write(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`BlastnReportInputs::query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(report.query_reads),
-                None => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(report.query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
@@ -9125,8 +9274,10 @@ struct BlastnSubjectRef<'a> {
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all
-    /// its sequences (`database::BlastnDatabase::seq_ranges_into`). `None` otherwise.
-    block: Option<&'a crate::seqdb::BlockRange>,
+    /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
+    /// search re-evaluates the sequence's HSPs on (`database::BlastnDatabase::with_blastna`).
+    /// `None` otherwise.
+    block: Option<&'a database::PrelimBlock>,
 }
 
 impl<'a> BlastnSubjectRef<'a> {
@@ -9280,7 +9431,8 @@ impl BatchStage<'_> {
     /// batch (`Search`'s `last`; a split one builds none of its own, after its chunks') or the last
     /// chunk of a split last batch (`ChunkPrelim`'s `x_last`). The one test of it for the loop's
     /// keep: it closes the keep to `qs` once these tables are built and frees its table after the
-    /// last batch's preliminary stage.
+    /// last batch's preliminary stage, and before it the megablast table's prefault round advises
+    /// nothing on a fresh table the keep may give a later build (`LookupInputs`'s `x_kept_later`).
     fn x_last_tables(self) -> bool {
         matches!(
             self,
@@ -9562,17 +9714,54 @@ fn add_batch_to_scopes<'a>(
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+/// where its search made the request, `request_search_oids`; none after;
+/// `common::database::batch_search_start`). None for a prepared subject set.
 fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
     match source {
         SubjectSource::Database(database) => {
-            crate::algorithm::common::database::batch_search_start(
-                &database.db,
-                searched.as_ref().map_or(true, |batch| batch.searched),
-            )
+            use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+            match searched {
+                Ok(batch) => batch_search_start(&database.db, batch.searched),
+                Err(_) => failed_search_posts(&database.db),
+            }
         }
         SubjectSource::Prepared(_) => Posts::new(),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
+/// The search's first request of the database's OIDs (`GetNextOIDChunk`), after the batch's
+/// set-up, where the search reads its first subject: NCBI builds its OID list there
+/// (`SeqDb::set_up_search_oid_list`), so a batch that fails from there on has the lines of the
+/// alias files' id lists before its error (`batch_search_start`), and one whose set-up fails
+/// has none (NCBI 2.17.0, probe `bn.nsh` of line DBID dlz-alias-sl: the average subject length).
+/// Nothing for a prepared subject set. Out of line: a call per batch, and no code of it in the
+/// very large functions that search a batch.
+#[inline(never)]
+fn request_search_oids(subjects: SubjectSource<'_>) {
+    if let SubjectSource::Database(database) = subjects {
+        database.db.set_up_search_oid_list();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171
+/// Whether the search of a chunk of a negative CHUNK_SIZE (`search_query_batch_inner`) would read
+/// its first subject: a subject in hand and a sequence file that can be read. The search's first
+/// request of OIDs (`request_search_oids`) is made then, before LOSAT's refusal
+/// (`query_split::negative_split_refusal`, decision D13 of PD-LOSAT-NCBI-DEFECTS). Out of line, as
+/// that request.
+#[cold]
+#[inline(never)]
+fn negative_split_reads(subjects: SubjectSource<'_>) -> bool {
+    let reads = subjects.num_subjects() > 0
+        && match subjects {
+            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
+            SubjectSource::Prepared(_) => true,
+        };
+    if reads {
+        request_search_oids(subjects);
+    }
+    reads
 }
 
 /// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
@@ -10662,6 +10851,8 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
+    let other_answers =
+        other_answer::OtherAnswerRuns::new(&output_formats, args.html_links.is_some());
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();
@@ -11205,6 +11396,8 @@ fn run_in_pool(
         // The posts of the batch's prefetch loads or LOSAT's refusal of them (`batch_titles`),
         // which follow its Seq-aligns' posts where the prefetch does not stop (`prefetch_posts`).
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
+        // The batch's first read of a UTF8String header (`batch_titles`).
+        let mut utf8_read = None;
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             let sorts_results = database.sorts_results();
@@ -11225,7 +11418,7 @@ fn run_in_pool(
                 }
             }
             let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-            if let Err(error) = database.batch_titles(
+            match database.batch_titles(
                 batch.fetched_utf8,
                 &mut batch_hit_lists,
                 read,
@@ -11233,20 +11426,23 @@ fn run_in_pool(
                 title_prefetch,
                 args.hits_only,
             ) {
-                let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                {
-                    Ok(failure) => failure.error,
-                    // LOSAT's refusal: the warnings of the batches read so far, as for the
-                    // other errors of a batch (below).
-                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
-                    // written with their reports, which the refusal follows (`x_rpt_stream`);
-                    // the off path writes no report here.
-                    Err(error) => {
-                        write_refusal_warnings!();
-                        return Err(error);
-                    }
-                };
-                fail_batch!(error);
+                Ok(read) => utf8_read = read,
+                Err(error) => {
+                    let error =
+                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                            Ok(failure) => failure.error,
+                            // LOSAT's refusal: the warnings of the batches read so far, as for the
+                            // other errors of a batch (below).
+                            // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
+                            // written with their reports, which the refusal follows (`x_rpt_stream`);
+                            // the off path writes no report here.
+                            Err(error) => {
+                                write_refusal_warnings!();
+                                return Err(error);
+                            }
+                        };
+                    fail_batch!(error);
+                }
             }
         }
         // An HSP left of its query (`left_of_query_refusal`): of a subject set NCBI's search of the
@@ -11380,15 +11576,7 @@ fn run_in_pool(
             // after those messages (`BlastnDatabase::batch_prefetch`), with or without
             // `taxdb.bti`.
             let taxdb_found = database.taxdb_found();
-            // Which rows of the first format read the subjects' Bioseqs where a batch's prefetch
-            // is off (`TabularSpec::subject_fetch`; every row of a format that is not a field
-            // list): what the reports of such a batch load (`shared::batch_loads`).
-            let first_rows = match output_formats.first() {
-                Some(BlastnOutputFormat::CustomTabular(spec)) => {
-                    spec.subject_fetch(crate::blastinput::app::Program::Blastn)
-                }
-                _ => crate::report::tabular::SubjectFetch::Every,
-            };
+            let first_rows = database::format_rows(output_formats.first());
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, or `xml_scope` where
@@ -11433,27 +11621,20 @@ fn run_in_pool(
                     .formats
                     .first()
                     .and_then(crate::api::local_blast::FormatOutput::report_format);
-                let fetches = database::QueryFetches {
-                    database,
-                    titles: &titles,
-                    run: &run_loads,
-                    seen: query_bioseqs.numbered_from(0),
-                    places: first_report
-                        .is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads),
-                    rows,
-                    pairwise: database::pairwise_reading(
-                        &output_formats,
-                        args.formatting.report_sort(),
-                        args.report_counts,
+                let fetches = database::QueryFetches::of(
+                    (database, &titles),
+                    (&run_loads, query_bioseqs.numbered_from(0)),
+                    first_report,
+                    (
+                        rows,
+                        database::pairwise_reading(
+                            &output_formats,
+                            args.formatting.report_sort(),
+                            args.report_counts,
+                        ),
                     ),
-                    pairwise_first: first_report
-                        .and_then(crate::report::pairwise::PairwiseView::of)
-                        .is_some(),
-                    joins_copies: first_report
-                        .is_some_and(crate::blastinput::app::ReportFormat::joins_adjacent_copies),
-                    gapped: !args.ungapped,
-                    placements: batch_placements,
-                };
+                    (!args.ungapped, batch_placements),
+                );
                 let seq_aligns_of = |hit_lists: &[Option<BlastnHitList>]| -> usize {
                     database::seq_aligns_of(hit_lists, !args.ungapped)
                 };
@@ -11603,6 +11784,27 @@ fn run_in_pool(
             if let Some(error) = found_refusal {
                 fail_batch!(error);
             }
+            // The later formats that prefetch by the other answer (the report stream takes none).
+            if !args.hits_only {
+                let read = other_answer::AnswerBatch {
+                    args: &args,
+                    database,
+                    titles: &titles,
+                    utf8: utf8_read.as_ref(),
+                    span: start..end,
+                    hit_lists: &batch_hit_lists,
+                    held: (&hit_lists, &batch_spans),
+                    placements: (batch_placements, batch_placements_first),
+                    scope: &scope,
+                    seen: query_bioseqs.numbered_from(0),
+                };
+                let warnings = batch_warnings_slice!();
+                if let Err(error) =
+                    other_answers.read_batch(&read, &output_formats, &mut outputs.formats, warnings)
+                {
+                    fail_batch!(error);
+                }
+            }
             // EXPERIMENT (LOSAT_X_RPTSTREAM): the loop writes the batch's reports below and drops
             // its lists, so a later batch's stop does not find them among those it holds (the
             // prefetches' `before`): the run's record of what NCBI's data loader loaded for the
@@ -11650,9 +11852,10 @@ fn run_in_pool(
         // its set-up (`SetupQueries_OMF`, above), any other invalid query that of its
         // Karlin-Altschul parameters.
         // A structured format (outfmt 8, 12) writes no result warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first format, or, where
-        // it is structured, they are kept for the later formats that write them, each to the
-        // caller's receiver of its own (`Posts::later`, `ReportOutputs::later_warnings`).
+        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+        // where it writes them, and are also kept for the later formats that write them, each to
+        // the caller's receiver of its own, where the caller takes them (`Posts::later`,
+        // `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
         let keeps_later = outputs.keeps_later_query_warnings();
         let filtered_empty = match source {
@@ -11690,10 +11893,7 @@ fn run_in_pool(
                     &batch_records.searched()[index],
                     &messages,
                 );
-                match result_warnings {
-                    true => bw[index].first_format_lines(&text),
-                    false => bw[index].later(&text),
-                }
+                bw[index].query_result_lines(&text, result_warnings, keeps_later);
             }
             // The texts of the first format's fetches one by one are its own, as its result
             // warnings (`Posts::first_format`).
@@ -11990,7 +12190,8 @@ fn blastn_intro(args: &BlastnArgs) -> BlastnIntro {
 
 /// Writes and flushes the outfmt 0 to 4 prolog and outfmt 20's line of the field names of every
 /// sink before the search (`before_search`) or, for a run that stops before any report, the
-/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16).
+/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16). A format that
+/// failed alone before (the `-db` list's sums) has none, as its run alone ended there.
 fn write_pairwise_prologs(
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
@@ -11999,6 +12200,9 @@ fn write_pairwise_prologs(
     before_search: bool,
 ) -> Result<()> {
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+        if format.refusal.refused() {
+            continue;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
         // Outfmt 20: the warning of its formatter, then the line of the field names, flushed.
         if let (Some(spec), true) = (output_format.tabular_spec(), before_search) {
@@ -12894,7 +13098,7 @@ fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     algo_id: i32,
     kind: crate::blastinput::db_mask::MaskKind,
-    block: Option<&crate::seqdb::BlockRange>,
+    block: Option<&database::PrelimBlock>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
@@ -12907,8 +13111,8 @@ fn read_db_seq_ranges(
         &mut subject_scratch.db_soft_ranges
     });
     let read = match block {
-        Some(&block) => database.seq_ranges_into(
-            block,
+        Some(block) => database.seq_ranges_into(
+            block.range,
             s_idx as u32,
             algo_id,
             s_len_full,
@@ -13242,6 +13446,11 @@ fn run_chunk_split_steps(
             Ok(false)
         }
         Ok(ChunkStep::End) => {
+            // The search's first read of a sequence fails after its request of OIDs; the
+            // setup's read of OID 0's length before it.
+            if context_statistics::split_read_fails(subjects) == Some(ReadFails::Search) {
+                request_search_oids(subjects);
+            }
             let error = context_statistics::split_read_error(subjects)
                 .expect("ChunkStep::End is returned only when a database read fails");
             Err(database_search_error(
@@ -13256,6 +13465,7 @@ fn run_chunk_split_steps(
             if setup_only {
                 return Err(SetUpOnly(true).into());
             }
+            request_search_oids(subjects);
             steps.before_search(subjects.num_subjects() > 0)?;
             Ok(true)
         }
@@ -13690,14 +13900,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // a sequence file that cannot be read fails the search at its first read
     // (`SubjectPasses::prelim_pass`): NCBI's report or error stays.
     if let BatchStage::ChunkPrelim { .. } = stage {
-        let readable = |subjects: SubjectSource<'_>| match subjects {
-            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
-            SubjectSource::Prepared(_) => true,
-        };
         if batching.split.negative_chunk_size()
             && any_valid_context
-            && subjects.num_subjects() > 0
-            && readable(subjects)
+            && negative_split_reads(subjects)
         {
             return Err(after_batch_reports(anyhow::Error::msg(
                 crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),
@@ -13777,6 +13982,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             subject_packed_cache: subject_packed_cache_ref,
             approx_table_entries,
             x_keep,
+            x_kept_later: x_keep.is_some() && !stage.x_last_tables(),
             subjects,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:110-163
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:460-462

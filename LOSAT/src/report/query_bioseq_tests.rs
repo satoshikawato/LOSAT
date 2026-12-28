@@ -8077,12 +8077,13 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
 }
 
 /// The resolutions of the finds of the `-subject` records `subjects` (ids; `=`: with the contents of
-/// the queries) after each batch of `batches` (the ids of its queries) of a table of BLASTP's, and
+/// the queries) after each batch of `batches` (the ids of its queries) of the report `writer`, and
 /// with `ahead` again as a search that follows a read of every batch: for each resolution, how many
 /// records it finds and how many query records it reads.
 fn reads_by_batch(
     subjects: &[String],
     batches: &[Vec<String>],
+    writer: FoundWriter<'static>,
     ahead: bool,
 ) -> Vec<(usize, usize)> {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
@@ -8094,7 +8095,7 @@ fn reads_by_batch(
         .map(|id| format!(">{id} q\nACGTACGT\n"))
         .collect();
     let read = parsed_queries(fasta.as_bytes());
-    let writers = blastp_writers(vec![FoundWriter::Table(None)]);
+    let writers = blastp_writers(vec![writer]);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     let mut reads = Vec::new();
     for search in 0..1 + usize::from(ahead) {
@@ -8156,7 +8157,7 @@ fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     let batches: Vec<Vec<String>> = (0..BATCHES)
         .map(|n| vec![format!("gb|KCW91{n:03}.1|"); 2])
         .collect();
-    let reads = reads_by_batch(&subjects, &batches, true);
+    let reads = reads_by_batch(&subjects, &batches, FoundWriter::Pairwise, true);
     assert_eq!(reads.len(), 2 * BATCHES);
     for (at, &(found, asked)) in reads.iter().enumerate() {
         let (search, batch) = (at / BATCHES, at % BATCHES);
@@ -8176,7 +8177,7 @@ fn a_query_that_a_find_does_not_name_is_passed_over_once() {
     let subjects = ["gb|KCW91004|", "=gb|KCW91004.1|"].map(String::from);
     let mut batches = vec![vec!["gb|KCW91004.1|".to_string()]; 2 * BEFORE];
     batches[BEFORE] = vec!["gb|KCW91004.2|".to_string()];
-    let reads = reads_by_batch(&subjects, &batches, false);
+    let reads = reads_by_batch(&subjects, &batches, FoundWriter::Table(None), false);
     // Before the other query, every query is a record itself: nothing is found or read.
     assert_eq!(reads[..BEFORE], [(0, 0); BEFORE]);
     // At its batch: every query for its keys, the others passed over, and it.
@@ -8359,12 +8360,7 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
         (own, "gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
         (own, "ref|KCW91004.1| | gb|KCW91004.1|", "ff", "f!"),
         (own, "ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
-        (
-            own,
-            "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|",
-            "=ff",
-            "=ff",
-        ),
+        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "=ff", "=ff"),
         (own, "gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
         // The first of the pair is in a batch where two versions match: no find of one query.
         (
@@ -8413,6 +8409,14 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
             "=f!",
             "=f!",
         ),
+        // So a repeat of the find in another type; in the first batch no such run was refused.
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|",
+            "=f!",
+            "=f!",
+        ),
+        (own, "gb|KCW91004.1| | emb|KCW91004.1|", "ff", "ff"),
         // Another record is found as the one query of a later batch, before or after the pair.
         (
             two,
@@ -8562,7 +8566,7 @@ fn resolve_subject_finds_with(
     finds: WrittenFinds,
 ) -> Result<crate::blastinput::query_batch::SubjectFinds, crate::blastinput::query_batch::RefusedFind>
 {
-    use crate::blastinput::query_batch::SubjectFinds;
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     let scope = IdScope::new();
@@ -8615,10 +8619,11 @@ fn resolve_subject_finds_with(
         alone: false,
         split: false,
     };
+    let scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_subject_ids(Some(&scope));
     SubjectFinds::resolve(
         &scope,
         crate::seqid::relation::QueryFinds::Index(&index),
-        (first..queries.len(), Default::default()),
+        (first..queries.len(), scopes.read_items(true).1),
         [(4, &reported)],
         &record,
         &writers,
@@ -11076,7 +11081,9 @@ fn found_by_batch(
         QueryScopeSpan::Batch
     };
     let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 3 };
-    let mut scopes = QueryScopes::new(span, "BLASTN").with_query_range(ranged.then_some(range));
+    let mut scopes = QueryScopes::new(span, "BLASTN")
+        .with_query_range(ranged.then_some(range))
+        .with_batch_starts(xml);
     let writers = blastn_writers(writer);
     let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
     let sequence = subject(sequence);
@@ -11145,7 +11152,8 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
         let of = |id, batches: &str, writer, xml, alike| {
             found_by_batch((id, batches), writer, (false, xml, alike))
         };
-        assert_eq!(of(second, &apart, table(), true, false), "00", "{apart}");
+        let xml = of(second, &apart, FoundWriter::Xml, true, false);
+        assert_eq!(xml, "00", "{apart}");
         // Each batch's own scope finds its own query.
         assert_eq!(of(second, &apart, table(), false, false), "01", "{apart}");
         let one = two(first, second, " ");
@@ -11246,7 +11254,11 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
         ("gb|KCW91010|", "gb|KCW91010.1| *gb|KCW91010.2|", false, "1"),
     ] {
         let run = (sequence, batches);
-        let shown = found_by_batch(run, FoundWriter::Table(None), (true, xml, false));
+        let writer = match xml {
+            true => FoundWriter::Xml,
+            false => FoundWriter::Table(None),
+        };
+        let shown = found_by_batch(run, writer, (true, xml, false));
         assert_eq!(shown, wanted, "{run:?}");
     }
     // Without a range such a run is written as before.

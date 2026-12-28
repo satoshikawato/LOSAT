@@ -2399,6 +2399,7 @@ fn records_whose_own_ids_match_do_not_join_hits_found_by_other_ids() {
     // wkfl3_Vg_1 (under a sort) and review 17 H-5.
     use crate::blastinput::fasta_reader::believed::BelievedIds;
     use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::seqid::model::ObjectId;
     use std::sync::LazyLock;
     static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| {
         ParsedSeqId::Genbank(crate::seqid::model::TextseqId {

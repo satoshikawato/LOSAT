@@ -353,7 +353,7 @@ impl TaxDb {
     }
 
     /// Whether NCBI treats the database as missing (`IsMissingTaxInfo`): every lookup finds nothing.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn is_missing(&self) -> bool {
         self.files.is_none()
     }

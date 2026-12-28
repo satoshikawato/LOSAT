@@ -196,7 +196,10 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
-#[inline(always)]
+/// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
+/// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
+/// of the loop from a change of the trace's block alone); the call is one per batch.
+#[inline(never)]
 fn extend_pairs_in<const EXT_FIRST: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -255,6 +258,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
+    // What the caller tested for `EXT_FIRST`, stated here for the compiler: that form's loop has no
+    // test of the small-query table, of the diagnostics or of the two word lengths per pair.
+    assert!(!EXT_FIRST || word_length > lut_word_length);
+    let small_na_word = if EXT_FIRST { &None } else { small_na_word };
+    let debug_enabled = !EXT_FIRST && debug_enabled;
+    let blastn_trace_enabled = !EXT_FIRST && blastn_trace_enabled;
+    let debug_window = if EXT_FIRST { None } else { debug_window };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -320,12 +330,11 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         let q_off0 = pair.q_off;
         let kmer_start = pair.s_off;
         let s_range = pair.s_range;
-        // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context (the subject's bound of
-        // the check below first, as there).
+        // The scan stops at the range's last word, so every pair's word ends inside its range
+        // (NCBI has no test of it here either).
+        debug_assert!(kmer_start + lut_word_length <= s_range);
+        // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context.
         let x_word = if EXT_FIRST {
-            if kmer_start + lut_word_length > s_len {
-                continue;
-            }
             let Some(found) = word_extend_pair(
                 &word,
                 LutHit {
@@ -368,7 +377,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // Skip only if sequences are too short for lut_word_length match
         // (word_length check happens in extension phase)
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end {
             continue;
         }
 
@@ -401,9 +410,12 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 ctx.frame,
             )
         {
+            // The values that only this line prints are made here, not for every pair: `format!`
+            // takes them by reference, which kept them in memory.
+            let lookup_index = q_off0;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
-            // This value is used only for seed trace output before the
-            // word-length extension below adjusts q_off/s_off.
+            // The diagonal of the lookup hit, before the word-length extension below adjusts
+            // q_off/s_off.
             let lookup_diag = if use_array_indexing {
                 (kmer_start as isize + diag_array_length - q_off0 as isize) & diag_mask
             } else {
@@ -419,7 +431,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     q_pos_usize,
                     kmer_start.saturating_add(chunk.offset),
                     lut_word_length,
-                    pair.q_off,
+                    lookup_index,
                     lookup_diag
                 ),
             );
@@ -555,7 +567,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -948,10 +960,11 @@ pub(super) struct LutHit {
 /// dropped); otherwise the query and subject offsets of the word's start and the left and right
 /// extensions (the trace prints these two).
 ///
-/// Preconditions, which the caller (`extend_offset_pairs`) checks before the call: the hit is
-/// dropped unless `q_off0 + lut_word_length <= q_context_end` and `kmer_start + lut_word_length <=
-/// s_len`, and `s_range` is at most the subject's length. The unchecked reads of the packed
-/// subject and of the sentinel query buffer below rely on them.
+/// Preconditions: `q_off0 + lut_word_length <= q_context_end` (the caller drops the hit otherwise;
+/// with `LOSAT_X_BNEXTFIRST` it tests this after the call), `kmer_start + lut_word_length <=
+/// s_range` (the scan stops at the range's last word) and `s_range` at most the letters of the
+/// packed subject. The unchecked reads of the packed subject and of the sentinel query buffer below
+/// rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)

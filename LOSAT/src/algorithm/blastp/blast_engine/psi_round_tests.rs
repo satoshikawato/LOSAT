@@ -622,6 +622,7 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
             held: &held,
             domain_held: &held,
             xml_fails_at_end: false,
+            record_hits: &Default::default(),
         };
         write_round_epilogs(
             &args,

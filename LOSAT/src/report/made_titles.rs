@@ -11,6 +11,7 @@
 
 use super::db_subject::PairwiseReads;
 use super::defline::{bioseq_facts, bioseq_title_from_source, generate_bioseq_defline};
+use super::query_warnings::{SubjectRead, SubjectReads};
 use crate::blastinput::fasta_reader::{believed::BelievedIds, FastaRecord};
 use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
@@ -37,6 +38,93 @@ pub struct SynonymWarning {
     pub holder: Holder,
 }
 
+/// Where a call's reports make the title of a [`SynonymWarning`], by the call's queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitledAt {
+    /// The start of the report of this query, before its first `Hit`: the query's own title, or
+    /// the titles of a report of an earlier call.
+    Query(usize),
+    /// The first read of the record `subject` (its index in the run) by the report of `query`.
+    Subject { query: usize, subject: usize },
+    /// The arrival of this query's result, where NCBI makes the held report before it (outfmt 13
+    /// to 16); the number of the call's queries: the epilog.
+    Arrival(usize),
+}
+
+/// The line of a [`SynonymWarning`] and where the reports write it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleWarning {
+    pub at: TitledAt,
+    pub text: Vec<u8>,
+}
+
+/// The lines of one format's [`TitleWarning`]s as the report writers take them: a program adds
+/// `queries` to the warnings of each query (by the call's number, after its own), and gives
+/// `reads` to `QueryWarnings::with_subject_reads` and `held` to `with_held_arrivals`.
+#[derive(Debug, Default)]
+pub(crate) struct TitleTexts {
+    pub queries: Vec<(usize, Vec<u8>)>,
+    pub reads: SubjectReads,
+    pub held: Vec<super::blast_xml2::HeldArrival>,
+}
+
+impl TitleTexts {
+    /// Of the warnings `warnings` of one format; `name`: the name that the program's writers give
+    /// the run's record of an index (`SubjectRead::subject`). The line of a record that they do
+    /// not name goes before its query's report.
+    pub fn of(warnings: Vec<TitleWarning>, name: impl Fn(usize) -> Option<u32>) -> Self {
+        let mut texts = TitleTexts::default();
+        let mut reads: Vec<super::query_warnings::QueryReads> = Vec::new();
+        for TitleWarning { at, text } in warnings {
+            let named = match at {
+                TitledAt::Subject { query, subject } => name(subject).map(|name| (query, name)),
+                _ => None,
+            };
+            match (at, named) {
+                (_, Some((query, subject))) => {
+                    if reads.len() <= query {
+                        reads.resize_with(query + 1, Vec::new);
+                    }
+                    add_read(&mut reads[query], subject, text);
+                }
+                (TitledAt::Query(query) | TitledAt::Subject { query, .. }, None) => {
+                    match texts.queries.last_mut().filter(|(last, _)| *last == query) {
+                        Some((_, lines)) => lines.extend(text),
+                        None => texts.queries.push((query, text)),
+                    }
+                }
+                // NCBI posts all that the making writes before the report's bytes (`arrive`).
+                (TitledAt::Arrival(at), None) => {
+                    if texts.held.last().is_none_or(|held| held.at != at) {
+                        texts.held.push(super::blast_xml2::HeldArrival {
+                            at,
+                            ..Default::default()
+                        });
+                    }
+                    let held = texts.held.last_mut().expect("an arrival was added");
+                    add_read(&mut held.reads, 0, text);
+                }
+            }
+        }
+        for (query, reads) in reads.into_iter().enumerate() {
+            texts.reads.set(query, reads);
+        }
+        texts
+    }
+}
+
+/// Adds the line `text` to the read of `subject` in `reads`, which is its first.
+fn add_read(reads: &mut super::query_warnings::QueryReads, subject: u32, text: Vec<u8>) {
+    match reads.iter_mut().find(|read| read.subject == subject) {
+        Some(read) => read.text.extend(text),
+        None => reads.push(SubjectRead {
+            subject,
+            text,
+            load: None,
+        }),
+    }
+}
+
 /// A `-subject` record looked up by a batch's report, or a query by its search's set-up, and the
 /// Bioseq that the scope finds for its id, whose title was made before
 /// ([`MadeTitles::batch_finds`]); all by their indices in the run.
@@ -59,9 +147,11 @@ pub enum ReadBy {
 }
 
 /// The finds of one format of a call, each with the queries (the call's numbers) of the batch that
-/// reads them, and the refusal of the first, for a call that cannot show them.
+/// reads them, the refusal of the first, for a call that cannot show them, and NCBI's warnings of
+/// the titles that the call's reports make, in their order.
 #[derive(Debug, Default)]
 pub(crate) struct FormatFinds {
+    pub warnings: Vec<TitleWarning>,
     pub finds: Vec<(std::ops::Range<usize>, RecordFind)>,
     pub refusal: Option<anyhow::Error>,
 }
@@ -225,6 +315,8 @@ pub struct MadeTitles {
     synonyms: FxHashSet<Holder>,
     /// The reports whose titles are made after the lookups of a later result, in order.
     pending: Vec<QueryReport>,
+    /// The warnings of the titles made since the last [`MadeTitles::take_warnings`], in order.
+    warned: Vec<(TitledAt, SynonymWarning)>,
 }
 
 /// The scopes of a run's formats (`MadeTitles`), each its command line's; nothing where no made
@@ -260,8 +352,9 @@ impl RunTitles {
     /// whose `-outfmt` is `outfmt`: [`MadeTitles::batch_finds`] of each of the call's batches
     /// `batches` (the queries by the call's numbers, `query`: [`ids_and_title`] of each), whose
     /// Seq-aligns' records are `loads` and whose pairwise reports read them as `read`
-    /// ([`TitledBy::records`]). `last`: the call is the last of its batch. Nothing for a format that makes no title, and in a run
-    /// without such titles. The one loop of the programs over a call's batches for these finds.
+    /// ([`TitledBy::records`]). `last`: the call is the last of its batch. Nothing for a format
+    /// that makes no title, and in a run without such titles. The one loop of the programs over a
+    /// call's batches for these finds and for the warnings of the titles ([`TitleTexts::of`]).
     pub(crate) fn call_finds<'r, H: IntoIterator<Item = usize>>(
         &mut self,
         (format, outfmt): (usize, impl AsRef<[u8]>),
@@ -287,8 +380,30 @@ impl RunTitles {
                     .get_or_insert_with(|| titles.refusal(find, program));
                 call.finds.push((batch.clone(), find));
             }
+            call.warnings
+                .extend(titles.take_warnings(batch.start, program));
         }
         Ok(call)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
+    /// The warnings of the titles of the report that the format `format` still holds where the
+    /// run's epilog makes it (outfmt 13 to 16), in the call of `queries` queries that writes it.
+    pub(crate) fn epilog(
+        &mut self,
+        format: usize,
+        queries: usize,
+        program: &str,
+    ) -> Vec<TitleWarning> {
+        let held = self.formats.iter_mut().find(|(held, _)| *held == format);
+        let Some((_, titles)) = held else {
+            return Vec::new();
+        };
+        for report in std::mem::take(&mut titles.pending) {
+            let arrival = Some(TitledAt::Arrival(queries));
+            titles.make_report(TitledBy::HeldHits, report, (None, arrival), &mut Vec::new());
+        }
+        titles.take_warnings(0, program)
     }
 }
 
@@ -323,21 +438,32 @@ pub enum TitledBy {
     /// outfmt 13 to 16: as outfmt 5, but with `-subject` a query's report is made where the result
     /// of the next query arrives (`x_PrintXML2Report`), after the lookups of that query's batch.
     HeldHits,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1012
+    /// outfmt 18: each record of the hits. Its report shows the taxids alone, which a `-subject`
+    /// record has none of, so that what a later batch finds changes nothing: its titles only warn.
+    Taxonomy,
 }
 
 impl TitledBy {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
     /// Of the format number `number`; `None` for the tables and Seq-aligns, which make no title.
-    /// outfmt 18 makes titles, but its report shows the taxids alone, which a `-subject` record has
-    /// none of.
     pub fn of(number: i32) -> Option<Self> {
         match number {
             0 => Some(TitledBy::LinesAndAlignments),
             1..=4 => Some(TitledBy::Lines),
             5 => Some(TitledBy::Hits),
             13..=16 => Some(TitledBy::HeldHits),
+            18 => Some(TitledBy::Taxonomy),
             _ => None,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-559
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-590
+    /// Whether the reports make the query's own title: the XML and JSON ones alone
+    /// (`AcknowledgeBlastQuery` of the others reads its descriptors).
+    pub fn titles_queries(self) -> bool {
+        matches!(self, TitledBy::Hits | TitledBy::HeldHits)
     }
 
     /// The records titled, in order, by the report of each of the queries `queries`, whose
@@ -351,7 +477,7 @@ impl TitledBy {
     ) -> anyhow::Result<Vec<Vec<Titled>>> {
         queries
             .map(|query| {
-                if matches!(self, TitledBy::Hits | TitledBy::HeldHits) {
+                if self.titles_queries() || self == TitledBy::Taxonomy {
                     let hits = hits(query..query + 1).into_iter();
                     return Ok(hits.map(Titled::Hit).collect());
                 }
@@ -378,48 +504,86 @@ impl MadeTitles {
         subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
         protein: bool,
     ) -> Option<Self> {
+        MadeTitles::of_run(subjects, (std::iter::empty(), false), protein)
+    }
+
+    /// [`MadeTitles::of`] a run that reads the queries `queries`, whose handles a title made of a
+    /// record looks up too; `query_titles`: a format of the run makes the queries' own titles
+    /// ([`TitledBy::titles_queries`]).
+    pub fn of_run<'r>(
+        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+        (queries, query_titles): (
+            impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+            bool,
+        ),
+        protein: bool,
+    ) -> Option<Self> {
         // Most sets have titles or no text ids: no handle is made for them.
         let may_match =
             |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
-        subjects
-            .clone()
-            .any(|(ids, title)| {
-                let made = |ids: &BelievedIds| {
-                    bioseq_title_from_source(title, || bioseq_facts(&ids.ids))
-                        && ids.ids.iter().any(may_match)
-                };
-                ids.is_some_and(made)
+        let titled = |(ids, title): (Option<&'r BelievedIds>, &'r [u8])| {
+            ids.filter(|ids| {
+                ids.ids.iter().any(may_match)
+                    && bioseq_title_from_source(title, || bioseq_facts(&ids.ids))
             })
-            .then_some(())?;
+        };
+        // A run without `-subject` records (`-db`) keeps no such scope.
+        subjects.clone().next()?;
+        let made = || {
+            let of_queries = queries.clone().filter(|_| query_titles);
+            subjects
+                .clone()
+                .filter_map(titled)
+                .chain(of_queries.filter_map(titled))
+        };
+        made().next()?;
         let mut handles = Handles::default();
         let subjects: Vec<Option<Bioseq>> = subjects
+            .clone()
             .map(|(ids, title)| {
                 let ids = ids?;
                 ids.ids.iter().for_each(|id| handles.add(id));
                 Some(Bioseq::of(ids, title))
             })
             .collect();
-        subjects
-            .iter()
-            .flatten()
-            .filter(|bioseq| bioseq.makes_title)
-            .flat_map(|bioseq| &bioseq.ids)
-            .any(|id| handles.reverse_matches(id).len() > 1)
-            .then(|| MadeTitles {
-                protein,
-                subjects,
-                queries: Vec::new(),
-                query_ids: ScopeIndex::default(),
-                pending: Vec::new(),
-                handles,
-                found: FxHashMap::default(),
-                synonyms: FxHashSet::default(),
-            })
+        // The scope itself gets each query's handles where its batch reads it (`add_query`).
+        let mut known = handles.clone();
+        let query_ids = queries.clone().filter_map(|(ids, _)| ids);
+        query_ids
+            .flat_map(|ids| &ids.ids)
+            .for_each(|id| known.add(id));
+        let looks_up_another = made()
+            .flat_map(|ids| &ids.ids)
+            .any(|id| known.reverse_matches(id).len() > 1);
+        looks_up_another.then(|| MadeTitles {
+            protein,
+            subjects,
+            queries: Vec::new(),
+            query_ids: ScopeIndex::default(),
+            pending: Vec::new(),
+            warned: Vec::new(),
+            handles,
+            found: FxHashMap::default(),
+            synonyms: FxHashSet::default(),
+        })
     }
 
     /// `MadeTitles::of` the records `subjects`, read with `-parse_deflines`.
     pub fn of_records(subjects: &[FastaRecord], protein: bool) -> Option<Self> {
-        MadeTitles::of(subjects.iter().map(ids_and_title), protein)
+        MadeTitles::of_run_records(subjects, (&[], false), protein)
+    }
+
+    /// `MadeTitles::of_run` of the records `subjects` and `queries`, read with `-parse_deflines`.
+    pub fn of_run_records(
+        subjects: &[FastaRecord],
+        (queries, query_titles): (&[FastaRecord], bool),
+        protein: bool,
+    ) -> Option<Self> {
+        MadeTitles::of_run(
+            subjects.iter().map(ids_and_title),
+            (queries.iter().map(ids_and_title), query_titles),
+            protein,
+        )
     }
 
     /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
@@ -481,6 +645,8 @@ impl MadeTitles {
             }
         }
         let earlier = self.pending.len();
+        // The batch's queries whose results start a report.
+        let mut starts: Vec<usize> = Vec::new();
         for (at, titled) in titled.into_iter().enumerate() {
             let query = batch.get(at).copied().flatten();
             let joins = by == TitledBy::HeldHits
@@ -490,7 +656,10 @@ impl MadeTitles {
                     .is_some_and(|held| self.same_query(held.query, query));
             match self.pending.last_mut() {
                 Some(held) if joins => held.titled.extend(titled),
-                _ => self.pending.push(QueryReport { query, titled }),
+                _ => {
+                    starts.push(at);
+                    self.pending.push(QueryReport { query, titled });
+                }
             }
         }
         let made = match by {
@@ -499,31 +668,38 @@ impl MadeTitles {
             _ => self.pending.len(),
         };
         let reports: Vec<_> = self.pending.drain(..made).collect();
+        // The query of the batch that starts the report `report` of those not made before.
+        let start = |report: usize| starts.get(report.checked_sub(earlier)?).copied();
         for (at, report) in reports.into_iter().enumerate() {
-            self.make_report(by, report, at.checked_sub(earlier), &mut finds);
+            let arrival = (by == TitledBy::HeldHits)
+                .then(|| TitledAt::Arrival(start(at + 1).unwrap_or_default()));
+            self.make_report(by, report, (start(at), arrival), &mut finds);
+        }
+        if by == TitledBy::Taxonomy {
+            finds.clear();
         }
         finds
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-559
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-590
     /// The titles of one query's report, in its order; the finds of its description lines go to
-    /// `finds` (`at`: the query's number in the batch, `None` in an earlier call's). Only the XML and
-    /// JSON reports make the query's own title (`AcknowledgeBlastQuery` of the others reads its
-    /// descriptors alone).
+    /// `finds` (`at`: the query's number in the batch, `None` in an earlier call's), and the
+    /// warnings to `warned` (`arrival`: the place of a held report's).
     fn make_report(
         &mut self,
         by: TitledBy,
         report: QueryReport,
-        at: Option<usize>,
+        (at, arrival): (Option<usize>, Option<TitledAt>),
         finds: &mut Vec<RecordFind>,
     ) {
-        if matches!(by, TitledBy::Hits | TitledBy::HeldHits) {
-            if let Some(query) = report.query {
-                self.title(query);
-            }
+        let own = arrival.unwrap_or(TitledAt::Query(at.unwrap_or_default()));
+        if let Some(query) = report.query.filter(|_| by.titles_queries()) {
+            // A query read again (psiblast's rounds) is the Bioseq that the scope holds.
+            let found = self.load(query);
+            let warnings = self.title(found);
+            self.warned.extend(warnings.into_iter().map(|it| (own, it)));
         }
         for titled in report.titled {
+            let (Titled::Line(read) | Titled::Hit(read)) = titled;
             let found = match titled {
                 Titled::Hit(subject) => self.load(Holder::Subject(subject)),
                 Titled::Line(subject) => {
@@ -547,8 +723,62 @@ impl MadeTitles {
                     found
                 }
             };
-            self.title(found);
+            let place = match (arrival, at) {
+                (None, Some(query)) => TitledAt::Subject {
+                    query,
+                    subject: read,
+                },
+                _ => own,
+            };
+            let warnings = self.title(found);
+            self.warned
+                .extend(warnings.into_iter().map(|it| (place, it)));
         }
+    }
+
+    /// The warnings of the titles made since the last call, with the batch's queries by the call's
+    /// numbers (`first`: that of the batch's first).
+    fn take_warnings(&mut self, first: usize, program: &str) -> Vec<TitleWarning> {
+        let warned = std::mem::take(&mut self.warned);
+        let of_call = |at| match at {
+            TitledAt::Query(query) => TitledAt::Query(first + query),
+            TitledAt::Subject { query, subject } => TitledAt::Subject {
+                query: first + query,
+                subject,
+            },
+            TitledAt::Arrival(query) => TitledAt::Arrival(first + query),
+        };
+        warned
+            .into_iter()
+            .map(|(at, warning)| TitleWarning {
+                at: of_call(at),
+                text: self.warning_line(&warning, program),
+            })
+            .collect()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3155
+    /// NCBI's line of the warning `warning` in a run of `program`.
+    fn warning_line(&self, warning: &SynonymWarning, program: &str) -> Vec<u8> {
+        let ids = |holder: Holder, line: &mut Vec<u8>| {
+            let ids = self.bioseq(holder).map_or(&[][..], |bioseq| &bioseq.ids);
+            for (at, id) in ids.iter().enumerate() {
+                if at > 0 {
+                    line.extend_from_slice(b" | ");
+                }
+                crate::seqid::label::fasta(id, line);
+            }
+        };
+        let program = program.to_ascii_lowercase();
+        let mut line =
+            format!("Warning: (1202.17) [{program}] CScope::GetSynonyms: Bioseq[").into_bytes();
+        ids(warning.titled, &mut line);
+        line.extend_from_slice(b"]: id ");
+        crate::seqid::label::fasta(&warning.id, &mut line);
+        line.extend_from_slice(b" is resolved to another Bioseq[");
+        ids(warning.holder, &mut line);
+        line.extend_from_slice(b"]\n");
+        line
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2374-2378

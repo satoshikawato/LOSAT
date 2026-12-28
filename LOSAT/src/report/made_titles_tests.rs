@@ -248,8 +248,11 @@ fn each_format_titles_its_records() {
     let aligned = [4, 5, 6].map(Titled::Hit);
     assert_eq!(titled(0), Some(vec![[&[line][..], &aligned].concat()]));
     assert_eq!(titled(3), Some(vec![vec![line]]));
-    assert_eq!((titled(5), titled(15)), (Some(all.clone()), Some(all)));
-    assert_eq!((titled(6), titled(18)), (None, None));
+    assert_eq!(
+        (titled(5), titled(15), titled(18)),
+        (Some(all.clone()), Some(all.clone()), Some(all))
+    );
+    assert_eq!(titled(6), None);
 }
 
 /// NCBI makes a query's XML2 report where the next query's result arrives (probe `u_s1` with the
@@ -362,4 +365,153 @@ fn a_later_query_does_not_take_a_subject_id_looked_up_before() {
     assert_eq!(run.load(Subject(0)), Subject(0));
     assert_eq!(run.add_query(&ids(gb(X, Some(1))), b"t"), Query(0));
     assert_eq!(run.load(Subject(0)), Subject(0));
+}
+
+/// The warnings of the calls `calls` (each its queries' ids, whether they are titled, and the
+/// records of their hits) of a run of `gb|X| part A` and the untitled `gb|X.1|` in `-outfmt`
+/// `outfmt`, and those of its epilog (a call of 9 queries).
+fn call_warnings(outfmt: &str, calls: &[&[(&str, bool, &[usize])]]) -> Vec<Vec<TitleWarning>> {
+    let records = [
+        (ids(gb(X, None)), title(true)),
+        (ids(gb(X, Some(1))), title(false)),
+    ];
+    let subjects = records.iter().map(|(ids, title)| (Some(ids), *title));
+    let start = MadeTitles::of(subjects, true);
+    let mut run = RunTitles::default();
+    let mut warnings: Vec<_> = calls
+        .iter()
+        .map(|call| {
+            let queries: Vec<_> = call.iter().map(|(id, ..)| ids(gb(id, None))).collect();
+            let hits = |query: usize| call[query].2.to_vec();
+            let of_batch = 0..call.len();
+            run.call_finds(
+                (0, outfmt),
+                || start.clone(),
+                (std::iter::once(of_batch), |query: usize| {
+                    (Some(&queries[query]), title(call[query].1))
+                }),
+                |queries| queries.flat_map(hits).collect::<Vec<_>>(),
+                |query| {
+                    Ok(PairwiseReads {
+                        hits: hits(query).into_iter().map(|hit| vec![hit]).collect(),
+                        described: (0..hits(query).len()).collect(),
+                        aligned: hits(query).len(),
+                    })
+                },
+                (true, "BLASTP"),
+            )
+            .unwrap()
+            .warnings
+        })
+        .collect();
+    warnings.push(run.epilog(0, 9, "BLASTP"));
+    warnings
+}
+
+const X1_WARNS: &[u8] =
+    b"Warning: (1202.17) [blastp] CScope::GetSynonyms: Bioseq[gb|AAA00001.1|]: \
+    id gb|AAA00001| is resolved to another Bioseq[gb|AAA00001|]\n";
+
+/// The line of `one.blastp.u_s1.q2r.{0,5}` where the report first reads the record, and at the
+/// arrival that makes the held report of outfmt 15 (`query.blastp.u_s1.qxa.15`); once in a run.
+#[test]
+fn a_made_title_warns_where_its_report_is_made() {
+    let warning = |at| {
+        vec![TitleWarning {
+            at,
+            text: X1_WARNS.to_vec(),
+        }]
+    };
+    let calls: &[&[(&str, bool, &[usize])]] = &[
+        &[("q1", true, &[]), ("q2", true, &[0, 1])],
+        &[("q3", true, &[1])],
+    ];
+    let read = TitledAt::Subject {
+        query: 1,
+        subject: 1,
+    };
+    for outfmt in ["0", "3", "5", "18"] {
+        let expected = [warning(read), vec![], vec![]];
+        assert_eq!(call_warnings(outfmt, calls), expected, "{outfmt}");
+    }
+    let expected = [vec![], warning(TitledAt::Arrival(0)), vec![]];
+    assert_eq!(call_warnings("15", calls), expected);
+    let expected = [vec![], warning(TitledAt::Arrival(9))];
+    assert_eq!(call_warnings("15", &calls[..1]), expected);
+    let in_one: &[&[(&str, bool, &[usize])]] = &[&[("q1", true, &[0, 1]), ("q2", true, &[])]];
+    let expected = [warning(TitledAt::Arrival(1)), vec![]];
+    assert_eq!(call_warnings("15", in_one), expected);
+    assert_eq!(call_warnings("6", calls), [vec![], vec![], vec![]]);
+}
+
+/// A query's own title (probe `q_pair`: `gb|X|` and the untitled `gb|X.1|`), also with subjects
+/// that make none, is asked for only where a format makes the queries' titles; a query read again
+/// (psiblast's rounds) is one Bioseq.
+#[test]
+fn a_querys_own_title_warns_before_its_hits() {
+    let (x, x1, other) = (ids(gb(X, None)), ids(gb(X, Some(1))), ids(gb("s1", None)));
+    let queries = [(Some(&x), title(true)), (Some(&x1), title(false))];
+    let of_run = |query_titles| {
+        let subjects = [(Some(&other), title(true))].into_iter();
+        MadeTitles::of_run(subjects, (queries.into_iter(), query_titles), true)
+    };
+    assert!(of_run(false).is_none());
+    let mut scope = of_run(true).unwrap();
+    let mut call = |queries: &[(Option<&BelievedIds>, &'static [u8])]| {
+        let none = vec![Vec::new(); queries.len()];
+        scope.batch_finds(TitledBy::Hits, queries.to_vec(), [], none, true);
+        scope.take_warnings(3, "PSIBLAST")
+    };
+    let warnings = call(&queries);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].at, TitledAt::Query(4));
+    assert!(warnings[0]
+        .text
+        .starts_with(b"Warning: (1202.17) [psiblast] "));
+    assert!(call(&queries[1..]).is_empty());
+}
+
+/// A titled query with the id of an untitled record's accession (probe `q_qv`).
+#[test]
+fn a_records_title_warns_of_a_query() {
+    let (x, x1) = (ids(gb(X, None)), ids(gb(X, Some(1))));
+    let subjects = [(Some(&x1), title(false))];
+    let queries = [(Some(&x), title(true))];
+    assert!(MadeTitles::of(subjects.into_iter(), true).is_none());
+    let run = MadeTitles::of_run(subjects.into_iter(), (queries.into_iter(), false), true);
+    let mut run = run.unwrap();
+    run.batch_finds(
+        TitledBy::Lines,
+        queries,
+        [0],
+        vec![vec![Titled::Line(0)]],
+        true,
+    );
+    let warnings = run.take_warnings(0, "BLASTP");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].text, X1_WARNS);
+}
+
+#[test]
+fn the_texts_of_a_format_are_those_of_its_writers_places() {
+    let warning = |at, text: &str| TitleWarning {
+        at,
+        text: text.as_bytes().to_vec(),
+    };
+    let read = |query, subject| TitledAt::Subject { query, subject };
+    let warnings = vec![
+        warning(TitledAt::Query(1), "a"),
+        warning(read(1, 7), "b"),
+        warning(read(1, 7), "c"),
+        warning(read(1, 2), "d"),
+        warning(TitledAt::Arrival(2), "e"),
+        warning(TitledAt::Arrival(2), "f"),
+    ];
+    let texts = TitleTexts::of(warnings, |subject| Some(subject.checked_sub(5)? as u32));
+    assert_eq!(texts.queries, [(1, b"ad".to_vec())]);
+    let reads = [vec![], vec![SubjectRead::of_text(2, b"bc")]];
+    assert_eq!(texts.reads.queries(), reads);
+    let held = &texts.held[..];
+    assert_eq!((held.len(), held[0].at), (1, 2));
+    assert_eq!(held[0].reads, [SubjectRead::of_text(0, b"ef")]);
 }

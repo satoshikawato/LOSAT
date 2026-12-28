@@ -466,6 +466,20 @@ fn has_handle_of(
     }) == Some(true)
 }
 
+/// Whether BLASTN's DUST binds the id `id` to the masked query of the ids `ids`
+/// ([`DustedQueries`]).
+fn dust_binds(
+    ids: &[crate::seqid::model::ParsedSeqId],
+    id: &crate::seqid::model::ParsedSeqId,
+) -> bool {
+    use crate::seqid::relation::reverse_match_keys;
+    let Some([bound, _]) = reverse_match_keys(id) else {
+        return false;
+    };
+    let mut keys = ids.iter().filter_map(reverse_match_keys);
+    keys.any(|keys| keys.contains(&bound))
+}
+
 /// The query that a lookup of a `-subject` record's display id takes among the queries read by then
 /// ([`FoundShown::read_pick`]): whether it matches the id weakly alone, and its holder
 /// ([`SpanHolders`]), `Err` where LOSAT does not tell which of several queries NCBI takes.
@@ -1222,7 +1236,8 @@ impl FoundShown {
         let first = span.start;
         let held = (&record, skipped);
         let holders = self.span_holders(span.clone(), known.clone(), held)?;
-        let (mut holder, mut weak) = match holders.index.found(keys) {
+        let found = holders.index.found(keys);
+        let taken = match found {
             Some(Found::Several { weak: true }) => {
                 let span = first_lookup(span.clone());
                 self.span_holder(span, known.clone(), held, several, |holders| {
@@ -1230,31 +1245,48 @@ impl FoundShown {
                 })
             }
             found => holders.taken((found, reported), held, several),
-        }?;
-        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
+        };
+        let other_weak = |weak| expected_weak.is_some_and(|scope_weak| scope_weak != weak);
+        if taken.is_ok_and(|(_, weak)| other_weak(weak)) {
             return Err(NotNoted::NoHolder);
         }
         let of = |holder| holder_record(holder, first, &record, skipped);
-        let mut made = self.holder_bioseq((holder, weak), reported, &of, protein);
-        let apart = made.is_err() && of(holder).is_some_and(QueryRecordRef::is_apart);
-        if apart {
+        let apart = taken.is_ok_and(|(holder, _)| of(holder).is_some_and(QueryRecordRef::is_apart));
+        let mut made = taken.and_then(|taken| {
+            let made = self.holder_bioseq(taken, reported, &of, protein)?;
+            Ok((taken.0, made))
+        });
+        let bound_before = made.is_err() && (apart || taken.is_err());
+        let mut by_dust = false;
+        if bound_before {
             let looked_up = first_lookup(span.clone());
-            (holder, weak) = if holder >= looked_up.end {
+            by_dust = taken.is_ok_and(|(holder, _)| holder < looked_up.end) || taken.is_err();
+            let bound = if by_dust {
+                let bound = self.dusts_first(reported, (span, known.clone()), held);
+                bound.map(|holder| (holder, true)).ok_or(NotNoted::NoHolder)
+            } else {
                 self.span_holder(looked_up, known.clone(), held, several, |holders| {
                     (holders.found(keys), reported)
-                })?
-            } else {
-                (self.dusts_holder(reported, span.end, &record)?, true)
+                })
             };
-            made = self.holder_bioseq((holder, weak), reported, &of, protein);
+            made = bound.and_then(|bound| {
+                let made = self.holder_bioseq(bound, reported, &of, protein)?;
+                Ok((bound.0, made))
+            });
         }
-        let made = made?;
-        // Bound to an earlier query, the id is that query's in the query's own Seq-loc too.
-        let binds_own =
-            |own: &BelievedIds| has_handle_of(std::slice::from_ref(&own.best), reported);
+        let (holder, made) = made?;
+        // Bound to an earlier query, the id is that query's in the query's own Seq-loc too, and by
+        // DUST every id of its accession and version.
+        let binds_own = |own: &BelievedIds| {
+            if by_dust {
+                of(holder).is_some_and(|bound| dust_binds(bound.bioseq_ids(), &own.best))
+            } else {
+                has_handle_of(std::slice::from_ref(&own.best), reported)
+            }
+        };
         let own_by_repeat = match repeat {
             Some(_)
-                if apart
+                if bound_before
                     && record(query)
                         .and_then(|own| own.believed)
                         .is_some_and(binds_own) =>
@@ -1275,16 +1307,38 @@ impl FoundShown {
         Ok(holder)
     }
 
-    /// The query, of those before `end`, to which BLASTN's DUST bound the reported id `id` at the
-    /// batch's set-up ([`DustedQueries::bound_to`]): `Err` where it bound it to none.
-    fn dusts_holder<'r>(
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
+    /// The query of `span` that BLASTN's DUST masks ([`DustedQueries::bound_to`]) where it is the
+    /// first that the id `id` finds and has the accession and version of every other one that `id`
+    /// finds: DUST bound their ids to it at its batch's set-up, before any lookup of theirs, so
+    /// whichever of them a lookup of `id` finds is this query. `None` in every other case, and where
+    /// the masks are not DUST's alone.
+    fn dusts_first<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
-        end: usize,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> Result<usize, NotNoted> {
-        let dusted = self.dusted.as_mut().ok_or(NotNoted::NoHolder)?;
-        dusted.bound_to(id, end, record)?.ok_or(NotNoted::NoHolder)
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> Option<usize> {
+        use crate::seqid::relation::scope_finds;
+        let record = |holder| holder_record(holder, span.start, held.0, held.1);
+        let dusted = self.dusted.as_mut().filter(|dusted| !dusted.unsure)?;
+        let bound = dusted.bound_to(id, span.end, held.0).ok()??;
+        let binds = record(bound)?.bioseq_ids();
+        let holders = &self.span_holders(span.clone(), known, held).ok()?.holders;
+        let mut finds = holders.iter().filter(|&&holder| {
+            let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
+            ids.iter().any(|held| scope_finds(held, id))
+        });
+        let first = finds.next() == Some(&bound);
+        let binds_all = |&holder: &usize| {
+            let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
+            let mut found = ids.iter().filter(|held| scope_finds(held, id));
+            found.all(|held| dust_binds(binds, held))
+        };
+        (first && finds.all(binds_all)).then_some(bound)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
@@ -1631,7 +1685,10 @@ impl FoundShown {
     /// two apart; `Err` where LOSAT does not write it. SAM (`lookup`) does not tell them apart where
     /// the two give the row the same length and, where it writes the target's letters, the same
     /// letters; but with `SR`, whose `@SQ` lines tell the Bioseqs of several records apart (one line
-    /// for the records of one Bioseq, `sam::SamKey::Found`), the caller writes the query given.
+    /// for the records of one Bioseq, `sam::SamKey::Found`), the caller writes the query given. In the
+    /// place of a query that repeats another's accession and version to LOSAT, whose record does not
+    /// hold its own contents ([`QueryRecordRef::is_apart`]), or of one that the range skips, the
+    /// query is given in every report where the bind is sure ([`Self::dusts_first`]).
     fn dust_takes_other(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -1646,16 +1703,30 @@ impl FoundShown {
         let Some(bound) = dusted.bound_to(id, span.end, &run.record)? else {
             return Ok(None);
         };
-        let (taken, holder) = (taken?, bound);
-        if taken == bound {
+        let holder = bound;
+        if taken == Ok(bound) {
             return Ok(None);
         }
-        let record = |holder| holder_record(holder, span.start, &run.record, run.skipped);
+        let start = span.start;
+        let record = |holder| holder_record(holder, start, &run.record, run.skipped);
+        // A query that repeats another's accession and version to LOSAT, or one that the range skips.
+        let repeats = |taken: usize| {
+            taken >= SKIPPED_HOLDER || record(taken).is_some_and(QueryRecordRef::is_apart)
+        };
+        if taken.is_ok_and(repeats) {
+            let held = (&run.record, run.skipped);
+            let bound = self.dusts_first(id, (span, run.known.clone()), held);
+            if bound.is_some() {
+                return Ok(bound);
+            }
+        }
+        let taken = taken?;
         let (DisplayLookup::Rows, Some(taken), Some(bound), Some(writers)) =
             (lookup, record(taken), record(bound), run.writers)
         else {
             return Err(NotNoted::NoHolder);
         };
+        let unsure = self.dusted.as_ref().is_none_or(|dusted| dusted.unsure);
         let (mut letters, mut reference) = (false, false);
         for writer in &writers.writers {
             if let FoundWriter::Sam {
@@ -1670,7 +1741,7 @@ impl FoundShown {
         let same = !letters
             || !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
         // Where the masks are not DUST's alone, LOSAT does not tell which of the two NCBI shows.
-        if taken.length != bound.length || !same || reference && dusted.unsure {
+        if taken.length != bound.length || !same || reference && unsure {
             return Err(NotNoted::NoHolder);
         }
         Ok(reference.then_some(holder))

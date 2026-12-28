@@ -1693,7 +1693,6 @@ impl AddedHandles {
 /// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
 /// lookup of [`ScopeIndex::finds`] in a data source of that one Bioseq), before the exact rule of
 /// a weak pair ([`loaded_find`] decides what the scope gets).
-#[cfg(test)]
 pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     scope_find_keys(held, id) != KeysFind::None
 }

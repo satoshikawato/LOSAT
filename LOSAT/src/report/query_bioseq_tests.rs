@@ -11153,11 +11153,29 @@ fn a_query_kept_apart_is_written_where_its_id_is_the_first_ones() {
         assert_eq!(of(second, &one, table(), false, true), "!", "{one}");
         assert_eq!(of(second, &one, sam(), false, false), "!", "{one}");
         assert_eq!(of(second, &one, sam(), false, true), "1", "{one}");
+        // DUST binds the ids of one accession and version, whatever their names, to the first that it
+        // masks.
         let dusted = format!("*{one}");
-        // DUST binds an id by its accession alone, never by a name.
-        let wanted = if second == own { "0" } else { "!" };
-        let dusts = of(second, &dusted, table(), false, false);
-        assert_eq!(dusts, wanted, "{dusted}");
+        assert_eq!(of(second, &dusted, table(), false, false), "0", "{dusted}");
+        let dusted = two(first, &format!("*{second}"), " ");
+        assert_eq!(of(second, &dusted, table(), false, false), "!", "{dusted}");
+    }
+    // Neither query has the sequence's id, so that NCBI takes one of the two names by the memory
+    // address, but where DUST bound both to the first (probe `ord4.py` of h/lead149/QLU).
+    for sequence in ["gb|KCW91010.1|", "gb|KCW91010|"] {
+        for (batches, wanted) in [
+            ("*gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA", "0"),
+            ("gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA", "!"),
+            ("gb|KCW91010.1|KCNB *gb|KCW91010.1|KCNA", "!"),
+            // Another handle tree, which DUST does not bind.
+            (
+                "*gb|KCW91010.1|KCNB gb|KCW91010.1|KCNA emb|KCW91010.1|KCNC ref|KCW91010.1|KCNA",
+                "!",
+            ),
+        ] {
+            let found = found_by_batch((sequence, batches), table(), (false, false, false));
+            assert_eq!(found, wanted, "{sequence}: {batches}");
+        }
     }
 }
 

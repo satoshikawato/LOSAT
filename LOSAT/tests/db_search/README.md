@@ -4682,6 +4682,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   masks, so that it takes the ids of both; `qnn_apart_dust_names.fna`: so with the names `KCNB` and `KCNA`;
   `qnn_apart_dust_disp.fna`: so for the display ID of `sn_sevd.fa` (`gb|AAQ00004.1|NMX`, then `gb|AAQ00004.1|`), as a
   `-subject` record and as a database sequence (rows `db.qlo.bn.sub.apart.dust.f17sq`, `db.qlo.bn.apart.dust.disp.{f0,f17sq}`).
+  `qnn_dust_disp_{three,rep,among}.fna`: the pair with a third query of `gb|AAQ00004.1|`, with the first twice, and between two
+  queries `gb|KCW91010.1|` of 200 bases (rows `db.qlo.bn.apart.dust.disp.{three.f3,rep.f4,among.f0}`).
   `qnn_apart_within.fna`: bases 1-360 and 1-240, of which the default table shows neither names nor lengths (row
   `db.qlo.bn.apart.within.f6`).
   `qpp_apart_after.faa`, `qnn_apart_after.fna`: `lcl|kco1 own`, found for the sequence `lcl|kco1`, then the two with the
@@ -4696,6 +4698,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   skips it), `gb|KCW91004.1|KCNA first` (all of them), `gb|KCW91004.1| second` (40 random residues, then residues 41-120) and
   `lcl|o other`, in query batches of one: every description line writes the first record's title, and LOSAT would show the
   second query of the accession as the first (row `db.qlo.bp.sub.latepair.f2.reject`).
+- `qnn_skipdisp_pair.fna`: `gb|AAQ00004| skipped` (the first 24 bases of `sn_sevd.fa`, whose display ID it has; `-query_loc 31-200`
+  skips it), `lcl|x reports` (its first 240) and the two queries `gb|KCW91010.1|KCNA first` and `gb|KCW91010.1| second` (bases 1-240
+  and 121-330 of the record `gb|KCW91010.1|` of `../x76/kcn.fa`), of which LOSAT would show the second as the first (row
+  `db.qlo.bn.sub.skipdisp.pair.f0.reject`).
 - `qnn_girep.fna`: `gi|91011|gb|AAQ00004.1| first` and `gi|91011| second` (bases 1-260 and 1-200 of `sn_sevd.fa`): NCBI finds
   the first for the ID of the second, so SAM names both queries `AAQ00004.1` (row `db.qlo.bn.sam.girep.f17`).
 - `sn_ver.fa`: the letters of `sn_sevd.fa` as `>gi|91011|gb|AAQ00004.1| subject with a version`. `qnn_names_bound.fna`:

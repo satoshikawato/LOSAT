@@ -141,8 +141,8 @@ standard error. The signal comes for each output that fails on its own,
 whether or not some of its chunks were sent, and for each output of a search that fails in a run of
 two searches, and the run goes on with the other outputs. These signals are the only sign of an
 output that could not be written: an empty stream is not one (outfmt 6 of a search without hits is
-empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required third argument
-(`new RunOutputReceiver(port, onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
+empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required second argument
+(`new RunOutputReceiver(onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
 of that output, whose error is at `error`: `'diagnostics'`, `'logfile'` or `'nowhere'`), and
 `RunOutputMessage` has a `discard` variant for it.
 

@@ -15,7 +15,8 @@ const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gzip', sh
 const scope = {
   posted: [] as LoaderAnswer[],
   refuse: 0,
-  onmessage: null as ((event: MessageEvent<LoaderCommand>) => void) | null,
+  onmessage: null as ((event: MessageEvent<LoaderCommand | null>) => void) | null,
+  onmessageerror: null as (() => void) | null,
   postMessage(message: LoaderAnswer): void {
     if (this.refuse > 0) {
       this.refuse -= 1;
@@ -69,6 +70,13 @@ describe("the module loader's worker", () => {
     loadReactor.mockResolvedValue({ module: {} as WebAssembly.Module, artifact: {} });
     scope.refuse = 1;
     expect(await ask()).toEqual({ type: 'checked' });
+  });
+
+  it('answers `checked` to a command that it cannot read, as either event', () => {
+    scope.onmessageerror?.();
+    scope.onmessage?.({ data: null } as MessageEvent<null>);
+    expect(scope.posted).toEqual([{ type: 'checked' }, { type: 'checked' }]);
+    expect(loadReactor).not.toHaveBeenCalled();
   });
 
   it("posts a failed load's name and message, so that an UnavailableError stays one on the page", async () => {

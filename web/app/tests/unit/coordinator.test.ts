@@ -542,6 +542,32 @@ describe('Coordinator', () => {
     });
   }
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the Data worker did what it was asked and its answer was lost (rpc.ts): the failed
+  // run's outputs stayed stored until the tab closed.
+  it.each(['openRun', 'commitRun'] as const)('keeps nothing stored of a search whose %s was answered but the answer lost', async (method) => {
+    const engine = new ManualEngine();
+    let openRun!: DataGateway['openRun'];
+    const { coordinator, store } = setup(engine, (inner) => {
+      openRun = inner.openRun.bind(inner);
+      const call = (inner[method] as (...args: unknown[]) => Promise<unknown>).bind(inner);
+      (inner as unknown as Record<string, unknown>)[method] = async (...args: unknown[]) => {
+        await call(...args);
+        throw new Error('the answer was lost');
+      };
+      return inner;
+    });
+    const runId = (await coordinator.enqueue(request)).runId!;
+    if (method === 'commitRun') {
+      await waitFor(coordinator, runId, 'running');
+      engine.finish(runId);
+    }
+    await waitFor(coordinator, runId, 'failed');
+    await tick();
+    expect(store.usage()).toBe(0);
+    // Its id is free again: neither a staged nor a committed run holds it.
+    await expect(openRun(runId, [6])).resolves.toBeDefined();
+  });
+
   it('cancels a tool run at once while its outputs are being staged; the outputs staged later are deleted, and the next run starts', async () => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));

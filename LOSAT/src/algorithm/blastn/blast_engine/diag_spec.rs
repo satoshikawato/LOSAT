@@ -121,14 +121,15 @@
 //! decisions are the one-thread ones either way.
 //!
 //! The memory it takes, beside the chains (`Packed`): a sequence with a hit hands over one block of
-//! 40 bytes, 8 bytes for each of its chunks (a hard range is one) and 4 for each bucket that a
-//! chunk's hits touched (at most 512; 12 for a bucket with thousands of cells or a scan that
-//! stepped back, `BucketWords`: 2 KiB per chunk, 6 KiB when every bucket is such a one); nothing
-//! per hit. Its entry in the block's list of results is 56 bytes (32 without the hand-over). A
-//! chunk without a hit passes with any length and only moves the offset, so of the sequences
-//! without a hit only the chunks' lengths are kept, 4 bytes each, with the next record of the same
-//! worker's block or, after the last one, with the block (`Searched::before`, `end_of_block`). The
-//! blocks of a database count all of it within their bound (`x_waiting_bytes`).
+//! 40 bytes, 8 bytes for each of its chunks (a hard range is one) and at most 4 for each bucket that
+//! a chunk's hits touched (at most 512; the buckets with one cell and no reach share 4 for up to 16
+//! of them; 12 for a bucket with thousands of cells or a scan that stepped back, `BucketWords`: 2
+//! KiB per chunk, 6 KiB when every bucket is such a one); nothing per hit. Its entry in the block's
+//! list of results is 56 bytes (32 without the hand-over). A chunk without a hit passes with any
+//! length and only moves the offset, so of the sequences without a hit only the chunks' lengths are
+//! kept, 4 bytes each, with the next record of the same worker's block or, after the last one, with
+//! the block (`Searched::before`, `end_of_block`). The blocks of a database count all of it within
+//! their bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -203,21 +204,19 @@ const DEAD_DIAG: i32 = i32::MIN;
 const DEAD_LEVEL: i32 = i32::MIN / 2;
 
 /// A bucket of a table searched without the history.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct SpecBucket {
     /// The last cell of its chain (0: none), the cells the chunk made, and its reach over the runs
     /// that count (`u32::MAX`: the scan stepped back into a closed run).
     tail: u32,
     made: u32,
     reach: u32,
-    /// The open run: the cells made before it, and its reach.
+    /// The cells made before the open run.
     run_made: u32,
-    run_reach: u32,
-    /// The largest level written in the chunk, and at the end of the last closed run.
+    /// The largest level written in the chunk (`i32::MAX` before the chunk's first insert, which so
+    /// is past no level), and at the end of the last closed run.
     max_level: i32,
     closed_level: i32,
-    /// Whether the chunk touched it.
-    seen: bool,
 }
 
 impl SpecBucket {
@@ -226,20 +225,17 @@ impl SpecBucket {
         made: 0,
         reach: 0,
         run_made: 0,
-        run_reach: 0,
-        max_level: i32::MIN,
+        max_level: i32::MAX,
         closed_level: i32::MIN,
-        seen: false,
     };
 
-    /// The end of the open run, which counts when its reach is above the cells it started with.
-    fn close_run(&mut self) {
-        if self.run_reach > self.run_made {
-            self.reach = self.reach.max(self.run_reach);
+    /// The last writable cell of an insert, of rank `rank` (0 for an insert with one writable cell),
+    /// in the open run, which counts when it is above the cells the run started with.
+    #[inline]
+    fn reaches(&mut self, rank: u32) {
+        if rank > self.run_made {
+            self.reach = self.reach.max(rank);
         }
-        self.run_made = self.made;
-        self.run_reach = 0;
-        self.closed_level = self.max_level;
     }
 }
 
@@ -248,8 +244,6 @@ pub(super) struct Spec {
     buckets: Vec<SpecBucket>,
     /// The buckets the chunk touched.
     touched: Vec<u16>,
-    /// The word's length (`1 - window_size` of the inserts, module doc).
-    word: i32,
     /// The largest `closed_level` of the buckets: no hit at it or after is below a closed run.
     closed_level: i32,
     /// What the chunk added to the search's counters, which a search again would count a second
@@ -266,7 +260,6 @@ impl Spec {
         Self {
             buckets: vec![SpecBucket::NEW; DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
-            word: 0,
             closed_level: i32::MIN,
             counts: ChunkCounts::default(),
             found: Searched::default(),
@@ -287,26 +280,39 @@ impl Spec {
         }
     }
 
-    /// The insert of a hit of the bucket at `s_off_pos`, before it writes `level`: the bucket is
-    /// touched, and the open run ends when the hit is past every level by a word's length (module
-    /// doc, item 5). Whether it ended: then every cell of the bucket is writable.
+    /// The insert of a hit of the bucket at `s_off_pos`, before it writes `level`: when the hit is
+    /// past every level of the bucket by a word's length (`word`), the open run ends (module doc,
+    /// item 5). Whether it ended: then every cell of the bucket is writable. An insert that ends no
+    /// run changes nothing here (`goes_on`).
     #[inline(always)]
-    fn at_insert(&mut self, bucket: usize, s_off_pos: i32, level: i32) -> bool {
+    fn ends_run(&mut self, bucket: usize, s_off_pos: i32, level: i32, word: i32) -> bool {
         let b = &mut self.buckets[bucket];
-        if !b.seen {
-            b.seen = true;
-            self.touched.push(bucket as u16);
+        let past = s_off_pos - word >= b.max_level;
+        if past {
+            b.run_made = b.made;
+            b.closed_level = b.max_level;
+            self.closed_level = self.closed_level.max(b.max_level);
+            // (The level written is at least `s_off_pos`: module doc, the one-hit decisions.)
+            debug_assert!(level >= b.max_level);
+            b.max_level = level;
         }
-        let past =
-            b.max_level > b.closed_level && s_off_pos >= b.max_level.saturating_add(self.word);
+        past
+    }
+
+    /// An insert that ends no run, before it writes `level`: the bucket is touched, or its open run
+    /// goes on.
+    #[inline(always)]
+    fn goes_on(&mut self, bucket: usize, s_off_pos: i32, level: i32) {
+        let b = &mut self.buckets[bucket];
+        if b.max_level == i32::MAX {
+            b.max_level = level;
+            self.touched.push(bucket as u16);
+            return;
+        }
         if s_off_pos < b.closed_level {
             b.reach = u32::MAX;
-        } else if past {
-            b.close_run();
-            self.closed_level = self.closed_level.max(b.closed_level);
         }
         b.max_level = b.max_level.max(level);
-        past
     }
 }
 
@@ -457,8 +463,11 @@ pub(super) struct BucketHistory {
     pub(super) reach: u32,
 }
 
-/// The `BucketHistory` of the buckets each chunk touched, chunk after chunk, in one word each while
-/// they wait for the hand-over: the bucket in the low `BUCKET_BITS`, the cells made in the next
+/// The `BucketHistory` of the buckets each chunk touched, chunk after chunk, in words while they
+/// wait for the hand-over. The buckets with one cell made and no reach (most of them: they pass
+/// with any length) share a word for each `GROUP` neighbours that has one: the buckets as bits in
+/// the low `GROUP` bits, the group's number after them, and `ONES` for the reach. Every other
+/// bucket has a word of its own: the bucket in the low `BUCKET_BITS`, the cells made in the next
 /// `MADE_BITS`, the reach in the rest. A bucket whose cells or reach need more has `WIDE` for its
 /// reach, and two words follow, its cells made and its reach.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -466,26 +475,79 @@ struct BucketWords(Vec<u32>);
 
 const BUCKET_BITS: u32 = DIAGHASH_NUM_BUCKETS.trailing_zeros();
 const _: () = assert!(DIAGHASH_NUM_BUCKETS.is_power_of_two() && BUCKET_BITS + MADE_BITS < 32);
-const MADE_BITS: u32 = 11;
-/// The largest reach a word has room for.
+const MADE_BITS: u32 = 12;
+/// The two largest reaches a word has room for.
 const WIDE: u32 = u32::MAX >> (BUCKET_BITS + MADE_BITS);
+const ONES: u32 = WIDE - 1;
+/// The buckets of a group and the groups.
+const GROUP: usize = u16::BITS as usize;
+const GROUPS: usize = DIAGHASH_NUM_BUCKETS / GROUP;
+const _: () = assert!(DIAGHASH_NUM_BUCKETS % GROUP == 0 && GROUPS <= u32::BITS as usize);
+const _: () = assert!(GROUPS << GROUP <= 1 << (BUCKET_BITS + MADE_BITS));
+
+/// What a word of `BucketWords` (with the two that can follow it) says.
+enum Buckets {
+    /// Bucket `i` of `group` has one cell made and no reach for each bit `i` of `bits`.
+    Ones { group: usize, bits: u16 },
+    /// One bucket.
+    One(BucketHistory),
+}
+
+/// The set bits of `bits`, from the lowest.
+#[inline(always)]
+fn bits_of(mut bits: u32) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let i = bits.trailing_zeros();
+        bits &= bits.wrapping_sub(1);
+        (i < u32::BITS).then_some(i as usize)
+    })
+}
+
+/// The buckets of a chunk with one cell made and no reach, on their way to `BucketWords`.
+struct OnesOfChunk {
+    bits: [u16; GROUPS],
+    /// The groups that have one.
+    groups: u32,
+}
+
+impl OnesOfChunk {
+    const NONE: Self = Self {
+        bits: [0; GROUPS],
+        groups: 0,
+    };
+
+    #[inline(always)]
+    fn add(&mut self, bucket: u16) {
+        let group = bucket as usize / GROUP;
+        self.bits[group] |= 1 << (bucket as usize % GROUP);
+        self.groups |= 1 << group;
+    }
+}
 
 impl BucketWords {
+    #[inline]
+    fn push_ones(&mut self, ones: &OnesOfChunk) {
+        for group in bits_of(ones.groups) {
+            let word = u32::from(ones.bits[group]) | ((group as u32) << GROUP);
+            self.0.push(word | (ONES << (BUCKET_BITS + MADE_BITS)));
+        }
+    }
+
     #[inline]
     fn push(&mut self, b: BucketHistory) {
         let word = |made: u32, reach: u32| {
             u32::from(b.bucket) | (made << BUCKET_BITS) | (reach << (BUCKET_BITS + MADE_BITS))
         };
-        if b.made >> MADE_BITS == 0 && b.reach < WIDE {
+        if b.made >> MADE_BITS == 0 && b.reach < ONES {
             self.0.push(word(b.made, b.reach));
         } else {
             self.0.extend([word(0, WIDE), b.made, b.reach]);
         }
     }
 
-    /// The histories in the words from `start` to `end`, which are ends of pushes.
+    /// What the words from `start` to `end`, which are ends of pushes, say.
     #[inline]
-    fn between(&self, start: usize, end: usize) -> impl Iterator<Item = BucketHistory> + '_ {
+    fn between(&self, start: usize, end: usize) -> impl Iterator<Item = Buckets> + '_ {
         let mut words = self.0[start..end].iter().copied();
         std::iter::from_fn(move || {
             let word = words.next()?;
@@ -493,14 +555,19 @@ impl BucketWords {
             let reach = word >> (BUCKET_BITS + MADE_BITS);
             let (made, reach) = if reach == WIDE {
                 (words.next()?, words.next()?)
+            } else if reach == ONES {
+                return Some(Buckets::Ones {
+                    group: (word >> GROUP) as usize % GROUPS,
+                    bits: word as u16,
+                });
             } else {
                 ((word >> BUCKET_BITS) & ((1 << MADE_BITS) - 1), reach)
             };
-            Some(BucketHistory {
+            Some(Buckets::One(BucketHistory {
                 bucket,
                 made,
                 reach,
-            })
+            }))
         })
     }
 }
@@ -552,6 +619,23 @@ pub(super) struct Searched {
 impl Searched {
     /// The buckets that the sequence's chunk `i` touched; none for a chunk it does not have.
     fn buckets_of(&self, i: usize) -> impl Iterator<Item = BucketHistory> + '_ {
+        self.words_of(i).flat_map(|buckets| {
+            let (ones, one) = match buckets {
+                Buckets::Ones { group, bits } => ((group, bits), None),
+                Buckets::One(b) => ((0, 0), Some(b)),
+            };
+            let ones = bits_of(ones.1.into()).map(move |i| BucketHistory {
+                bucket: (ones.0 * GROUP + i) as u16,
+                made: 1,
+                reach: 0,
+            });
+            ones.chain(one)
+        })
+    }
+
+    /// `buckets_of`, the buckets with one cell made and no reach by groups.
+    #[inline]
+    fn words_of(&self, i: usize) -> impl Iterator<Item = Buckets> + '_ {
         let end = |chunk: Option<&ChunkEnd>| chunk.map_or(0, |chunk| chunk.buckets_end as usize);
         let start = end(i.checked_sub(1).and_then(|before| self.chunks.get(before)));
         self.buckets
@@ -760,6 +844,9 @@ impl super::database::XWaitingBytes for HandOver {
 #[derive(Clone, Debug)]
 pub(super) struct ChainLengths {
     len: Vec<u32>,
+    /// Buckets whose length is known to be above 0, by groups as in `BucketWords`: one that is
+    /// missing here only costs a look at `len`.
+    some: [u16; GROUPS],
     offset: i32,
     window: i32,
 }
@@ -769,9 +856,17 @@ impl ChainLengths {
     pub(super) fn new(window: i32) -> Self {
         Self {
             len: vec![0; DIAGHASH_NUM_BUCKETS],
+            some: [0; GROUPS],
             offset: window,
             window,
         }
+    }
+
+    /// `other`'s lengths and offset, in this one's buffer.
+    fn set_to(&mut self, other: &Self) {
+        self.len.copy_from_slice(&other.len);
+        self.some = other.some;
+        self.offset = other.offset;
     }
 
     #[cfg(test)]
@@ -784,6 +879,7 @@ impl ChainLengths {
     pub(super) fn of_table(table: &DiagHashTable) -> Self {
         let mut lengths = Self {
             len: vec![0; DIAGHASH_NUM_BUCKETS],
+            some: [0; GROUPS],
             offset: table.offset,
             window: table.window,
         };
@@ -795,19 +891,34 @@ impl ChainLengths {
     /// every bucket's reach is at most its length, with the lengths after it; `false` (lengths
     /// unchanged) when not. The caller then ends the chunk (`end_chunk`) with its length.
     fn take(&mut self, found: &Searched, i: usize) -> bool {
-        let passes = |b: BucketHistory| b.reach <= self.len[b.bucket as usize];
-        if !found.buckets_of(i).all(passes) {
+        let passes = |b: Buckets| match b {
+            Buckets::Ones { .. } => true,
+            Buckets::One(b) => b.reach <= self.len[b.bucket as usize],
+        };
+        if !found.words_of(i).all(passes) {
             return false;
         }
-        for b in found.buckets_of(i) {
-            let len = &mut self.len[b.bucket as usize];
-            *len = (*len).max(b.made);
+        for b in found.words_of(i) {
+            match b {
+                Buckets::Ones { group, bits } => {
+                    for i in bits_of(u32::from(bits & !self.some[group])) {
+                        let len = &mut self.len[group * GROUP + i];
+                        *len = (*len).max(1);
+                    }
+                    self.some[group] |= bits;
+                }
+                Buckets::One(b) => {
+                    let len = &mut self.len[b.bucket as usize];
+                    *len = (*len).max(b.made);
+                }
+            }
         }
         true
     }
 
     /// The lengths after a chunk searched on the one-thread table (`begin_exact`): its chains'.
     pub(super) fn take_table(&mut self, table: &DiagHashTable) {
+        self.some = [0; GROUPS];
         for (bucket, len) in self.len.iter_mut().enumerate() {
             let mut n = 0;
             let mut index = table.backbone[bucket];
@@ -826,6 +937,7 @@ impl ChainLengths {
         if self.offset >= i32::MAX / 4 {
             self.offset = self.window;
             self.len.fill(0);
+            self.some = [0; GROUPS];
         } else {
             self.offset = self.offset.saturating_add(subject_len as i32 + self.window);
         }
@@ -893,14 +1005,12 @@ impl OrdinalCheck {
         // A chunk that does not pass leaves the lengths as they were at its start, so only a
         // sequence of more than one chunk needs the lengths before it.
         if found.chunks.len() > 1 {
-            self.before.len.copy_from_slice(&self.lengths.len);
-            self.before.offset = self.lengths.offset;
+            self.before.set_to(&self.lengths);
         }
         for (i, chunk) in found.chunks.iter().enumerate() {
             if !self.lengths.take(&found, i) {
                 if i > 0 {
-                    self.lengths.len.copy_from_slice(&self.before.len);
-                    self.lengths.offset = self.before.offset;
+                    self.lengths.set_to(&self.before);
                 }
                 return Err(Box::new(found));
             }
@@ -1165,18 +1275,23 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("end_spec on a table that is not searched without the history");
-        spec.found.buckets.0.reserve(spec.touched.len());
+        let mut ones = OnesOfChunk::NONE;
         for bucket in spec.touched.drain(..) {
             let b = &mut spec.buckets[bucket as usize];
-            b.close_run();
-            spec.found.buckets.push(BucketHistory {
-                bucket,
-                made: b.made,
-                reach: b.reach,
-            });
+            let (made, reach) = (b.made, b.reach);
             *b = SpecBucket::NEW;
             self.backbone[bucket as usize] = 0;
+            if (made, reach) == (1, 0) {
+                ones.add(bucket);
+            } else {
+                spec.found.buckets.push(BucketHistory {
+                    bucket,
+                    made,
+                    reach,
+                });
+            }
         }
+        spec.found.buckets.push_ones(&ones);
         spec.closed_level = i32::MIN;
         self.occupancy = 1;
     }
@@ -1263,10 +1378,6 @@ impl DiagHashTable {
     }
 
     /// Whether the table is searched without the history (`begin_spec`).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
     pub(super) fn is_spec(&self) -> bool {
         self.spec.is_some()
     }
@@ -1338,8 +1449,20 @@ impl DiagHashTable {
     /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the
     /// largest level rejects the hits that are not looked at. `level` itself on any other table,
     /// after one test.
+    ///
+    /// `HISTORY`: the table has the history (`is_spec` is false), which the caller asked once for all
+    /// its hits: no test.
     #[inline(always)]
-    pub(super) fn decided(&mut self, diag: i32, s_off_pos: i32, level: i32) -> i32 {
+    pub(super) fn decided<const HISTORY: bool>(
+        &mut self,
+        diag: i32,
+        s_off_pos: i32,
+        level: i32,
+    ) -> i32 {
+        if HISTORY {
+            debug_assert!(self.spec.is_none());
+            return level;
+        }
         if let Some(spec) = self.spec.as_deref_mut() {
             if let Some(verify) = spec.verify.as_deref_mut() {
                 return verify.decided(diag, s_off_pos, level);
@@ -1349,6 +1472,37 @@ impl DiagHashTable {
             }
         }
         level
+    }
+
+    /// The insert on a table searched without the history when it ends the bucket's open run (most
+    /// inserts of short words do, after the bucket's first): every cell of the bucket is writable
+    /// and the last one's rank does not count (module doc, item 5), so the first is written without
+    /// a walk. `false`, with nothing done, for any other insert and in the second scan, which
+    /// `insert_spec` makes.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn insert_past_run(
+        &mut self,
+        bucket: usize,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+        s_off: i32,
+        window_size: i32,
+    ) -> bool {
+        let Some(spec) = self.spec.as_deref_mut() else {
+            return false;
+        };
+        if spec.verify.is_some() || !spec.ends_run(bucket, s_off, level, 1 - window_size) {
+            return false;
+        }
+        let cell = &mut self.chain[self.backbone[bucket] as usize];
+        cell.diag = diag;
+        cell.level = level;
+        cell.hit_len = hit_len;
+        cell.hit_saved = hit_saved;
+        true
     }
 
     /// `insert_inl`'s statements on a table searched without the history: the same cell is written
@@ -1372,8 +1526,10 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
-        spec.word = 1 - window_size;
-        let all_writable = spec.at_insert(bucket, s_off, level);
+        let all_writable = spec.ends_run(bucket, s_off, level, 1 - window_size);
+        if !all_writable {
+            spec.goes_on(bucket, s_off, level);
+        }
         if let Some(verify) = spec.verify.as_deref_mut() {
             verify.chains[bucket].insert(diag, level, s_off, window_size);
         }
@@ -1401,7 +1557,7 @@ impl DiagHashTable {
         }
         if first != 0 {
             let b = &mut spec.buckets[bucket];
-            b.run_reach = b.run_reach.max(last_rank);
+            b.reaches(last_rank);
             let cell = &mut self.chain[first as usize];
             cell.diag = diag;
             cell.level = level;

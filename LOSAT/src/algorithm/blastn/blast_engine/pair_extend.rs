@@ -482,7 +482,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             .unwrap_or((0, 0, false));
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
             // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
-            let level = diag_hash.decided(
+            let level = diag_hash.decided::<false>(
                 diag as i32,
                 (s_ext_start + diag_offset as usize) as i32,
                 level,

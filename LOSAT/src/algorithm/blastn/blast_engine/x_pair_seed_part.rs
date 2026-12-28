@@ -222,7 +222,7 @@ impl PartOut {
 /// A fold's insert (`DiagHashTable::insert_memo`; with `LEAN`, LOSAT_X_FOLDLEAN, the same statements
 /// inlined, `insert_inl`). Without `MEMO` the table has no memo (LOSAT_X_DIAGLV2) and the insert
 /// does not test for one: `insert_plain`, the statements before that switch (with `LEAN` inlined,
-/// `insert_inl::<false>`). With partitions (`PT`) it also records
+/// `insert_inl` without `MEMO`). With partitions (`PT`) it also records
 /// the diagonal's bucket and, when the insert appended a cell, the seed's key with the cell's
 /// number in the partition's table.
 #[cfg(all(
@@ -283,7 +283,7 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
         );
         let occupancy = hash.occupancy;
         if LEAN {
-            hash.insert_inl::<MEMO>(diag, level, hit_len, hit_saved, s_off, window_size);
+            hash.insert_inl::<MEMO, false>(diag, level, hit_len, hit_saved, s_off, window_size);
         } else if MEMO {
             hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
         } else {
@@ -300,7 +300,7 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
             out.appends.push((key, occupancy));
         }
     } else if LEAN {
-        hash.insert_inl::<MEMO>(diag, level, hit_len, hit_saved, s_off, window_size);
+        hash.insert_inl::<MEMO, false>(diag, level, hit_len, hit_saved, s_off, window_size);
     } else if MEMO {
         hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
     } else {

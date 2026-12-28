@@ -289,12 +289,12 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
 /// word has room for; a history that fits takes one word.
 #[test]
 fn bucket_words_keep_every_history() {
-    let (made, reach) = (1 << MADE_BITS, WIDE);
+    let (made, reach) = (1 << MADE_BITS, ONES);
     let mut all = Vec::new();
     let mut words = BucketWords::default();
     for bucket in [0, 1, 300, DIAGHASH_NUM_BUCKETS as u16 - 1] {
         for made in [0, 1, made - 1, made, u32::MAX] {
-            for reach in [0, 1, reach - 1, reach, reach + 1, u32::MAX] {
+            for reach in [0, 1, reach - 1, reach, WIDE, WIDE + 1, u32::MAX] {
                 let history = BucketHistory {
                     bucket,
                     made,
@@ -302,16 +302,86 @@ fn bucket_words_keep_every_history() {
                 };
                 let before = words.0.len();
                 words.push(history);
-                let fits = made < 1 << MADE_BITS && reach < WIDE;
+                let fits = made < 1 << MADE_BITS && reach < ONES;
                 assert_eq!(words.0.len() - before, if fits { 1 } else { 3 });
-                let last: Vec<_> = words.between(before, words.0.len()).collect();
-                assert_eq!(last, [history]);
+                assert_eq!(histories(&words, before), [history]);
                 all.push(history);
             }
         }
     }
-    let read: Vec<_> = words.between(0, words.0.len()).collect();
-    assert_eq!(read, all);
+    assert_eq!(histories(&words, 0), all);
+}
+
+/// The histories in `words` from word `start` on, bucket by bucket (`Searched::buckets_of`).
+fn histories(words: &BucketWords, start: usize) -> Vec<BucketHistory> {
+    let ends = [start, words.0.len()].map(|end| ChunkEnd {
+        len: 0,
+        buckets_end: end as u32,
+    });
+    let found = Searched {
+        chunks: ends.to_vec(),
+        buckets: words.clone(),
+        ..Searched::default()
+    };
+    found.buckets_of(1).collect()
+}
+
+/// The buckets with one cell made and no reach share a word per group, and come back each as one,
+/// beside the words of other buckets; the lengths after the check are those of one at a time.
+#[test]
+fn buckets_with_one_cell_share_words() {
+    let last = DIAGHASH_NUM_BUCKETS as u16 - 1;
+    for (buckets, taken) in [
+        (vec![0u16], 1),
+        (vec![0, 1, 15], 1),
+        (vec![15, 16, 300, 303, last], 4),
+        ((0..=last).collect::<Vec<_>>(), GROUPS),
+    ] {
+        let mut ones = OnesOfChunk::NONE;
+        buckets.iter().for_each(|&bucket| ones.add(bucket));
+        let mut words = BucketWords::default();
+        words.push(BucketHistory {
+            bucket: 5,
+            made: 3,
+            reach: 2,
+        });
+        words.push_ones(&ones);
+        assert_eq!(words.0.len(), 1 + taken);
+        let one = |&bucket: &u16| BucketHistory {
+            bucket,
+            made: 1,
+            reach: 0,
+        };
+        assert!(histories(&words, 1).into_iter().eq(buckets.iter().map(one)));
+        let found = Searched {
+            chunks: vec![ChunkEnd {
+                len: 9,
+                buckets_end: words.0.len() as u32,
+            }],
+            buckets: words,
+            ..Searched::default()
+        };
+        let mut check = ChainLengths::new(0);
+        assert!(!check.take(&found, 0), "a reach of 2 on an empty chain");
+        check.len[5] = 2;
+        for _ in 0..2 {
+            assert!(check.take(&found, 0));
+            for bucket in 0..=last {
+                let want = match bucket {
+                    5 => 3,
+                    _ => u32::from(buckets.contains(&bucket)),
+                };
+                assert_eq!(check.chain_len(bucket as usize), want, "{bucket}");
+            }
+        }
+        // An emptied table forgets them (blast_extend.c:174-179).
+        check.offset = i32::MAX;
+        check.end_chunk(9);
+        assert!(check.len.iter().all(|&len| len == 0));
+        check.len[5] = 2;
+        assert!(check.take(&found, 0));
+        assert_eq!(check.chain_len(buckets[0] as usize), 1);
+    }
 }
 
 /// A second scan that meets other chunks than the first search handed over does not stand.

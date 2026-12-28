@@ -180,6 +180,16 @@ fn extend_seed(
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
 pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
+    if state.diag_hash.is_spec() {
+        scan_na_lookup_of::<false>(x, state)
+    } else {
+        scan_na_lookup_of::<true>(x, state)
+    }
+}
+
+/// `scan_na_lookup`, with `HISTORY` on a table that has the one-thread history (every table at one
+/// thread): its hits do not ask for it (`diag_spec.rs`).
+fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
     let &NaScanInputs {
         scan,
         search_seq_packed,
@@ -387,7 +397,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     // No NCBI counterpart: on a table searched without the one-thread history the
                     // hit is noted for the check in ordinal order (`diag_spec.rs`; one test when
                     // off).
-                    let level = diag_hash.decided(
+                    let level = diag_hash.decided::<HISTORY>(
                         diag as i32,
                         (kmer_start + diag_offset as usize) as i32,
                         level,
@@ -485,7 +495,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                             hit_len_array[diag_idx] = (s_end_pos - s_off_pos) as u8;
                         }
                     } else if !use_array_indexing {
-                        diag_hash.insert_plain(
+                        diag_hash.insert_of::<HISTORY>(
                             diag as i32,
                             s_end_pos as i32,
                             (s_end_pos - s_off_pos) as i32,
@@ -596,7 +606,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         }
                     } else if !use_array_indexing {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-                        diag_hash.insert_plain(
+                        diag_hash.insert_of::<HISTORY>(
                             diag as i32,
                             s_end_pos as i32,
                             if hit_ready {
@@ -659,7 +669,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     }
                 } else if !use_array_indexing {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-                    diag_hash.insert_plain(
+                    diag_hash.insert_of::<HISTORY>(
                         diag as i32,
                         ungapped_s_end_pos as i32,
                         0,

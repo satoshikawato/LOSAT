@@ -919,7 +919,7 @@ struct DiagHashTable {
     // the cells only from a dc-megablast strips stage's `x_lv2_reset` to the end of that stage
     // (and on a new or cleared table): the inserts of the reference fold (`insert_plain`) do not
     // keep it, so only that stage's folds may read it (`retrieve_below::<true>`) or keep it
-    // (`insert_memo`, `insert_inl::<true>`).
+    // (`insert_memo`, `insert_inl` with `MEMO`).
     x_last: Vec<x_diag_lv::LvLast>,
     // Debug builds only (LOSAT_X_DIAGLV2): whether `x_last` is the memo of the cells (set by
     // `new`, the clear and `x_lv2_reset`, ended by an insert that does not keep a memo the table
@@ -977,7 +977,7 @@ impl DiagHashTable {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
     // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
     // valid from the stage's `x_lv2_reset`): the statements of `insert_plain` and the memo's
-    // upkeep (`insert_inl::<true>`).
+    // upkeep (`insert_inl` with `MEMO`).
     fn insert_memo(
         &mut self,
         diag: i32,
@@ -987,7 +987,7 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<true>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<true, false>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
@@ -1008,16 +1008,49 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
+    }
+
+    /// `insert_plain` on a table that has the one-thread history (`is_spec` is false).
+    #[inline(never)]
+    fn insert_history(
+        &mut self,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+        s_off: i32,
+        window_size: i32,
+    ) -> bool {
+        self.insert_inl::<false, true>(diag, level, hit_len, hit_saved, s_off, window_size)
+    }
+
+    /// `insert_plain`, or with `HISTORY` `insert_history`: a scan asks once for all its hits.
+    #[inline(always)]
+    fn insert_of<const HISTORY: bool>(
+        &mut self,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+        s_off: i32,
+        window_size: i32,
+    ) -> bool {
+        if HISTORY {
+            self.insert_history(diag, level, hit_len, hit_saved, s_off, window_size)
+        } else {
+            self.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size)
+        }
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// The body of `insert_memo` (`MEMO`) and `insert_plain`, inlined into its caller; the strips fold
     /// of dc-megablast inlines it with LOSAT_X_FOLDLEAN (`x_pair_seed_disc.rs` `fold_two_hit`).
-    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept.
+    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
+    /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
-    pub(super) fn insert_inl<const MEMO: bool>(
+    pub(super) fn insert_inl<const MEMO: bool, const HISTORY: bool>(
         &mut self,
         diag: i32,
         level: i32,
@@ -1058,8 +1091,13 @@ impl DiagHashTable {
             }
         }
         // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
-        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test.
-        if self.spec.is_some() {
+        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test (none with
+        // `HISTORY`).
+        debug_assert!(!HISTORY || self.spec.is_none());
+        if !HISTORY && self.spec.is_some() {
+            if self.insert_past_run(bucket, diag, level, hit_len, hit_saved, s_off, window_size) {
+                return true;
+            }
             return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
         }
         let mut index = self.backbone[bucket];

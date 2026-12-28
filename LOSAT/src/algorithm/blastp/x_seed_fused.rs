@@ -1083,7 +1083,9 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
                 2 => x_scan_two_hit_w128_arm::<2, K, F>,
                 3 => x_scan_two_hit_w128_arm::<3, K, F>,
                 4 => x_scan_two_hit_w128_arm::<4, K, F>,
-                _ => x_scan_two_hit_w128_arm::<5, K, F>,
+                5 => x_scan_two_hit_w128_arm::<5, K, F>,
+                6 => x_scan_two_hit_w128_arm::<6, K, F>,
+                _ => x_scan_two_hit_w128_arm::<7, K, F>,
             };
             run(
                 lookup,
@@ -4282,8 +4284,8 @@ where
 }
 
 // No NCBI counterpart: reads the probe's switch once; it does not change any value NCBI computes.
-/// PROBE (LOSAT_SPDBP128): 0 = today's choice, 1 = arm a, 2 = arm b, 3 = arm c, 4 / 5 = arms b / c
-/// with their batches out of line ([`x_cell_w128_arm`]).
+/// PROBE (LOSAT_SPDBP128): 0 = today's choice, 1 = arm a, 2 = arm b, 3 = arm c, 4 to 7 =
+/// arms d to g ([`x_cell_w128_arm`]).
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128")
@@ -4297,9 +4299,11 @@ fn x_bp128_arm() -> u8 {
             "a" => 1,
             "b" => 2,
             "c" => 3,
-            "bo" => 4,
-            "co" => 5,
-            _ => panic!("LOSAT_SPDBP128: 0, a, b, c, bo or co"),
+            "d" => 4,
+            "e" => 5,
+            "f" => 6,
+            "g" => 7,
+            _ => panic!("LOSAT_SPDBP128: 0 or a to g"),
         })
     })
 }
@@ -4378,7 +4382,10 @@ unsafe fn x_scan_cells_w128_arm<const ARM: u8, K: XCell, F>(
 /// batch whose missing lanes repeat the first hit; b (2) one to seven one by one; c (3) one to
 /// three one by one, four to seven one batch of the first four and the last four hits; every arm
 /// eight or more in batches of eight, the last of which ends at the cell's last hit
-/// ([`x_cell_w128_batches`]). 4 and 5 are b and c with the batches out of line.
+/// ([`x_cell_w128_batches`]), each batch's calls after the next batch's test. d (4) and g (7) are a
+/// and c with every batch's calls at once but the last full one's. e (5) and f (6) have no overlap
+/// and hold nothing: the batches of eight with their calls at once, then the fewer than eight hits
+/// left (or the whole cell) as a's and c's small cells ([`x_cell_w128_chunks`]).
 ///
 /// # Safety
 /// As [`x_cell_w128`].
@@ -4400,10 +4407,14 @@ unsafe fn x_cell_w128_arm<const ARM: u8, H: XHit, F>(
 {
     let one_by_one = match ARM {
         1 => 2,
-        2 | 4 => 7,
+        2 => 7,
+        4 | 5 => 2,
         _ => 3,
     };
-    if hits.len() <= one_by_one {
+    if ARM == 5 || ARM == 6 {
+        // SAFETY: this function's contract.
+        unsafe { x_cell_w128_chunks::<ARM, H, F>(hits, s, table, test, bf, candidate, counts) }
+    } else if hits.len() <= one_by_one {
         match bf {
             Some(bf) => {
                 let here = bf.here(s);
@@ -4413,37 +4424,82 @@ unsafe fn x_cell_w128_arm<const ARM: u8, H: XHit, F>(
             }
             None => x_cell_per_hit(hits, s, table, test, candidate),
         }
-    } else if ARM >= 4 {
-        // SAFETY: this function's contract.
-        unsafe { x_cell_w128_out::<ARM, H, F>(hits, s, table, test, candidate, counts) }
     } else {
         // SAFETY: this function's contract.
         unsafe { x_cell_w128_batches::<ARM, H, F>(hits, s, table, test, candidate, counts) }
     }
 }
 
-/// PROBE: [`x_cell_w128_batches`] out of line.
+/// PROBE: arms e and f ([`x_cell_w128_arm`]): the cell's batches of eight, each batch's candidates
+/// called at once (as [`x_cell_w128`]), then the hits left: up to two (e) or three (f) one by one,
+/// more as one batch, whose missing lanes repeat the first hit (e) or which holds the first four and
+/// the last four of them (f).
 ///
 /// # Safety
 /// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
-#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
-#[inline(never)]
-unsafe fn x_cell_w128_out<const ARM: u8, H: XHit, F>(
+#[inline(always)]
+unsafe fn x_cell_w128_chunks<const ARM: u8, H: XHit, F>(
     hits: &[H],
     s: i32,
     table: &mut XDiagTable<'_>,
     test: XDiagTest,
+    bf: Option<XHitBf>,
     candidate: &mut F,
     counts: &mut XDiagCounts,
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    // SAFETY: this function's contract.
-    unsafe { x_cell_w128_batches::<ARM, H, F>(hits, s, table, test, candidate, counts) }
+    use crate::utils::xdrop_simd::arch::splat_i32;
+    let mask = table.mask;
+    let mut rest = hits;
+    while let Some((batch, after)) = rest.split_first_chunk::<X_DIAG_LANES>() {
+        let lane_coords = batch.map(|hit| (hit.q().wrapping_sub(s) & mask) as u32);
+        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+        let lanes_s = [splat_i32(s), splat_i32(s)];
+        // SAFETY: this function's contract (the coordinates are masked).
+        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+        x_call_candidates(lanes, batch, s, table, test, candidate);
+        counts.add_cell(X_DIAG_LANES, lanes.count_ones());
+        rest = after;
+    }
+    let n = rest.len();
+    if n <= if ARM == 5 { 2 } else { 3 } {
+        match bf {
+            Some(bf) => {
+                let here = bf.here(s);
+                for &hit in rest {
+                    x_hit_bf(hit.q(), s, here, table, test, bf, candidate);
+                }
+            }
+            None => x_cell_per_hit(rest, s, table, test, candidate),
+        }
+        return;
+    }
+    let p = rest.as_ptr();
+    // SAFETY: the callers below pass i < n.
+    let coord = |i: usize| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32;
+    let lanes_s = [splat_i32(s), splat_i32(s)];
+    let lanes = if ARM == 5 {
+        let first = coord(0);
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| if i < n { coord(i) } else { first });
+        // SAFETY: as above; the repeated lanes read and store the first hit's entry as lane 0 does.
+        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+        lanes & ((1u32 << n) - 1)
+    } else {
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
+        // SAFETY: as above; a hit in two lanes has the same outcome and stores the same in both.
+        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+        (lanes & 15) | ((lanes >> 4) << (n - 4))
+    };
+    x_call_candidates(lanes, rest, s, table, test, candidate);
+    counts.add_cell(n, lanes.count_ones());
 }
 
 /// PROBE: the batches of a cell. The last batch of eight or more hits overlaps the one before it.
@@ -4455,7 +4511,7 @@ unsafe fn x_cell_w128_out<const ARM: u8, H: XHit, F>(
 /// meets an entry called before it.
 ///
 /// # Safety
-/// As [`x_cell_w128`]; `hits` holds at least one hit, with `ARM` 3 and 5 at least four.
+/// As [`x_cell_w128`]; `hits` holds at least one hit, with `ARM` 3 and 7 at least four.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(any(
     target_arch = "x86_64",
@@ -4486,6 +4542,16 @@ unsafe fn x_cell_w128_batches<const ARM: u8, H: XHit, F>(
     if n >= X_DIAG_LANES {
         let last = n - X_DIAG_LANES;
         let mut at = 0usize;
+        // Arms d and g: only the last full batch's candidates wait.
+        while ARM >= 4 && at + X_DIAG_LANES < last {
+            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
+            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+            // SAFETY: this function's contract (the coordinates are masked).
+            let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+            candidates += lanes.count_ones();
+            x_call_held(lanes, at, hits, s, table, test, candidate);
+            at += X_DIAG_LANES;
+        }
         while at < last {
             candidates += held.count_ones();
             x_call_held(held, base, hits, s, table, test, candidate);
@@ -4502,14 +4568,14 @@ unsafe fn x_cell_w128_batches<const ARM: u8, H: XHit, F>(
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
         // The lanes below `at - last` were tested by the batch before.
         held |= (lanes & (0xff << (at - last))) << (last - base);
-    } else if ARM == 1 {
+    } else if ARM == 1 || ARM == 4 {
         let first = coord(0);
         let lane_coords: [u32; X_DIAG_LANES] =
             std::array::from_fn(|i| if i < n { coord(i) } else { first });
         // SAFETY: as above; the repeated lanes read and store the first hit's entry as lane 0 does.
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
         held = lanes & ((1u32 << n) - 1);
-    } else if ARM == 3 || ARM == 5 {
+    } else if ARM == 3 || ARM == 7 {
         let lane_coords: [u32; X_DIAG_LANES] =
             std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
         // SAFETY: as above; a hit in two lanes has the same outcome and stores the same in both.
@@ -4584,6 +4650,8 @@ unsafe fn x_cell_w128_arm_test<H: XHit, F>(
             3 => x_cell_w128_arm::<3, H, F>(hits, s, table, test, bf, candidate, counts),
             4 => x_cell_w128_arm::<4, H, F>(hits, s, table, test, bf, candidate, counts),
             5 => x_cell_w128_arm::<5, H, F>(hits, s, table, test, bf, candidate, counts),
+            6 => x_cell_w128_arm::<6, H, F>(hits, s, table, test, bf, candidate, counts),
+            7 => x_cell_w128_arm::<7, H, F>(hits, s, table, test, bf, candidate, counts),
             _ => panic!("arm {arm}"),
         }
     }

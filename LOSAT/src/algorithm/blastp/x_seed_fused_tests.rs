@@ -2542,7 +2542,7 @@ fn the_128_bit_arms_equal_the_per_hit_test() {
                         run(None, None, &mut reference, mask, test, &cells, |q| q);
                     calls += expected.len();
                     ends_here += here;
-                    for arm in 0..=5 {
+                    for arm in 0..=7 {
                         for wide in [true, false] {
                             let mut got = entries.clone();
                             let (got_calls, _) = if wide {

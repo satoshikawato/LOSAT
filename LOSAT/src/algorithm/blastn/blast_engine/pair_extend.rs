@@ -945,9 +945,9 @@ pub(super) struct LutHit {
 /// Preconditions: `q_off0 + lut_word_length <= q_context_end` (the caller drops the hit otherwise;
 /// with `LOSAT_X_BNEXTFIRST` it tests this after the call), `kmer_start + lut_word_length <=
 /// s_range` (the scan stops at the range's last word) and `s_range` the right end of a range of the
-/// chunk, whose letters the chunk's packed slice holds (`SeqRanges::cut_soft_ranges` cuts them to
-/// `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the sentinel query buffer below
-/// rely on them.
+/// chunk, whose letters the chunk's packed slice holds (the paragraph on soft ranges of
+/// `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the sentinel
+/// query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)

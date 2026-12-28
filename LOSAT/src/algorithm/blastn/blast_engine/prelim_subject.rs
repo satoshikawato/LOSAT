@@ -485,8 +485,8 @@ pub(super) struct PrelimSubject<'a> {
 impl<'a> PrelimSubject<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
     /// The packed letters from the first of `chunk` on, as NCBI hands them to its readers. A debug
-    /// build cuts them to what the readers reach (`SubjectChunk::packed_range`), so
-    /// that a read past it fails there: a deferred sequence holds no more.
+    /// build cuts them to what the readers reach (`SubjectChunk::packed_range`), so that a read
+    /// past it fails there: a deferred sequence holds no more.
     #[inline(always)]
     pub(super) fn chunk_packed(&self, chunk: &SubjectChunk) -> &'a [u8] {
         let packed = &self.s_seq_packed_full[chunk.offset / COMPRESSION_RATIO - self.packed_from..];
@@ -1654,8 +1654,8 @@ struct HeldLetters<'a> {
     subject: PrelimSubject<'a>,
     /// The first letter held.
     from: usize,
-    /// A chunk that ends below this letter is held:
-    /// `SubjectChunk::packed_range` ends at the held bytes' end or before it.
+    /// A chunk that ends below this letter is held: `SubjectChunk::packed_range` ends at the held
+    /// bytes' end or before it.
     end: usize,
 }
 

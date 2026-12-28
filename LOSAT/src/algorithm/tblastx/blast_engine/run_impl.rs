@@ -3077,7 +3077,12 @@ fn write_tblastx_outputs(
                 |q_idx| crate::report::pairwise::SectionRows::Tblastx {
                     query_length: run.query_bioseq_length(q_idx, run.queries[q_idx].seq().len()),
                 },
-                (&rows, &subject_titles, &database.reported.parsed),
+                (
+                    &rows,
+                    &subject_titles,
+                    &database.reported.parsed,
+                    Some(loads),
+                ),
                 |q_idx| run.queries[q_idx].seq_loc_believed(),
                 run.args.app().name(),
             )?;
@@ -3093,14 +3098,21 @@ fn write_tblastx_outputs(
     let query_titles: Vec<&[u8]> = query_lines.iter().map(|line| line.as_ref()).collect();
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
-    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // diagnostics at every format.
-    let mut warning_lines = Some(run.warnings);
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
+    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
+    // at every format.
+    // A format whose batches prefetch by the other answer than the call's first format's (the
+    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // neither the prefetch's (`lead_posts`) nor those of the reads one by one
+    // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
+    // it failed alone.
+    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
+        (output_formats.iter()).map(|format| format.prefetch_format()),
+    );
+    let lead_posts = outputs.lead_posts(run.warnings, |format| by_other[format]);
+    let mut warning_lines = Some(&*lead_posts);
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -3148,17 +3160,27 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (
+                output_format == report::TblastxOutputFormat::Archive,
+                by_other[format_index],
+            ),
+            &shared_posts,
+            run.args.archive.as_ref(),
         );
         let mut warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !run.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -3175,10 +3197,10 @@ fn write_tblastx_outputs(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 run.args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(run.warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(run.warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -3187,12 +3209,8 @@ fn write_tblastx_outputs(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(run.title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`TblastxReportRun::query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(run.query_reads),
-                None => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(run.query_reads, of)
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
@@ -4419,12 +4437,7 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(
-                &formats,
-                prefetch_format,
-                reports.prefetch_limit,
-                reports.args.formatting.report_sort(),
-            ),
+            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -5165,9 +5178,9 @@ fn run_batch_loop(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,
-    // `blast_xml`); the warnings go with the first format, or, where it is structured, they are
-    // kept for the later formats that write them, each to the caller's receiver of its own
-    // (`Posts::later`, `ReportOutputs::later_warnings`).
+    // `blast_xml`); the warnings go with the first written format where it writes them, and are
+    // also kept for the later formats that write them, each to the caller's receiver of its own,
+    // where the caller takes them (`Posts::later`, `ReportOutputs::later_warnings`).
     let result_warnings = outputs.first_writes_query_warnings();
     let keeps_later = outputs.keeps_later_query_warnings();
     // Whether the batches' prefetch of a `-db` search writes the taxonomy database's messages
@@ -6040,10 +6053,7 @@ fn run_batch_loop(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => warnings[index].first_format_lines(&text),
-                    false => warnings[index].later(&text),
-                }
+                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
             }
         }
         // The texts of the first format's fetches one by one are its own, as its result
@@ -6375,7 +6385,6 @@ impl BatchReports<'_> {
                     &formats,
                     prefetch_format,
                     self.prefetch_limit,
-                    self.args.formatting.report_sort(),
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
                 // prefetch decides the subjects that only the prefetch reads; the hits' engine
@@ -6445,7 +6454,10 @@ impl BatchReports<'_> {
                 // The library's records name a database's sequences through this event.
                 if outputs.hits.is_some() {
                     if let Some(observer) = outputs.observer.as_deref_mut() {
-                        observer.database_subjects(reported_subjects.library_subjects(database)?);
+                        observer.database_subjects(
+                            reported_subjects.library_subjects(database)?,
+                            database.db.is_restricted(),
+                        );
                     }
                 }
                 (

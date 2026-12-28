@@ -4434,9 +4434,20 @@ impl SequenceBlock {
     /// restored, and the sentinel byte 15 before and after the bases (the
     /// buffer NCBI's traceback gets): `len + 2` bytes.
     pub fn nucleotide_blastna(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
+        self.nucleotide_blastna_in(i, false)
+    }
+
+    /// EXPERIMENT (LOSAT_X_BNMAPPED): `nucleotide_blastna` in a buffer taken from or sized
+    /// by `utils::x_mapped::X_BYTES.reserve` (a mapped buffer from 1 MiB on, given back with
+    /// `x_mapped::X_BYTES.give`). No NCBI counterpart: only where the bytes are kept.
+    pub fn x_nucleotide_blastna_mapped(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
+        self.nucleotide_blastna_in(i, true)
+    }
+
+    fn nucleotide_blastna_in(&self, i: usize, mapped: bool) -> Result<Vec<u8>, SeqDbError> {
         let (base_length, runs) = self.nucleotide_stored(i)?;
         let packed = XPacked::Held(self.nucleotide_packed(i));
-        x_nucleotide_blastna_of(packed, false, base_length, &runs)
+        x_nucleotide_blastna_of(packed, mapped, base_length, &runs)
     }
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as

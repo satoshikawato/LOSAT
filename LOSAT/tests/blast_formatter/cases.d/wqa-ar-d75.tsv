@@ -270,3 +270,20 @@ d75_zb5_0sh1	-archive in/d75_zb5.asn -outfmt 0 -sorthits 1
 d75_zb4_0sh3_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_zb4.asn -outfmt 0 -sorthits 3
 # Row d75_h042_0 (line WQA-AR item D75, PR #2182), frozen 2026-12-28; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, under unshare -cn, run twice with identical bytes, rc 0, stderr empty. A generated -subject archive whose query is a location on lcl|s2: the Bioseqs lcl|s1 (t1) and lcl|s2 (t2) both hold AB000013.2, and the hits are lcl|s2 and lcl|s1. NCBI shows t1 for both. Refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs).
 d75_h042_0	-archive in/d75_h042.asn -outfmt 0
+# Rows d75_kb119_0sh1 to d75_pa211_6 (line WQA-AR item D75, PR #2182), frozen 2026-12-29; NCBI BLAST+ 2.17.0 blast_formatter, the official release build on ws, under unshare -cn, each run twice with identical bytes, rc 0 and stderr empty but for d75_pa211_6 (rc 3). Generated -subject archives. Written: d75_kb119_0sh1, d75_yc_0sh1, d75_yd_0sh1, a sort that puts two hits next to each other whose ids match (gb||LOCN and AB000013.2 with that name; AB000013.2 and gb|AB000013|, in yc with a Bioseq that also has a name, in yd with a query that is a location): one hit; d75_ja012_0sh1_np, the same without the prefetch, where the two Bioseqs have the same letters, and d75_ye_0sh1_np, where the query before has loaded the later id's own Bioseq; d75_kb009_5, d75_ma045_5, d75_ma045_15, a hit without definition lines shows its id under the type, gb or emb, that the run met first for the prefix, digits and version (ma045: AB000077.1 as emb, after emb|AB000013.1|); d75_mb001_17sq, the record of lcl|z, which no Bioseq holds, has an N for each letter; d75_la037_18, a query location and an id that several Bioseqs match, of which the report shows nothing; d75_pa211_6, a Bioseq whose id is a Giimport-id ends the run.
+d75_kb119_0sh1	-archive in/d75_kb119.asn -outfmt 0 -sorthits 1
+d75_yc_0sh1	-archive in/d75_yc.asn -outfmt 0 -sorthits 1
+d75_yd_0sh1	-archive in/d75_yd.asn -outfmt 0 -sorthits 1
+d75_ja012_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ja012.asn -outfmt 0 -sorthits 1
+d75_ye_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ye.asn -outfmt 0 -sorthits 1
+d75_kb009_5	-archive in/d75_kb009.asn -outfmt 5
+d75_ma045_5	-archive in/d75_ma045.asn -outfmt 5
+d75_ma045_15	-archive in/d75_ma045.asn -outfmt 15
+d75_mb001_17sq	-archive in/d75_mb001.asn -outfmt '17 SQ'
+d75_la037_18	-archive in/d75_la037.asn -outfmt 18
+d75_pa211_6	-archive in/d75_pa211.asn -outfmt '6 qseqid sseqid stitle sseq'
+# Rows d75_zb5_0sh1_np to d75_lb004_6 (line WQA-AR item D75, PR #2182), frozen 2026-12-29; NCBI BLAST+ 2.17.0 blast_formatter, the official release build on ws, under unshare -cn, each run twice with identical bytes, rc 0, stderr empty but for d75_ka040_0sh1d1a1_np (a warning). Generated -subject archives. Refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs): d75_zb5_0sh1_np, without the prefetch a sort that joins AB000013.2 and gb|AB000013|, whose Bioseqs differ in their letters: NCBI shows the first one's letters for both; d75_ka040_0sh1d1a1_np, the same with gb||LOCN and AB000013.2 with that name, before a hit of an id that no Bioseq holds; d75_la061_18 and d75_lb004_6, a query location whose id (gb|AB000013|LOCN, gb|AB000013|) has no version: NCBI shows another Bioseq that it matches as the query (gb||LOCN, AB000013.2).
+d75_zb5_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_zb5.asn -outfmt 0 -sorthits 1
+d75_ka040_0sh1d1a1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ka040.asn -outfmt 0 -sorthits 1 -num_descriptions 1 -num_alignments 1
+d75_la061_18	-archive in/d75_la061.asn -outfmt 18
+d75_lb004_6	-archive in/d75_lb004.asn -outfmt '6 qseqid sseqid stitle sseq'

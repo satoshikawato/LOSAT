@@ -150,6 +150,9 @@ fn damaged_makeblastdb_asn1_inputs_never_panic() {
         &[
             ("fixtures/asn1/nucprot.asn", 0),
             ("fixtures/asn1/titles.asn", 0),
+            // Binary definition lines, and a delta sequence of literals.
+            ("fixtures/asn1/makeblastdb/in/valid_binhdr.asn", 0),
+            ("fixtures/asn1/makeblastdb/in/delta_ok.asn", 0),
             ("fixtures/asn1/nucprot.asnb", 1),
             ("fixtures/asn1/titles.asnb", 1),
             ("seqdb/mask_parse/b_bad_chars_two_objects.asnb", 2),

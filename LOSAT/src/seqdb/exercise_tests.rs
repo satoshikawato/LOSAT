@@ -329,6 +329,11 @@ impl Trace {
         format!("{value:?}").hash(&mut self.digest);
     }
 
+    /// A long run of bytes read, without the text of `note`.
+    pub(crate) fn note_bytes(&mut self, bytes: &[u8]) {
+        bytes.hash(&mut self.digest);
+    }
+
     pub(crate) fn finish(&self) -> (usize, u64) {
         (self.opened, self.digest.finish())
     }

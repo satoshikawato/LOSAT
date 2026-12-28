@@ -3,6 +3,7 @@
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::{FastaRecord, ReadError};
 use crate::report::blast_xml::matrix::XmlMatrixFailure;
+use crate::report::query_bioseq::OfSeveral;
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
 /// set: blastn then uses `CBatchSizeMixer`, the other programs their default). `Err` is the
@@ -1318,10 +1319,7 @@ pub(crate) struct SubjectFinds {
     finds: Vec<u32>,
     /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`), and whether the
     /// reports write a find of several queries (`named_record`).
-    named: Vec<(
-        crate::seqid::ParsedSeqId,
-        crate::report::query_bioseq::OfSeveral,
-    )>,
+    named: Vec<(crate::seqid::ParsedSeqId, OfSeveral)>,
     /// The scope's numbers of the queries found for the records of `finds` (one query each, the
     /// run's first batch's): the queries whose letters a report reads in a record's place
     /// (`queries`).
@@ -1405,7 +1403,7 @@ impl SubjectFinds {
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
     ) -> Result<Self, RefusedFind> {
-        use crate::report::query_bioseq::{FoundWriter, OfSeveral, WrittenFinds};
+        use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
         use crate::seqid::id_scope::Collision;
         use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
@@ -1431,22 +1429,25 @@ impl SubjectFinds {
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         // The handles of the queries' ids, made at the first find of several queries.
         let handles = std::cell::OnceCell::new();
-        // Whether the ids tell which of several queries NCBI shows, asked at the first find. Read
-        // one by one (no prefetch), a later batch's report can be the first to look the id up:
-        // which query NCBI shows then changes with the length of a title.
+        // Whether the ids tell which of several queries NCBI shows (`ids_shown_as_ncbi`), asked at
+        // the first find. Read one by one (no prefetch), a later batch's report can be the first
+        // to look the id up: which query NCBI shows then changes with the length of a title.
         let told = std::cell::OnceCell::new();
         let records = subjects.clone();
         let told = || {
             *told.get_or_init(|| {
-                (read.is_empty()
+                let looked_up_first = read.is_empty()
                     || crate::algorithm::common::database::prefetch_seqs_limit()
-                        .is_none_or(|limit| limit == i32::MAX))
-                    && ids_shown_as_ncbi(
-                        (0..read.end)
-                            .filter_map(|item| record(item)?.believed)
-                            .flat_map(|believed| &believed.ids),
-                        (records.clone().into_iter()).flat_map(|(_, subject)| subject.bioseq_ids()),
-                    )
+                        .is_none_or(|limit| limit == i32::MAX);
+                if !looked_up_first {
+                    return OfSeveral::Refused;
+                }
+                ids_shown_as_ncbi(
+                    (0..read.end)
+                        .filter_map(|item| record(item)?.believed)
+                        .flat_map(|believed| &believed.ids),
+                    (records.clone().into_iter()).flat_map(|(_, subject)| subject.bioseq_ids()),
+                )
             })
         };
         // The ids of the query `item`, and whether rule 1's mapper takes the record for it.
@@ -1478,8 +1479,11 @@ impl SubjectFinds {
                 Some(RecordFound {
                     found: Found::Several { .. },
                     ..
-                }) => first_added_of(queries, (subject, own), read.end, record, &handles)
-                    .filter(|&item| item < read.start && !mapped(subject, item) && told()),
+                }) => first_added_of(queries, (subject, own), read.end, record, &handles).filter(
+                    |&item| {
+                        item < read.start && !mapped(subject, item) && told() != OfSeveral::Refused
+                    },
+                ),
                 _ => None,
             };
             let query = item.and_then(ids_of);
@@ -1502,12 +1506,14 @@ impl SubjectFinds {
             }
             .unwrap_or(&ids[met])
             .clone();
+            let several = found.is_some_and(|find| matches!(find.found, Found::Several { .. }));
             // An archive that writes the find (`archived`): one numbered query, taken by NCBI's
             // exact rule.
             let archived = own
                 && archive
                 && writes_archive
                 && item.is_some()
+                && !(several && told() == OfSeveral::FirstAddedButAligns)
                 && crate::report::query_bioseq::holder_taken(
                     found.is_some_and(|find| find.found.weak()),
                     subject.alignment_id(),
@@ -1533,15 +1539,14 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             let of_several = match item {
-                Some(_) if told() => OfSeveral::FirstAdded,
+                Some(_) => told(),
                 _ => OfSeveral::Refused,
             };
             resolved.named.push((named, of_several));
             resolved.queries.extend(item);
             if let Some(item) = item.filter(|_| archived) {
                 resolved.archived.push((index, item));
-                resolved.archives_several |=
-                    found.is_some_and(|find| matches!(find.found, Found::Several { .. }));
+                resolved.archives_several |= several;
             }
         }
         match refusal {
@@ -1636,16 +1641,22 @@ impl SubjectFinds {
 ///   ([`handle_gives_back`]: `gb|X.1|` and `emb|X.1|`, or the names `NAMEA` and `namea`): NCBI
 ///   shows the id of a handle as it was first read, the record's, for the query too. Of the queries
 ///   of one handle the first tells: a repeat shows that query's id.
+///
+/// Then [`OfSeveral::FirstAdded`], else [`OfSeveral::Refused`]; [`OfSeveral::FirstAddedButAligns`]
+/// where a query repeats an earlier one's handle in such another spelling: the reports show the
+/// first one's id, but the Seq-aligns of a `-subject` search name the query's row by the handle's
+/// id too (`RemapAlignToLoc`), where LOSAT writes the query's own.
 fn ids_shown_as_ncbi<'q, 's>(
     queries: impl Iterator<Item = &'q crate::seqid::ParsedSeqId>,
     mut records: impl Iterator<Item = &'s crate::seqid::ParsedSeqId>,
-) -> bool {
+) -> OfSeveral {
     use crate::report::db_subject::handle_key;
     use crate::seqid::relation::OwnKeys;
     use std::collections::hash_map::Entry;
     // An id has one key at most.
     let key_of = |id: &crate::seqid::ParsedSeqId| OwnKeys::of(id).keys().first().copied();
     let mut first = rustc_hash::FxHashMap::default();
+    let mut shown = OfSeveral::FirstAdded;
     for id in queries {
         let Some(key) = key_of(id) else {
             continue;
@@ -1656,25 +1667,32 @@ fn ids_shown_as_ncbi<'q, 's>(
                 place.insert((handle, id));
             }
             Entry::Occupied(earlier) if handle.is_none() || earlier.get().0 != handle => {
-                return false;
+                return OfSeveral::Refused;
+            }
+            Entry::Occupied(earlier) if !handle_gives_back(id, earlier.get().1) => {
+                shown = OfSeveral::FirstAddedButAligns;
             }
             Entry::Occupied(_) => {}
         }
     }
-    records.all(|id| {
+    let as_read = records.all(|id| {
         let query = key_of(id).and_then(|key| first.get(&key));
         query
             .is_none_or(|&(handle, query)| handle != handle_key(id) || handle_gives_back(query, id))
-    })
+    });
+    match as_read {
+        true => shown,
+        false => OfSeveral::Refused,
+    }
 }
 
-/// Whether the reports show a query, whose record's own Seq-ids are `own`, by the ids `shown` of an
-/// earlier one that it repeats (`Meets::Repeat`) but whose handle it has not
-/// (`ids_shown_as_ncbi`'s first rule): NCBI's scope holds both queries. `false` for a query shown
-/// by its own ids.
-pub(crate) fn shown_under_another_handle(shown: &BelievedIds, own: &BelievedIds) -> bool {
-    !std::ptr::eq(shown, own)
-        && !ids_shown_as_ncbi(shown.ids.iter().chain(&own.ids), std::iter::empty())
+/// [`ids_shown_as_ncbi`] of a query whose record's own Seq-ids are `own` and which the reports show
+/// by `shown`, those of an earlier one that it repeats (`Meets::Repeat`), or by its own.
+pub(crate) fn query_shown_as_ncbi(shown: &BelievedIds, own: &BelievedIds) -> OfSeveral {
+    if std::ptr::eq(shown, own) {
+        return OfSeveral::FirstAdded;
+    }
+    ids_shown_as_ncbi(shown.ids.iter().chain(&own.ids), std::iter::empty())
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
@@ -1682,7 +1700,8 @@ pub(crate) fn shown_under_another_handle(shown: &BelievedIds, own: &BelievedIds)
 /// Whether NCBI shows the id `id` with its own letters where its scope first read the id `first` of
 /// the same handle: the handle gives back the letter case of an accession, a local or general id
 /// and a PDB id, not the type (`gb`, `emb`, `dbj`) nor the case of a name or a patent's country
-/// (NCBI BLAST+ 2.17.0, 2026-12-28).
+/// (NCBI BLAST+ 2.17.0, 2026-12-28), and of a general id the case of its first 64 letters alone
+/// (the bits of `TVariant`).
 fn handle_gives_back(id: &crate::seqid::ParsedSeqId, first: &crate::seqid::ParsedSeqId) -> bool {
     use crate::seqid::ParsedSeqId;
     match (id.textseq(), first.textseq()) {
@@ -1692,10 +1711,18 @@ fn handle_gives_back(id: &crate::seqid::ParsedSeqId, first: &crate::seqid::Parse
                 && text.release == other.release
         }
         _ => {
-            let cased = matches!(
-                id,
-                ParsedSeqId::Local(_) | ParsedSeqId::General(_) | ParsedSeqId::Pdb(_)
-            );
+            let cased = match id {
+                ParsedSeqId::Local(_) | ParsedSeqId::Pdb(_) => true,
+                ParsedSeqId::General(tag) => {
+                    let text: &[u8] = match &tag.tag {
+                        crate::seqid::model::ObjectId::Str(text) => text,
+                        crate::seqid::model::ObjectId::Id(_) => &[],
+                    };
+                    let letters = tag.db.iter().chain(text);
+                    letters.filter(|byte| byte.is_ascii_alphabetic()).count() <= 64
+                }
+                _ => false,
+            };
             cased || id == first
         }
     }

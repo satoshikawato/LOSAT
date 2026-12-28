@@ -594,8 +594,11 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
         (&["pir|AB1234|NAM12", "pir|AB1234|"], "pir||NAM12"),
     ];
     // Repeats of one id, which the record has too, or in another letter case that NCBI keeps:
-    // written.
-    let written: [(&[&str], &str); 3] = [
+    // written. A repeat in another spelling of the first one's handle: written but in the formats
+    // of the Seq-aligns, where NCBI names the query's row by the first one's id too.
+    const SPELLED: &[&str] = &["gb|AAQ00002.1|", "emb|AAQ00002.1|"];
+    let written: [(&[&str], &str); 4] = [
+        (SPELLED, "gb|AAQ00002.1|"),
         (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|AAQ00002.1|"),
         (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|aaq00002.1|"),
         (&["lcl|abc", "lcl|abc"], "lcl|ABC"),
@@ -636,11 +639,13 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
                 "1e-10",
                 "-parse_deflines",
             ];
-            for outfmt in ["0", "5", "6", "15"] {
+            for outfmt in ["0", "5", "6", "15", "8", "11"] {
                 let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
                 let words = "a query and a subject record have the Seq-id";
                 // TBLASTX writes no found `-subject` record in its pairwise report.
-                let refuses = is_refused || (search.program, outfmt) == ("tblastx", "0");
+                let refuses = is_refused
+                    || (search.program, outfmt) == ("tblastx", "0")
+                    || (*ids == SPELLED && ["8", "11"].contains(&outfmt));
                 assert_eq!(
                     refusal.as_ref().map(|refusal| refusal.contains(words)),
                     refuses.then_some(true),
@@ -729,6 +734,8 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
                 .each_ref()
                 .map(|(id, letters)| (&id[..], &letters[..])),
         );
+        let spelled = (several.replace("gb|", "emb|"), drawn(query, 41));
+        let spelled = (&spelled.0[..], spelled.1);
         let (hit, none, later) = (
             (several, drawn(query, 11)),
             ("gb|AAQ00009.1|", drawn(query, 41)),
@@ -774,6 +781,11 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
             }
             assert_eq!(run(&[&hit, &none, &later], outfmt).0, None, "{label}");
             assert_eq!(run(&[&hit, &hit, &none], outfmt).0, None, "{label}");
+            // A repeat in another spelling of the record's own handle: the Seq-aligns alone.
+            if search.program != "blastx" {
+                let refusal = run(&[&hit, &hit, &spelled], outfmt).0;
+                assert_eq!(refusal.is_some(), *outfmt == "11", "{label}: {refusal:?}");
+            }
         }
         // The batches before are written.
         if matches!(search.program, "blastn" | "tblastx") {

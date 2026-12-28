@@ -7521,6 +7521,10 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         ),
         (
             ("gb|KCW91004.1|", "gb|KCW91004.1| emb|KCW91004.1|"),
+            (vec![0], OfSeveral::FirstAddedButAligns),
+        ),
+        (
+            ("gb|KCW91004.1|", "gb|KCW91004.1| gb|kcw91004.1|"),
             (vec![0], OfSeveral::FirstAdded),
         ),
         // The letter case of an accession or a local id is each id's own; that of a name is the

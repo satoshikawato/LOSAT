@@ -340,6 +340,9 @@ pub(crate) struct RepeatsShown {
     archived: bool,
     /// A query is shown by the ids of an earlier one of another handle.
     other_handle: bool,
+    /// A query's own spelling of an earlier one's handle is another
+    /// ([`OfSeveral::FirstAddedButAligns`]).
+    other_spelling: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -1014,19 +1017,23 @@ impl FoundShown {
         queries: &[R],
     ) {
         self.repeats.archived |= finds.archives_several();
-        self.repeats.other_handle = self.repeats.other_handle
-            || queries.iter().any(|query| {
-                let names = query.names();
-                (names.believed.zip(names.seq_loc)).is_some_and(|(shown, own)| {
-                    crate::blastinput::query_batch::shown_under_another_handle(shown, own)
-                })
-            });
+        for query in queries {
+            let names = query.names();
+            let Some((shown, own)) = names.believed.zip(names.seq_loc) else {
+                continue;
+            };
+            match crate::blastinput::query_batch::query_shown_as_ncbi(shown, own) {
+                OfSeveral::FirstAdded => {}
+                OfSeveral::FirstAddedButAligns => self.repeats.other_spelling = true,
+                OfSeveral::Refused => self.repeats.other_handle = true,
+            }
+        }
     }
 
     /// LOSAT's refusal of the batch whose check of its found `-subject` records (`finds`) has
     /// ended, for the reports `writers` of the check's walk: where the run shows a query by the ids
-    /// of another handle and one of them has written one of several queries that find a record
-    /// ([`RepeatsShown`]).
+    /// of another handle, or a Seq-align that one of them writes names it in another spelling, and
+    /// one of them has written one of several queries that find a record ([`RepeatsShown`]).
     pub(crate) fn refuse_other_handles(
         &self,
         finds: &crate::blastinput::query_batch::SubjectFinds,
@@ -1038,8 +1045,9 @@ impl FoundShown {
         let of_several = shown.found
             || (shown.described && writers.describes_found())
             || (shown.archived && writers.writers.iter().any(archives));
+        let otherwise = shown.other_handle || (shown.other_spelling && writers.write_seq_aligns());
         match finds.first_named() {
-            Some(id) if shown.other_handle && of_several => {
+            Some(id) if otherwise && of_several => {
                 Err(crate::seqid::id_scope::subject_find_refusal(id, program))
             }
             _ => Ok(()),
@@ -2315,6 +2323,13 @@ impl FoundWriters<'_> {
     pub(crate) fn pairwise_reads_subject_finds(&self) -> bool {
         use crate::blastinput::app::Program;
         matches!(self.program, Program::Blastp | Program::Blastn)
+    }
+
+    /// Whether a report of the call writes the Seq-aligns: outfmt 8, 9 and 12, and the archive.
+    pub(crate) fn write_seq_aligns(&self) -> bool {
+        self.writers
+            .iter()
+            .any(|writer| matches!(writer, FoundWriter::Annots | FoundWriter::SubjectArchive))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -3793,11 +3808,17 @@ impl Named<'_> {
         }
     }
 
-    /// What `check` notes for this sequence's find of several records of a span's scope
-    /// ([`OfSeveral`]).
-    fn of_several(self) -> OfSeveral {
+    /// What `check` notes for this sequence's find of several records of a span's scope, for the
+    /// reports `writers` ([`OfSeveral`], [`OfSeveral::FirstAddedButAligns`] told).
+    fn of_several(self, writers: Option<&FoundWriters<'_>>) -> OfSeveral {
         match self {
             Named::Database(_) => OfSeveral::FirstAdded,
+            Named::Record(_, OfSeveral::FirstAddedButAligns) => {
+                match writers.is_some_and(FoundWriters::write_seq_aligns) {
+                    true => OfSeveral::Refused,
+                    false => OfSeveral::FirstAdded,
+                }
+            }
             Named::Record(_, several) => several,
         }
     }
@@ -3813,6 +3834,10 @@ pub(crate) enum OfSeveral {
     /// where that query is in the run's first batch (`query_batch::SubjectFinds::resolve`; line
     /// RG-XT item X7-2g-R3, rows `db.x72g.*.sub.*`, `db.x76.blastn.disp_several.f0`).
     FirstAdded,
+    /// [`OfSeveral::FirstAdded`] of a `-subject` record, but in the formats that write the
+    /// Seq-aligns (outfmt 8, 9, 11 and 12, `FoundWriters::write_seq_aligns`): none there, as
+    /// [`OfSeveral::Refused`] (`query_batch::ids_shown_as_ncbi`).
+    FirstAddedButAligns,
     /// None (`NotNoted::NoHolder`): any other `-subject` record's find of several queries, which
     /// LOSAT keeps refused (rows `db.x76.blastn.sev_later.f6.reject`,
     /// `db.x76.blastn.sev_other.f6.reject`): NCBI's scope of a `-subject` search keeps a
@@ -4176,7 +4201,7 @@ fn check_finds(
                 (scopes.batch_span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
-                (named.of_several(), to),
+                (named.of_several(run.writers), to),
             );
             // A `-subject` record has no description table that refuses what the line does not
             // note (several queries, a weak or name-only find that NCBI's exact rule does not
@@ -4256,7 +4281,7 @@ fn check_finds(
             (span, run.known.clone()),
             (&record, run.skipped),
             run.protein,
-            (named.of_several(), to),
+            (named.of_several(run.writers), to),
         )
     });
     if noted == Some(Ok(())) {

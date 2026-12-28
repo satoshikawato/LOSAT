@@ -9,3 +9,6 @@
   records are one `Hit` (such as `pdb|1ABC|A` and `pdb|1ABC|`) and the query has the Seq-id of one of them, each
   alignment now shows the letters and the identities of its own record, as NCBI BLAST+ 2.17.0. Before, the
   alignments of both records were shown with the letters that belong to the first.
+- `psiblast` and `deltablast` with `-db`: two reported sequences whose IDs are one sequence to NCBI's rounds (IDs that
+  differ only in letter case, or one accession under `gb`, `emb` and `dbj`) are now counted as one, as in NCBI BLAST+
+  2.17.0, where LOSAT refused the run. A report that shows the record of the second one is still refused.

@@ -5459,7 +5459,7 @@ impl ParsedSubject {
             return Err("has no definition line that holds its Seq-align id".into());
         };
         // A giim Seq-align id is never found again: NCBI's handles never take it for one with an
-        // equal id (`algorithm::psiblast::rounds::HandleIndex`), so its scope finds no Bioseq by it
+        // equal id (`algorithm::psiblast::rounds::SetKey`), so its scope finds no Bioseq by it
         // (NCBI BLAST+ 2.17.0 writes `Unknown`; review 2 of line DBID pssmrows, H1).
         let unfetchable = matches!(alignment_id, ParsedSeqId::Giim(_))
             || set

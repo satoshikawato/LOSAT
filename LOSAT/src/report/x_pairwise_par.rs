@@ -1611,8 +1611,8 @@ pub(crate) fn joined_throw<'s, S: QuerySections>(
 /// The loads of the subjects of aligned hit `key` after its first in a query-anchored section
 /// (outfmt 1 to 4), before its first byte: NCBI's merge asks the scope for each Seq-align's own
 /// subject id, in order, outside any `catch`, so the first that throws ends the run, as a hit's
-/// first subject does (`alignment_end`). The model of the loads parts the hit alike
-/// (`report::db_subject::PairwiseReads::leads`).
+/// first subject does (`alignment_end`). The model of the loads reads them alike
+/// (`report::db_subject::PairwiseReads::loads`).
 fn joined_loads<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,

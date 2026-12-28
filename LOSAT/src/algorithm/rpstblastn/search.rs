@@ -1065,7 +1065,7 @@ pub(crate) fn frame_queries<'a>(
                 .map(|i| frame(query * NUM_FRAMES + i))
                 .collect(),
             batch_kbp,
-            segs: segs.of_query(query),
+            segs: segs.frames_of(query),
         })
         .collect()
 }

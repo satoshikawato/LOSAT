@@ -123,7 +123,7 @@ impl RpsFrameSegs {
     }
 
     /// Those of the query `query` of the batch.
-    pub(crate) fn of_query(&self, query: usize) -> &[FrameSeg] {
+    pub(crate) fn frames_of(&self, query: usize) -> &[FrameSeg] {
         &self.0[query * NUM_FRAMES..][..NUM_FRAMES]
     }
 }

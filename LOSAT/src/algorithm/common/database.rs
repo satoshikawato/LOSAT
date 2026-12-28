@@ -6971,27 +6971,16 @@ impl<'d> ShownHolders<'d> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
-    /// Whether the reports write the holder `holder` (its record `record`) for the subject `key`
-    /// (`subject`) alike where a query's scope finds the holder's own Seq-align id: a holder that
-    /// no report reads (`unread`) is in the batch's prefetch alone, which leaves it out, and the
-    /// walk of the loads has none of it, so the lookup of the subject's own Seq-align id, or a
-    /// load of a batch before, gives it, whatever its own id finds. Not where a description line
-    /// looks its title up by an id of the holder's, which the query can take.
-    fn apart_from_its_find(
-        &self,
-        loads: crate::report::db_subject::ScopeLoads<'_>,
-        key: usize,
-        subject: &crate::report::db_subject::ParsedSubject,
-        (holder, record): (
-            crate::seqdb::DbSequence,
-            &crate::report::db_subject::ParsedSubject,
-        ),
-    ) -> bool {
+    /// Whether the reports write the holder `holder` of a subject alike where a query's scope finds
+    /// the holder's own Seq-align id: a holder that no report reads (`unread`) is in the batch's
+    /// prefetch alone, which leaves it out, and the walk of the loads has none of it, so the lookup
+    /// of the subject's own Seq-align id, or a load of a batch before, gives it, whatever its own
+    /// id finds. Where a description line looks the holder's title up by an id that a query has,
+    /// the display ids' check refuses it ([`refuse_display_ids_in_run_scopes`], of the written
+    /// records).
+    fn apart_from_its_find(&self, holder: crate::seqdb::DbSequence) -> bool {
         self.unread
             .is_some_and(|unread| unread.contains(&(holder.ordinal() as usize)))
-            && (loads.described_line(key).is_none()
-                || !record.titled_by_other_id(subject.alignment_id()))
     }
 
     /// Whether the database holds proteins (BLASTP's and BLASTX's).
@@ -7121,9 +7110,7 @@ impl<'d> ShownHolders<'d> {
                 "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not, and a report writes a value of that record that differs from the subject's own (NCBI writes that query's record in the first query's batch)",
             ));
         }
-        if queries.finds(holder.ordinal())
-            && !self.apart_from_its_find(loads, key, subject, (holder, &record))
-        {
+        if queries.finds(holder.ordinal()) && !self.apart_from_its_find(holder) {
             return Err(refuse(HOLDER_FOUND_BY_QUERY));
         }
         if !own && (subject.header_utf8() || record.header_utf8()) {

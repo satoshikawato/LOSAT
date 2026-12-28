@@ -16,6 +16,7 @@ mod outfmt13_14;
 mod phi;
 mod scope_spans;
 mod stop;
+mod stop_support;
 mod support;
 mod tblastn;
 mod tblastx;

@@ -2660,6 +2660,350 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
     assert_eq!(dates(&["lcl|d", "lcl|u"]), None);
 }
 
+/// A `Bioseq-set` of protein Bioseqs, each of its Seq-ids and its title (`""`: no descriptor).
+fn set_of(bioseqs: &[(&str, &str)]) -> crate::report::serial::asn_types::Value {
+    let seq = |&(ids, title): &(&str, &str)| {
+        let descr = match title {
+            "" => String::new(),
+            title => format!("descr {{ title \"{title}\" }}, "),
+        };
+        format!(
+            "seq {{ id {{ {ids} }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \
+             \"MKVL\" }} }}"
+        )
+    };
+    let seqs: Vec<String> = bioseqs.iter().map(seq).collect();
+    let text = format!("{{ seq-set {{ {} }} }}", seqs.join(", "));
+    value(&text, "Bioseq-set", 0)
+}
+
+/// The Bioseqs of [`set_of`]'s value.
+fn bioseqs_of(set: &crate::report::serial::asn_types::Value) -> Vec<Bioseq<'_>> {
+    let set = V::new(
+        crate::report::serial::asn_types::table::named::BIOSEQ_SET,
+        set,
+    );
+    (set.field(member::bioseq_set::SEQ_SET).items())
+        .map(|item| Bioseq::of(item.choice().1))
+        .collect()
+}
+
+/// The Seq-id of its text.
+fn text_id(text: &str) -> ParsedSeqId {
+    let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
+    crate::seqid::parse::seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
+}
+
+/// What the lookups of the `-subject` Bioseqs `subjects` read, without queries.
+fn held_of<'h, 'r>(
+    subjects: &'h [Bioseq<'r>],
+    deflines: &'h RefCell<DeflinesHeld<'r>>,
+) -> ScopeHeld<'h, 'r> {
+    ScopeHeld {
+        subjects,
+        queries: &[],
+        queries_hold: None,
+        deflines,
+    }
+}
+
+/// The plan of an object without Seq-aligns whose rows look up `rows`.
+fn no_aligns(rows: RowIds<'_>) -> PrefetchAligns<'_, '_> {
+    PrefetchAligns {
+        sets: &[],
+        alignments: &[],
+        held: &[],
+        locations: true,
+        rows,
+        cut: u32::MAX,
+        headers: None,
+        kept: None,
+        query_bioseqs: None,
+        table: None,
+        numbered: None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3134-3205
+/// The ids that the title of an untitled `-subject` Bioseq binds for the later objects
+/// (`SubjectScope::bind_titled`; cells `r21_wa2`, `r21_wk2`, `r21_wk4` and `r21_wl2`, NCBI BLAST+
+/// 2.17.0 rc 0): the form of an accession.version without its name and release, and an id that
+/// another `-subject` Bioseq holds and that one of its ids matches in reverse; not an id that no
+/// `-subject` Bioseq holds, a name alone, another version, or anything of a titled Bioseq.
+#[test]
+fn a_title_binds_the_form_without_a_name_and_the_reverse_matches_of_the_subjects() {
+    const NAMED: &str = "genbank { name \"NAMEX\", accession \"ABCDE7\", version 1 }";
+    const PLAIN: &str = "genbank { accession \"ABCDE7\", version 1 }";
+    // Whether the title of the first Bioseq, found by `shown`, binds the id `asked`.
+    let binds = |first: (&str, &str), second: &str, shown: &str, asked: &ParsedSeqId| {
+        let value = set_of(&[first, (second, "two")]);
+        let subjects = bioseqs_of(&value);
+        let deflines = RefCell::default();
+        let held = held_of(&subjects, &deflines);
+        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        scope.shared = true;
+        // A Seq-align names the id asked: LOSAT numbers it before any lookup.
+        scope.ids.entry(asked);
+        assert!(!scope.find_by_source(held, &text_id(shown)));
+        scope.hit_title(held, &text_id(shown));
+        let mut kept = KeptAnswers::default();
+        kept.keep_titled(&scope, 0);
+        let bound = kept.subject(&ScopeHandle::of(asked).unwrap());
+        assert!(matches!(bound, None | Some(0)), "{asked:?}");
+        bound.is_some()
+    };
+    let named = (NAMED, "");
+    let other = "genbank { accession \"EF000003\", version 1 }";
+    let shown = "gb|ABCDE7.1|NAMEX";
+    let bare = text_id("gb|ABCDE7.1|");
+    assert!(binds(named, other, shown, &text_id(shown)));
+    assert!(binds(named, other, shown, &bare));
+    assert!(binds(named, PLAIN, shown, &bare));
+    assert!(!binds((NAMED, "one"), PLAIN, shown, &bare));
+    // Of a release and a name, neither: `sp|P12345.1|` as text has the release.
+    let released =
+        "swissprot { name \"NM_X\", accession \"P12345\", release \"reviewed\", version 1 }";
+    let mut bare = text_id("sp|P12345.1|");
+    bare.textseq_mut().unwrap().release = None;
+    assert!(binds((released, ""), other, "sp|P12345.1|NM_X", &bare));
+    let plain = (PLAIN, "");
+    let shown = "gb|ABCDE7.1|";
+    for (second, asked, bound) in [
+        ("embl { accession \"abcde7\" }", "emb|abcde7|", true),
+        (
+            "embl { name \"N2\", accession \"ABCDE7\", version 1 }",
+            "emb|ABCDE7.1|N2",
+            true,
+        ),
+        (other, "emb|abcde7|", false),
+        ("genbank { name \"ABCDE7\" }", "gb||ABCDE7", false),
+        (
+            "genbank { accession \"ABCDE7\", version 2 }",
+            "gb|ABCDE7.2|",
+            false,
+        ),
+        ("tpg { accession \"ABCDE7\" }", "tpg|ABCDE7|", false),
+    ] {
+        assert_eq!(
+            binds(plain, second, shown, &text_id(asked)),
+            bound,
+            "{asked}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800
+/// A handle whose lookup conflicted before the title in an XML2/JSON object 2..N stays unbound
+/// (cell `r21_c9`, NCBI BLAST+ 2.17.0 rc 0); asked after the title it is the title's Bioseq.
+#[test]
+fn a_title_leaves_a_handle_that_conflicted_before_it() {
+    let value = set_of(&[
+        ("local str \"x\", local str \"zz\"", ""),
+        ("local str \"b\"", "two"),
+    ]);
+    let subjects = bioseqs_of(&value);
+    let deflines = RefCell::default();
+    let held = held_of(&subjects, &deflines);
+    let (shown, asked) = (text_id("lcl|x"), text_id("lcl|zz"));
+    let mut found = KeptAnswers::default();
+    found.keep(&ScopeHandle::of(&shown).unwrap(), &Ok(Some(Finds::One(0))));
+    for conflicted in [true, false] {
+        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        scope.shared = true;
+        scope.seed(&found);
+        if conflicted {
+            let answer = scope.find(held, &asked);
+            assert!(matches!(answer, Err(SubjectMiss::Conflict { .. })));
+        }
+        scope.hit_title(held, &shown);
+        let mut kept = KeptAnswers::default();
+        kept.keep_from(&scope, 0);
+        let bound = kept.subject(&ScopeHandle::of(&asked).unwrap());
+        assert_eq!(bound, (!conflicted).then_some(0));
+    }
+}
+
+/// `SubjectScope::answer_by_ids` of query locations whose `-subject` Bioseqs hold one more id
+/// `lcl|h`, which a lookup of the result set `t` bound (cells `r21_Frba0`, `r21_frab1`,
+/// `r21_Grabc1` and `r21_o8`, NCBI BLAST+ 2.17.0 rc 0): it gives, of the Bioseqs of the first `t`
+/// locations, the first added, and is refused where that is a pick by address; a location that a
+/// hit of an earlier result set bound keeps that turn.
+#[test]
+fn a_handle_of_several_locations_gives_the_first_added_of_those_found_by_its_turn() {
+    const TITLES: [&str; 3] = ["t0", "t1", "t2"];
+    let answered = |titles: [&str; 3], order: &[usize], turn: u32, tied: TiedSubjects| {
+        let ids = [0, 1, 2].map(|at| format!("local str \"s{at}\", local str \"h\""));
+        let seqs: Vec<_> = (ids.iter().map(String::as_str)).zip(titles).collect();
+        let value = set_of(&seqs);
+        let subjects = bioseqs_of(&value);
+        let deflines = RefCell::default();
+        let held = held_of(&subjects, &deflines);
+        let names: Vec<_> = (order.iter())
+            .map(|at| text_id(&format!("lcl|s{at}")))
+            .collect();
+        let locations: Vec<&ParsedSeqId> = names.iter().collect();
+        let mut scope = SubjectScope::new(None, &subjects, &locations, Handles::default());
+        scope.tied = tied;
+        // What the replay kept: the handle at its turn, and the last location at the first.
+        let keep = |scope: &mut SubjectScope, id: &ParsedSeqId, answer: (ScopeAnswer, u32)| {
+            let handle = scope.ids.entry(id).handle.unwrap();
+            scope.state_mut(handle).resolved = Some(answer);
+        };
+        let asked = text_id("lcl|h");
+        keep(&mut scope, &asked, (Ok(Some(Finds::One(0))), turn));
+        let last = names.last().unwrap();
+        keep(&mut scope, last, (Ok(Some(Finds::One(0))), 1));
+        let answers = scope.answer_by_ids(held, &no_aligns(RowIds::QuerySubject), &locations);
+        let own: Vec<ScopeAnswer> = (order.iter()).map(|&at| Ok(Some(Finds::One(at)))).collect();
+        assert_eq!(answers, own);
+        let kept = |id: &ParsedSeqId| {
+            let handle = scope.ids.read(id).handle;
+            scope.state(handle).unwrap().resolved.clone().unwrap()
+        };
+        assert_eq!(kept(&names[0]).1, 1);
+        assert_eq!(kept(last).1, 1);
+        if let [_, second, _] = &names[..] {
+            assert_eq!(kept(second).1, 2);
+        }
+        let (answer, at) = kept(&asked);
+        assert_eq!(at, turn);
+        answer
+    };
+    let one = |at| Ok(Some(Finds::One(at)));
+    let several = Ok(Some(Finds::Several));
+    let (first_added, by_address) = (TiedSubjects::FirstAdded, TiedSubjects::ByAddress);
+    for (order, turn, first) in [
+        (&[2][..], 1, 2),
+        (&[2, 0], 1, 2),
+        (&[2, 0], 2, 0),
+        (&[0, 2], 2, 0),
+        (&[2, 1, 0], 1, 2),
+        (&[2, 1, 0], 2, 1),
+        (&[2, 1, 0], 3, 0),
+    ] {
+        let answer = answered(TITLES, order, turn, first_added);
+        assert_eq!(answer, one(first), "{order:?} {turn}");
+        // By address only where two of them were found by then.
+        let picked = if turn == 1 {
+            one(first)
+        } else {
+            several.clone()
+        };
+        let answer = answered(TITLES, order, turn, by_address);
+        assert_eq!(answer, picked, "{order:?} {turn}");
+    }
+    // The title of an untitled holder that a later location finds is refused.
+    let untitled = Err(SubjectMiss::UntitledTie {
+        first: 2,
+        untitled: vec![0],
+    });
+    let answer = answered(["", "t1", "t2"], &[2, 0], 1, first_added);
+    assert_eq!(answer, untitled);
+}
+
+/// The pre-check `ScopeBioseqs::alike_possible` holds where the best ids of two Bioseqs match in
+/// two forms (`CSeq_id::Match`: an accession with and without a version, a PDB molecule with and
+/// without a chain; cell `r21_t5`), also of a query and a `-subject` Bioseq.
+#[test]
+fn bioseqs_of_one_id_in_two_forms_can_be_alike() {
+    let possible = |one: &str, other: &str| {
+        let value = set_of(&[(one, "one"), (other, "two")]);
+        let bioseqs = bioseqs_of(&value);
+        let queries = [QueryEntry::new(bioseqs[0], false)];
+        let loaders = LoaderRun::default();
+        [(&[][..], &bioseqs[..]), (&queries[..], &bioseqs[1..])].map(|(queries, subjects)| {
+            let scope = ScopeBioseqs::new(queries, subjects, &loaders, false);
+            scope.alike_possible(&no_aligns(RowIds::QuerySubject))
+        })
+    };
+    let gb = |fields: &str| format!("genbank {{ accession {fields} }}");
+    let (bare, versioned) = (gb("\"ABCDE7\""), gb("\"ABCDE7\", version 1"));
+    assert_eq!(possible(&bare, &versioned), [true; 2]);
+    assert_eq!(possible(&versioned, &bare), [true; 2]);
+    assert_eq!(possible(&bare, &gb("\"ABCDE8\", version 1")), [false; 2]);
+    assert_eq!(
+        possible(&versioned, &gb("\"ABCDE7\", version 2")),
+        [false; 2]
+    );
+    let pdb = |chain: &str| format!("pdb {{ mol \"1ABC\"{chain} }}");
+    let (whole, chain) = (pdb(""), pdb(", chain-id \"A\""));
+    assert_eq!(possible(&whole, &chain), [true; 2]);
+    assert_eq!(possible(&chain, &pdb(", chain-id \"B\"")), [false; 2]);
+}
+
+/// The pre-check `ScopeBioseqs::binds_possible` asks object 1's query Bioseqs too, which an
+/// XML2/JSON object 2..N still holds (cell `r21_y8`).
+#[test]
+fn a_query_of_object_1_can_hold_what_a_title_binds() {
+    let value = set_of(&[
+        ("local str \"zz\"", "query"),
+        ("local str \"yy\"", "query"),
+        (
+            "other { accession \"AB000007\", version 1 }, local str \"zz\"",
+            "",
+        ),
+    ]);
+    let bioseqs = bioseqs_of(&value);
+    let loaders = LoaderRun::default();
+    let possible = |queries: &[QueryEntry<'_>]| {
+        ScopeBioseqs::new(queries, &bioseqs[2..], &loaders, false).binds_possible()
+    };
+    let obj1 = |at: usize| [QueryEntry::new(bioseqs[at], false).in_obj1_source(0)];
+    assert!(!possible(&[]));
+    assert!(possible(&obj1(0)));
+    assert!(!possible(&obj1(1)));
+    assert!(possible(&[QueryEntry::new(bioseqs[0], false)]));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:477-488
+/// `LoaderRun::note_packed_types` over the objects of an `-outfmt 5` document (cells `c138_w1` to
+/// `c138_w7`, NCBI BLAST+ 2.17.0 rc 0): the type of a family's record is that of the Seq-id that
+/// made it, of object 1 to the end, of a later object while each object after it has the family.
+#[test]
+fn a_packed_type_lasts_while_an_object_holds_its_record() {
+    let value = set_of(&[
+        ("local str \"q0\"", "q0"),
+        ("embl { accession \"AB000009\", version 1 }", "E"),
+        ("genbank { accession \"AB000009\", version 1 }", "B"),
+    ]);
+    let bioseqs = bioseqs_of(&value);
+    let [q0, e, b] = bioseqs[..] else {
+        unreachable!("three Bioseqs")
+    };
+    let family = packed_genbank_family(e.ids().next().unwrap()).unwrap();
+    let kind = |bioseq: Bioseq<'_>| bioseq.ids().next().unwrap().alternative();
+    let (emb, gb) = (Some(kind(e)), Some(kind(b)));
+    let types = |objects: &[Bioseq<'_>]| -> Vec<Option<u8>> {
+        let run = LoaderRun::default();
+        let each = objects.iter().enumerate().map(|(at, &query)| {
+            run.next_object();
+            run.note_last(at + 1 == objects.len());
+            run.note_packed_types([query].into_iter());
+            let types = run.packed_types();
+            assert_eq!(types.is_some(), objects.len() > 1);
+            types.and_then(|types| types.get(&family).copied())
+        });
+        each.collect()
+    };
+    assert_eq!(types(&[e]), [None]);
+    assert_eq!(types(&[q0, e, b]), [None, emb, emb]);
+    assert_eq!(types(&[q0, e, q0, b]), [None, emb, None, gb]);
+    assert_eq!(types(&[e, q0, b]), [emb; 3]);
+    assert_eq!(types(&[q0, e, b, q0, b]), [None, emb, emb, None, gb]);
+    assert_eq!(types(&[q0, q0, e, b, b]), [None, None, emb, emb, emb]);
+    assert_eq!(types(&[e, q0, q0, b]), [emb; 4]);
+    assert_eq!(types(&[q0, b, e, q0, e]), [None, gb, gb, None, emb]);
+    // The reader: the id of object 2's own type is written with another one.
+    let run = LoaderRun::default();
+    for (last, query) in [(false, e), (true, b)] {
+        run.next_object();
+        run.note_last(last);
+        run.note_packed_types([query].into_iter());
+    }
+    let scope = ScopeBioseqs::new(&[], &bioseqs[2..], &run, false);
+    assert!(scope.first_of_another_type(b.ids().next().unwrap()));
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
 /// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
 /// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs

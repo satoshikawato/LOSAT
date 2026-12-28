@@ -1560,8 +1560,9 @@ pub(super) fn scope_index(
 /// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
 /// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); those that may lie in
 /// the memory of an outgrown list have their place at most (`relation::takes_outgrown_list`: 8
-/// bytes a query, 32 a `-subject` Bioseq), and so have those of the 2nd `-subject` Bioseq after 2 queries and of the
-/// 1st after 3 where a query made the record of another `-subject` Seq-id: NCBI BLAST+ 2.17.0 put
+/// bytes a query, 32 a `-subject` Bioseq), and so have those of the 2nd `-subject` Bioseq after 2
+/// queries and of the 1st after 3 where a query made the record of another `-subject` Seq-id:
+/// NCBI BLAST+ 2.17.0 put
 /// them before the queries' records in some malloc settings and after them in others. A query
 /// location's Seq-id makes no record there (`CBlastSearchQuery` keeps the location,
 /// [`request_bioseqs`]); its lookups make one later, which no Bioseq holds, unless a `-subject`
@@ -2892,9 +2893,9 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// Whether [`Self::finds_alike`] can hold for the plan `plan`, told by the ids alone, without
     /// the lookups. It cannot where each Bioseq of the request has one id, no two share a key
     /// (`ScopeIndex::shares_key`) or match in two forms ([`match_form`]: an accession with and
-    /// without a version, a PDB molecule with and without a chain), none is held by a name alone, no Seq-id with a name finds a Bioseq by its
-    /// accession and another by its name, and, where the report joins hits that do not follow
-    /// each other, no two runs of Seq-aligns share a key.
+    /// without a version, a PDB molecule with and without a chain), none is held by a name alone,
+    /// no Seq-id with a name finds a Bioseq by its accession and another by its name,
+    /// and, where the report joins hits that do not follow each other, no two runs of Seq-aligns share a key.
     fn alike_possible(&self, plan: &PrefetchAligns<'_, '_>) -> bool {
         if matches!(plan.rows, RowIds::RefTarget { .. }) {
             return false;

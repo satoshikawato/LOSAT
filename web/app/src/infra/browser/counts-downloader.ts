@@ -6,7 +6,7 @@
 // start, when the answer is not a 206, its Content-Range starts elsewhere, or its Last-Modified is
 // not the first answer's (the file changed on the site). There is no automatic retry.
 import { failureName, failureText } from 'losat/domain';
-import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_IN_USE, type CountsCopy, type CountsDownloader, type CountsRequest, type CountsResult, type CountsStore } from '../../ports/counts';
+import { beginWriting, COUNTS_BUSY, COUNTS_CHANGED, COUNTS_IN_USE, type CountsCopy, type CountsDownloader, type CountsRequest, type CountsResult, type CountsStore } from '../../ports/counts';
 import type { DownloadProgress } from '../../ports/example';
 import { ask, contentLength, PART_BYTES } from './http';
 
@@ -34,7 +34,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
     if ('ok' in body) return body;
     let token: string | undefined;
     try {
-      token = await this.options.store.beginCounts(request.taxid, {
+      token = await beginWriting(this.options.store, request.taxid, {
         url: request.url,
         lastModified: body.lastModified,
         size: body.size,

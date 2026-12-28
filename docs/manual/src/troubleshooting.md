@@ -139,7 +139,7 @@ xattr -d com.apple.quarantine ./losat
 ## Windows
 
 - **Security prompt on `losat.exe`:** binaries are unsigned; check `SHA256SUMS` first.
-- **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades to refresh `.exe` copies ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
+- **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades, so that the names run the new `losat.exe` ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
 
 ## WASI host problems
 

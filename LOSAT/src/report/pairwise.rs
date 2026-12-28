@@ -1522,11 +1522,20 @@ impl<'a> RecordTitle<'a> {
     /// The record of subject `s_idx` with the title `title`, and its Bioseq's titles where its
     /// parsed record (`parsed`) has them.
     fn of(title: &'a [u8], parsed: ParsedSubjects<'a>, s_idx: u32) -> Self {
-        let record = parsed.get(s_idx as usize).and_then(Option::as_deref);
+        Self::of_record(title, parsed.get(s_idx as usize).and_then(Option::as_deref))
+    }
+
+    /// [`Self::of`] of the parsed record `record` in the subject's place (`None`: it has none).
+    fn of_record(
+        title: &'a [u8],
+        record: Option<&'a crate::report::db_subject::ParsedSubject>,
+    ) -> Self {
         RecordTitle {
             title,
             bioseq: record.and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
-            headed: titled_record(parsed, s_idx).is_none_or(|record| record.heading_shown(true)),
+            headed: record
+                .filter(|record| record.shown_as_record())
+                .is_none_or(|record| record.heading_shown(true)),
         }
     }
 
@@ -1687,14 +1696,16 @@ impl SubjectHeading<'_> {
 }
 
 /// The heading of subject `s_idx` of `group` in a report whose subjects' parsed Seq-ids are
-/// `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
-/// with `gapped`, `Skipped` where its load throws: `thrown`, `QuerySections::thrown`), else a
-/// database sequence's stored title (`database`, the sources `sources`) or a `-subject` record's
-/// title; a record shown as one (`titled_record`: a found query's, under `-subject` or `-db`) by
-/// its own title.
+/// `parsed` (by subject index), with the records `found` in the places of some for the group's
+/// query (`FoundRecords::record_in`, for each subject asked: with `-html` the heading of one
+/// subject counts those before it, `QueryGroup::heading`): the definition lines of one with them
+/// (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown`,
+/// `QuerySections::thrown`), else a database sequence's stored title (`database`, the sources
+/// `sources`) or a `-subject` record's title; a record shown as one (`titled_record`: a found
+/// query's, under `-subject` or `-db`) by its own title.
 fn group_heading<'g>(
     group: &'g super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, found): (ParsedSubjects<'g>, FoundRecords<'g>),
     sources: &'g [super::defline::SourceTaxname],
     database: bool,
     gapped: bool,
@@ -1702,23 +1713,20 @@ fn group_heading<'g>(
     s_idx: u32,
 ) -> SubjectHeading<'g> {
     let title = &group.subject_titles[&s_idx];
-    match parsed_subject(parsed, s_idx) {
+    match found.record_in(parsed, group, s_idx) {
+        Some(record) if record.shown_as_record() => {
+            SubjectHeading::Record(RecordTitle::of_record(record.first_title(), Some(record)))
+        }
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
             gapped,
             group.own_hsps(s_idx),
             thrown,
         )),
-        None => match titled_record(parsed, s_idx) {
-            Some(record) => {
-                SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
-            }
-            None if database => SubjectHeading::Database(DatabaseHeading::Title(
-                title,
-                stored_source(sources, s_idx),
-            )),
-            None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
-        },
+        None if database => {
+            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
+        }
+        None => SubjectHeading::Record(RecordTitle::of_record(title, None)),
     }
 }
 
@@ -1855,9 +1863,10 @@ fn write_continued_subject_part<W: Write>(
 /// (`BlastpSections::subject`, `psiblast_round::RoundSections::subject`, and
 /// `psiblast_round::RoundSections::phi_subject`): an unreadable query's skipped lines, or the
 /// subject's heading (`group_heading`) and HSPs (`write_hsp_info` + `write_decorated_alignment`).
-/// `oids`: the OIDs of a database's subjects by subject index, which name a sequence without
-/// parsed Seq-ids in NCBI's line in place of one of its alignments (`BL_ORD_ID:<oid>`,
-/// `subject_skipped_id`; `BlastxDatabaseSubjects`).
+/// The subjects' parsed records come with those of the queries that write another in their places
+/// (`FoundRecords`). `oids`: the OIDs of a database's subjects by subject index, which name a
+/// sequence without parsed Seq-ids in NCBI's line in place of one of its alignments
+/// (`BL_ORD_ID:<oid>`, `subject_skipped_id`; `BlastxDatabaseSubjects`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1557,2142-2189
 #[allow(clippy::too_many_arguments)]
 fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
@@ -1865,7 +1874,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     probe: Option<&mut FormatProbe<'_>>,
     config: &PairwiseConfig,
     database: bool,
-    parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed_subjects, found): (ParsedSubjects<'_>, FoundRecords<'_>),
     oids: Option<&[u32]>,
     subject_sources: &[super::defline::SourceTaxname],
     loads: &crate::report::db_subject::HitLoads,
@@ -1876,6 +1885,9 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
+    let own_parsed = parsed_subjects;
+    let parsed = found.parsed_at(own_parsed, || group_query(group), s_idx);
+    let parsed_subjects = &parsed[..];
     if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
         return write_database_subject_alignments_part(
             writer,
@@ -1907,7 +1919,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         |subject| {
             group_heading(
                 group,
-                parsed_subjects,
+                (own_parsed, found),
                 subject_sources,
                 database,
                 true,
@@ -5846,15 +5858,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            (self.parsed_subjects, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,
@@ -6774,9 +6783,31 @@ impl<'a> FoundRecords<'a> {
             .map(|index| &self.0[index].1)
     }
 
-    /// `parsed` as the heading and the alignments of the subject `s_idx` in the report of the
-    /// call's query `q_idx()` (asked only where some subject is found) read it (`parsed_of` of that one subject): a copy only where the scope
-    /// of that query finds it.
+    /// The record that the report of the query of `group` writes for the subject `s_idx`: the one
+    /// in its place for that query (`record`), else the subject's own among `parsed` (by subject
+    /// index). Nothing is copied, and the query is read (`group_query`) only where some subject
+    /// has a record here. A heading asks it for every subject of the query
+    /// (`QueryGroup::heading`), which `parsed_at`, the copy for one subject, does not answer.
+    fn record_in<'r>(
+        self,
+        parsed: ParsedSubjects<'r>,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<&'r crate::report::db_subject::ParsedSubject>
+    where
+        'a: 'r,
+    {
+        if !self.0.is_empty() {
+            if let Some(record) = self.record(group_query(group), s_idx) {
+                return Some(record.as_ref());
+            }
+        }
+        parsed.get(s_idx as usize).and_then(Option::as_deref)
+    }
+
+    /// `parsed` as the alignments of the subject `s_idx` in the report of the call's query
+    /// `q_idx()` (asked only where some subject is found) read it (`parsed_of` of that one
+    /// subject): a copy only where the scope of that query finds it.
     pub(crate) fn parsed_at<'p>(
         self,
         parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -7565,7 +7596,9 @@ fn write_blastn_description_table<W: Write>(
         &super::html_ids::HtmlReport,
         crate::report::db_subject::AfterThrow,
     )>,
-    loads: &crate::report::db_subject::HitLoads,
+    // The reports' loads, and the call's query whose report this is: a description reads the
+    // loads of that query batch's scope (`HitLoads::describes_thrown_in`, line DBID hlb).
+    (loads, report): (&crate::report::db_subject::HitLoads, usize),
     // Where the rows' ranges throw (`write_description_table`; TBLASTN's, `described_row_range`).
     rows_throw: Option<EmptyRowsStop>,
 ) -> io::Result<()> {
@@ -7582,7 +7615,7 @@ fn write_blastn_description_table<W: Write>(
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
-            // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
+            // `HitLoads::describes_thrown_in`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
@@ -7591,7 +7624,7 @@ fn write_blastn_description_table<W: Write>(
                 parsed,
                 s_idx,
                 protein,
-                loads.describes_thrown(s_idx as usize),
+                loads.describes_thrown_in(report, s_idx as usize),
             )
         },
         place,
@@ -8055,7 +8088,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             None,
         )?;
         writeln!(writer)
@@ -8096,7 +8129,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             |subject| {
                 group_heading(
                     group,
-                    parsed,
+                    (&report.parsed_subjects[..], self.found),
                     sources,
                     database,
                     gapped,
@@ -8809,7 +8842,8 @@ struct TblastxSections<'a> {
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
     /// The rows' masks of the HSPs under `-html` (outfmt 0).
     row_masks: HtmlRowMasks<'a>,
-    /// What the reports' loads do at each subject, by subject (`thrown_load`).
+    /// What the reports' loads do at each subject: by subject (`thrown_load`), and by the
+    /// query's report for its description lines (`HitLoads::describes_thrown_in`).
     loads: &'a crate::report::db_subject::HitLoads,
 }
 
@@ -8890,7 +8924,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             None,
         )?;
         writeln!(writer)
@@ -8939,7 +8973,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             |subject| {
                 group_heading(
                     group,
-                    parsed,
+                    (&self.report.parsed_subjects[..], self.found),
                     sources,
                     database,
                     false,
@@ -9077,8 +9111,9 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     query_batch_skipped: &[bool],
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3;
-    // the default writes the subjects' own).
+    // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3),
+    // and the holders' records that the reports of some query batches only write for subjects
+    // (line DBID hlb step 2e); the default writes the subjects' own.
     found: FoundRecords<'_>,
     subject_sources: &[super::defline::SourceTaxname],
     report: &BlastpPairwiseReport,
@@ -9169,7 +9204,12 @@ struct TblastnSections<'a> {
     query_validity: &'a [bool],
     query_batch_skipped: &'a [bool],
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    /// The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The records in their subjects' places (`FoundRecords`): the found queries' (line RG item
+    /// X7-3), and the holders' that the reports of some query batches only write (line DBID hlb
+    /// step 2e: NCBI's formatter empties its scope after each batch). The description lines and
+    /// the headings read them (`parsed_of`, `parsed_at`); the rows, their counts and `Length=`
+    /// read the letters and length of the same Bioseq (`PairwiseHit`).
     found: FoundRecords<'a>,
     /// What NCBI makes an empty stored title of, by subject (`stored_source`).
     subject_sources: &'a [super::defline::SourceTaxname],
@@ -9307,7 +9347,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             rows_throw,
         )?;
         writeln!(writer)
@@ -9353,8 +9393,8 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
-        // parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
-        // `FoundRecords`).
+        // parsed Seq-ids; in its subject's place a found query's record (line RG item X7-3) or a
+        // holder's of the query's batch alone (line DBID hlb step 2e; `FoundRecords`).
         let parsed = self
             .found
             .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
@@ -9368,7 +9408,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         let heading = |subject| {
             group_heading(
                 group,
-                parsed,
+                (self.parsed_subjects, self.found),
                 sources,
                 database,
                 self.report.gapped,
@@ -9834,12 +9874,14 @@ impl BlastxSections<'_> {
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
-        // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
-        let found = self
-            .found
-            .parsed_at(self.database_parsed(), || group_query(group), s_idx);
+        // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`), for
+        // each subject asked, as `group_heading`.
         let heading_of = |s_idx: u32| {
-            match (parsed_subject(&found, s_idx), self.database) {
+            let record = self
+                .found
+                .record_in(self.database_parsed(), group, s_idx)
+                .filter(|record| !record.shown_as_record());
+            match (record, self.database) {
                 (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
                     subject,
                     self.options.gapped,

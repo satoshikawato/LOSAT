@@ -221,6 +221,9 @@ fn count(counter: &AtomicU64) {
 /// with `LOSAT_X_RPSSEGONCE=0`.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_rpssegonce_print_summary() {
+    if !crate::utils::xstats::on() {
+        return;
+    }
     let windows = WINDOWS.load(Relaxed);
     if windows > 0 {
         let runs = SEG_RUNS.load(Relaxed);

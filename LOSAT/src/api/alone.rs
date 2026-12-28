@@ -2056,11 +2056,12 @@ impl ReportOutputs<'_> {
     /// go to the receiver of each of that search's formats, whose runs alone all write them, and
     /// the other's formats' do not; the first search's, which the call's diagnostics hold, are a
     /// copy in its first format's (`LaterPosts::copy`). Not where the other search's first written
-    /// format (`FormatRefusal::first_written`) stopped in it: that search then lacks the lines that
-    /// every format's run writes at the queries after the stop. The posts without a match are then
-    /// in the call's diagnostics, as lines of every format's run, so the other search's formats
-    /// lack none of those lines, but have the posts of this search's formats alone too (finding L1
-    /// of round 9 of PR #2426's review). A line that one format's run wrote in the first search
+    /// format (`FormatRefusal::first_written`) stopped in it: that search can then lack the lines
+    /// that every format's run writes at the queries after the stop (not in BLASTX, whose reader
+    /// writes them, nor where the format is refused before its first report). The posts without a
+    /// match are then in the call's diagnostics, as lines of every format's run, so the other
+    /// search's formats lack none of those lines, but would have a post of this search's formats
+    /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote in the first search
     /// (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's warning of
     /// a UTF8String header at outfmt 5's prefetch, which the later search's formats post at its
     /// read); the later search's diagnostics hold no such line where the caller has receivers
@@ -2103,7 +2104,7 @@ impl ReportOutputs<'_> {
         let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
         // The first search's error, which a format of the later search may come before.
         let mut held: Option<(usize, anyhow::Error)> = None;
-        // Whether the first written format of the first search, and of the later one, stopped in it.
+        // Whether the first written format of the first search, and of the later one, stopped.
         let mut stopped = [false; 2];
         for later in [false, true] {
             // The formats of this search: those of the first format's span, then the others.

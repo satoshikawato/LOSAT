@@ -1719,7 +1719,7 @@ fn a_later_format_has_the_title_warning_of_the_first_search_once_after_reads_one
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// Where outfmt 6, the first written format of its search, stops at the first batch's prefetch, the
+/// Where outfmt 6, the first written format of its search, stops at the second query's batch, the
 /// formats served after it have the reader's warnings of the later queries, which the other search
 /// holds: in the later search, and in the first one (finding L1 of round 9 of PR #2426's review:
 /// outfmt 8 had none).
@@ -1747,8 +1747,9 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         let mut argv = vec!["losat", program, "-db", db, "-query", query.as_str()];
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
-        // Outfmt 6 alone ends in the first query's batch, the others read the four queries.
-        for (outfmt, count) in [("5", 4), ("6", 1), ("8", 4)] {
+        // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
+        // others read the four queries.
+        for (outfmt, count) in [("5", 4), ("6", 2), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;
             assert_eq!(
                 String::from_utf8_lossy(&posts)

@@ -1790,7 +1790,7 @@ impl<'a> QueryWarnings<'a> {
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
         // saves them: where the archive reaches the query (`ArchiveHandle::at_query`). Without an
-        // archive a query that posts nothing, as most do, ends here.
+        // archive nothing is written for a query without posts, as most are.
         match (archive, placed) {
             (Some(archive), placed) => {
                 archive.at_query(index, || placed.map_or(Ok(()), write))?;

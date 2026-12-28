@@ -549,26 +549,48 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
-// Line RG-XT item X7-2g-R3, review RVR3FY Y3 (NCBI BLAST+ 2.17.0, 2026-12-28): a `-subject` record
-// of several queries, of which one has the accession and version of an earlier one but is another
-// handle (another name, database type or none). NCBI's scope holds both; LOSAT reads the second as
-// a repeat of the first and showed the first's id for it, exit status 0. Such a record stays
-// refused, in every format; so it is where the ids tell NCBI's choice of the two (`gb|X.1|`).
+// Line RG-XT item X7-2g-R3, reviews RVR3FY Y3 and RVR3G G1 (NCBI BLAST+ 2.17.0, 2026-12-28): a
+// `-subject` record that several queries match where LOSAT does not show the ids that NCBI's scope
+// shows, which wrote another query's id, exit status 0. Such a record stays refused, in every
+// format, also where the ids tell NCBI's choice of the queries. Each record has a title of its own:
+// a query with the record's ids, title and letters is the record itself, whose run is not refused.
+// - A query has the accession and version of an earlier one but is another handle (another name,
+//   database type or none): NCBI's scope holds both; LOSAT reads the second as a repeat of the
+//   first. In the first six inputs the record matches both queries, in the next five only the first
+//   (its name or GI).
+// - A query and a record have one handle in two spellings (`gb|X.1|` and `emb|X.1|`): NCBI shows
+//   the record's, which it reads first, for the queries too, those that do not match it included.
 #[test]
 fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_refused() {
-    let nucleotide_or_protein = [
-        ["gb|AAQ00002.1|NAMEA", "gb|AAQ00002.1|NAMEB", "gb|AAQ00002|"],
-        ["gb|AAQ00002.1|", "tpe|AAQ00002.1|", "gb|AAQ00002.1|"],
-        ["gb|AAQ00002.1|NA", "gb|AAQ00002.1|", "gb|AAQ00002.1|"],
-        ["emb|AAQ00002.1|", "gb|AAQ00002.1|NA", "emb|AAQ00002|NA"],
+    let nucleotide_or_protein: [(&[&str], &str); 12] = [
+        (
+            &["gb|AAQ00002.1|NAMEA", "gb|AAQ00002.1|NAMEB"],
+            "gb|AAQ00002|",
+        ),
+        (&["gb|AAQ00002.1|", "tpe|AAQ00002.1|"], "gb|AAQ00002.1|"),
+        (&["gb|AAQ00002.1|NA", "gb|AAQ00002.1|"], "gb|AAQ00002.1|"),
+        (&["emb|AAQ00002.1|", "gb|AAQ00002.1|NA"], "emb|AAQ00002|NA"),
+        (&["gb|AAQ00002.1|NA", "gb|AAQ00002.1|NB"], "gb||NA"),
+        (&["gb|AAQ00002.1|NA", "gb|AAQ00002.1|"], "gb||NA"),
+        (&["gb|AAQ00002.1|NA", "emb|AAQ00002.1|"], "gb||NA"),
+        (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "emb|AAQ00002.1|"),
+        (&["emb|AAQ00002.2|", "gb|AAQ00002.2|"], "gb|AAQ00002.2|"),
+        (&["gi|5|emb|AAQ00002.1|", "gi|5|"], "gb|AAQ00002.1|"),
+        (
+            &["gi|5|", "gb|AAQ00002.1|", "gi|5|"],
+            "gi|5|emb|AAQ00002.1|",
+        ),
+        (&["gb|AAQ00002.1|", "gb|AAQ00002.1|"], "gb|AAQ00002.1|"),
     ];
-    let protein = [
-        ["sp|P12345|", "sp|P12345|OTH_X", "sp|P12345|"],
-        [
+    let protein: [(&[&str], &str); 5] = [
+        (&["sp|P12345|", "sp|P12345|OTH_X"], "sp|P12345|"),
+        (
+            &["gi|7|ref|NP_000001.1|", "ref|NP_000001.1|NAMA"],
             "gi|7|ref|NP_000001.1|",
-            "ref|NP_000001.1|NAMA",
-            "gi|7|ref|NP_000001.1|",
-        ],
+        ),
+        (&["sp|P12345|NAM_X", "sp|P12345|"], "sp||NAM_X"),
+        (&["sp|P12345|NAM_X", "sp|P12345|OTH_X"], "sp||NAM_X"),
+        (&["pir|AB1234|NAM12", "pir|AB1234|"], "pir||NAM12"),
     ];
     // Not BLASTX and TBLASTN, where NCBI stops at the alignment and LOSAT writes its error.
     for search in (DISPLAY_ID_SEARCHES.iter())
@@ -576,12 +598,22 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
     {
         let (query, subject) = search.nucleotide;
         let letters = (drawn(query, 11), drawn(subject, 11));
-        let more: &[[&str; 3]] = if query { &[] } else { &protein };
-        for [one, two, record] in nucleotide_or_protein.iter().chain(more) {
-            let queries = [(*one, &letters.0[..]), (*two, &letters.0[..])];
+        let more: &[(&[&str], &str)] = if query { &[] } else { &protein };
+        for (ids, record) in nucleotide_or_protein.iter().chain(more) {
+            let titled: Vec<String> = (ids.iter().zip(1..))
+                .map(|(id, number)| format!("{id} query {number}"))
+                .collect();
+            let queries: Vec<(&str, &[u8])> = titled
+                .iter()
+                .map(|title| (title.as_str(), &letters.0[..]))
+                .collect();
             let queries = TempFasta::new("other_handles_queries.fa", &queries);
-            let record = TempFasta::new("other_handles_subject.fa", &[(*record, &letters.1[..])]);
-            let paths = [&queries, &record].map(|file| file.0.display().to_string());
+            let title = format!("{record} subject");
+            let subject = TempFasta::new(
+                "other_handles_subject.fa",
+                &[(title.as_str(), &letters.1[..])],
+            );
+            let paths = [&queries, &subject].map(|file| file.0.display().to_string());
             let argv = [
                 "losat",
                 search.program,
@@ -593,13 +625,18 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
                 "1e-10",
                 "-parse_deflines",
             ];
+            // The last input of `nucleotide_or_protein`: a plain repeat, in the record's spelling.
+            let written = ids.iter().all(|id| id == record);
             for outfmt in ["0", "5", "6", "15"] {
                 let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
-                let refusal =
-                    refusal.unwrap_or_else(|| panic!("{} {one} {two} {outfmt}", search.program));
-                assert!(
-                    refusal.contains("a query and a subject record have the Seq-id"),
-                    "{refusal}"
+                let words = "a query and a subject record have the Seq-id";
+                // TBLASTX writes no found `-subject` record in its pairwise report.
+                let refuses = !written || (search.program, outfmt) == ("tblastx", "0");
+                assert_eq!(
+                    refusal.as_ref().map(|refusal| refusal.contains(words)),
+                    refuses.then_some(true),
+                    "{} {ids:?} {record} {outfmt}: {refusal:?}",
+                    search.program
                 );
             }
         }
@@ -608,7 +645,8 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
 
 // Line RG-XT item X7-2g-R3, review RVR3FY Y4: the first batch's query `gb|AAQ00002.2|`, which finds
 // nothing, and the second's `gb|AAQ00002.1|` match the `-subject` record weakly. Without the
-// prefetch NCBI BLAST+ 2.17.0 shows the one or the other from run to run (10 and 4 of 14 runs):
+// prefetch the one that NCBI BLAST+ 2.17.0 shows changes with the length of a title, not with the
+// ids or their order (12 lengths of the first query's title: 11 times the second, once the first):
 // LOSAT refuses the record, as before; with the prefetch it writes the first.
 #[test]
 fn a_subject_record_of_queries_of_two_batches_is_refused_without_the_prefetch() {
@@ -696,7 +734,14 @@ fn a_held_report_finds_the_queries_of_the_batch_that_makes_it_alone_beside_outfm
                 let xml = ("5", refuses("5"));
                 for other in [("15", false), ("16", refuses("16"))] {
                     for formats in [[other, xml], [xml, other]] {
-                        assert_formats_as_alone(argv, &formats);
+                        // Two rounds: the scopes of the two formats can give the next round's PSSM
+                        // other letters, for which the shared search refuses the call, on dev too
+                        // (`scopes_pssm_refusal`); the library's and LOSAT Web's calls then give
+                        // each format its run alone.
+                        match iterations {
+                            "1" => assert_formats_as_alone(argv, &formats),
+                            _ => assert_owned_formats_as_alone(argv, &formats),
+                        }
                     }
                 }
                 let formats = [xml, ("0", refuses("0")), ("15", false)];
@@ -926,10 +971,10 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                 for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
                         // BLASTX's and TBLASTN's shared search ends with the error of a refused
-                        // outfmt 5 where the weak query comes first, or where the other format is
-                        // refused too; the calls of the library and LOSAT Web give each format its
-                        // run alone there. With the own record first it writes outfmt 0 itself.
-                        if other_molecule && (weak_first || other.1) {
+                        // outfmt 5 where the weak query comes first; the calls of the library and
+                        // LOSAT Web give each format its run alone there. With the own record first
+                        // it judges both formats itself.
+                        if other_molecule && weak_first {
                             assert_owned_formats_as_alone(argv, &formats);
                         } else {
                             assert_formats_as_alone(argv, &formats);

@@ -7502,6 +7502,27 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             (vec![], OfSeveral::Refused),
         ),
         (("gb|KCW91004|", alike), (vec![], OfSeveral::Refused)),
+        // Queries that do not show the ids that NCBI's scope shows for them: one read as the repeat
+        // of another handle, also for a record that only the first query matches, which the check
+        // can find for both; one whose handle the record spells otherwise. A repeat in another
+        // spelling than the record's shows the first query's id, the record's.
+        (("gb||NAMEA", alike), (vec![0], OfSeveral::Refused)),
+        (
+            ("gb||NAMEA", "gb|KCW91004.1|NAMEA gb|KCW91004.2|NAMEB"),
+            (vec![0], OfSeveral::FirstAdded),
+        ),
+        (
+            ("emb|KCW91004.1|", "gb|KCW91004.1| gb|KCW91004.1|"),
+            (vec![], OfSeveral::Refused),
+        ),
+        (
+            ("emb|KCW91004.1|", "gb|KCW91004.1|"),
+            (vec![0], OfSeveral::Refused),
+        ),
+        (
+            ("gb|KCW91004.1|", "gb|KCW91004.1| emb|KCW91004.1|"),
+            (vec![0], OfSeveral::FirstAdded),
+        ),
     ] {
         assert_eq!(several_of(pair), found, "{pair:?}");
     }

@@ -440,8 +440,8 @@ impl<'a> BatchScopes<'a> {
 /// that of the call's query whose report's arrival makes it (`BatchScopes::arrival_scope`), or of
 /// the later batch whose query makes it where a round's call hands the report on
 /// (`BatchScopes::later_scope`).
-/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query_batch`); `batch`: the
-/// call's batch of that query (an arrival's), whose records the found query's record is
+/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query_batch`); `batch`:
+/// the call's batch of that query (an arrival's), whose records the found query's record is
 /// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
 /// (`BatchScopes::records_scope`; `None`: the call does not have that batch), whose index
 /// (`index`) is made at the first `Hit` that asks it, once for all the `Hit`s, and the handles of

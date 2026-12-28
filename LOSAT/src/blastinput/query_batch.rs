@@ -1337,7 +1337,8 @@ impl SubjectFinds {
     /// The finds of the `-subject` records `subjects` (their subject indices, ascending, and their
     /// records, `ParsedSubject::of_record`) read in the scope `scope`, against the queries of the
     /// batch's scope `queries` (`QueryScopes::of_query`; `record(item)`: the query record of each
-    /// number of that scope, with its own ids, `QueryRecordRef::of_own`), for the run's reports `writers` of `program`. A record that the
+    /// number of that scope, with its own ids, `QueryRecordRef::of_own`), for the run's reports
+    /// `writers` of `program`. A record that the
     /// scope's lookups of its Seq-align id or display id find a query for
     /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
     /// refused, in this order:
@@ -1371,13 +1372,16 @@ impl SubjectFinds {
     /// (`QueryFinds::first_added`, the rule of a database search's queries: the first added that
     /// holds the id's own handle, else the first added of the better weak handle), where it is in
     /// the run's first batch (`OfSeveral::FirstAdded`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0
-    /// rows `db.x72g.*.sub.*`). Else (the ids tell none, a query that the scopes read as a repeat of
-    /// another one, [`repeats_another_handle`], a run of several batches without the prefetch of
-    /// each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose record an
-    /// earlier batch may have looked up, or one that rule 1's mapper takes for the record, where
+    /// rows `db.x72g.*.sub.*`). Else (the ids tell none, the queries read do not show the ids that
+    /// NCBI's scope shows for them, [`ids_shown_as_ncbi`], a run of several batches without the
+    /// prefetch of each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose
+    /// record an earlier batch may have looked up, or one that rule 1's mapper takes for the record, where
     /// NCBI's remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
     /// numbered: rule 2 refuses the record, and in the other formats the reports' check
-    /// (`OfSeveral::Refused`).
+    /// (`OfSeveral::Refused`). The check asks the queries by the ids that they show: a repeat of an
+    /// earlier query shows that query's, so it can find several queries for a record of which the
+    /// scope finds one (`gb||NA` of `gb|X.1|NA` and its repeat `gb|X.1|`). The same two conditions
+    /// decide whether it takes the first of them.
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1392,7 +1396,7 @@ impl SubjectFinds {
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
         read: std::ops::Range<usize>,
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
@@ -1423,7 +1427,24 @@ impl SubjectFinds {
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
         // The handles of the queries' ids, made at the first find of several queries.
         let handles = std::cell::OnceCell::new();
-        let misread = std::cell::OnceCell::new();
+        // Whether the ids tell which of several queries NCBI shows, asked at the first find. Read
+        // one by one (no prefetch), a later batch's report can be the first to look the id up:
+        // which query NCBI shows then changes with the length of a title.
+        let told = std::cell::OnceCell::new();
+        let records = subjects.clone();
+        let told = || {
+            *told.get_or_init(|| {
+                (read.is_empty()
+                    || crate::algorithm::common::database::prefetch_seqs_limit()
+                        .is_none_or(|limit| limit == i32::MAX))
+                    && ids_shown_as_ncbi(
+                        (0..read.end)
+                            .filter_map(|item| record(item)?.believed)
+                            .flat_map(|believed| &believed.ids),
+                        (records.clone().into_iter()).flat_map(|(_, subject)| subject.bioseq_ids()),
+                    )
+            })
+        };
         // The ids of the query `item`, and whether rule 1's mapper takes the record for it.
         let ids_of = |item: usize| record(item).and_then(|record| record.believed);
         let mapped = |subject: &crate::report::db_subject::ParsedSubject, item: usize| {
@@ -1454,15 +1475,7 @@ impl SubjectFinds {
                     found: Found::Several { .. },
                     ..
                 }) => first_added_of(queries, (subject, own), read.end, record, &handles)
-                    .filter(|&item| item < read.start && !mapped(subject, item))
-                    .filter(|_| !misread.get_or_init(|| repeats_another_handle(read.end, record)))
-                    // Read one by one, a later batch's report can be the first to look the id up:
-                    // NCBI's answer there is not told by the ids (it varies from run to run).
-                    .filter(|_| {
-                        read.is_empty()
-                            || crate::algorithm::common::database::prefetch_seqs_limit()
-                                .is_none_or(|limit| limit == i32::MAX)
-                    }),
+                    .filter(|&item| item < read.start && !mapped(subject, item) && told()),
                 _ => None,
             };
             let query = item.and_then(ids_of);
@@ -1516,8 +1529,8 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             let of_several = match item {
-                None => OfSeveral::Refused,
-                Some(_) => OfSeveral::FirstAdded,
+                Some(_) if told() => OfSeveral::FirstAdded,
+                _ => OfSeveral::Refused,
             };
             resolved.named.push((named, of_several));
             resolved.queries.extend(item);
@@ -1595,32 +1608,46 @@ impl SubjectFinds {
     }
 }
 
-/// Whether one of the queries read, below `end` (`record`: each with its own ids), has an id that
-/// an earlier one has by the scopes' keys (`defline_set::scope_keys`: the accession and version)
-/// but not by its handle (`gb|X.1|` and `tpe|X.1|`, or two names): the scopes read it as a repeat
-/// of that query (`Meets::Repeat`), where NCBI's holds both, so the reports would show the earlier
-/// one for it.
-fn repeats_another_handle<'r>(
-    end: usize,
-    record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:825-880 (`ParseAcc`: the packed
+// key of a GenBank, EMBL or DDBJ accession holds no alternative)
+/// Whether LOSAT shows the query ids `queries` (their own, in the order read) as NCBI's scope shows
+/// them beside the `-subject` records' ids `records`, which NCBI reads first:
+/// - no query has an id of an earlier one by the scopes' keys (`defline_set::scope_keys`: the
+///   accession and version) but not by its handle (`gb|X.1|` and `tpe|X.1|`, or two names): the
+///   scopes read it as a repeat of that query (`Meets::Repeat`) and show the earlier one's id for
+///   it, where NCBI's holds both;
+/// - no record has a query's handle in another spelling (`gb|X.1|` and `emb|X.1|`, one handle):
+///   NCBI shows the id of a handle as it was first read, the record's, for the query too. Of the
+///   queries of one handle the first tells: a repeat shows that query's id.
+fn ids_shown_as_ncbi<'q, 's>(
+    queries: impl Iterator<Item = &'q crate::seqid::ParsedSeqId>,
+    mut records: impl Iterator<Item = &'s crate::seqid::ParsedSeqId>,
 ) -> bool {
+    use crate::report::db_subject::handle_key;
+    use crate::seqid::relation::OwnKeys;
     use std::collections::hash_map::Entry;
+    // An id has one key at most.
+    let key_of = |id: &crate::seqid::ParsedSeqId| OwnKeys::of(id).keys().first().copied();
     let mut first = rustc_hash::FxHashMap::default();
-    (0..end)
-        .filter_map(|item| record(item)?.believed)
-        .flat_map(|believed| &believed.ids)
-        .any(|id| {
-            let mut key = None;
-            crate::seqid::defline_set::scope_keys_with(id, |each| key = Some(each));
-            let handle = crate::report::db_subject::handle_key(id);
-            key.is_some_and(|key| match first.entry(key) {
-                Entry::Vacant(place) => {
-                    place.insert(handle);
-                    false
-                }
-                Entry::Occupied(earlier) => handle.is_none() || *earlier.get() != handle,
-            })
-        })
+    for id in queries {
+        let Some(key) = key_of(id) else {
+            continue;
+        };
+        let handle = handle_key(id);
+        match first.entry(key) {
+            Entry::Vacant(place) => {
+                place.insert((handle, id));
+            }
+            Entry::Occupied(earlier) if handle.is_none() || earlier.get().0 != handle => {
+                return false;
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    records.all(|id| {
+        let query = key_of(id).and_then(|key| first.get(&key));
+        query.is_none_or(|&(handle, query)| query == id || handle != handle_key(id))
+    })
 }
 
 /// The query, by its number in the scope `queries`, that NCBI's scope takes of the several that

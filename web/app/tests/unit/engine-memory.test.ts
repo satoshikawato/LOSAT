@@ -17,6 +17,7 @@ import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors'
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
 import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
+import type { RunOutputSink } from 'losat/ports';
 import { answer, keyFrames } from '../../../packages/losat/tests/support/record-frames';
 import {
   candidateMaximums,
@@ -586,9 +587,13 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
       const input = (id: string, text: string) => ({ revisionIds: [id], bytes: new TextEncoder().encode(text), sha256: id, records: recordKeys([{ id, length: text.split('\n')[1]!.length }]) });
       const run = (subject: ReturnType<typeof input>) => {
         const streams = new Map<number, number>();
-        const output = { chunk: (stream: number, bytes: Uint8Array) => void streams.set(stream, (streams.get(stream) ?? 0) + bytes.length) };
+        const output: RunOutputSink = {
+          postMessage: (message) => {
+            if (message.type === 'chunk') streams.set(message.stream, (streams.get(message.stream) ?? 0) + message.bytes.length);
+          },
+        };
         const argv = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '6'];
-        return engine.run({ runId: 'r', requestedThreads: 1, argv, query: input('small', small), subject }, output as never, () => undefined).then(() => streams);
+        return engine.run({ runId: 'r', requestedThreads: 1, argv, query: input('small', small), subject }, output, () => undefined).then(() => streams);
       };
       expect((await run(input('small', small))).get(6)).toBeGreaterThan(0);
       fill(exportsOf((engine as unknown as { runtime: { loaded: { instance: { abi: ReactorAbi } } } }).runtime.loaded.instance.abi));

@@ -47,6 +47,7 @@ import {
   RUN_FOLDER,
   runFileProblems,
   saveWalkFile,
+  warningsDifference,
   warningsOrder,
   writtenPath,
 } from '../e2e/walk/oracle';
@@ -350,6 +351,34 @@ describe('walk oracle', () => {
     expect(expectedWarnings({ stderr: query, messages: query }, [handler + query, handler + query, handler + query + BAD_CHARS])).toBe(query + handler + BAD_CHARS);
     // TBLASTX writes its warnings to the file of -logfile: Run details shows only what the other outputs add.
     expect(expectedWarnings({ stderr: '', messages: query }, [handler + query, handler + query, query])).toBe(handler);
+  });
+
+  it("takes the page's choice of the copies that the text holds already, and no other text (review r17 L1)", () => {
+    // psiblast -query nq4.fa -subject aa-one.fa -num_iterations 2 -out_pssm walk.pssm -out_ascii_pssm walk.ascii: every format's
+    // run posts the PSSM file's title; the archive's run writes its own posts of the query's title first, and those after them.
+    const pssm = BAD_CHARS.replaceAll('Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.seq', 'PssmWithParameters.pssm.query.seq').replaceAll('line 77', 'line 9');
+    const own = { stderr: W + pssm, messages: W + pssm };
+    const others = [W + pssm, W + pssm, W + BAD_CHARS + pssm + EMPTY];
+    const page = W + pssm + BAD_CHARS + EMPTY;
+    expect(linesOf(pssm).filter((line) => line === TITLE)).toHaveLength(8);
+    expect(expectedWarnings(own, others)).not.toBe(page);
+    expect(warningsDifference(page, own, others)).toBeUndefined();
+    expect(warningsDifference(expectedWarnings(own, others), own, others)).toBeUndefined();
+    // Not right: a post or a title line missing, one too many, two posts in another order, a line of no run, the own text changed.
+    const posts = linesOf(BAD_CHARS);
+    const wrong = [
+      W + pssm + posts.slice(0, -1).join('') + EMPTY,
+      W + pssm + posts.slice(3).join('') + EMPTY,
+      W + pssm + BAD_CHARS + TITLE + EMPTY,
+      W + pssm + [...posts.slice(3, 6), ...posts.slice(0, 3), ...posts.slice(6)].join('') + EMPTY,
+      W + pssm + EMPTY + BAD_CHARS,
+      W + pssm + BAD_CHARS + 'Warning: other\n',
+      page + EMPTY,
+      pssm + W + BAD_CHARS + EMPTY,
+      W + pssm,
+      '',
+    ];
+    for (const [at, text] of wrong.entries()) expect(warningsDifference(text, own, others), `wrong text ${at}`).toBeDefined();
   });
 
   it('says where the warnings first differ, with both lines whole (no cut at 200 characters)', () => {

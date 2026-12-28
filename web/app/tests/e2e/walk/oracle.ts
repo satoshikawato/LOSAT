@@ -14,7 +14,7 @@ import { parseShellWords } from './model';
  * command; the CLI writes another strategy for another -outfmt where an option's effect depends on the format (NCBI 2.17.0
  * blast_args.cpp CFormattingArgs::ExtractAlgorithmOptions: -num_descriptions is ignored above outfmt 4, so `-num_descriptions 5
  * -num_alignments 3` writes a hitlist of 5 at outfmt 0 and of 3 at outfmt 6). The warnings start with the own command's standard
- * error, and the other outputs add theirs to it (expectedWarnings).
+ * error, and the other outputs add theirs to it (expectedWarnings, warningsDifference).
  */
 export function nativeChecksOf(format: string, own: string): { readonly runFiles: boolean } {
   return { runFiles: format === own };
@@ -100,6 +100,36 @@ export function expectedWarnings(own: { readonly stderr: string; readonly messag
     }
   }
   return text;
+}
+
+/**
+ * How the warnings that Run details shows (`shown`) differ from those that the CLI's runs compose (expectedWarnings, whose order
+ * of `own` and `others` this has); undefined where they do not. Where an output writes a line more often than the text holds it,
+ * the CLI's texts do not tell which of its copies are the ones held already: the page leaves out those that the run of every
+ * format writes, which the archive's run of psiblast with a PSSM file writes after its own posts (each `Bad char` post of a title
+ * then keeps its title line), and expectedWarnings the first ones. So any choice of the copies left out is right, and nothing
+ * else: the own command's standard error byte for byte, then for each output, in the order, the lines of its text in their order,
+ * each as many times as the text needs it.
+ */
+export function warningsDifference(shown: string, own: { readonly stderr: string; readonly messages: string }, others: readonly string[]): string | undefined {
+  const expected = expectedWarnings(own, others);
+  const difference = firstDifference(shown, expected);
+  if (difference === undefined || !shown.startsWith(own.stderr)) return difference;
+  const page = linesOf(shown.slice(own.stderr.length));
+  let at = 0;
+  let before = own.stderr;
+  for (const [index, messages] of others.entries()) {
+    const after = expectedWarnings(own, others.slice(0, index + 1));
+    const added = linesOf(after.slice(before.length));
+    before = after;
+    const section = page.slice(at, at + added.length);
+    at += added.length;
+    if ([...section].sort().join('') !== [...added].sort().join('')) return difference;
+    let next = 0;
+    for (const line of linesOf(messages)) if (line === section[next]) next += 1;
+    if (next < section.length) return difference;
+  }
+  return at === page.length ? undefined : difference;
 }
 
 /** Where a page's text (`shown`) first differs from the CLI's (`expected`): that line of each, whole; undefined where they are equal. */

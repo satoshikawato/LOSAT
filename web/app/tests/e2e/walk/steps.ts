@@ -43,7 +43,6 @@ import {
   failedRunMessages,
   failureWordsProblem,
   filesUnder,
-  firstDifference,
   inputRefusal,
   isReaderLineError,
   loggedPath,
@@ -57,6 +56,7 @@ import {
   warningsOrder,
   writtenPath,
   type FailedRunShown,
+  warningsDifference,
 } from './oracle';
 import {
   emptyModel,
@@ -1317,12 +1317,13 @@ function compareWithNative(
     });
   }
   const order = warningsOrder([...messages.keys()], warnings.format, own);
-  const expected = expectedWarnings(messages.get(warnings.format)!, order.map((format) => messages.get(format)!.messages));
-  const difference = firstDifference(warnings.text, expected);
+  const mine = messages.get(warnings.format)!;
+  const others = order.map((format) => messages.get(format)!.messages);
+  const difference = warningsDifference(warnings.text, mine, others);
   if (difference !== undefined) {
     const kept = keepEvidence(walker, `run-${run}`, files, {
       'web.warnings.txt': warnings.text,
-      'native.warnings.txt': expected,
+      'native.warnings.txt': expectedWarnings(mine, others),
       ...Object.fromEntries([...messages].map(([format, said]) => [`native.${format}.messages`, said.messages])),
     });
     throw new StepFailure(

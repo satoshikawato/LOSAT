@@ -994,19 +994,25 @@ fn the_model_of_the_reads_is_the_writers_group() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:541-554
 // Each HSP goes to the part of its subject (found before or new) until `-num_descriptions` HSPs
-// (at least one) are put; an HSP of the subject of the part's last line joins that line.
+// (at least one) are put; an HSP of the subject of the part's last line joins that line, and so
+// does one whose id matches the part's last HSP's.
 #[test]
 fn the_two_part_lines_split_the_first_hsps_by_their_subjects() {
     let hsps = [(5, 5), (5, 6), (2, 2), (5, 5), (7, 7)];
     let found = |own: &u32| *own == 6 || *own == 7;
-    let [repeated, new] = two_part_lines(hsps, 4, found);
+    let apart = |_: &u32, _: &u32| false;
+    let [repeated, new] = two_part_lines(hsps, 4, found, apart);
     assert_eq!(repeated, [(5, vec![6])]);
     assert_eq!(new, [(5, vec![5]), (2, vec![2]), (5, vec![5])]);
-    let [repeated, new] = two_part_lines(hsps, 0, found);
+    let [repeated, new] = two_part_lines(hsps, 0, found, apart);
     assert!(repeated.is_empty());
     assert_eq!(new, [(5, vec![5])]);
-    let [repeated, _] = two_part_lines(hsps, 500, found);
+    let [repeated, _] = two_part_lines(hsps, 500, found, apart);
     assert_eq!(repeated, [(5, vec![6]), (7, vec![7])]);
+    // The HSPs of 6 and 7, whose ids match, follow each other in their part alone: one line.
+    let [repeated, new] = two_part_lines(hsps, 500, found, |a, b| (*a, *b) == (6, 7));
+    assert_eq!(repeated, [(5, vec![6, 7])]);
+    assert_eq!(new, [(5, vec![5]), (2, vec![2]), (5, vec![5])]);
 }
 
 #[test]

@@ -5672,10 +5672,10 @@ pub(crate) fn blastp_described_subjects(
         q_idx,
         (rows, super::hit_sort::GivenScores::NONE),
         &[],
-        joins,
+        &joins,
     )
     .map_or_else(Vec::new, |group| {
-        group.described_subjects(num_descriptions, found_before)
+        group.described_subjects(num_descriptions, found_before, &joins)
     })
 }
 

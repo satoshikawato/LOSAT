@@ -242,6 +242,9 @@ impl<'a> RoundSections<'a> {
                     .copied()
                     .unwrap_or(false)
             },
+            |before, hit| {
+                before.hit.s_idx == hit.hit.s_idx || self.joins(before.hit.s_idx, hit.hit.s_idx)
+            },
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
         writeln!(writer)?;

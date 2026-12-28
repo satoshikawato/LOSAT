@@ -402,12 +402,14 @@ impl<'h> QueryGroup<'h> {
         &self,
         num_descriptions: usize,
         found_before: Option<&[bool]>,
+        joins: impl Fn(u32, u32) -> bool,
     ) -> Vec<u32> {
         described_subjects(
             &self.subject_order,
             |shown| self.subject_hits[&shown].iter().map(|hit| hit.hit.s_idx),
             num_descriptions,
             found_before,
+            joins,
         )
     }
 
@@ -572,22 +574,30 @@ impl<'h> QueryGroup<'h> {
             entry_of.insert(own, entry);
         }
         let aligned = entry_hits.partition_point(|&hit| hit < reading.shown.alignments);
-        // The description lines: the hit of each and the subject of its first HSP.
+        // The description lines: the hit of each and the subject of its first HSP. A line of the
+        // two-part table can show several hits, which have it too (`has_line`).
+        let mut has_line = vec![false; heads.len()];
         let lines: Vec<(usize, u32)> = match found_before {
             None => (heads.iter().copied().enumerate())
                 .take(reading.shown.descriptions)
                 .collect(),
             Some(found_before) => two_part_lines(
-                hsp_hits.into_iter().zip(hsps.iter().copied()),
+                (hsp_hits.into_iter().zip(hsps.iter().copied()))
+                    .map(|(hit, own)| (hit, (hit, own))),
                 reading.shown.descriptions,
-                |&own| found_before.get(own as usize).copied().unwrap_or(false),
+                |&(_, own)| found_before.get(own as usize).copied().unwrap_or(false),
+                |&(_, before), &(_, own)| before == own || in_hit(before, own),
             )
             .iter()
             .flatten()
-            .map(|(hit, owns)| (*hit as usize, owns[0]))
+            .map(|(hit, line)| {
+                for &(hit, _) in line {
+                    has_line[hit as usize] = true;
+                }
+                (*hit as usize, line[0].1)
+            })
             .collect(),
         };
-        let mut has_line = vec![false; heads.len()];
         let mut read = vec![false; entries.len()];
         let mut described: Vec<usize> = Vec::new();
         for (hit, own) in lines {
@@ -680,7 +690,7 @@ pub(crate) fn writer_reads(
     let Some(group) = QueryGroup::sorted(
         &query_hits,
         &titles,
-        joins,
+        &joins,
         reading.sort,
         (tblastx, super::hit_sort::GivenScores::NONE),
     ) else {
@@ -698,7 +708,7 @@ pub(crate) fn writer_reads(
         .collect();
     // The hit of each line: the lines of one hit in both parts of psiblast's table are one read.
     let mut described: Vec<usize> = Vec::new();
-    for own in group.described_subjects(reading.shown.descriptions, found_before) {
+    for own in group.described_subjects(reading.shown.descriptions, found_before, &joins) {
         let hit = (hits.iter().position(|hit| hit.contains(&(own as usize)))).unwrap();
         if !described.contains(&hit) {
             described.push(hit);
@@ -728,8 +738,9 @@ fn first(order: &[u32], count: usize) -> &[u32] {
 /// shows it), the first `num_descriptions`, counted after an HSP is put in its part (so the count
 /// is of HSPs, not hits, and `-num_descriptions 0` keeps the first), each in the part of the
 /// subjects found before where `found_before` holds for it, else in the new part. The lines of a
-/// part are its HSPs of one shown subject that follow each other in it, each line the subject and
-/// those HSPs; NCBI names a line by its first Seq-align, so it shows that HSP's own subject, which
+/// part are its HSPs that follow each other in it with ids that match: those of one shown subject,
+/// and those of two that `joins(previous, hsp)` joins, which the other part's HSPs stood between.
+/// Each line is its first shown subject and those HSPs; NCBI names a line by its first Seq-align, so it shows that HSP's own subject, which
 /// is another than the hit's where the hit's first subject is in the other part. Returns the part
 /// of the subjects found before, then the new part: the table shows them in that order
 /// (`psiblast_round`).
@@ -737,13 +748,19 @@ pub(crate) fn two_part_lines<T>(
     hsps: impl IntoIterator<Item = (u32, T)>,
     num_descriptions: usize,
     found_before: impl Fn(&T) -> bool,
+    joins: impl Fn(&T, &T) -> bool,
 ) -> [Vec<(u32, Vec<T>)>; 2] {
     let mut parts: [Vec<(u32, Vec<T>)>; 2] = [Vec::new(), Vec::new()];
+    // The shown subject of each part's last HSP.
+    let mut last_shown = [None; 2];
     for (shown, hsp) in hsps.into_iter().take(num_descriptions.max(1)) {
-        let part = &mut parts[usize::from(!found_before(&hsp))];
-        match part.last_mut() {
-            Some((last, hsps)) if *last == shown => hsps.push(hsp),
-            _ => part.push((shown, vec![hsp])),
+        let part = usize::from(!found_before(&hsp));
+        let same = last_shown[part].replace(shown) == Some(shown);
+        match parts[part].last_mut() {
+            Some((_, hsps)) if same || hsps.last().is_some_and(|last| joins(last, &hsp)) => {
+                hsps.push(hsp)
+            }
+            _ => parts[part].push((shown, vec![hsp])),
         }
     }
     parts
@@ -766,6 +783,7 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
     hsps: impl Fn(u32) -> I,
     num_descriptions: usize,
     found_before: Option<&[bool]>,
+    joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
     let Some(found_before) = found_before else {
         return first(order, num_descriptions).to_vec();
@@ -776,6 +794,7 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
             .flat_map(|&shown| hsps(shown).into_iter().map(move |own| (shown, own))),
         num_descriptions,
         |&own| found_before.get(own as usize).copied().unwrap_or(false),
+        |&before, &own| before == own || joins(before, own),
     );
     let mut described: Vec<u32> = Vec::new();
     for (_, owns) in parts.iter().flatten() {

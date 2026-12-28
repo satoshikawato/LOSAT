@@ -15,6 +15,7 @@ use crate::seqid::mask_handle::{
     handle_seq_id, handle_tree, mask_handle_key, mask_info_key, textseq_packs,
 };
 use crate::seqid::model::{ParsedSeqId, TextseqId};
+use crate::seqid::rank::{find_best, text_score};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Bioseq of the run's scope: a `-subject` record or a query, each by its index in the run.
@@ -42,6 +43,9 @@ struct Bioseq {
     best: ParsedSeqId,
     /// The handle of its Seq-align id (`None`: a handle that no other id shares).
     alignment: Option<Vec<u8>>,
+    /// The handle of the id that a description line shows (`FindBestChoice` by `WorstRank`: an
+    /// accession before a gi), by which the line looks its title up.
+    line: Option<Vec<u8>>,
     makes_title: bool,
 }
 
@@ -57,6 +61,7 @@ impl Bioseq {
         };
         Bioseq {
             alignment: mask_handle_key(&ids.best).ok().flatten(),
+            line: find_best(&ids.ids, text_score).and_then(|id| mask_handle_key(id).ok().flatten()),
             makes_title: !titled && !ids.ids.iter().any(titled_by_id),
             ids: ids.ids.clone(),
             best: ids.best.clone(),
@@ -167,8 +172,8 @@ pub struct MadeTitles {
     found: FxHashMap<Vec<u8>, Holder>,
     /// The Bioseqs whose synonyms are made (`m_SynCache`): once in a run.
     synonyms: FxHashSet<Holder>,
-    /// The records whose titles the batch's report writes after its last lookup.
-    pending: Vec<usize>,
+    /// The reports whose titles are made after the lookups of a later result, in order.
+    pending: Vec<QueryReport>,
 }
 
 /// The scopes of a run's formats (`MadeTitles`), each its command line's; nothing where no made
@@ -201,55 +206,81 @@ impl RunTitles {
     }
 }
 
-/// Which records a report titles, in its order, where it titles them batch by batch.
+/// A record that a query's report titles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Titled {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:463-498
+    /// A description line: the Bioseq found by the hit's Seq-align id gives the line's id, and the
+    /// line's title is that of the Bioseq found by this id (`sdl->id`, a second lookup).
+    Line(usize),
+    /// A heading of the alignments or a `Hit`: the title of the Bioseq found by the Seq-align id.
+    Hit(usize),
+}
+
+/// The report of one query (`None`: a query without parsed ids) and the records it titles.
+#[derive(Clone, Debug)]
+struct QueryReport {
+    query: Option<Holder>,
+    titled: Vec<Titled>,
+}
+
+/// Which records a report titles, in its order, and when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitledBy {
     /// outfmt 0: the first of each hit of the description lines, then those of the alignments.
     LinesAndAlignments,
     /// outfmt 1 to 4: the description lines alone; the anchored rows show no title.
     Lines,
-    /// outfmt 5: each `Hit`.
+    /// outfmt 5: the query and each `Hit`.
     Hits,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2416
+    /// outfmt 13 to 16: as outfmt 5, but with `-subject` a query's report is made where the result
+    /// of the next query arrives (`x_PrintXML2Report`), after the lookups of that query's batch.
+    HeldHits,
 }
 
 impl TitledBy {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
-    /// Of the format number `number`; `None` for the tables and Seq-aligns, which make no title,
-    /// and for outfmt 15 and 16, written at the run's end after the lookups of every batch (their
-    /// titles map no id before a lookup). outfmt 18 makes titles, but its report shows the taxids
-    /// alone, which a `-subject` record has none of.
+    /// Of the format number `number`; `None` for the tables and Seq-aligns, which make no title.
+    /// outfmt 18 makes titles, but its report shows the taxids alone, which a `-subject` record has
+    /// none of.
     pub fn of(number: i32) -> Option<Self> {
         match number {
             0 => Some(TitledBy::LinesAndAlignments),
             1..=4 => Some(TitledBy::Lines),
             5 => Some(TitledBy::Hits),
+            13..=16 => Some(TitledBy::HeldHits),
             _ => None,
         }
     }
 
-    /// The records titled, in order, of the queries `queries` whose Seq-aligns' records are `hits`
-    /// and whose pairwise reports read them as `read` (each program's model of what its writer
-    /// reads within -num_descriptions and -num_alignments).
-    pub fn records(
+    /// The records titled, in order, by the report of each of the queries `queries`, whose
+    /// Seq-aligns' records are `hits` and whose pairwise reports read them as `read` (each
+    /// program's model of what its writer reads within -num_descriptions and -num_alignments).
+    pub fn records<H: IntoIterator<Item = usize>>(
         self,
         queries: std::ops::Range<usize>,
-        hits: impl IntoIterator<Item = usize>,
+        mut hits: impl FnMut(std::ops::Range<usize>) -> H,
         mut read: impl FnMut(usize) -> anyhow::Result<PairwiseReads>,
-    ) -> anyhow::Result<Vec<usize>> {
-        if self == TitledBy::Hits {
-            return Ok(hits.into_iter().collect());
-        }
-        let mut titled = Vec::new();
-        for query in queries {
-            let reads = read(query)?;
-            if self == TitledBy::LinesAndAlignments {
-                titled.extend(reads.subjects());
-            } else {
+    ) -> anyhow::Result<Vec<Vec<Titled>>> {
+        queries
+            .map(|query| {
+                if matches!(self, TitledBy::Hits | TitledBy::HeldHits) {
+                    let hits = hits(query..query + 1).into_iter();
+                    return Ok(hits.map(Titled::Hit).collect());
+                }
+                let reads = read(query)?;
                 let lines = reads.described.iter();
-                titled.extend(lines.filter_map(|&hit| reads.hits[hit].first()));
-            }
-        }
-        Ok(titled)
+                let mut titled: Vec<Titled> = lines
+                    .filter_map(|&hit| reads.hits[hit].first().copied().map(Titled::Line))
+                    .collect();
+                if self == TitledBy::LinesAndAlignments {
+                    let aligned = reads.hits.iter().take(reads.aligned).flatten();
+                    titled.extend(aligned.copied().map(Titled::Hit));
+                }
+                Ok(titled)
+            })
+            .collect()
     }
 }
 
@@ -296,48 +327,104 @@ impl MadeTitles {
         MadeTitles::of(subjects.iter().map(ids_and_title))
     }
 
-    /// Adds the next query of the run, which its batch reads and looks up.
+    /// Adds the next query of the run, which its batch reads and looks up: the Bioseq found.
     pub fn add_query(&mut self, ids: &BelievedIds, titled: bool) -> Holder {
         ids.ids.iter().for_each(|id| self.handles.add(id));
         let query = Holder::Query(self.queries.len());
         self.queries.push(Bioseq::of(ids, titled));
-        self.load(query);
-        query
+        self.load(query)
     }
 
-    /// One query batch of the run's report, or one of the calls that write it (`last`: its last):
-    /// its queries `queries` (ids and whether each has a title), then the lookups of the records
-    /// `loads` of its Seq-aligns, all before the batch's first title, then the titles of the records
-    /// `titled` in the report's order. LOSAT's refusal of a record looked up where the title of
-    /// another one, made in an earlier batch, holds its id: NCBI's report shows that one.
+    /// One query batch of the run's report by `by`, or one of the calls that write it (`last`: its
+    /// last): its queries `queries` (ids and whether each has a title), then the lookups of the
+    /// records `loads` of its Seq-aligns, all before the batch's first title, then the titles
+    /// `titled` of each query's report. LOSAT's refusal of a record looked up where the title of
+    /// another one, made before, holds its id: NCBI's report shows that one.
     pub fn refuse_batch<'r>(
         &mut self,
+        by: TitledBy,
         queries: impl IntoIterator<Item = (Option<&'r BelievedIds>, bool)>,
         loads: impl IntoIterator<Item = usize>,
-        titled: impl IntoIterator<Item = usize>,
+        titled: Vec<Vec<Titled>>,
         last: bool,
         program: &str,
     ) -> anyhow::Result<()> {
-        for (ids, titled) in queries {
-            if let Some(ids) = ids {
-                self.add_query(ids, titled);
-            }
-        }
+        // Every query of the batch is read before its first lookup.
+        let queries: Vec<Option<Holder>> = queries
+            .into_iter()
+            .map(|(ids, titled)| ids.map(|ids| self.add_query(ids, titled)))
+            .collect();
         for subject in loads {
-            match self.load(Holder::Subject(subject)) {
-                Holder::Subject(found) if found != subject => {
-                    return Err(self.refusal(subject, found, program));
+            self.load_record(subject, program)?;
+        }
+        for (at, titled) in titled.into_iter().enumerate() {
+            let query = queries.get(at).copied().flatten();
+            match self.pending.last_mut() {
+                // A result of the held report's query joins it (psiblast's rounds).
+                Some(held)
+                    if by == TitledBy::HeldHits && query.is_some() && held.query == query =>
+                {
+                    held.titled.extend(titled);
                 }
-                _ => {}
+                _ => self.pending.push(QueryReport { query, titled }),
             }
         }
-        self.pending.extend(titled);
-        if last {
-            for subject in std::mem::take(&mut self.pending) {
-                self.title(Holder::Subject(subject));
-            }
+        let made = match by {
+            _ if !last => 0,
+            TitledBy::HeldHits => self.pending.len().saturating_sub(1),
+            _ => self.pending.len(),
+        };
+        for report in self.pending.drain(..made).collect::<Vec<_>>() {
+            self.make_report(by, report, program)?;
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-559
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-590
+    /// The titles of one query's report, in its order. Only the XML and JSON reports make the
+    /// query's own (`AcknowledgeBlastQuery` of the others reads its descriptors alone).
+    fn make_report(
+        &mut self,
+        by: TitledBy,
+        report: QueryReport,
+        program: &str,
+    ) -> anyhow::Result<()> {
+        if matches!(by, TitledBy::Hits | TitledBy::HeldHits) {
+            if let Some(query) = report.query {
+                self.title(query);
+            }
+        }
+        for titled in report.titled {
+            let found = match titled {
+                Titled::Hit(subject) => self.load_record(subject, program)?,
+                Titled::Line(subject) => {
+                    let shown = self.load_record(subject, program)?;
+                    let line = self.bioseq(shown).and_then(|bioseq| bioseq.line.clone());
+                    let found = line.map_or(shown, |key| *self.found.entry(key).or_insert(shown));
+                    self.record_found(subject, found, program)?
+                }
+            };
+            self.title(found);
+        }
+        Ok(())
+    }
+
+    /// Looks the record `subject` up (`load`) and refuses it where another one is found.
+    fn load_record(&mut self, subject: usize, program: &str) -> anyhow::Result<Holder> {
+        let found = self.load(Holder::Subject(subject));
+        self.record_found(subject, found, program)
+    }
+
+    /// `found` for the record `subject`: its refusal where it is another record. A query in its
+    /// place is the reports' own (`report::query_bioseq`).
+    fn record_found(&self, subject: usize, found: Holder, program: &str) -> anyhow::Result<Holder> {
+        match found {
+            Holder::Subject(other) if other != subject => {
+                Err(self.refusal(subject, other, program))
+            }
+            _ => Ok(found),
+        }
     }
 
     /// The refusal of the record `subject`, in whose place NCBI's report shows `found`
@@ -353,7 +440,7 @@ impl MadeTitles {
             String::from_utf8_lossy(&fasta).into_owned()
         };
         crate::algorithm::common::database::parsed_records_refusal(format!(
-            "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other (where the report of an earlier query batch made a title for {}, which has none, a later batch's report shows the record found in the other's place); this is not supported by LOSAT's {program}",
+            "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other (once a report made a title for {}, which has none, a later line or query batch shows the record found in the other's place); this is not supported by LOSAT's {program}",
             name(subject.min(found)),
             name(subject.max(found)),
             name(found),

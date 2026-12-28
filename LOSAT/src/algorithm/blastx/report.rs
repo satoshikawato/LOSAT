@@ -557,11 +557,19 @@ impl RecordsParsed {
                 )
             }),
         ) {
-            let titled = by.records(0..queries.len(), with_hits(), |at| {
+            let hits_of = |at: std::ops::Range<usize>| {
+                queries[at]
+                    .iter()
+                    .flat_map(|&(batch, query)| batch.queries[query].iter())
+                    .filter(|list| !list.hsps.is_empty())
+                    .map(|list| list.oid)
+            };
+            let titled = by.records(0..queries.len(), hits_of, |at| {
                 let reading = options.pairwise_reading();
                 read_order(at, reading.expect("a pairwise report has its reading"))
             })?;
             titles.refuse_batch(
+                by,
                 queries_read.iter().map(FastaRecord::ids_and_title),
                 with_hits(),
                 titled,

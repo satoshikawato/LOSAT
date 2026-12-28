@@ -2855,7 +2855,7 @@ fn write_tblastx_outputs(
                             super::super::database::subject_hsps(of_queries(batch))
                                 .map(|hsps| hsps[0].hit.s_idx as usize)
                         };
-                        let titled = by.records(batch.clone(), loads(batch.clone()), |query| {
+                        let titled = by.records(batch.clone(), loads, |query| {
                             Ok(super::super::database::pairwise_read_order(
                                 of_queries(query..query + 1),
                                 |subject| records_parsed.get(subject).and_then(Option::as_deref),
@@ -2865,6 +2865,7 @@ fn write_tblastx_outputs(
                         let queries = &run.queries[batch.clone()];
                         format.refusal.check(titled.and_then(|titled| {
                             titles.refuse_batch(
+                                by,
                                 queries
                                     .iter()
                                     .map(crate::report::made_titles::ids_and_title),

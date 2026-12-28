@@ -15301,7 +15301,7 @@ fn prefetch_call<'a>(
                 for (batch, _) in batches.report_batches() {
                     let titled = by.records(
                         batch.clone(),
-                        reads.format_loads(batch.clone(), rows),
+                        |queries| reads.format_loads(queries, rows),
                         |query| {
                             let mut order = report_prep::pairwise_read_order(
                                 &records_parsed,
@@ -15322,6 +15322,7 @@ fn prefetch_call<'a>(
                     let queries = &query_records[batch.clone()];
                     format.refusal.check(titled.and_then(|titled| {
                         titles.refuse_batch(
+                            by,
                             queries
                                 .iter()
                                 .map(crate::report::made_titles::ids_and_title),

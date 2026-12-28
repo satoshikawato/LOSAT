@@ -118,21 +118,32 @@ fn queries_are_in_the_scope() {
     assert_eq!(run.title(Query(1))[0].holder, Query(0));
 }
 
+/// One query's report of the `Hit`s `subjects`.
+fn hits(subjects: &[usize]) -> Vec<Vec<Titled>> {
+    vec![subjects.iter().copied().map(Titled::Hit).collect()]
+}
+
 /// The refusal comes where a later batch looks the held id up, never in the batch of the title.
 #[test]
 fn only_a_later_batch_is_refused() {
     let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
     let mut run = scope(&records).unwrap();
-    run.refuse_batch([], [1, 0], [1, 0], true, "BLASTP")
+    run.refuse_batch(TitledBy::Hits, [], [1, 0], hits(&[1, 0]), true, "BLASTP")
         .unwrap();
-    run.refuse_batch([], [0], [0], true, "BLASTP").unwrap();
+    run.refuse_batch(TitledBy::Hits, [], [0], hits(&[0]), true, "BLASTP")
+        .unwrap();
     let mut run = scope(&records).unwrap();
     // deltablast: the batch's results, each a call, are looked up before the first title.
-    run.refuse_batch([], [1], [1], false, "DELTABLAST").unwrap();
-    run.refuse_batch([], [0], [0], true, "DELTABLAST").unwrap();
+    run.refuse_batch(TitledBy::Hits, [], [1], hits(&[1]), false, "DELTABLAST")
+        .unwrap();
+    run.refuse_batch(TitledBy::Hits, [], [0], hits(&[0]), true, "DELTABLAST")
+        .unwrap();
     let mut run = scope(&records).unwrap();
-    run.refuse_batch([], [1], [1], true, "BLASTP").unwrap();
-    let error = run.refuse_batch([], [0], [0], true, "BLASTP").unwrap_err();
+    run.refuse_batch(TitledBy::Hits, [], [1], hits(&[1]), true, "BLASTP")
+        .unwrap();
+    let error = run
+        .refuse_batch(TitledBy::Hits, [], [0], hits(&[0]), true, "BLASTP")
+        .unwrap_err();
     assert!(error
         .to_string()
         .contains("the subject records gb|AAA00001| and gb|AAA00001.1| have Seq-ids"));
@@ -150,12 +161,59 @@ fn each_format_titles_its_records() {
     let titled = |number| {
         Some(
             TitledBy::of(number)?
-                .records(0..1, [4, 5, 6, 7], reads)
+                .records(0..1, |_| [4, 5, 6, 7], reads)
                 .unwrap(),
         )
     };
-    assert_eq!(titled(0), Some(vec![5, 4, 6]));
-    assert_eq!(titled(3), Some(vec![5]));
-    assert_eq!(titled(5), Some(vec![4, 5, 6, 7]));
-    assert_eq!((titled(6), titled(15), titled(18)), (None, None, None));
+    let (line, all) = (Titled::Line(5), hits(&[4, 5, 6, 7]));
+    let aligned = [4, 5, 6].map(Titled::Hit);
+    assert_eq!(titled(0), Some(vec![[&[line][..], &aligned].concat()]));
+    assert_eq!(titled(3), Some(vec![vec![line]]));
+    assert_eq!((titled(5), titled(15)), (Some(all.clone()), Some(all)));
+    assert_eq!((titled(6), titled(18)), (None, None));
+}
+
+/// NCBI makes a query's XML2 report where the next query's result arrives (probe `u_s1` with the
+/// queries `q3`, outfmt 15): the lookups of the next batch come before its titles.
+#[test]
+fn a_held_report_makes_its_titles_after_the_next_batch_is_looked_up() {
+    let records = [(gb(X, None), true), (gb(X, Some(1)), false)];
+    let batches = |third: usize| {
+        let mut run = scope(&records).unwrap();
+        for (query, hit) in [
+            ("q1", Some(1)),
+            ("q2", (third == 1).then_some(0)),
+            ("q3", Some(0)),
+        ] {
+            let ids = ids(gb(query, None));
+            let titled = hits(hit.as_slice());
+            let by = TitledBy::HeldHits;
+            run.refuse_batch(by, [(Some(&ids), true)], hit, titled, true, "BLASTP")?;
+        }
+        anyhow::Ok(())
+    };
+    batches(1).unwrap();
+    let error = batches(2).unwrap_err().to_string();
+    assert!(error.contains("gb|AAA00001| and gb|AAA00001.1|"), "{error}");
+}
+
+/// A description line looks its title up by the id that it shows, an accession before the gi of
+/// the Seq-align (probes `s51_9`, `s51_37`, `s51_81`: `gi|6|gb|AAA00001| t` beside untitled ones).
+#[test]
+fn a_line_looks_its_title_up_by_the_id_it_shows() {
+    let gi = ParsedSeqId::Gi(6);
+    let with_gi = BelievedIds {
+        ids: vec![gi.clone(), gb(X, None)],
+        best: gi,
+        ..ids(gb(X, None))
+    };
+    let untitled = ids(gb(X, Some(1)));
+    let records = [(Some(&with_gi), true), (Some(&untitled), false)];
+    let run = |by, first: Titled| {
+        let mut run = MadeTitles::of(records.into_iter()).unwrap();
+        run.refuse_batch(by, [], [1], hits(&[1]), true, "BLASTP")?;
+        run.refuse_batch(by, [], [0], vec![vec![first]], true, "BLASTP")
+    };
+    run(TitledBy::Hits, Titled::Hit(0)).unwrap();
+    assert!(run(TitledBy::Lines, Titled::Line(0)).is_err());
 }

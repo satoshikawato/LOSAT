@@ -31,8 +31,9 @@
 //! `[BLAST] BLASTDB` of `.` from `~/.ncbirc` or `NCBI_CONFIG__BLAST__BLASTDB` puts `.` on the
 //! search path too, so the same departures follow (Q-DELDB-LONGCFG=A), and they are the same for
 //! makeprofiledb's databases, nucleotide databases and the `-hash_index` files
-//! (Q-DELDB-LONG3B=A). These tests pin LOSAT's behaviour of today (no fail-before); each names
-//! NCBI's different result.
+//! (Q-DELDB-LONG3B=A), and for one volume built again as several and a `BLASTDB` folder with the
+//! database before the `.` (Q-DELDB-LONG4=A). These tests pin LOSAT's behaviour of today (no
+//! fail-before); each names NCBI's different result.
 //!
 //! Where `BLASTDB` names another folder that holds a database of the name, NCBI takes the working
 //! directory's volume of a name without a path separator, and of each volume that an alias file
@@ -1812,6 +1813,7 @@ fn an_old_database_of_every_kind_that_blastdb_dot_finds_is_removed_whole() {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-29 01:58 JST 「推奨通り」: Q-DELDB-LONG4=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG2=A)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
 /// An old version 5 database `db` of one volume built again as two in a working directory of 4095
@@ -1968,5 +1970,18 @@ fn a_blastdb_dot_of_the_registry_file_after_a_folder_with_the_database() {
         if status == 0 {
             assert_eq!(db_files(&run), PROTEIN_V5, "{case}");
         }
+        // The other folder's files, the same in both programs.
+        let left: Vec<String> = match (old, other) {
+            (2, 2) => two
+                .iter()
+                .filter(|name| *name != "db.pal")
+                .cloned()
+                .collect(),
+            (_, 2) => PROTEIN_V5_TOP.map(String::from).to_vec(),
+            _ => ["db.pdb", "db.pot", "db.ptf", "db.pto"]
+                .map(String::from)
+                .to_vec(),
+        };
+        assert_eq!(db_files(&folder), left, "{case}");
     }
 }

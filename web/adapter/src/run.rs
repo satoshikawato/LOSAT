@@ -749,8 +749,11 @@ struct SearchRunFiles {
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
 ///   databases that the import's arguments name) and the taxonomy files that the search looks
-///   for (line WQA D35: for a search of a database, or one whose report looks every taxid up),
-///   kept apart from `registered` so a missing file does not make its parent folders present;
+///   for (line WQA D35: for a search that loads the subjects of a database, or one whose report
+///   looks every taxid up, by the argv's `-outfmt`, as the shown command; the run's own 0, 6 and 7
+///   look for them also at 8, 9, 11 and 12, and never find the log, which is no file of the run's
+///   directory but a stream), kept apart from `registered` so a missing file does not make its
+///   parent folders present;
 /// - `database_files`: the lookup files of `read` (those of the databases and the taxonomy files).
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the

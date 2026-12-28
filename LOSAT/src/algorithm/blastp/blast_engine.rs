@@ -5477,6 +5477,23 @@ fn answers_at_open(
     ))
 }
 
+/// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
+/// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
+/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+fn looks_tax_names_up(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+) -> bool {
+    args.psiblast_pssm
+        .as_ref()
+        .map_or(
+            crate::algorithm::common::database::TaxNameReads::NONE,
+            |pssm| pssm.tax_name_reads(resolved.archive_after_prefetch()),
+        )
+        .of_formats(outputs.formats.iter().map(|format| format.outfmt))
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5524,6 +5541,7 @@ fn open_search_database(
                     diagnostics_archive,
                 ),
             )?
+            .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -5710,7 +5728,10 @@ fn search_cli(
     let mut resolved = args.check_options(outputs.diagnostics)?;
     // deltablast opens its domain database where its first domain search needs it.
     if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(settings.clone());
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(&args, &resolved, outputs),
+        );
     }
     // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
     // the database (`rps_hooks::check_freq_ratio_file`).

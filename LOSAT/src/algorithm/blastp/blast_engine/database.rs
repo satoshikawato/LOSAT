@@ -3572,7 +3572,7 @@ fn held_ids<'s>(
     set: &'s crate::seqid::DeflineSet,
     line: &'s [crate::seqid::ParsedSeqId],
     every_line: bool,
-) -> impl Iterator<Item = &'s crate::seqid::ParsedSeqId> + Clone {
+) -> impl Iterator<Item = &'s crate::seqid::ParsedSeqId> {
     let rest = every_line.then(|| set.ids()).into_iter().flatten();
     line.iter().chain(rest)
 }
@@ -4250,14 +4250,10 @@ impl ListedTitles<'_> {
                     Some(LoaderShown::Bioseq(bioseq)) => Some(&bioseq.record),
                     _ => None,
                 };
-                let held = record.into_iter().flat_map(|record| {
-                    held_ids(
-                        record.defline_set(),
-                        &record.bioseq_defline().ids,
-                        every_line,
-                    )
-                });
-                let asked = (answer.rank, (answer.id, held), ask);
+                let line = record.map_or(&[][..], |record| record.bioseq_defline().ids.as_slice());
+                let held = (record.into_iter())
+                    .flat_map(|record| held_ids(record.defline_set(), line, every_line));
+                let asked = (answer.rank, (answer.id, line, held), ask);
                 self.joined_ask(&mut answers, asked, (domain, main))
             },
         )
@@ -4737,7 +4733,7 @@ impl ListedTitles<'_> {
                     last_report,
                 };
                 let id = subject.alignment_id();
-                self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
+                self.joined_ask(&mut answers, (rank, (id, ids, held), ask), (domain, main))?;
             }
             // The domain loader's build throws, which ends the scope's walk there: `-db`'s loader
             // is not asked, and the subject's own record writes the catch.
@@ -4789,15 +4785,16 @@ impl ListedTitles<'_> {
                 let ordinal = main.seqdb().ordinal_of(oid);
                 let set = (main.seqdb().defline_set(ordinal))
                     .map_err(|error| shared::database_error(error, self.program))?;
+                let record = match &served {
+                    Some(LoaderShown::Bioseq(bioseq)) => Some(&bioseq.record),
+                    _ => None,
+                };
                 let ask = LoaderAsk {
                     section: true,
                     domain: false,
                     ordinal,
-                    line: match &served {
-                        Some(LoaderShown::Bioseq(bioseq)) => bioseq.record.bioseq_line() as u32,
-                        _ => 0,
-                    },
-                    served: matches!(served, Some(LoaderShown::Bioseq(_))),
+                    line: record.map_or(0, |record| record.bioseq_line() as u32),
+                    served: record.is_some(),
                     prefetched: false,
                     batch_load,
                     pssm_read: false,
@@ -4805,7 +4802,9 @@ impl ListedTitles<'_> {
                 };
                 let reads = answers.holder_reads(UnloadedHit::MainMissing, batch_load);
                 let held = set.ids().filter(|_| reads.is_some());
-                self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
+                let line = (record.filter(|_| reads.is_some()))
+                    .map_or(&[][..], |record| record.bioseq_defline().ids.as_slice());
+                self.joined_ask(&mut answers, (rank, (id, line, held), ask), (domain, main))?;
             }
             match served {
                 Some(LoaderShown::Bioseq(bioseq)) => {
@@ -5150,22 +5149,25 @@ impl ListedTitles<'_> {
     /// `section_shown`; `databases`, the domain database and `-db`): LOSAT's refusal where an
     /// earlier ask of one of their handles shows another sequence that NCBI's scope shows for
     /// both, or may show where the order of a domain Bioseq's load and an ask of its other id is
-    /// not known.
+    /// not known. Then `LoaderAnswers::version_joins` with the ids `line` of the Bioseq alone: the
+    /// scope takes the highest version among the Bioseqs that it holds, and a Bioseq has the ids of
+    /// one definition line of the sequence loaded.
     fn joined_ask<'a>(
         &self,
         answers: &mut LoaderAnswers,
-        (rank, (id, held), ask): (
+        (rank, (id, line, held), ask): (
             usize,
             (
                 &'a crate::seqid::ParsedSeqId,
-                impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId> + Clone,
+                &'a [crate::seqid::ParsedSeqId],
+                impl IntoIterator<Item = &'a crate::seqid::ParsedSeqId>,
             ),
             LoaderAsk,
         ),
         databases: (&BlastpDatabase, &BlastpDatabase),
     ) -> Result<()> {
-        let Some((id, earlier, other_id)) = answers.ask_joins(id, held.clone(), ask) else {
-            return match answers.version_joins(id, held, ask) {
+        let Some((id, earlier, other_id)) = answers.ask_joins(id, held, ask) else {
+            return match answers.version_joins(id, line, ask) {
                 Some(earlier) => Err(self.version_refusal((rank, id), (ask, earlier), databases)),
                 None => Ok(()),
             };

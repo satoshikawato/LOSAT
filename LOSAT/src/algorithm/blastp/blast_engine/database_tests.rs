@@ -3419,6 +3419,14 @@ fn an_id_without_a_version_joins_the_other_versions_of_its_accession() {
             joins.then_some(main),
             "{case}"
         );
+        // An asked id with a version that no sequence answers loads none.
+        let mut one = answers();
+        let missing = LoaderAsk {
+            served: false,
+            ..section
+        };
+        assert_eq!(one.version_joins(&third, [], missing), None, "{case}");
+        assert_eq!(one.version_joins(&bare, [&first], main), None, "{case}");
     }
 }
 

@@ -2279,8 +2279,10 @@ impl FoundCheck<'_> {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
-                // stays where that load writes a text (`check`, line RG item X7-3).
+                // The texts of a found sequence's load are made as another's
+                // (`TblastnDatabase::subject_read_texts`, the batch's prefetch), though NCBI loads
+                // nothing of it: LOSAT's refusal stays where that load writes a text (`check`, line
+                // RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.

@@ -3158,6 +3158,88 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-707
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-70
+// The Seq-align formats and the archive of a call of several formats write the subject's own ids
+// where the reports of some query batches write another database sequence's record for it (line
+// DBID hlb 2c-sa): NCBI's Seq-aligns hold the ids of the database sequence of the search, per OID,
+// and outfmt 8, 9, 11 and 12 read no scope. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, queries
+// qp1 and qp2 (`pq_12`) on `xpP vpP`: outfmt 0 writes, in qp1's batch, database sequence 1's
+// record for database sequence 0 (`database::ShownRecords::scoped`), and outfmt 8 and 11 beside it
+// write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8`, `.11`,
+// `db.hlb.bp.o2.b1.8` and `.11`, NCBI BLAST+ 2.17.0's bytes). A guard: the call did so before too,
+// for its checks go by each format's own reads (merge review a, sx S1). BLASTP's BLAST XML (outfmt
+// 5), whose scope NCBI's formatter keeps for the run, is written beside outfmt 0 as alone;
+// PSIBLAST cuts the hit lists of the two apart (`BlastpApp::list_cut`), so they share no search.
+#[test]
+fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
+    let test = "the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/multidb/pq_12.faa",
+            "-db",
+            database.as_str(),
+        ];
+        let mut calls = vec![["0", "8"], ["0", "11"], ["8", "0"]];
+        if program == "blastp" {
+            calls.push(["0", "5"]);
+        }
+        for formats in calls {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+    }
+}
+
+// The taxonomy-name fields and the organism report of a call of several formats write each
+// batch's record where the reports of some query batches write another database sequence's record
+// for a subject (line DBID hlb 2c-tax, review rvsx N6): `PRE_FETCH_SEQS_LIMIT=1`, `BATCH_SIZE=1`
+// and `BLASTDB=tests/seqdb/taxdb/good`, queries qp1 and qp2 in both orders (`pq_12`, `pq_21`) on
+// `xpT vpT` (taxids 10090 and 9606): blastp's outfmt 18 beside outfmt 0 or 8, and the names beside
+// outfmt 0, write their alone bytes (rows `db.hlb.bp.o2t.b1q21.18`, `.b1q12.nm` and
+// `db.hlb.ps.o2t.q12.nm`, NCBI BLAST+ 2.17.0's bytes). psiblast's organism report keeps the uncut
+// hit lists, which its formats 0, 6 and 8 cut after the round's PSSM, so the library searches it
+// apart from them (`api::run::search_groups`); the archive (outfmt 11) keeps them uncut too and
+// shares its search, so psiblast asks [11, 18] (review rvsxb N-new1).
+#[test]
+fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records() {
+    let test =
+        "the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    let vars = [
+        ("PRE_FETCH_SEQS_LIMIT", "1"),
+        ("BATCH_SIZE", "1"),
+        ("BLASTDB", taxdb.as_str()),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpT", "vpT"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            let calls: &[[&str; 2]] = match program {
+                "blastp" => &[["0", "18"], ["8", "18"], ["0", "6 sscinames"]],
+                _ => &[["0", "6 sscinames"], ["11", "18"]],
+            };
+            for formats in calls {
+                assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // A format whose batches prefetch by the other answer than the call's first format's checks the
 // reports of the batches before its stop over the subjects that its own run read there, not over

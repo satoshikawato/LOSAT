@@ -494,6 +494,22 @@ describe('BrowserCountsDownloader', () => {
     expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: true, copy: { complete: true } });
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the writing had begun, and nobody had its token to close it.
+  it('lets go of a copy whose opening was answered but the answer lost on the way', async () => {
+    let lose = true;
+    class LostAnswer extends MemoryCountsStore {
+      override async beginCounts(...args: Parameters<MemoryCountsStore['beginCounts']>) {
+        const token = await super.beginCounts(...args);
+        if (lose) throw new Error('the answer was lost');
+        return token;
+      }
+    }
+    const store = new LostAnswer();
+    expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: false, reason: 'not-kept' });
+    lose = false;
+    expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: true, copy: { complete: true } });
+  });
+
   it('finishes a copy whose bytes all came but that was not finished by asking for its last byte again', async () => {
     const s = site();
     const { downloader, store } = make(s.fetchImpl);
@@ -1049,6 +1065,87 @@ describe('CountsLoader', () => {
     expect(tabs.otherDraft.has(562)).toBe(false);
     expect(tabs.other.state.get().saved[562]).toBeNull();
     expect(tabs.other.state.get().list).toEqual([]);
+  });
+
+  // Review 2 of item WPUB-DBREAD-MSGERR (2026-12-29): the page went on showing the copy that the store had overwritten.
+  it('shows that the copy of before is gone when a Replace began but the answer was lost on the way', async () => {
+    const tabs = setupTwoTabs();
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    await tabs.other.idle();
+    const begin = tabs.store.beginCounts.bind(tabs.store);
+    tabs.store.beginCounts = async (...args) => {
+      await begin(...args);
+      throw new Error('The answer was lost.');
+    };
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'The answer was lost. The counts saved before for 562 are no longer kept.',
+    });
+    await tabs.one.loader.idle();
+    await tabs.other.idle();
+    for (const loader of [tabs.one.loader, tabs.other]) expect(loader.state.get().saved[562]?.complete).not.toBe(true);
+    expect(tabs.otherDraft.get(562)).toBeUndefined();
+
+    // A start that failed before it touched the copy: the copy stays, and the message does not say that it is gone.
+    tabs.store.beginCounts = begin;
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1), { replace: true })).toMatchObject({ ok: true });
+    tabs.store.beginCounts = () => Promise.reject(new Error('The request was lost.'));
+    expect(await tabs.one.loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'The request was lost.',
+    });
+    expect(tabs.one.loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
+  // Review 3 of the same item.
+  it('says that the copy of before is gone also where the page had not shown it', async () => {
+    const tabs = setupTwoTabs((store) => {
+      const wrapped = Object.create(store) as MemoryCountsStore;
+      wrapped.beginCounts = async (taxid, start, token) => {
+        await store.beginCounts(taxid, start, token);
+        if (start.made !== undefined && start.replace === true) throw new Error('The answer was lost.');
+        return token;
+      };
+      return wrapped;
+    });
+    const token = (await tabs.store.beginCounts(562, { made: madeMeta(1), size: 300, from: 0 }))!;
+    await tabs.store.appendCounts(token, bytesOf(300, 1));
+    await tabs.store.finishCounts(token);
+    const file = new File([bytesOf(400, 2)], 'b.obinary');
+    expect(await tabs.other.saveMade(562, file, madeMeta(2))).toMatchObject({ ok: false, reason: 'exists' });
+    expect(await tabs.other.saveMade(562, file, madeMeta(2), { replace: true })).toMatchObject({
+      reason: 'failed',
+      message: 'The answer was lost. The counts saved before for 562 are no longer kept.',
+    });
+  });
+
+  it('says nothing of the copy of before, and keeps showing it, when it cannot be read after a failed start', async () => {
+    const { loader, store } = setup();
+    expect(await loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    const ended = () => Promise.reject(new Error('The part of LOSAT that keeps the results stopped.'));
+    store.beginCounts = ended;
+    store.readCounts = ended;
+    expect(await loader.saveMade(562, new File([bytesOf(400, 2)], 'b.obinary'), madeMeta(2), { replace: true })).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'The part of LOSAT that keeps the results stopped.',
+    });
+    expect(loader.state.get().saved[562]).toMatchObject({ complete: true, size: 300 });
+  });
+
+  it('leaves the counts of the other tabs alone when a start failed that overwrote nothing', async () => {
+    const tabs = setupTwoTabs();
+    expect(await tabs.other.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true });
+    await tabs.one.loader.idle();
+    const heard: unknown[] = [];
+    tabs.channel.tab().subscribe((change) => heard.push(change));
+    tabs.store.beginCounts = () => Promise.reject(new Error('No room: nothing was changed.'));
+    const file = new File([bytesOf(400, 2)], 'b.obinary');
+    expect(await tabs.one.loader.saveMade(562, file, madeMeta(2), { replace: true })).toMatchObject({ reason: 'failed', message: 'No room: nothing was changed.' });
+    expect(await tabs.one.loader.saveMade(7227, file, madeMeta(2))).toMatchObject({ reason: 'failed', message: 'No room: nothing was changed.' });
+    expect(heard).toEqual([]);
   });
 
   it('tells the other tabs as soon as a Replace begins so they drop the copy of before while it writes, and read the new copy when it ends', async () => {

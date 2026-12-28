@@ -3501,8 +3501,8 @@ fn a_record_of_some_query_batches_only_is_kept_with_its_scopes() {
 // (`ShownRecords::scoped`) is refused where a query of one of those batches finds the subject
 // (`ListedTitles::keep_shown`, `HitLoads::found_in`: NCBI's scope gives that query, not the
 // holder), not where only another batch's query does; and where a format of the run reads a
-// subject's record by rank (`report_prep::refuse_scoped_records`), not for the pairwise report
-// and the query-anchored formats alone.
+// subject's record by rank (`report_prep::refuse_scoped_records`), not for the pairwise report,
+// the query-anchored formats, the Seq-align formats and the archive.
 #[test]
 fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subject() {
     use super::super::BlastpReport;
@@ -3561,8 +3561,7 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     };
     refuse(&pairwise).unwrap();
     refuse(&[]).unwrap();
-    // So do the tables of ids, titles and lengths (line DBID hlb step 2c); a table of a taxonomy
-    // name reads it by rank.
+    // So do the tables of ids, titles and lengths (line DBID hlb step 2c).
     let custom = |outfmt: &str| {
         BlastpReport::CustomTabular(
             crate::algorithm::blastp::tabular::custom_tabular_spec(
@@ -3577,7 +3576,13 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         custom("10 sseqid stitle slen staxids"),
     ])
     .unwrap();
-    assert!(refuse(&[custom("6 sseqid sscinames")]).is_err());
+    // The taxonomy names and the organism report read the batch holder's (line DBID hlb 2c-tax).
+    refuse(&[
+        custom("6 sseqid sscinames scomnames sblastnames sskingdoms"),
+        custom("18"),
+    ])
+    .unwrap();
+    assert!(refuse(&[custom("6 sseqid sscinames"), BlastpReport::Xml]).is_err());
     let error = refuse(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Xml,
@@ -3587,13 +3592,23 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         format!("{error:#}").contains("the reports of some query batches only write the record"),
         "{error:#}"
     );
-    assert!(refuse(&[BlastpReport::Archive]).is_err());
+    // The Seq-align formats and the archive write the subject's own ids (line DBID hlb 2c-sa).
+    use crate::report::serial::SerialFormat;
+    refuse(&[
+        BlastpReport::Pairwise(PairwiseView::Pairwise),
+        BlastpReport::Seqalign(SerialFormat::AsnText),
+        BlastpReport::Seqalign(SerialFormat::AsnBinary),
+        BlastpReport::Seqalign(SerialFormat::Json),
+        BlastpReport::Archive,
+    ])
+    .unwrap();
+    assert!(refuse(&[BlastpReport::Archive, BlastpReport::Xml]).is_err());
     // A call without such records.
     let none = ShownRecords::default();
     super::super::report_prep::refuse_scoped_records(
         &titles,
         &none,
-        &[BlastpReport::Archive],
+        &[BlastpReport::Xml],
         "BLASTP",
     )
     .unwrap();

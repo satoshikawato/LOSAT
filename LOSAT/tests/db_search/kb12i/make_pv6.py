@@ -13,6 +13,10 @@ Writes, from LOSAT/ (`python3 tests/db_search/kb12i/make_pv6.py NCBI_BIN`, NCBI_
   hits A, then B), pq6_bib (B's first half, which hits B alone; I; B's first
   half), pq6_bdb (D in the middle), pq6_ibcb (I; B's first half; C and B's first half joined), pq6_ybi (Y = I and
   B's first half joined, between I and B's first half).
+- queries of line DBID-HLB step 2e-1 (.faa alone; rows db.hlb.{tn,bp,ps}.*, 2026-12-27): pq6_rank (B's first half,
+  which hits B alone; J = I and B from its letter 91 joined, which hits I, B and A: the ranks of the -html links),
+  pq6_found2 (I under the id gb|AAA00002|, the query that -parse_deflines makes NCBI's scope find for the sequence I;
+  B's first half), pq6_found3 (B's first half before them too).
 
 The databases' dates are those of their build, and NCBI's outfmt 0 writes them (`Posted date`): a rebuild needs the
 rows that read them frozen again.
@@ -41,8 +45,10 @@ def main(ncbi_bin):
         tail[at] = rnd.choice([x for x in LETTERS if x != tail[at]])
     a = letters(60) + "".join(tail)
 
-    def write(stem, records):
-        for ext, conv in ((".faa", str), (".fna", lambda s: "".join(CODON[x] for x in s))):
+    protein, codons = (".faa", str), (".fna", lambda s: "".join(CODON[x] for x in s))
+
+    def write(stem, records, forms=(protein, codons)):
+        for ext, conv in forms:
             name = stem if stem.startswith("pq") or ext == ".faa" else "n" + stem[1:]
             with open(os.path.join(HERE, name + ext), "w") as f:
                 for title, seq in records:
@@ -59,6 +65,10 @@ def main(ncbi_bin):
     write("pq6_bdb", [("qh1", half), ("qd", d), ("qh2", half)])
     write("pq6_ibcb", [("qi", i), ("qh", half), ("qch", c + half)])
     write("pq6_ybi", [("qi1", i), ("qih", i + half), ("qh", half)])
+    write("pq6_rank", [("qh1", half), ("qj", i + b[90:])], [protein])
+    found = [("gb|AAA00002| query I", i), ("qh2 half", half)]
+    write("pq6_found2", found, [protein])
+    write("pq6_found3", [("qh1 half", half)] + found, [protein])
     with open(os.path.join(HERE, "pv6.taxid_map"), "w") as f:
         f.write("1ABC_A 9606\nAAA00001.1 562\nAAA00001 562\n")
 

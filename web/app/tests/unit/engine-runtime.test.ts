@@ -362,7 +362,7 @@ describe('loadReactor', () => {
   });
 });
 
-// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout and clearTimeout only), so no
+// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout, clearTimeout and performance.now only), so no
 // test waits for the limit.
 describe('loadReactor, when the download stops', () => {
   const bytes = moduleBytes(SERIAL);
@@ -424,7 +424,7 @@ describe('loadReactor, when the download stops', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   });
   afterEach(() => {
     expect(vi.getTimerCount()).toBe(0);
@@ -482,12 +482,12 @@ describe('loadReactor, when the download stops', () => {
 
   it('fails after three requests without data, and says so', async () => {
     const asked = serveInTurn(never, never, never);
-    const loading = loadReactor(asset, { stallMs: 5000 });
+    const loading = loadReactor(asset);
     const failed = expect(loading).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (no data for 5 seconds)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (no data for 30 seconds)',
     });
-    for (let i = 0; i < 3; i++) await pass(5000);
+    for (let i = 0; i < 3; i++) await pass(LIMIT);
     await failed;
     expect(asked).toHaveLength(3);
     expect(asked.every((request) => request.signal.aborted)).toBe(true);

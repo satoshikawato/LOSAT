@@ -1,6 +1,6 @@
 // The download of an engine file (instance.ts, loadReactor): its body as one stream, over as many requests as it takes. A
-// request that gives nothing for `stallMs`, or whose connection breaks, is given up and the rest of the file asked again,
-// until three requests in a row have brought nothing new.
+// request that gives nothing for DOWNLOAD_STALL_MS, or whose connection breaks or ends before the end of the file, is given
+// up and the rest of the file asked again, until three requests in a row have brought nothing new.
 import { UnavailableError, type EngineDownloadProgress } from '../../ports/engine.js';
 import type { ReactorAsset } from './assets.js';
 
@@ -16,8 +16,14 @@ import type { ReactorAsset } from './assets.js';
  */
 export const DOWNLOAD_STALL_MS = 30_000;
 
-/** Requests in a row that bring nothing new, after which the download fails. */
-const EMPTY_REQUESTS = 3;
+/**
+ * The least time from the start of a request that brought nothing new to the next one, by how many such requests there are
+ * in a row; after the last the download fails. After a request that stood still for DOWNLOAD_STALL_MS it has passed, and the
+ * next follows at once. A request that fails at once (no network, a server that restarts) would otherwise be followed by the
+ * others within a millisecond, and a connection that is gone for a second would end the download: so the three requests
+ * reach over at least ten seconds.
+ */
+export const RETRY_MS: readonly number[] = [2000, 8000];
 
 /** `onProgress` is not called before this many milliseconds: a file that comes from the browser's cache tells nothing. */
 const FIRST_PROGRESS_MS = 1000;
@@ -26,13 +32,12 @@ const PROGRESS_MS = 250;
 
 /** How an engine file is loaded (instance.ts, `loadReactor`). */
 export interface LoadOptions {
-  /** Milliseconds without a byte after which a request is given up; DOWNLOAD_STALL_MS by default. */
-  readonly stallMs?: number;
   /** Told how much of the file came, also that nothing did: first after a second, then at most four times a second, and only what changed. */
   readonly onProgress?: (progress: EngineDownloadProgress) => void;
 }
 
 const STALLED = Symbol('stalled');
+const ENDED_EARLY = Symbol('ended early');
 
 export class EngineDownload {
   /** The file's bytes, in order and once each, whichever request brought them. */
@@ -42,29 +47,32 @@ export class EngineDownload {
   /** The `Content-Encoding` of the answer that began the file. */
   encoding: string | null = null;
 
-  private readonly stallMs: number;
   /** Requests since the last new byte. */
   private empty = 0;
+  /** When the last request began. */
+  private began = 0;
   /** Bytes given to `body`. */
   private received = 0;
   /** The bytes of the file, where its answer says them. */
   private total: number | undefined;
+  /** The answer came from another origin, whose `Content-Encoding` the page cannot see. */
+  private foreign = false;
   /** What `onProgress` was told last. */
   private told: EngineDownloadProgress | undefined;
-  /** Set until `onProgress` may be called again. */
-  private pause: ReturnType<typeof setTimeout> | undefined;
+  /** Calls `onProgress`, now or once it may be called again; undefined while there is nothing to tell. */
+  private telling: ReturnType<typeof setTimeout> | undefined;
   /** Bytes still to come of the current answer that `body` has already. */
   private repeated = 0;
   private reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | undefined;
   private request = new AbortController();
-  private cancelled = false;
+  /** Aborted by `cancel`: ends the wait before a request too. */
+  private readonly cancelled = new AbortController();
 
   constructor(
     private readonly asset: ReactorAsset,
     private readonly options: LoadOptions = {},
   ) {
-    this.stallMs = options.stallMs ?? DOWNLOAD_STALL_MS;
-    this.pauseProgress(FIRST_PROGRESS_MS);
+    this.tellIn(FIRST_PROGRESS_MS);
     this.body = new ReadableStream({
       pull: async (controller) => {
         const chunk = await this.next();
@@ -72,9 +80,9 @@ export class EngineDownload {
         else controller.enqueue(chunk);
       },
       cancel: (reason) => {
-        this.cancelled = true;
-        clearTimeout(this.pause);
+        this.cancelled.abort(reason);
         this.request.abort(reason);
+        clearTimeout(this.telling);
       },
     });
   }
@@ -86,22 +94,27 @@ export class EngineDownload {
         this.reader ??= await this.ask();
         const { done, value } = await this.inTime(this.reader.read());
         if (done) {
-          clearTimeout(this.pause);
-          return undefined;
+          // A browser may give the end of a connection that broke as the end of the body: Chromium 159 and Firefox 159 over
+          // HTTP/2, Playwright's WebKit 27.2 where the server closes the connection with the answer.
+          if (this.received < (this.total ?? 0)) throw ENDED_EARLY;
+          return this.ended();
         }
         const fresh = value.subarray(this.repeated);
         this.repeated -= value.byteLength - fresh.byteLength;
         if (fresh.byteLength === 0) continue;
         this.received += fresh.byteLength;
         this.empty = 0;
-        if (this.pause === undefined) this.tellProgress();
+        this.tellIn(0);
         return fresh;
       } catch (error) {
         this.request.abort();
         this.reader = undefined;
-        if (this.cancelled || this.failure !== undefined) throw error;
-        if (this.empty < EMPTY_REQUESTS) continue;
-        throw this.failed(error === STALLED ? `no data for ${this.stallMs / 1000} seconds` : 'network error', error);
+        if (this.cancelled.signal.aborted || this.failure !== undefined) throw error;
+        if (this.empty <= RETRY_MS.length) continue;
+        // Its length may be that of a body which the browser decoded unseen: the end where it ended each time. The module's
+        // SHA-256 tells a file that is not whole.
+        if (error === ENDED_EARLY && this.foreign) return this.ended();
+        throw this.failed(error === STALLED ? `no data for ${DOWNLOAD_STALL_MS / 1000} seconds` : 'network error', error);
       }
     }
   }
@@ -111,8 +124,10 @@ export class EngineDownload {
     // From the last byte that came: a range that starts at the end of the file, where the connection broke after its last
     // byte, is refused (416). Where a server encoded the body, its ranges may count other bytes: the whole file again.
     const from = this.encoding === null ? Math.max(this.received - 1, 0) : 0;
+    if (this.empty > 0) await this.wait(this.began + RETRY_MS[this.empty - 1]! - performance.now());
+    this.began = performance.now();
     this.empty++;
-    if (this.pause === undefined) this.tellProgress();
+    this.tellIn(0);
     this.request = new AbortController();
     const response = await this.inTime(
       fetch(this.asset.url, {
@@ -127,6 +142,7 @@ export class EngineDownload {
     if (!rest) {
       this.encoding = response.headers.get('Content-Encoding');
       // The length of an encoded body is not that of the bytes that arrive here.
+      this.foreign = response.type === 'cors';
       this.total = this.encoding === null ? Number(response.headers.get('Content-Length')) || undefined : undefined;
     }
     // A 200 is the whole file (a server without ranges, or the service worker of LOSAT Web with a file that it keeps).
@@ -134,38 +150,55 @@ export class EngineDownload {
     return (response.body ?? new Blob([]).stream()).getReader();
   }
 
-  /** `work`, or the end of the request when `work` takes longer than `stallMs`. */
+  /** `work`, or the end of the request when `work` takes longer than DOWNLOAD_STALL_MS. */
   private inTime<T>(work: Promise<T>): Promise<T> {
     const request = this.request;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         reject(STALLED);
         request.abort();
-      }, this.stallMs);
+      }, DOWNLOAD_STALL_MS);
       work.then(resolve, reject).finally(() => clearTimeout(timer));
     });
   }
 
-  /** Calls `onProgress` when there is news since the last call; the next call waits for PROGRESS_MS. */
-  private tellProgress(): void {
-    // The first request of the file is not one that asks again.
-    const askedAgain = this.empty > (this.received === 0 ? 1 : 0);
-    if (this.received === this.told?.bytes && askedAgain === (this.told.askedAgain ?? false)) return;
-    this.told = { bytes: this.received, ...(this.total === undefined ? {} : { total: this.total }), ...(askedAgain ? { askedAgain } : {}) };
-    this.pauseProgress(PROGRESS_MS);
-    this.options.onProgress?.(this.told);
+  /** Settles in `ms` milliseconds; fails at once when `body` is cancelled. */
+  private async wait(ms: number): Promise<void> {
+    if (ms <= 0) return;
+    const { signal } = this.cancelled;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(signal.reason as Error);
+      });
+    });
   }
 
-  private pauseProgress(ms: number): void {
-    if (this.options.onProgress === undefined) return;
-    this.pause = setTimeout(() => {
-      this.pause = undefined;
-      this.tellProgress();
+  /**
+   * Calls `onProgress` in `ms` milliseconds if there is news since its last call, unless a call is on its way already. From a
+   * timer of its own, so that an `onProgress` that throws takes no byte from `body`.
+   */
+  private tellIn(ms: number): void {
+    const { onProgress } = this.options;
+    if (onProgress === undefined || this.telling !== undefined || this.cancelled.signal.aborted) return;
+    this.telling = setTimeout(() => {
+      this.telling = undefined;
+      // The first request of the file is not one that asks again.
+      const askedAgain = this.empty > (this.received === 0 ? 1 : 0);
+      if (this.received === this.told?.bytes && askedAgain === (this.told.askedAgain ?? false)) return;
+      this.told = { bytes: this.received, ...(this.total === undefined ? {} : { total: this.total }), ...(askedAgain ? { askedAgain } : {}) };
+      this.tellIn(PROGRESS_MS);
+      onProgress(this.told);
     }, ms);
   }
 
+  private ended(): undefined {
+    clearTimeout(this.telling);
+  }
+
   private failed(why: string, cause?: unknown): UnavailableError {
-    clearTimeout(this.pause);
+    clearTimeout(this.telling);
     this.failure = new UnavailableError(`LOSAT could not download its engine file ${this.asset.url} (${why})`, cause instanceof Error ? { cause } : undefined);
     return this.failure;
   }

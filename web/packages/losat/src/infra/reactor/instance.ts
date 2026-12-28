@@ -47,8 +47,8 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
  * be downloaded or is not this release's is an UnavailableError that names the file and why: the
  * browser's own words for a network error ("Failed to fetch", "NetworkError when attempting to fetch
  * resource.", "Load failed") named no file and read as a fault of the inputs that the module was loaded
- * to read (line WQA's sweep, D1, 2026-11-19). `options` (LoadOptions) sets the time without a byte after
- * which a request is given up, and who is told how much of the file came.
+ * to read (line WQA's sweep, D1, 2026-11-19). `options` (LoadOptions) says who is told how much of the file
+ * came.
  */
 export async function loadReactor(asset: ReactorAsset, options: LoadOptions = {}): Promise<CompiledReactor> {
   if (typeof DecompressionStream !== 'function') {
@@ -153,20 +153,25 @@ export async function instantiateSerial(module: WebAssembly.Module, directory?: 
 
 /**
  * Opens a reactor on first use, and again after it failed to open or stopped (a trap
- * leaves it unusable). The returned function gives the current one.
+ * leaves it unusable). The returned function gives the current one. The calls made while
+ * it opens share its failure: each call after another opened it once more, and a server that
+ * did not answer was asked for the engine file again and again before the last of them was told.
  */
 export function reopening(open: () => Promise<ReactorAbi>): () => Promise<ReactorAbi> {
   let current: Promise<ReactorAbi> | undefined;
+  const openOnce = (): Promise<ReactorAbi> => {
+    const opening = open();
+    opening.catch(() => {
+      if (current === opening) current = undefined;
+    });
+    return opening;
+  };
   return async () => {
-    if (current === undefined) {
-      current = open();
-      return current;
-    }
-    const pending = current;
-    const abi = await pending.catch(() => undefined);
-    if (abi !== undefined && abi.stoppedBy === undefined) return abi;
-    // Only the first caller that sees the failure opens a new one.
-    if (current === pending) current = open();
+    const pending = (current ??= openOnce());
+    const abi = await pending;
+    if (abi.stoppedBy === undefined) return abi;
+    // Only the first caller that sees the stop opens a new one.
+    if (current === pending) current = openOnce();
     return current;
   };
 }

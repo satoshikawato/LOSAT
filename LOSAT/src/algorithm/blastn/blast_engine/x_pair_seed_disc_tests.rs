@@ -296,6 +296,7 @@ fn inputs<'a>(
         diagnostics: false,
         one_subject_owner: true,
         timing: None,
+        stop: crate::utils::stop::Stop::NONE,
     }
 }
 

@@ -55,6 +55,7 @@ use super::{
     UngappedHit, COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use crate::utils::stop::Stop;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -124,6 +125,8 @@ pub(super) struct Inputs<'a> {
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
+    /// The looks at the call's signal, one for each strip or piece.
+    pub(super) stop: Stop<'a>,
 }
 
 /// The diagonal array of `prelim_subject::prelim_chunk_hits` (a query block of at most 8000
@@ -617,6 +620,11 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
     // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no chains.
     // EXPERIMENT (LOSAT_X_BNCSRPACK): the form of its head chosen once, each form's scan its own.
     if let Some(csr) = x.two_stage.x_mb_csr() {

@@ -8640,6 +8640,7 @@ fn batch_index_seeds<'a>(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
+    stop: crate::utils::stop::Stop<'a>,
 ) -> Option<mb_index_seeds::IndexSeeds<'a>> {
     let (SubjectSource::Database(database), Some(index)) =
         (subjects, args.megablast_index_loaded.as_deref())
@@ -8662,6 +8663,7 @@ fn batch_index_seeds<'a>(
             two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
         },
         hard_mask,
+        stop,
     ))
 }
 
@@ -8693,6 +8695,8 @@ fn index_pre_search(
         query_contexts,
         context_valid,
         word_size,
+        // The run ends at this pre-search, whose volumes nothing else reads.
+        crate::utils::stop::Stop::NONE,
     )
     .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }
@@ -14235,6 +14239,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &query_contexts,
             &context_valid,
             effective_word_size,
+            parallel_pool.stop(),
         )
     } else {
         None
@@ -14422,17 +14427,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     };
     // The preliminary pass over the subjects (`SubjectPasses::prelim_pass`); its error is the database's
     // read error as it is, reported before the masks' read errors below.
-    let prelim_lists = passes
-        .prelim_pass::<UNGAPPED>(split_prelim_lists, &lookup_tables)
-        .map_err(|error| {
-            database_search_error(
-                error,
-                first_batch,
-                reborrow_outputs(&mut outputs),
-                intro,
-                &shown,
-            )
-        })?;
+    let found = passes.prelim_pass::<UNGAPPED>(split_prelim_lists, &lookup_tables);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:150-262
+    // A stopped search has no lists of some subjects and chunks: nothing reads the others'.
+    parallel_pool.stop().check()?;
+    let prelim_lists = found.map_err(|error| {
+        database_search_error(
+            error,
+            first_batch,
+            reborrow_outputs(&mut outputs),
+            intro,
+            &shown,
+        )
+    })?;
     // The first error of the database masks' reads, the chunks' merges and full lists
     // (`db_mask_error`, `prelim_subject::record_first_error`), as the preliminary stage's read
     // errors are reported (`database_search_error`).
@@ -14495,6 +14502,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     if let Some(bar) = progress_bar.as_ref() {
         bar.finish_using_style();
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1779
+    // A stopped search has no part of its result.
+    parallel_pool.stop().check()?;
     let hit_lists = traced.map_err(|error| {
         database_search_error(
             error,

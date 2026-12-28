@@ -507,6 +507,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // What every chunk of the batch reads is `scan`'s (its word finder) and `scan.batch`'s (the
     // rest), read where it is used; what the chunk's subject gives is `subject`'s.
     let batch = scan.batch;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A chunk of a stopped search has no HSPs; `run::search_query_batch_inner` drops the rest.
+    if batch.parallel_pool.stop().asked() {
+        return Vec::new();
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1006-1012
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
     // A batch searched with a MegaBLAST database index has the indexed word finder, which scans
@@ -751,6 +756,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     timing: scan.timing_ref,
+                    stop: batch.parallel_pool.stop(),
                 },
                 diag_hash,
                 x_pair_seed::DiagArray {
@@ -847,6 +853,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     timing: scan.timing_ref,
+                    stop: batch.parallel_pool.stop(),
                 },
                 diag_hash,
                 ungapped_hits,

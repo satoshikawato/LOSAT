@@ -309,6 +309,11 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571
+    // A strip (or a piece) of a stopped search has no pairs, and is done.
+    if x.stop.asked() {
+        return None;
+    }
     // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains to walk.
     if let Some(csr) = disc.x_csr() {
         // EXPERIMENT (LOSAT_X_DCEMITHOIST): its runs through `DcPairs`.

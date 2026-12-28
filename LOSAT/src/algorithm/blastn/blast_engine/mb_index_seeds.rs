@@ -40,6 +40,7 @@ use crate::algorithm::blastn::lookup::build_unmasked_ranges;
 use crate::dbindex::search::{search, LoadedIndex, SearchOptions, Seed, VolumeSeeds};
 use crate::dbindex::volume::IndexVolume;
 use crate::seqdb::OidMap;
+use crate::utils::stop::Stop;
 use crate::utils::threading::SearchPool;
 
 /// The index's seeds of one query batch or query chunk (`CIndexedDb_New` after `DoPreSearch`, or
@@ -63,6 +64,9 @@ pub(super) struct IndexSeeds<'a> {
     /// `-db_hard_mask`: the database and the algorithm whose masked letters the search of each
     /// volume reads.
     hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
+    /// The batch's looks at the call's signal: once it is set, a volume is not searched, and
+    /// nothing reads the seeds (`run::search_query_batch_inner`).
+    stop: Stop<'a>,
 }
 
 impl<'a> IndexSeeds<'a> {
@@ -82,6 +86,7 @@ impl<'a> IndexSeeds<'a> {
         context_valid: &[bool],
         options: SearchOptions,
         hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
+        stop: Stop<'a>,
     ) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // NCBI runs neither the preliminary search nor `DoPreSearch` for a batch without a valid
@@ -116,6 +121,7 @@ impl<'a> IndexSeeds<'a> {
             volumes: index.volumes.iter().map(|_| OnceLock::new()).collect(),
             error: Mutex::new(None),
             hard_masks,
+            stop,
         }
     }
 
@@ -135,9 +141,9 @@ impl<'a> IndexSeeds<'a> {
     /// error, which is kept for [`Self::check`]. The preliminary stage searches the volumes before
     /// the sequences ([`Self::search_volumes`]); a volume searched here runs on one thread.
     fn volume(&self, at: usize) -> Option<&VolumeSeeds> {
-        match self.volumes[at].get_or_init(|| {
-            self.search_volume(at, &SearchPool::x_serial(crate::utils::stop::Stop::NONE))
-        }) {
+        match self.volumes[at]
+            .get_or_init(|| self.search_volume(at, &SearchPool::x_serial(self.stop)))
+        {
             Ok(seeds) => Some(seeds),
             Err(what) => {
                 self.fail(at, 0, what.clone());
@@ -185,7 +191,7 @@ impl<'a> IndexSeeds<'a> {
             return;
         }
         for (at, volume) in self.index.volumes.iter().enumerate() {
-            if volume.has_index && self.visited[at] {
+            if volume.has_index && self.visited[at] && !pool.stop().asked() {
                 self.volumes[at].get_or_init(|| self.search_volume(at, pool));
             }
         }

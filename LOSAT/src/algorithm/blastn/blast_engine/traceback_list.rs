@@ -269,8 +269,14 @@ pub(super) fn trace_hsp_list(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
         // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in NCBI
         // order; the other threads of the pool only evaluate tracebacks ahead.
+        let stop = parallel_pool.stop();
         crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_trace_compute, || {
             for prelim_index in 0..prelim_hits.len() {
+                // No NCBI counterpart: NCBI looks once per HSP list (blast_traceback.c:1149); the
+                // list of one long pair is most of its search. What was traced is dropped.
+                if stop.asked() {
+                    break;
+                }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405
                 // The owner offers later HSPs to the helpers, leaving out the ones the tree already contains. The
                 // tree is only read here.

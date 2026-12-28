@@ -185,6 +185,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             diagnostics: false,
             one_subject_owner: true,
             timing: None,
+            stop: crate::utils::stop::Stop::NONE,
         };
         let new_hash = || {
             let mut h = DiagHashTable::new(0);

@@ -256,6 +256,7 @@ where
         let mut kept = Vec::new();
         let stopped = search_block(
             database,
+            pool.stop(),
             range,
             bytes,
             scratch,

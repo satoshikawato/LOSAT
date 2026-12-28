@@ -5,7 +5,7 @@
 // takes its place (a control, or the input's card or a note); the next Tab goes on from there. Each is reached by keys
 // and pressed with Enter and with Space.
 import { expect, type Locator, type Page } from '@playwright/test';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { reachByKeys, tabBack, tabForward } from './support/keyboard';
 import { ringed } from './support/live';
 import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -224,9 +224,8 @@ test.describe('ParameterField', () => {
   });
 });
 
-test.describe('SourceCard', () => {
+test.describe('SourceCard', fakeEngineOnly("the FakeEngine's check refuses the record"), () => {
   // Only the FakeEngine refuses a record of the query (search.spec.ts's REFUSED_RECORD); the engine accepts it.
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's check refuses the record");
 
   test('"Exclude record #n" gives its focus to the card', async ({ page }) => {
     await openSearch(page);
@@ -321,5 +320,34 @@ test.describe('ColumnPicker', () => {
     await page.getByTestId('column-add').selectOption('qcovs');
     await expect.poll(() => shown(page)).toEqual(['std', 'qcovs']);
     await step(page, 'std', 'Space', ['std'], 'column-add', 'output-delimiter');
+  });
+
+  // The red privacy-search.spec.ts in WebKit (a pull request's run of 2026-12-23, dev's of 2026-12-27): the text was gone
+  // as the page was drawn again before the box was left.
+  test('the Delimiter box keeps what is typed as the page is drawn again, and takes it as it is left', async ({ page }) => {
+    await columns(page);
+    const delimiter = page.getByTestId('output-delimiter');
+    const command = page.getByTestId('result-command');
+    await delimiter.click();
+    await page.keyboard.type(',');
+    // Download without its focus: the output is made, and the page drawn again, as the box is typed in.
+    const download = page.waitForEvent('download');
+    await page.getByTestId('export-output').dispatchEvent('click');
+    await download;
+    await expect(page.getByTestId('format-progress')).toHaveCount(0);
+    await expect(delimiter).toBeFocused();
+    await expect(delimiter).toHaveValue(',');
+    await expect(command).not.toContainText('delim=');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(',');
+    await expect(command).toContainText('delim=,');
+    // Spaces around the delimiter are not part of it: the box shows it without them once it is left.
+    await delimiter.fill('  ;  ');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(';');
+    await expect(command).toContainText('delim=;');
+    // Another format has its own.
+    await page.getByTestId('output-format').selectOption('7');
+    await expect(delimiter).toHaveValue('');
   });
 });

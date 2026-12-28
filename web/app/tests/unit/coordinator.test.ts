@@ -6,6 +6,9 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  recordIds,
+  recordKeyList,
+  recordKeys,
   type DirectoryFile,
   type MessagePlace,
   type OutputFormat,
@@ -406,7 +409,7 @@ describe('Coordinator', () => {
     expect(snapshot.query.name).toBe('losat-run1-blastn-19700101T000001Z.query.fa');
     expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', snapshot.subject.name]);
     expect(snapshot.subject.sha256).toBe(createHash('sha256').update('>s\nACGT\n').digest('hex'));
-    expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
+    expect(recordKeyList(snapshot.subject.records)).toEqual([{ id: 's', length: 4 }]);
     expect(snapshot.subject.revisionIds).toHaveLength(1);
   });
 
@@ -433,7 +436,7 @@ describe('Coordinator', () => {
     expect(snapshot.argv).toEqual(['blastn', '-query', snapshot.query.name, '-subject', 'genome.fa']);
     expect(snapshot.query.name).toMatch(/^losat-run1-blastn-\d{8}T\d{6}Z\.query\.fa$/);
     expect(snapshot.subject.name).toBe('genome.fa');
-    expect(snapshot.subject.records).toEqual([
+    expect(recordKeyList(snapshot.subject.records)).toEqual([
       { id: 'chr1', length: 8 },
       { id: 'chr2', length: 2 },
     ]);
@@ -650,7 +653,7 @@ describe('Coordinator', () => {
       const gateway = Object.create(data) as DataGateway;
       gateway.buildRunInput = async (ids) => {
         const input = await data.buildRunInput(ids);
-        return { ...input, records: input.records.map((r) => ({ ...r, id: `${r.id}-stale` })) };
+        return { ...input, records: recordKeys(recordKeyList(input.records).map((r) => ({ ...r, id: `${r.id}-stale` }))) };
       };
       return gateway;
     });
@@ -695,7 +698,7 @@ describe('Coordinator', () => {
     const snapshot = viewOf(coordinator, runId)!.snapshot;
     expect(snapshot.argv).toEqual(['blastx', '-query', snapshot.query.name, '-subject', snapshot.subject.name]);
     expect(snapshot.subject.name).toMatch(/^losat-run1-blastx-blastx-\d{8}T\d{6}Z\.subject\.fa$/);
-    expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
+    expect(recordKeyList(snapshot.subject.records)).toEqual([{ id: 's', length: 4 }]);
   });
 
   it('does not queue a request that the engine rejects', async () => {
@@ -860,12 +863,12 @@ describe('Coordinator', () => {
     engine.finish(plain);
     await waitFor(coordinator, plain, 'completed');
     expect('shownIds' in viewOf(coordinator, plain)!.record).toBe(false);
-    engine.shownIds = { query: ['AB000001.1'], subject: ['NP_000006.1'] };
+    engine.shownIds = { query: recordIds(['AB000001.1']), subject: recordIds(['NP_000006.1']) };
     const parsed = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, parsed, 'running');
     engine.finish(parsed);
     await waitFor(coordinator, parsed, 'completed');
-    expect(viewOf(coordinator, parsed)!.record.shownIds).toEqual({ query: ['AB000001.1'], subject: ['NP_000006.1'] });
+    expect(viewOf(coordinator, parsed)!.record.shownIds).toEqual({ query: recordIds(['AB000001.1']), subject: recordIds(['NP_000006.1']) });
   });
 
   // line WQA's sweep, D7, 2026-11-20: where the run's messages went is the engine's word, kept with the completed run.
@@ -892,8 +895,8 @@ describe('Coordinator', () => {
     const runId = (await coordinator.enqueue({ ...request, query: { text: '' }, subject: { text: '' }, extra: ['-version'] })).runId!;
     const snapshot = viewOf(coordinator, runId)!.snapshot;
     expect(snapshot.prints).toBe('version');
-    expect(snapshot.query).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
-    expect(snapshot.subject).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
+    expect(snapshot.query).toMatchObject({ bytes: new Uint8Array(0), records: recordKeys([]), revisionIds: [] });
+    expect(snapshot.subject).toMatchObject({ bytes: new Uint8Array(0), records: recordKeys([]), revisionIds: [] });
     await waitFor(coordinator, runId, 'running');
     engine.finish(runId);
     await waitFor(coordinator, runId, 'completed');
@@ -1418,7 +1421,7 @@ describe('Coordinator', () => {
     expect(a!.subject.revisionIds).toEqual([subject]);
     expect(a!.subject.bytes).toBe(b!.subject.bytes);
     expect(new TextDecoder().decode(c!.subject.bytes)).toBe('>s2\nGGCC\n');
-    expect(c!.subject.records).toEqual([{ id: 's2', length: 4 }]);
+    expect(recordKeyList(c!.subject.records)).toEqual([{ id: 's2', length: 4 }]);
   });
 
   it("indexes text and file inputs with the validation's parseDeflines setting", async () => {
@@ -1475,7 +1478,7 @@ describe('Coordinator', () => {
     engine.run = async (req, output, onPhase) => {
       sawAssembled = req.query?.assembled;
       const info = await realRun(req, output, onPhase);
-      return { ...info, readRecords: { query: [{ id: 'q1', length: 120 }] } };
+      return { ...info, readRecords: { query: recordKeys([{ id: 'q1', length: 120 }]) } };
     };
     const { coordinator, data } = setup(engine);
     const q1 = await addIndexed(data, 'q1.fa', '>q1\nACGTACGT\n');
@@ -1498,11 +1501,11 @@ describe('Coordinator', () => {
     await waitFor(coordinator, queued.runId!, 'completed');
     expect(sawAssembled).toBe(true);
     const view = viewOf(coordinator, queued.runId!)!;
-    expect(view.snapshot.query.records).toEqual([
+    expect(recordKeyList(view.snapshot.query.records)).toEqual([
       { id: 'q1', length: 8 },
       { id: 'q2', length: 8 },
     ]);
-    expect(view.record.readRecords).toEqual({ query: [{ id: 'q1', length: 120 }] });
+    expect(recordKeyList(view.record.readRecords!.query!)).toEqual([{ id: 'q1', length: 120 }]);
   });
 });
 

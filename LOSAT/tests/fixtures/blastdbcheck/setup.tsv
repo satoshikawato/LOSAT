@@ -609,3 +609,4 @@ a_msk1	db	p5
 a_msk1	tax	good
 a_msk1	text	a.msk	x
 a_msk1	text	a.pal	TITLE short msk\nDBLIST p5\nOIDLIST a.msk\n
+conf_malformed	text	malformed.ini	[BLAST]\nBLASTDB=db\ngarbage\n

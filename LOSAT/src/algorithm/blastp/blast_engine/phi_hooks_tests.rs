@@ -1032,7 +1032,7 @@ fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
                 Default::default(),
                 Default::default(),
                 &crate::report::query_bioseq::FoundWriters {
-                    program: crate::blastinput::app::Program::Psiblast,
+                    program: crate::blastinput::app::Program::Blastp,
                     writers: Vec::new(),
                     search_reads: crate::report::query_bioseq::SearchReads::None,
                     finds: crate::report::query_bioseq::WrittenFinds::All,

@@ -377,11 +377,18 @@ pub(crate) fn x_tbx_store() -> bool {
 static X_RESOLVED: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+/// Counts a record resolved with the table or letter by letter, where the line below is printed.
+fn x_count_resolved(by_table: bool) {
+    if crate::utils::xstats::on() {
+        X_RESOLVED[usize::from(!by_table)].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// The `[X_STATS] TBXRESOLVE table= letters=` line (printed by `main` at exit) with
 /// `LOSAT_X_STATS`, when TBLASTX resolved any record from its letters.
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(crate) fn x_resolve_print_summary() {
-    if std::env::var_os("LOSAT_X_STATS").is_none() {
+    if !crate::utils::xstats::on() {
         return;
     }
     let [table, letters] = X_RESOLVED
@@ -434,7 +441,7 @@ fn x_record_frames(
         let frames = x_generate_frames_in_windows(letters.len(), &mut copy, table);
         return (frames, true);
     }
-    X_RESOLVED[usize::from(!by_table)].fetch_add(1, Ordering::Relaxed);
+    x_count_resolved(by_table);
     (x_resolved_frames_one_pass(letters, table, by_table), false)
 }
 
@@ -659,7 +666,7 @@ fn x_record_frames_on_pool(
         let frames = x_frames_on_pool(letters.len(), window, &copy, table, pool);
         return (frames, true);
     }
-    X_RESOLVED[usize::from(!by_table)].fetch_add(1, Ordering::Relaxed);
+    x_count_resolved(by_table);
     let resolved = XResolvedWindows::new(letters, by_table, draws);
     let frames = x_frames_on_pool(letters.len(), window, &resolved, table, pool);
     (frames, false)

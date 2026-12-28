@@ -1,8 +1,9 @@
 //! No NCBI counterpart: a set of independent items that its owner runs with the idle threads of the
 //! pool, where the owner never runs a pool job while it waits.
 //!
-//! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject and the groups
-//! of a linking call, `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
+//! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject, the groups of
+//! a linking call and the windows of a subject's six frames, `tblastx/x_work_board.rs` and
+//! `tblastx/translation.rs`; the contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`), whose results do not depend
 //! on the thread that runs them or on when it runs them. This file only chooses which thread runs

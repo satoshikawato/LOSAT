@@ -387,8 +387,20 @@ pub(crate) fn x_each_on_pool(pool: &SearchPool<'_>, n: usize, run: &(dyn Fn(usiz
 }
 
 thread_local! {
-    /// This thread's letters of a window of `x_frames_on_pool` (kept between windows).
+    /// This thread's letters of a window of `x_frames_on_pool`, kept from window to window and from
+    /// subject to subject: one allocation per thread and search. The threads of a search's pool end
+    /// with it; the thread that called the search frees its own (`XWindowLettersOfRun`).
     static X_WINDOW_LETTERS: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Held by the thread that calls a search, for as long as the search runs: its window of letters
+/// (`X_WINDOW_LETTERS`) is freed when the search ends, so that a library's thread keeps nothing.
+pub(crate) struct XWindowLettersOfRun;
+
+impl Drop for XWindowLettersOfRun {
+    fn drop(&mut self) {
+        drop(X_WINDOW_LETTERS.take());
+    }
 }
 
 /// Slices of the six frames: for each residue class f of codon starts (q % 3 = f), residues of
@@ -518,6 +530,9 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
             X_WINDOW_LETTERS.with(|kept| {
                 let mut letters = kept.take();
                 letters.clear();
+                // A whole window at once, also for a shorter subject: the buffer never grows, and
+                // the pages past a short subject's letters are not touched.
+                letters.reserve_exact(window + 2);
                 letters.resize(to + 2 - from, 0);
                 window_letters.fill(start, from, &mut letters);
                 for (f, (forward, reverse)) in out.iter_mut().enumerate() {

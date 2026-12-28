@@ -1,12 +1,15 @@
 //! EXPERIMENT (LOSAT_X_TBXBOARD): one board per TBLASTX search on which the subjects' units and
 //! the linking calls' groups are handed out, groups first, then units by batch and subject order.
+//! The windows in which a subject's six frames are translated are handed out as groups are
+//! (LOSAT_X_TBXFRAMEPAR, translation.rs `x_each_on_pool`): a subject's units wait for them.
 //!
 //! No NCBI counterpart: NCBI searches its subjects one after the other on each thread
 //! (blast_engine.c:1409-1413) and links each subject's HSP list on that thread
 //! (blast_engine.c:870-873); LOSAT splits both into independent items (the units of PAIRPAR, the
-//! groups of LINKSLICES) whose results do not depend on the thread that runs them or on when it
-//! runs them (x_pair_par.rs `run_units`, x_link_slices.rs items 2-4). This file only chooses which
-//! thread runs which item, and when.
+//! groups of LINKSLICES), and a subject's translation (blast_util.c:1299-1308) into windows, whose
+//! results do not depend on the thread that runs them or on when it runs them (x_pair_par.rs
+//! `run_units`, x_link_slices.rs items 2-4, translation.rs `x_frames_on_pool`). This file only
+//! chooses which thread runs which item, and when.
 //!
 //! # Why
 //!
@@ -316,7 +319,7 @@ impl XBoard {
         *batch.slots[s].lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// A linking call's groups: `run(i, taker)` for every `i < n` (the largest group first is the
+    /// A linking call's groups, or the windows of a subject's frames: `run(i, taker)` for every `i < n` (the largest group first is the
     /// caller's order), on this thread, on the board's takers before any unit, and on the board's
     /// helper jobs. Returns when every group has run.
     pub(crate) fn run_groups(&self, n: usize, run: &Run<'_>) {

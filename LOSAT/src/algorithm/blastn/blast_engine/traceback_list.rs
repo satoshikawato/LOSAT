@@ -270,6 +270,10 @@ pub(super) fn trace_hsp_list(
         // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in NCBI
         // order; the other threads of the pool only evaluate tracebacks ahead.
         let stop = parallel_pool.stop();
+        #[cfg(test)]
+        if x_ahead.is_some() {
+            stop.note("traceback ahead");
+        }
         crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_trace_compute, || {
             for prelim_index in 0..prelim_hits.len() {
                 // No NCBI counterpart: NCBI looks once per HSP list (blast_traceback.c:1149); the

@@ -418,6 +418,10 @@ pub(super) fn gapped_score_list(
     // NCBI order; the other threads of the pool only evaluate values ahead (`utils/xahead.rs`).
     // Process each ungapped hit in score order
     let stop = batch.parallel_pool.stop();
+    #[cfg(test)]
+    if x_ahead.is_some() {
+        stop.note("gapped ahead");
+    }
     crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_prelim_compute, || {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
             // No NCBI counterpart: NCBI looks once per chunk (blast_engine.c:571); a chunk of a

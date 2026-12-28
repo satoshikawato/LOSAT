@@ -1700,6 +1700,8 @@ where
         // EXPERIMENT (LOSAT_X_BNDBSTREAM): `x_db_stream.rs`.
         if x_db_stream::x_bn_db_stream() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", true);
+            #[cfg(test)]
+            pool.stop().note("db window");
             return x_db_stream::x_search_blocks_stream(
                 database,
                 pool,
@@ -1987,6 +1989,8 @@ where
     ))]
     if parallel {
         // No NCBI counterpart (scheduling only): the scratches that no worker holds.
+        #[cfg(test)]
+        pool.stop().note("listed");
         let scratches: std::sync::Mutex<Vec<T>> = std::sync::Mutex::new(Vec::new());
         let idle = || {
             scratches

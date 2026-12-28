@@ -422,6 +422,8 @@ where
             pool.enabled() && workers > 1,
         );
         if pool.enabled() && workers > 1 {
+            #[cfg(test)]
+            pool.stop().note("query groups");
             let next = std::sync::atomic::AtomicUsize::new(0);
             let parts: Vec<Vec<(u32, R)>> = pool.install(|| {
                 (0..workers)

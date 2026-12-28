@@ -353,6 +353,8 @@ impl SubjectPasses<'_> {
             {
                 if x_bnstream() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
+                    #[cfg(test)]
+                    self.prelim_batch.parallel_pool.stop().note("window");
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {

@@ -192,6 +192,8 @@ impl<'a> IndexSeeds<'a> {
         }
         for (at, volume) in self.index.volumes.iter().enumerate() {
             if volume.has_index && self.visited[at] && !pool.stop().asked() {
+                #[cfg(test)]
+                pool.stop().note("index");
                 self.volumes[at].get_or_init(|| self.search_volume(at, pool));
             }
         }

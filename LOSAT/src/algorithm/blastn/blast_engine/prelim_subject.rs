@@ -775,6 +775,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk.
+            #[cfg(test)]
+            batch.parallel_pool.stop().note("two-stage scan");
             two_stage_scan::scan_two_stage_lookup(
                 &two_stage_scan::TwoStageScanInputs {
                     scan,
@@ -865,6 +867,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
             // chunk.
+            #[cfg(test)]
+            batch.parallel_pool.stop().note("na scan");
             na_scan::scan_na_lookup(
                 &na_scan::NaScanInputs {
                     scan,
@@ -1406,6 +1410,8 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         subject_scratch.prelim_hits = hits;
                     }
                 } else {
+                    #[cfg(test)]
+                    batch.parallel_pool.stop().note("chunks");
                     let new_scratches = || {
                         (
                             GapAlignScratch::new(),

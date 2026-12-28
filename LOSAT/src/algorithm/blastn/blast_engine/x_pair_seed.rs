@@ -1757,6 +1757,8 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
+    #[cfg(test)]
+    x.stop.note("strips");
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

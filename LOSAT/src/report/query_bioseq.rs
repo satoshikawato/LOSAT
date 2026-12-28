@@ -331,11 +331,13 @@ pub struct FoundShown {
     dusted: Option<Box<DustedQueries>>,
     /// What the reports of the walk do not show of a found query.
     hidden: HiddenParts,
-    /// Under a `-query_loc` range, the sequences whose ids the run noted (`shown_ids::ShownIds`), by
-    /// the scope's key of the Seq-align id and the ordinal: the first searched query of the batch
-    /// that asked last whether NCBI surely takes the query found, and that query
-    /// ([`Self::surely_takes`]), which another report of the batch does not ask again.
-    ranged: rustc_hash::FxHashMap<(u64, u32), Option<(usize, usize)>>,
+    /// Under a `-query_loc` range, by the scope's key of the Seq-align id and the ordinal of a
+    /// sequence found: the first searched query of the batch that asked last whether NCBI surely takes
+    /// the query found, and that query ([`Self::surely_takes`]), which another report of the batch
+    /// does not ask again.
+    ranged: rustc_hash::FxHashMap<(u64, u32), (usize, usize)>,
+    /// So the sequences of several deflines whose ids the run noted (`shown_ids::ShownIds`).
+    ranged_lines: rustc_hash::FxHashSet<(u64, u32)>,
 }
 
 /// What no report of a walk shows ([`FoundWriters::hidden_parts`]) of the query that its scope finds
@@ -1889,19 +1891,6 @@ impl FoundShown {
             let new = || Box::new(DustedQueries::new(unsure));
             let dusted = self.dusted.get_or_insert_with(new);
             dusted.queries.push(first + at);
-        }
-    }
-
-    /// What is noted of the sequence of the key `key` (`ranged`); `None` at its first report, where it
-    /// is noted.
-    fn ranged_before(&mut self, key: (u64, u32)) -> Option<Option<(usize, usize)>> {
-        use std::collections::hash_map::Entry;
-        match self.ranged.entry(key) {
-            Entry::Vacant(place) => {
-                place.insert(None);
-                None
-            }
-            Entry::Occupied(taken) => Some(*taken.get()),
         }
     }
 
@@ -5212,11 +5201,11 @@ pub(crate) fn check(
         let key = subject.reported_keys().own.first();
         (key.copied().unwrap_or_default(), ordinal)
     };
-    // `None`: a sequence that the run has not noted, or a report that NCBI makes after a drop, where
-    // the reporting query decides too.
-    let asked = ranged_scope.filter(|_| !scopes.reports_after_drop());
-    let noted_before = asked.and_then(|_| seen.ranged_before(ranged_key()));
-    if let (Named::Database(oid), Some(ranged), None) = (named, ranged_scope, noted_before) {
+    // Of a report that NCBI makes after a drop the reporting query decides too.
+    let ranged_kept = ranged_scope.is_some() && !scopes.reports_after_drop();
+    let noted_before =
+        ranged_kept && subject.deflines().len() > 1 && !seen.ranged_lines.insert(ranged_key());
+    if let (Named::Database(oid), Some(ranged), false) = (named, ranged_scope, noted_before) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
         let takes_query = takes_query((run.record)(query));
         if ranged.refuses_sequence(&mut ids, takes_query) {
@@ -5330,7 +5319,7 @@ pub(crate) fn check(
             return Ok(());
         };
         let taken = (scopes.batch_span_of(query).start, holder);
-        if noted_before == Some(Some(taken)) {
+        if ranged_kept && seen.ranged.get(&ranged_key()) == Some(&taken) {
             return Ok(());
         }
         let start = span.start;
@@ -5339,8 +5328,8 @@ pub(crate) fn check(
             && !takes_query(holder_record(holder, start, &record, run.skipped));
         match takes && !ranged.refuses_find() {
             true => {
-                if asked.is_some() {
-                    seen.ranged.insert(ranged_key(), Some(taken));
+                if ranged_kept {
+                    seen.ranged.insert(ranged_key(), taken);
                 }
                 Ok(())
             }

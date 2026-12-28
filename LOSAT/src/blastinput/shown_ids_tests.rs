@@ -13,7 +13,7 @@ fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
     let own: Vec<OwnKeys> = query.ids.iter().map(OwnKeys::of).collect();
     let keys: Vec<u64> = own.iter().flat_map(OwnKeys::keys).copied().collect();
-    shown.of_queries().note(&query, read, &keys);
+    shown.of_queries(1).note(&query, read, &keys);
 }
 
 /// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after

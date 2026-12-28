@@ -61,11 +61,11 @@ struct Noted {
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
     /// scope with it: [`QueryId::written`].
     queries: FxHashMap<u64, u64>,
-    /// What was last asked of `types`.
-    last: Option<(PackedGenbankFamily, u8)>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
-    /// accessions of one prefix, digit count and version, which keep one.
+    /// accessions of one prefix, digit count and version, which keep one: of the family last asked, and
+    /// of all where the run has several.
+    last: Option<(PackedGenbankFamily, u8)>,
     types: FxHashMap<PackedGenbankFamily, u8>,
     /// By its key, the first id read of another handle that does not give back what it is asked by.
     first: FxHashMap<u64, ParsedSeqId>,
@@ -102,16 +102,15 @@ impl Noted {
     /// Notes the id `id` as NCBI read it.
     fn note_spelling(&mut self, id: &ParsedSeqId) {
         use std::collections::hash_map::Entry;
-        if let Some(family) = packed_genbank_family(id) {
-            let read = (family, id.alternative());
-            if self.last != Some(read) {
-                self.misread |= *self.types.entry(family).or_insert(read.1) != read.1;
-                self.last = Some(read);
+        // Every other id's handle gives back what it is asked by, but a patent's.
+        let named = match id.textseq() {
+            Some(text) => text.name.is_some(),
+            None => matches!(id, ParsedSeqId::Patent(_)),
+        };
+        if !named {
+            if let Some(family) = packed_genbank_family(id) {
+                self.note_type(family, id.alternative());
             }
-            return;
-        }
-        let named = id.textseq().is_some_and(|text| text.name.is_some());
-        if !named && !matches!(id, ParsedSeqId::Patent(_)) {
             return;
         }
         let Some(handle) = exact_handle_key(id) else {
@@ -122,6 +121,19 @@ impl Noted {
                 place.insert(id.clone());
             }
             Entry::Occupied(first) => self.misread |= !handle_gives_back(id, first.get()),
+        }
+    }
+
+    /// Notes the type `read` of an accession of the family `family`.
+    fn note_type(&mut self, family: PackedGenbankFamily, read: u8) {
+        match self.last {
+            Some((last, first)) if last == family => self.misread |= read != first,
+            last => {
+                self.types.extend(last);
+                let first = *self.types.get(&family).unwrap_or(&read);
+                self.misread |= read != first;
+                self.last = Some((family, first));
+            }
         }
     }
 
@@ -150,23 +162,30 @@ impl QueryNotes<'_> {
     pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         let noted = &mut *self.0;
         noted.met |= read.met;
-        let one = query.ids.len() == 1;
+        let mut list = |key: Option<u64>, written: u64| {
+            noted.unread.extend(key.map(|key| QueryId {
+                key,
+                written,
+                searched: read.searched,
+                repeats: read.repeats,
+            }));
+        };
+        let written = FxBuildHasher.hash_one(&query.best);
         // Not every id has a key.
         let each = keys.len() == query.ids.len();
         for (at, id) in query.ids.iter().enumerate() {
-            noted.note_spelling(id);
             let key = match each {
                 true => Some(keys[at]),
                 false => OwnKeys::of(id).keys().first().copied(),
             };
-            let other = (!one && *id != query.best).then_some(id);
-            noted.unread.extend(key.map(|key| QueryId {
-                key,
-                written: FxBuildHasher.hash_one((&query.best, other)),
-                searched: read.searched,
-                repeats: read.repeats,
-            }));
+            let is_best = query.ids.len() == 1 || *id == query.best;
+            let written = match is_best {
+                true => written,
+                false => FxBuildHasher.hash_one((written, id)),
+            };
+            list(key, written);
         }
+        query.ids.iter().for_each(|id| noted.note_spelling(id));
         if noted.found {
             noted.read_ids();
         }
@@ -178,9 +197,11 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The notes of a batch's queries ([`QueryNotes::note`]).
-    pub(crate) fn of_queries(&self) -> QueryNotes<'_> {
-        QueryNotes(self.noted())
+    /// The notes of a batch of `count` queries ([`QueryNotes::note`]).
+    pub(crate) fn of_queries(&self, count: usize) -> QueryNotes<'_> {
+        let mut noted = self.noted();
+        noted.unread.reserve(count);
+        QueryNotes(noted)
     }
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).

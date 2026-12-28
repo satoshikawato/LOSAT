@@ -3447,7 +3447,8 @@ impl QueryScopes {
         let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
         scope.letters.reserve(letters);
         let mut keys = Vec::new();
-        let mut notes = self.shown.as_deref().map(ShownIds::of_queries);
+        let count = records.size_hint().0;
+        let mut notes = self.shown.as_deref().map(|shown| shown.of_queries(count));
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             let meets = believed

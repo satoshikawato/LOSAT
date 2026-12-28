@@ -141,6 +141,23 @@ class ErrorTextTests(unittest.TestCase):
         alone["0"] = result(1, b"", stderr=few + b"error of 0\n")
         multi = result(1, b"", b"", stderr=ignored + few + b"error of 0\n")
         self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), "BOTH-REFUSE")
+        # An error post of that first format is the call's too: a call that loses it is a wrong text.
+        post = b"Error: (803.7) post\n"
+        alone = {"0": result(1, b"", stderr=b"error of 0\n"), "6": result(1, b"", stderr=post + b"error of 6\n")}
+        for stderr, expected in ((post + b"error of 0\n", "BOTH-REFUSE"), (b"error of 0\n", "ERROR-TEXT")):
+            multi = result(1, b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), expected, stderr)
+        # Both formats post the same line: the call posts it once.
+        alone["0"] = result(1, b"", stderr=post + b"error of 0\n")
+        for stderr, expected in ((post + b"error of 0\n", "BOTH-REFUSE"), (b"error of 0\n", "ERROR-TEXT")):
+            multi = result(1, b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), expected, stderr)
+        # A post of the refused format alone, which the call lost, is a wrong text.
+        alone["6"] = result(1, b"", stderr=b"error of 6\n")
+        multi = result(1, b"", b"", stderr=b"error of 0\n")
+        self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), "ERROR-TEXT")
+        # The last line is the run's own error, also where it has the form of a post.
+        self.assertEqual(diff.posts_before_error(result(1, b"", stderr=post)), b"")
 
     def test_a_kept_call_keeps_only_the_error_it_names(self):
         self.assertEqual(self.classes(("5", "0"), b"error of 0", kept="0"), ["ERROR-TEXT-KEPT", "BOTH-REFUSE"])

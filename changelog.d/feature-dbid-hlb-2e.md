@@ -13,8 +13,11 @@
   `db.hlb.tn.nv6m.bdb.*`; guard rows
   `db.hlb.tn.o2.q12.8`, `db.hlb.tn.o2.q12.9`, `db.hlb.tn.o2.q12.11` and `db.hlb.tn.o2.q12.12`)
   (line DBID hlb).
-- tblastn library and LOSAT Web calls of outfmt 5 beside a table (outfmt 6, 7 or 10) or outfmt 18
+- tblastn library and LOSAT Web calls of outfmt 5 beside a table (outfmt 6, 7, 10 or 20) or outfmt 18
   over two or more query batches: where the run's scope of outfmt 5 and the batch's scope of the
-  other format give a subject different records, each format now writes its own run's output; before,
-  the other format could be written with the record of outfmt 5's scope without a message. Command
-  lines, which have one output format, are not affected (line DBID hlb).
+  other format give a subject different records, each format now ends as its own run does: with its
+  run's output, or with the refusal of outfmt 18, outfmt 20 and tables with taxonomy fields, whose
+  own runs LOSAT refuses there (the library call then fails; in LOSAT Web that format alone does,
+  unless it is the command's own format).
+  Before, the other format could be written with the record of outfmt 5's scope without a message.
+  Command lines, which have one output format, are not affected (line DBID hlb).

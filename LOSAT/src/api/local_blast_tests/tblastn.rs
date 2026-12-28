@@ -1015,6 +1015,16 @@ fn tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope() {
                 "{query} {formats:?}"
             );
         }
+        // A table of other fields; outfmt 18 and a table with a taxonomy field, whose own runs
+        // are refused where the batches' records differ, fail with that refusal.
+        for (outfmt, refuses) in [
+            ("6 qseqid sseqid sallseqid slen stitle pident", false),
+            ("18", apart),
+            ("6 qseqid sseqid staxids", apart),
+        ] {
+            let formats = [("5", false), (outfmt, refuses)];
+            super::support::assert_owned_formats_as_alone(&argv, &formats);
+        }
     }
 }
 

@@ -2552,7 +2552,7 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
             scope.hit_title(held, &id(lookup));
         }
         let why = scope.risk_of((&subjects, &[]));
-        scope.risk = why.map(|why| TitleRisk {
+        scope.risk = why.map(|_| TitleRisk {
             why,
             hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
             joins: HitJoins::Following { sorted },

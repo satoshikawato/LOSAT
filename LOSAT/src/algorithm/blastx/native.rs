@@ -453,6 +453,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
+    let strand = super::local::query_strand(std::slice::from_ref(&options));
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
@@ -465,7 +466,7 @@ fn run_inner(
                 .named(program.refusal)
                 .with_query_range(query_range)
                 .with_subject_ids(id_scope.as_deref())
-                .with_strand(super::local::query_strand(std::slice::from_ref(&options)))
+                .with_strand(strand)
         })
     };
     let mut read_ahead_scopes = None;

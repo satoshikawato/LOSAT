@@ -971,7 +971,7 @@ fn run_inner(
                 results,
                 options.gapped,
                 asks,
-                (&mut posts, None),
+                (&mut posts, None, &mut |read, posts| read.write(posts, None)),
             )
             .inspect_err(drop_held)?,
             None => None,
@@ -1164,10 +1164,12 @@ fn run_inner(
 pub(super) struct ReportedAsks {
     tabular: bool,
     tabular_reads: bool,
-    pairwise: bool,
+    /// How the pairwise reports read each query's subjects: the first one's reading, with the
+    /// sort of a later one that reads another (`PairwiseReading::with_later`).
+    pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,
-    joined: bool,
+    joined: crate::algorithm::common::database::JoinedHits,
     taxonomy: bool,
     /// Whether a report takes every list of a query (the organism report), past the formatter's
     /// cut too (`ResolvedOptions::shown_lists`).
@@ -1214,13 +1216,16 @@ impl ReportedAsks {
                     options.tabular,
                     crate::blastinput::app::Program::Blastx,
                 ),
-            pairwise: options.pairwise_view().is_some(),
+            pairwise: options.pairwise_reading(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
-            joined: matches!(options.outfmt, 0..=5 | 13..=16)
-                || options
-                    .tabular
-                    .is_some_and(|spec| spec.needs().joins_subjects()),
+            joined: crate::algorithm::common::database::JoinedHits {
+                by_previous: matches!(options.outfmt, 0..=4),
+                by_first: matches!(options.outfmt, 5 | 13..=16)
+                    || options
+                        .tabular
+                        .is_some_and(|spec| spec.needs().joins_subjects()),
+            },
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             every_list: options.outfmt == 18,
@@ -1332,10 +1337,15 @@ impl ReportedAsks {
         Self {
             tabular: self.tabular || other.tabular,
             tabular_reads: self.tabular_reads || other.tabular_reads,
-            pairwise: self.pairwise || other.pairwise,
+            pairwise: match (self.pairwise, other.pairwise) {
+                (Some(first), Some(later)) => Some(
+                    crate::report::pairwise::PairwiseReading::with_later(first, later),
+                ),
+                (first, later) => first.or(later),
+            },
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
-            joined: self.joined || other.joined,
+            joined: self.joined.or(other.joined),
             taxonomy: self.taxonomy || other.taxonomy,
             every_list: self.every_list || other.every_list,
             words: self.words.or(other.words),
@@ -1366,6 +1376,13 @@ fn reported_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// How a run writes the post of [`batch_titles`]' first read of a UTF8String header to its
+/// diagnostics: with the archive's handle, which alone saves a post for the BLAST archive alone
+/// (`Posts::archive_alone`), and in a call of several formats to those whose run alone posts it
+/// (`local::write_read_post`).
+pub(super) type WriteRead<'a> =
+    &'a mut dyn FnMut(&crate::report::diag_log::Posts, &mut dyn Write) -> io::Result<()>;
+
 /// The titles of the reported sequences of the query batch `results` of a `-db` search
 /// (`ReportedSubjects::read_titles`, for the reports that `asks` names), read where
 /// NCBI's traceback makes the batch's Seq-aligns, before the batch's prefetch, after the hit lists
@@ -1374,8 +1391,8 @@ fn reported_error(error: anyhow::Error) -> anyhow::Error {
 /// read (the batch's search failed with that error).
 /// NCBI's warning of its first read of a UTF8String header (`BatchTitles::utf8`, or that of the
 /// failed read) is written to `diagnostics` there: after the batch's reader messages and request
-/// posts, before its prefetch; then NCBI's posts of the titles that the batch's Seq-aligns read,
-/// with those of the loads of a prefetch whose reads LOSAT writes
+/// posts, before its prefetch (by `write_read`); then NCBI's posts of the titles that the batch's
+/// Seq-aligns read, with those of the loads of a prefetch whose reads LOSAT writes
 /// (`common::database::batch_title_posts`, `TitleReads::Prefetched`; or those before a failed
 /// read, `ErrorAfterBatchReports::title_posts`), each one message of the run's BLAST archive
 /// (`archive`, `diag_log::Posts::write`).
@@ -1385,9 +1402,10 @@ pub(super) fn batch_titles(
     results: &mut [BatchResults],
     gapped: bool,
     asks: ReportedAsks,
-    (diagnostics, archive): (
+    (diagnostics, archive, write_read): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
+        WriteRead<'_>,
     ),
 ) -> Result<Option<super::database::BatchTitles>> {
     use super::x_timing::Run as XRun;
@@ -1408,7 +1426,7 @@ pub(super) fn batch_titles(
         database,
         results,
         gapped,
-        (asks.pairwise, asks.titles),
+        (asks.pairwise.is_some(), asks.titles),
         earlier,
     );
     super::x_timing::run(XRun::Titles, x_t);
@@ -1417,10 +1435,8 @@ pub(super) fn batch_titles(
         &database.db,
         database.post_prefix().as_deref(),
     );
-    // With the archive's handle: a post for the BLAST archive alone only it saves
-    // (`Posts::archive_alone`).
     if let Some(posts) = &utf8 {
-        posts.write(diagnostics, archive)?;
+        write_read(posts, &mut *diagnostics)?;
     }
     // Whether the batch posted it on the diagnostics (not for the archive alone).
     let utf8_posted = utf8
@@ -1898,7 +1914,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     (queries, queries_before, run_queries): (&[FastaRecord], usize, Option<usize>),
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
-    diagnostics: &mut dyn Write,
+    prefetch_posts: &mut dyn Write,
 ) -> Result<ReportedSubjects> {
     use super::x_timing::Run as XRun;
     let Some(titles) = titles else {
@@ -1923,7 +1939,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         options.gapped,
         asks.tabular,
         asks.tabular_reads,
-        asks.pairwise,
+        asks.pairwise.is_some(),
         asks.structured,
         asks.taxids,
         asks.joined,
@@ -1935,7 +1951,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         (
             asks.throw,
             // The pairwise report reads the subjects that it shows as its writer reads them.
-            options.pairwise_reading(),
+            asks.pairwise,
         ),
         crate::algorithm::common::database::HolderTables::of(
             crate::blastinput::app::Program::Blastx,
@@ -1947,7 +1963,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let mut reported = reported.map_err(reported_error)?;
     // `-db_soft_mask` and `-db_hard_mask`: the rows of outfmt 0 to 4 show the stored masks in
     // lower case (`ReportedSubjects::shown_db_masks`).
-    if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise) {
+    if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise.is_some()) {
         reported.read_db_masks(database, mask.id)?;
     }
     // The check of line RG item X7: under `-parse_deflines` the run's scopes; else the generated
@@ -2058,7 +2074,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let prefetch_format = options.prefetch_format();
     let mut reported = reported;
     if prefetch.fails {
-        diagnostics.write_all(&database.prefetch_warning(options.app_name()))?;
+        prefetch_posts.write_all(&database.prefetch_warning(options.app_name()))?;
     }
     // Where the prefetch fails at a subject with parsed Seq-ids, NCBI writes its warning after
     // the taxonomy texts (`ReportedSubjects::batch_prefetch`), with or without `taxdb.bti`.
@@ -2077,7 +2093,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
             )
             .map_err(reported_error)?;
-        messages.write(diagnostics, None)?;
+        messages.write(prefetch_posts, None)?;
     }
     // The held refusal of a sequence found by a generated id (above), after the prefetch's error
     // or refusal and its posts, before the batch's reports and their reads.
@@ -2135,7 +2151,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 ),
             )?;
             if options.outfmt == 5 {
-                diagnostics.write_all(&reported.take_query_fetches())?;
+                prefetch_posts.write_all(&reported.take_query_fetches())?;
             }
         }
     }

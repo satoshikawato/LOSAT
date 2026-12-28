@@ -5032,7 +5032,7 @@ impl<'d> ScopeLookups<'d> {
 /// The domain database's part of the length that NCBI's scope reads by a reported sequence's
 /// Seq-align id where it holds no Bioseq for it (`GetSequenceLength`, which asks the scope's
 /// data loaders in their order; `ParsedSubject::caught_length`): deltablast's domain database
-/// of `-show_domain_hits` where `-rpsdb` is not `-db`, with `-db` (`domain`; `None`: the scope
+/// of `-show_domain_hits` where `-rpsdb` is not `-db` (`domain`; `None`: the scope
 /// has none, or the report reads no such length), whose loader the scope asks before `-db`'s,
 /// in the reports of `-db` and in the domain sections alike. Its lookups are opened at the first
 /// subject that asks, once for the report call that holds this: the XML2 and JSON `Hit` after
@@ -5043,13 +5043,13 @@ impl<'d> ScopeLookups<'d> {
 /// and JSON `Hit` of such a subject) or its Bioseq ([`CaughtLengthRead::light`], by its parsed
 /// Seq-align id or `gnl|BL_ORD_ID|<OID>`).
 pub struct CaughtLength<'d> {
-    domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>,
+    domain: Option<&'d crate::seqdb::SeqDb>,
     lookups: std::cell::OnceCell<ScopeLookups<'d>>,
 }
 
 impl<'d> CaughtLength<'d> {
     /// The length of `domain`'s domain database, read by none where `domain` is `None`.
-    pub fn of(domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>) -> Self {
+    pub fn of(domain: Option<&'d crate::seqdb::SeqDb>) -> Self {
         CaughtLength {
             domain,
             lookups: std::cell::OnceCell::new(),
@@ -5371,12 +5371,12 @@ impl CaughtLengthRead for CaughtLength<'_> {
         id: &crate::seqid::ParsedSeqId,
         program: &str,
     ) -> anyhow::Result<Option<usize>> {
-        let Some((domain, database)) = self.domain else {
+        let Some(domain) = self.domain else {
             return Ok(None);
         };
         self.lookups
             .get_or_init(|| ScopeLookups::of(domain))
-            .database(DOMAIN_DATABASE_SEQUENCE, Some(database))
+            .database(DOMAIN_DATABASE_SEQUENCE)
             .sequence_length(id, program)
     }
 }

@@ -19,7 +19,9 @@ use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
-use crate::blastinput::query_batch::{scope_of_input, BatchCount, LoopBatchSizes, QueryScopes};
+use crate::blastinput::query_batch::{
+    scope_of_input, BatchCount, LoopBatchSizes, QueryScopes, ScopeQueries,
+};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -5196,7 +5198,8 @@ fn run_batch_loop(
         outputs.formats.iter().map(|format| format.outfmt),
     );
     let batch_scope = |input| scope_of_input(xml_scope, query_runs.input_records, input);
-    // The same as the loads of the batch's titles ask it: in outfmt 5 one index of the run.
+    // The same as the loads of the batch's titles ask it, where the run's scopes do not hold it
+    // (`ScopeQueries::of_scopes`): in outfmt 5 one index of the run.
     let grown = crate::blastinput::query_batch::GrownScope::default();
     let loads_scope = |input| grown.of_batch(xml_scope, query_runs.input_records, input);
     // Whether the first format writes the texts of the subjects that a query's report reads one
@@ -5617,11 +5620,16 @@ fn run_batch_loop(
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         let mut title_loads = Ok(Posts::default());
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
+            let run_scopes = query_scopes.borrow();
             title_loads = read_batch_titles(
                 args,
                 database,
                 (&mut batch, start, title_reads),
-                (reports, &|| loads_scope(input_start..input_end)),
+                (reports, &|| {
+                    ScopeQueries::of_scopes(run_scopes.as_ref(), start, || {
+                        loads_scope(input_start..input_end)
+                    })
+                }),
                 outputs,
                 &mut done,
                 &mut warnings,

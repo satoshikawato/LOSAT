@@ -162,7 +162,7 @@ fn the_scope_of_a_batch_holds_its_input_records() {
 // display id may be a query of the other part.
 #[test]
 fn the_grown_scope_answers_as_one_index_of_its_batches() {
-    use super::{index_of_shown_records, GrownScope, ScopeQueries};
+    use super::{index_of_shown_records, GrownScope, QueryScopeSpan, QueryScopes, ScopeQueries};
     use crate::seqid::relation::ReportedKeys;
     let records = parsed_records(
         b">pir||KCPIR7 x\nAC\n>qa x\nAC\n>gb|AAQ00001.1| x\nAC\n>qb x\nAC\n>sp|P0C001| x\nAC\n",
@@ -212,6 +212,31 @@ fn the_grown_scope_answers_as_one_index_of_its_batches() {
         assert!(!alone.may_find(&keys[0]) || batch.start == 0);
     }
     assert!(sure > 0 && maybe > 0);
+    // Under `-parse_deflines` the run's scopes, which hold the later batches already, answer the
+    // same without another index: in outfmt 5 as the grown one, else as the batch's own.
+    let batches = [0..1, 1..2, 2..4, 4..5];
+    for (span, xml) in [(QueryScopeSpan::Run, true), (QueryScopeSpan::Batch, false)] {
+        let mut scopes = QueryScopes::new(span, "BLASTN");
+        for batch in &batches {
+            let skipped = vec![false; batch.len()];
+            scopes
+                .add_batch(&records[batch.clone()], &skipped, batch.start)
+                .unwrap();
+        }
+        for batch in &batches {
+            let held = ScopeQueries::of_scopes(Some(&scopes), batch.start, || unreachable!());
+            let one = GrownScope::default();
+            let one = one.of_batch(xml, &records, batch.clone());
+            for keys in &keys {
+                assert_eq!(held.surely_find_each(keys), one.surely_find_each(keys));
+                assert_eq!(held.may_find(keys), one.may_find(keys));
+            }
+        }
+    }
+    assert!(
+        ScopeQueries::of_scopes(None, 0, || grown.of_batch(true, &records, 0..1))
+            .may_find(&keys[0])
+    );
 }
 
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a

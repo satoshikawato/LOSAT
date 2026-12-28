@@ -91,7 +91,7 @@ use crate::blastinput::fasta_reader::{
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
 use crate::blastinput::query_batch::{
-    BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, NO_DATA_MESSAGE,
+    BatchCount, LoopBatchSizes, QueryReading, ScopeQueries, ScopeRefusal, NO_DATA_MESSAGE,
 };
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
@@ -10478,7 +10478,8 @@ fn found_check_database<'a>(
 }
 
 /// The scope of a batch (`run_in_pool`'s `batch_scope` up to the batch's last input record,
-/// `input_end`) as the loads of its titles ask it: in outfmt 5 (`xml`) the batches before are not
+/// `input_end`) as the loads of its titles ask it, where the run's scopes do not hold it
+/// (`ScopeQueries::of_scopes`): in outfmt 5 (`xml`) the batches before are not
 /// copied. They are in the scope that the loop keeps of the batches read (`xml_scope`, the
 /// batch's among them); else the run's index `grown` holds the records read before the search, or
 /// those that the loop keeps of the batches before (`earlier`), beside the batch's (`batch`).
@@ -10491,7 +10492,6 @@ fn loads_scope<'a>(
     (batch, earlier): (&[FastaRecord], &crate::report::query_bioseq::EarlierQueries),
     grown: &'a crate::blastinput::query_batch::GrownScope,
 ) -> crate::blastinput::query_batch::ScopeQueries<'a> {
-    use crate::blastinput::query_batch::ScopeQueries;
     match (queries, xml_scope) {
         (x_query_stream::Queries::Records { input, .. }, _) if xml => {
             ScopeQueries::of_run(grown.of(&input[..input_end.min(input.len())]))
@@ -11329,12 +11329,14 @@ fn run_in_pool(
                 title_reads,
                 args.hits_only,
                 &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, &|| {
-                    loads_scope(
-                        (&queries, xml_scope.as_ref()),
-                        (xml, input_end),
-                        (batch_records.input(), &earlier),
-                        &grown,
-                    )
+                    ScopeQueries::of_scopes(query_scopes.as_ref(), start, || {
+                        loads_scope(
+                            (&queries, xml_scope.as_ref()),
+                            (xml, input_end),
+                            (batch_records.input(), &earlier),
+                            &grown,
+                        )
+                    })
                 }),
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()

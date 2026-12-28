@@ -851,8 +851,8 @@ pub(crate) fn scope_of_input(
 pub(crate) struct ScopeQueries<'a> {
     batch: crate::seqid::relation::QueryIndex,
     kept: Option<Box<dyn std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>>,
-    /// Under `-parse_deflines` in BLASTX and RPSTBLASTN all of them, which the run's scopes hold
-    /// already ([`QueryScopes::at_prefetch`]).
+    /// Under `-parse_deflines` all of them, which the run's scopes hold already
+    /// ([`QueryScopes::at_prefetch`]).
     finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
 }
 
@@ -862,6 +862,20 @@ impl<'a> ScopeQueries<'a> {
         Self {
             batch,
             ..Self::default()
+        }
+    }
+
+    /// The queries that the run's scopes `run` hold at the prefetch of the batch of the searched
+    /// query `query` (`-parse_deflines`, [`QueryScopes::at_prefetch`]); where they hold none of
+    /// its ids, those of `other`.
+    pub(crate) fn of_scopes(
+        run: Option<&'a QueryScopes>,
+        query: usize,
+        other: impl FnOnce() -> Self,
+    ) -> Self {
+        match run.and_then(|scopes| scopes.at_prefetch(query)) {
+            Some(finds) => Self::of_finds(finds),
+            None => other(),
         }
     }
 

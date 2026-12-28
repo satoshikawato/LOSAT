@@ -20,7 +20,7 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, ScopeQueries};
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::archive::requests::RunRequests;
@@ -1952,8 +1952,9 @@ fn input_of_searched(
         .map_or(0..0, |batch| batch.input.clone())
 }
 
-/// [`scope_of_searched`] as the loads of the batch's titles ask it: in outfmt 5 the run's index
-/// `grown`, which takes each batch once.
+/// [`scope_of_searched`] as the loads of the batch's titles ask it, where the run's scopes do not
+/// hold it (`ScopeQueries::of_scopes`): in outfmt 5 the run's index `grown`, which takes each batch
+/// once.
 fn loads_scope_of_searched<'g>(
     batches: &[crate::blastinput::seq_range::RangedBatch],
     span: &std::ops::Range<usize>,
@@ -3267,7 +3268,9 @@ fn search(
         };
         let grown = Default::default();
         let loads_scope = |span: &std::ops::Range<usize>| {
-            loads_scope_of_searched(&ranged_batches, span, scope_records, (xml_scope, &grown))
+            ScopeQueries::of_scopes(batches.query_scopes.as_ref(), span.start, || {
+                loads_scope_of_searched(&ranged_batches, span, scope_records, (xml_scope, &grown))
+            })
         };
         let title_scope: super::database::TitleScope<'_> =
             (args.parse_deflines || pssm.is_some(), &loads_scope);

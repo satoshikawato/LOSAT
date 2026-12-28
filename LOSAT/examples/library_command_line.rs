@@ -35,11 +35,16 @@
 //! `<out>.<n>`, which the caller drops. What the call posts for a format besides its standard
 //! error (the diagnostics, its first format's posts), the format's receiver
 //! (`ReportOutputs::later_warnings`, which LOSAT Web adds to stream 3 after the diagnostics), goes
-//! to `<out>.<n>.posts` where it is not empty. A failed call has its error also in `<out>.error`,
-//! and `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
-//! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
-//! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
-//! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
+//! to `<out>.<n>.posts` where it is not empty, and the lines of it that the diagnostics hold too
+//! (`LaterPosts::copies`) to `<out>.<n>.copied`, likewise. Where the caller has the format's
+//! whole standard error in place of it (`LaterPosts::alone`: the format ended in its run alone, the
+//! archive's in `rerun_archives`, or the call's first format did), it goes to `<out>.<n>.rerun`
+//! and, of it, what its reports write to `<out>.<n>.rerun_posts`, each also where it is empty. A
+//! failed call has its error also in `<out>.error`, and `<out>.silent` where the run ended without
+//! a post (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
+//! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
+//! check of the records for the formats (`run`'s) comes before the call, as the adapter makes none
+//! of the library's.
 
 use std::io::Write;
 use std::path::Path;
@@ -397,13 +402,15 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// a psiblast search that makes a PSSM (`joined_archives_of`) and the search stopped it
 /// (`joined_ends`), its run alone (`rerun_archives`, the run alone of a joined archive that `api::run` and the
 /// adapter use) writes the rest of it after the bytes the search wrote, that run's error failing
-/// it alone, and its posts being the archive's receiver. Each other format that the call cannot
-/// serve takes its run alone (`ReportOutputs::search_formats_alone`, of the argv parsed again:
-/// `alone_command`), as the adapter's searches. The reports go to `<path>.<n>` (outfmt 13 and 14 as
-/// the command line's `-out`, with their side files next to it), the error of each format that
-/// failed alone to `<path>.<n>.refused`, and each format's receiver
-/// (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error is the run's, also in
-/// `<path>.error` (`<path>.silent` marks a run that ended without a post).
+/// it alone. Each other format that the call cannot serve takes its run alone
+/// (`ReportOutputs::search_formats_alone`, of the argv parsed again: `alone_command`), as the
+/// adapter's searches. The reports go to `<path>.<n>` (outfmt 13 and 14 as the command line's
+/// `-out`, with their side files next to it), the error of each format that failed alone to
+/// `<path>.<n>.refused`, and each format's receiver (`ReportOutputs::later_warnings`) to
+/// `<path>.<n>.posts` (`LaterPosts::own`), the lines of it that the diagnostics hold too to
+/// `<path>.<n>.copied` (`LaterPosts::copies`) and, where it has them (`LaterPosts::alone`), to
+/// `<path>.<n>.rerun` (`whole`) and `<path>.<n>.rerun_posts` (`own`). The call's error is the
+/// run's, also in `<path>.error` (`<path>.silent` marks a run that ended without a post).
 fn web_call(
     program: Program,
     words: &[String],
@@ -414,8 +421,8 @@ fn web_call(
     use losat::web_adapter::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, Commands, FormatOutput,
-        FormatRefusal, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, AlonePosts, Commands,
+        FormatOutput, FormatRefusal, LaterPosts, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
     };
     let name = program.name();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -510,7 +517,7 @@ fn web_call(
     let paths: Vec<std::path::PathBuf> = (1..=call.formats.len())
         .map(|number| format!("{}.{number}", call.path).into())
         .collect();
-    let mut later = vec![Vec::new(); call.formats.len()];
+    let mut later = vec![LaterPosts::default(); call.formats.len()];
     let mut on_hits = |_: std::sync::Arc<Vec<PairwiseHit>>| {};
     let mut observer = Unobserved;
     let mut outputs = ReportOutputs {
@@ -593,9 +600,8 @@ fn web_call(
     // The joined archive's end, as the adapter's `run::search` ends it (`joined_ends`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
     // alone (`rerun_archives`, of the argv parsed again, `reparsed`, made only where it stopped)
-    // writing the rest of it into its file, whose posts are not the call's diagnostics but the
-    // archive's receiver: they replace what the shared search posted of it (`Searched::later` of
-    // the adapter).
+    // writing the rest of it into its file, whose posts are the archive's receiver's
+    // (`LaterPosts::alone`), as in the adapter.
     if let (Ok(()), Some(position)) = (&result, joined) {
         let written = files[position].metadata().map_or(0, |file| file.len());
         let ended = refused[position].take().map(|error| (0, error));
@@ -605,7 +611,7 @@ fn web_call(
             Ok(_) => match reparsed(&records) {
                 Err(error) => refused[position] = Some(error),
                 Ok(rerun) => {
-                    let mut posts = Vec::new();
+                    let (mut whole, mut receiver) = (Vec::new(), [LaterPosts::default()]);
                     let archive = (
                         call.formats[position].as_bytes(),
                         &mut files[position],
@@ -614,7 +620,8 @@ fn web_call(
                     let rerun = losat::web_adapter::rerun_archives(
                         rerun,
                         vec![archive],
-                        &mut posts,
+                        &mut whole,
+                        Some(&mut receiver),
                         None,
                         |command, outputs| {
                             losat::web_adapter::with_run_pool(threads, name, || {
@@ -622,7 +629,8 @@ fn web_call(
                             })
                         },
                     );
-                    later[position] = posts;
+                    let [LaterPosts { own, .. }] = receiver;
+                    later[position].alone = Some(AlonePosts { whole, own });
                     refused[position] = rerun.err();
                 }
             },
@@ -639,8 +647,17 @@ fn web_call(
     // Each format's receiver (`ReportOutputs::later_warnings`): what the call posts for it beside
     // the diagnostics, which LOSAT Web adds to stream 3 after them.
     for (number, posts) in later.iter().enumerate() {
-        if !posts.is_empty() {
-            write_file(&format!("{}.{}.posts", call.path, number + 1), posts)?;
+        let path = format!("{}.{}", call.path, number + 1);
+        if let Some(alone) = &posts.alone {
+            write_file(&format!("{path}.rerun"), &alone.whole)?;
+            write_file(&format!("{path}.rerun_posts"), &alone.own)?;
+        }
+        if !posts.own.is_empty() {
+            write_file(&format!("{path}.posts"), &posts.own)?;
+        }
+        let copied = posts.copies().collect::<Vec<_>>().concat();
+        if !copied.is_empty() {
+            write_file(&format!("{path}.copied"), &copied)?;
         }
     }
     let Err(error) = result else {

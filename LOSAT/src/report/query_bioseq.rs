@@ -5251,17 +5251,15 @@ impl AskedId<'_> {
 /// [`DroppedQueries::refuse_batch_loads`], which reads `seqdb` alone) and for a reported
 /// sequence's Seq-align id (`DroppedReport::domain`): the database (`seqdb`), the lookup of its
 /// ids (`lookup`, `None` where its lookup files do not open), that lookup in its files with the
-/// accession table (`indexed`), the words that name its sequences in the refusal (`sequence`:
-/// [`DATABASE_SEQUENCE`] for `-db`), and the scope's other database (`other_database`:
-/// deltablast's `-db` for its domain database and the domain database for `-db`; `None` for
-/// psiblast's `-db`), whose reads post NCBI's warning of a UTF8String header too (once per
-/// process; `Unsure::Utf8`).
+/// accession table (`indexed`), and the words that name its sequences in the refusal (`sequence`:
+/// [`DATABASE_SEQUENCE`] for `-db`). NCBI's warning of a UTF8String header comes once per process
+/// (`Unsure::Utf8`): deltablast's domain database shares `-db`'s state of it
+/// (`crate::seqdb::SeqDb::share_utf8_post_of`), so `seqdb` alone tells whether the run posted it.
 pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) sequence: &'static str,
     pub(crate) seqdb: &'l crate::seqdb::SeqDb,
     pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
     pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
-    pub(crate) other_database: Option<&'l crate::seqdb::SeqDb>,
 }
 
 /// The lookups of a database of NCBI's scope that a [`ScopeDatabase`] reads (`lookup`,
@@ -5286,19 +5284,14 @@ impl<'d> ScopeLookups<'d> {
         }
     }
 
-    /// The database of the scope that these lookups read, named `sequence` in the refusals, whose
-    /// scope's other database is `other_database` ([`ScopeDatabase`]'s fields).
-    pub(crate) fn database<'l>(
-        &'l self,
-        sequence: &'static str,
-        other_database: Option<&'l crate::seqdb::SeqDb>,
-    ) -> ScopeDatabase<'l, 'd> {
+    /// The database of the scope that these lookups read, named `sequence` in the refusals
+    /// ([`ScopeDatabase`]'s fields).
+    pub(crate) fn database<'l>(&'l self, sequence: &'static str) -> ScopeDatabase<'l, 'd> {
         ScopeDatabase {
             sequence,
             seqdb: self.seqdb,
             lookup: self.lookup.as_ref(),
             indexed: self.indexed.as_ref(),
-            other_database,
         }
     }
 }
@@ -5308,7 +5301,7 @@ impl<'d> ScopeLookups<'d> {
 /// The domain database's part of the length that NCBI's scope reads by a reported sequence's
 /// Seq-align id where it holds no Bioseq for it (`GetSequenceLength`, which asks the scope's
 /// data loaders in their order; `ParsedSubject::caught_length`): deltablast's domain database
-/// of `-show_domain_hits` where `-rpsdb` is not `-db`, with `-db` (`domain`; `None`: the scope
+/// of `-show_domain_hits` where `-rpsdb` is not `-db` (`domain`; `None`: the scope
 /// has none, or the report reads no such length), whose loader the scope asks before `-db`'s,
 /// in the reports of `-db` and in the domain sections alike. Its lookups are opened at the first
 /// subject that asks, once for the report call that holds this: the XML2 and JSON `Hit` after
@@ -5319,13 +5312,13 @@ impl<'d> ScopeLookups<'d> {
 /// and JSON `Hit` of such a subject) or its Bioseq ([`CaughtLengthRead::light`], by its parsed
 /// Seq-align id or `gnl|BL_ORD_ID|<OID>`).
 pub struct CaughtLength<'d> {
-    domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>,
+    domain: Option<&'d crate::seqdb::SeqDb>,
     lookups: std::cell::OnceCell<ScopeLookups<'d>>,
 }
 
 impl<'d> CaughtLength<'d> {
     /// The length of `domain`'s domain database, read by none where `domain` is `None`.
-    pub fn of(domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>) -> Self {
+    pub fn of(domain: Option<&'d crate::seqdb::SeqDb>) -> Self {
         CaughtLength {
             domain,
             lookups: std::cell::OnceCell::new(),
@@ -5647,12 +5640,12 @@ impl CaughtLengthRead for CaughtLength<'_> {
         id: &crate::seqid::ParsedSeqId,
         program: &str,
     ) -> anyhow::Result<Option<usize>> {
-        let Some((domain, database)) = self.domain else {
+        let Some(domain) = self.domain else {
             return Ok(None);
         };
         self.lookups
             .get_or_init(|| ScopeLookups::of(domain))
-            .database(DOMAIN_DATABASE_SEQUENCE, Some(database))
+            .database(DOMAIN_DATABASE_SEQUENCE)
             .sequence_length(id, program)
     }
 }
@@ -5883,9 +5876,8 @@ impl ScopeDatabase<'_, '_> {
             return Ok((Served::Unsure(Unsure::LookupFails), None));
         };
         // NCBI posts its warning of a UTF8String once per process: by either database of the
-        // scope.
-        let utf8_posted = self.seqdb.utf8_posted()
-            || self.other_database.is_some_and(|other| other.utf8_posted());
+        // scope, whose state they share (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = self.seqdb.utf8_posted();
         let loader_id = crate::report::db_subject::loader_seq_id(id);
         let answer = crate::algorithm::common::database::loader_oid(
             self.seqdb,
@@ -6011,9 +6003,8 @@ impl ScopeDatabase<'_, '_> {
         // A note of an earlier lookup is not this ask's (as at `common::database::loader_oid`).
         let _ = lookup.take_utf8();
         let found = lookup.seqid_to_oid(id);
-        let utf8_posted = self.seqdb.utf8_posted()
-            || self.other_database.is_some_and(|other| other.utf8_posted());
-        if lookup.take_utf8().is_some() && !utf8_posted {
+        // Posted by either database of the scope, whose state they share, as at `serves`.
+        if lookup.take_utf8().is_some() && !self.seqdb.utf8_posted() {
             return Err(refused(
                 "the lookup reads a header that holds a UTF8String, and NCBI BLAST+ posts its \
                  warning of it at that read",

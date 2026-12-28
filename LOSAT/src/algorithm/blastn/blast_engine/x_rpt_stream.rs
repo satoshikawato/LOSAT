@@ -554,6 +554,7 @@ impl Stream {
             &mut start,
             &mut *outputs.diagnostics,
             archive,
+            None,
         )?;
         crate::report::ostream::sync_report()?;
         Ok(())

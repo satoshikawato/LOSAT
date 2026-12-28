@@ -95,12 +95,6 @@ impl<'a> XmlTitles<'a> {
     }
 }
 
-/// deltablast's domain database of `-show_domain_hits` where `-rpsdb` is not `-db`, then `-db`
-/// (`blastp::blast_xml::BlastpXml::caught_domain`): NCBI's scope asks the domain database's data
-/// loader before `-db`'s, also for the length that the `catch` of a `Hit`'s load reads
-/// (`query_bioseq::CaughtLength`, `SubjectNames::of_caught_load`).
-pub type CaughtDomain<'a> = (&'a crate::seqdb::SeqDb, &'a crate::seqdb::SeqDb);
-
 /// The names of a `Hit`.
 #[derive(Clone)]
 pub struct SubjectNames {
@@ -953,7 +947,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     /// lookup gives a sequence for the Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
     /// XML2 and JSON documents alone, whose `catch` reads the length; outfmt 5's writes `Hit_len`
     /// 0).
-    pub(crate) fn with_caught_domain(self, domain: Option<CaughtDomain<'s>>) -> Self {
+    pub(crate) fn with_caught_domain(self, domain: Option<&'s crate::seqdb::SeqDb>) -> Self {
         let caught_length = domain.map(|domain| {
             Box::new(crate::report::query_bioseq::CaughtLength::of(Some(domain)))
                 as Box<dyn CaughtLengthRead + 's>

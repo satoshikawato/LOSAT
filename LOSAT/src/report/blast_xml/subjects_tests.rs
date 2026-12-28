@@ -788,8 +788,7 @@ fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
         (None, None),
     ] {
         let domain_db = domain.map(pdbchain);
-        let mut cache = SubjectNameCache::new(&subjects)
-            .with_caught_domain(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        let mut cache = SubjectNameCache::new(&subjects).with_caught_domain(domain_db.as_ref());
         cache.make_dropped(Some(&query), 0, "DELTABLAST").unwrap();
         let (names, length) = cache.held(None, Some(&query), 0).unwrap();
         let names = names.names().unwrap();
@@ -853,7 +852,7 @@ fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
         (None, None),
     ] {
         let domain_db = domain.map(pdbchain);
-        let caught = domain_db.as_ref().map(|domain_db| (domain_db, &dual_db));
+        let caught = domain_db.as_ref();
         // The names that the `catch` makes.
         let caught_length = crate::report::query_bioseq::CaughtLength::of(caught);
         let names = SubjectNames::of_thrown(

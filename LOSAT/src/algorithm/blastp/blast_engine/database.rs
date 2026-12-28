@@ -558,7 +558,6 @@ impl BlastpDatabase {
             seqdb: &domain.db,
             lookup: None,
             indexed: None,
-            other_database: None,
         });
         dropped.refuse_batch_loads(
             batch,
@@ -569,7 +568,6 @@ impl BlastpDatabase {
                 seqdb: &self.db,
                 lookup: None,
                 indexed: None,
-                other_database: None,
             },
             domain.as_ref(),
             || {
@@ -729,6 +727,20 @@ impl BlastpDatabase {
     /// (`ListedTitles::prefetch_messages`).
     pub(super) fn taxdb_found(&self) -> bool {
         self.taxdb.found(&self.db)
+    }
+
+    /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
+    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
+    /// (`shared::TaxdbRun::as_answer_run`).
+    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+        self.taxdb.as_answer_run(&self.db, answer, model)
+    }
+
+    /// Takes `main`'s state of NCBI's warning of a UTF8String header for this database's reads
+    /// (`SeqDb::share_utf8_post_of`): deltablast's domain database, where it opens, shares
+    /// `-db`'s, as NCBI posts the warning once per process.
+    pub(super) fn share_utf8_post_of(&mut self, main: &BlastpDatabase) {
+        self.db.share_utf8_post_of(&main.db);
     }
 
     /// Takes `main`'s taxonomy database for this database's lookups and other reads of it:
@@ -4381,15 +4393,16 @@ impl ListedTitles<'_> {
     /// run (`prefetch_stop`) and the domain database's loader (`-show_domain_hits`), which NCBI's
     /// scope asks first, reads a header that holds a UTF8String for one of them while the run has
     /// not posted NCBI's warning of it: NCBI posts it there, before its error, and LOSAT models
-    /// no post of that loader (`loader_shown` refuses the same where the batch goes on).
+    /// no post of that loader (`loader_shown` refuses the same where the batch goes on). The
+    /// domain database shares `-db`'s state of that warning (`SeqDb::share_utf8_post_of`).
     pub(super) fn refuse_unposted_stop(
         &self,
         ranks: impl IntoIterator<Item = usize>,
-        (domain, main): (&BlastpDatabase, &BlastpDatabase),
+        domain: &BlastpDatabase,
     ) -> Result<()> {
         use shared::LoaderOid;
         let db = domain.seqdb();
-        if db.utf8_posted() || main.seqdb().utf8_posted() {
+        if db.utf8_posted() {
             return Ok(());
         }
         let Ok(lookup) = db.seqid_lookup() else {
@@ -4471,11 +4484,11 @@ impl ListedTitles<'_> {
         ranks.extend(&read_after);
         let db = domain.seqdb();
         // NCBI's warning of a UTF8String header is posted once per process
-        // (`SeqDb::take_utf8_post`, shared by the two databases as the domain search's reads
-        // share it, `DeltaRun`'s `CddDomains`): once the run has posted it, the domain loader's
-        // load of such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit
-        // whose header the domain search read first).
-        let utf8_posted = db.utf8_posted() || main.seqdb().utf8_posted();
+        // (`SeqDb::take_utf8_post`, whose state the domain database shares with `-db`,
+        // `SeqDb::share_utf8_post_of`): once the run has posted it, the domain loader's load of
+        // such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit whose
+        // header the domain search read first).
+        let utf8_posted = db.utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -4660,7 +4673,8 @@ impl ListedTitles<'_> {
         let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let mut caught = Vec::new();
-        let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
+        // Of both databases (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = domain.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -5117,7 +5131,8 @@ impl ListedTitles<'_> {
             return false;
         };
         let (db, id) = (main.seqdb(), subject.loader_id());
-        let utf8_posted = domain.seqdb().utf8_posted() || db.utf8_posted();
+        // Of both databases (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = db.utf8_posted();
         match shared::loader_oid(db, &lookup, subject.alignment_id(), &id, utf8_posted) {
             Ok(shared::LoaderOid::Kept(kept)) => (kept.header)
                 .into_bioseq(db, kept.ordinal, &id)
@@ -6150,6 +6165,42 @@ impl ListedTitles<'_> {
         shared::PrefetchSubject::unflipped(self.listed.ordinals[rank], self.parsed_subject(rank))
     }
 
+    /// The posts of the prefetch of the batch of `lists` (its hit lists) and `queries`
+    /// ([`ListedTitles::batch_prefetch`]), its failure named as the run's
+    /// ([`ListedTitles::prefetch_failure`]): of the reported ranks of `lists`, or psiblast's of
+    /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts),
+    /// all of which the prefetch reads, after LOSAT's refusals of them by `walk`
+    /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found).
+    /// `walk` is the walk of the run whose prefetch this is, which also says where a load gives a
+    /// subject its own record (`shared::PrefetchSubject::given`). The one form of the call's
+    /// prefetch (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of
+    /// another answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's
+    /// walk F2, piece (d)).
+    pub(super) fn batch_prefetch_posts(
+        &self,
+        database: &BlastpDatabase,
+        before: impl IntoIterator<Item = (usize, usize)>,
+        (lists, traceback): (&[Option<BlastpHitList>], Option<&[usize]>),
+        (taxids, walk): (bool, &HitLoads),
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<crate::report::diag_log::Posts> {
+        match traceback {
+            Some(traceback) => {
+                self.check_prefetched_traceback(database, traceback, (taxids, walk), queries)?;
+                self.batch_prefetch((database, walk), before, traceback.iter().copied(), queries)
+                    .map_err(|error| self.prefetch_failure(database, error, lists, Some(traceback)))
+            }
+            None => self
+                .batch_prefetch(
+                    (database, walk),
+                    before,
+                    Self::reported_ranks(lists),
+                    queries,
+                )
+                .map_err(|error| self.prefetch_failure(database, error, lists, None)),
+        }
+    }
+
     /// NCBI's prefetch of a query batch's subjects of ranks `ranks` on standard error
     /// (`shared::batch_prefetch`): the taxonomy texts of `prefetch_messages`, then the warning
     /// where the prefetch fails at a subject whose lookup fails (a protein has no strand); the
@@ -6319,8 +6370,10 @@ impl ListedTitles<'_> {
     /// each query's batch prefetches (the round's), which reads them all by their own ids before
     /// the PSSM; one whose prefetch is off or fails reads them one by one
     /// (`shared::BatchPrefetch::loads_one_by_one`, `ParsedSubject::pssm_read`'s `one_by_one`).
+    /// `other`: the batches of the call's formats that prefetch by the other answer
+    /// (`report_prep::OtherBatches`), whose own run makes the PSSM's loads by them.
     /// `taxids`: whether the batches look the subjects' taxids up (`taxdb.bti` on the search
-    /// path); only then, and only for the queries whose batch loads one by one, does
+    /// path); only then, and only for the queries whose batch loads one by one in either, does
     /// `pssm_load_texts` make the PSSM's loads of a query, from its reads in their order (every
     /// included subject of its input list, also those beyond the formatter's cut that no report
     /// shows) and the blobs of the reads that do not load the subject's own, kept here
@@ -6330,14 +6383,18 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
-        prefetch: &shared::BatchPrefetch,
+        (prefetch, other): (&shared::BatchPrefetch, Option<&shared::BatchPrefetch>),
         inclusion_ethresh: f64,
         (taxids, domain): (bool, bool),
     ) -> Result<PssmReads> {
         let mut reads = PssmReads::default();
         // The queries whose PSSM's reads can load a sequence that the batch did not read before
         // (`pssm_load_texts`).
-        let keeps_loads = |query: usize| taxids && prefetch.loads_one_by_one(query);
+        let keeps_loads = |query: usize| {
+            taxids
+                && (prefetch.loads_one_by_one(query)
+                    || other.is_some_and(|other| other.loads_one_by_one(query)))
+        };
         let any_loads = (0..hit_lists.len()).any(keeps_loads);
         // Every load of a sequence with a positive taxid throws (`shared::TaxdbRun::load_throws`):
         // the read of such a subject gets no letters, with parsed Seq-ids or without.
@@ -6850,11 +6907,13 @@ impl ListedTitles<'_> {
     /// with the run's `TaxdbRun`; empty for none, and for a read that loads no blob), for
     /// `psiblast::pssm::PssmReadMessages::add_load_texts`; empty for a query whose loads
     /// `pssm_reads` does not make. Only this query's reads are made, here: none are kept for the
-    /// batch. The lookups are the run's from then on.
+    /// batch. The lookups are the run's from then on. `held`: the reads that another sequence
+    /// holds in the run of another throw answer than the lead walk's (`PssmReads::is_held`).
     pub(super) fn pssm_load_texts(
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
+        held: Option<&PssmHeld>,
         query: usize,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
         let Some(Some(loads)) = reads.loads.get(query) else {
@@ -6865,7 +6924,7 @@ impl ListedTitles<'_> {
             // A read that another sequence holds writes nothing (`pssm_held_load_reason`), nor
             // one that a found query's Bioseq answers, which no loader is asked for
             // (`PssmReads::found`).
-            if reads.is_held(None, query, rank as usize) || reads.found.contains(&(rank as usize)) {
+            if reads.is_held(held, query, rank as usize) || reads.found.contains(&(rank as usize)) {
                 texts.push((rank, Vec::new()));
                 continue;
             }

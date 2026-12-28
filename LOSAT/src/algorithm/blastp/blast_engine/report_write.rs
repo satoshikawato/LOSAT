@@ -912,8 +912,7 @@ fn write_xml_of<const PHI: bool>(
         caught_domain: scope_domain
             .as_deref()
             .filter(|_| xml2_kind.is_some())
-            .zip(database)
-            .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
+            .map(|side| side.database().seqdb()),
         searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
@@ -2324,7 +2323,7 @@ pub(super) fn write_custom_tabular(
     // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
     // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
     // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
-    // subject's load throws or not: the main calls' (`args.delta`), with `-db`; and a domain
+    // subject's load throws or not: the main calls' (`args.delta`); and a domain
     // section's own database, which NCBI formats with the main search's scope, with `-db` as its
     // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
     // at the first such subject, once for the call.
@@ -2338,10 +2337,10 @@ pub(super) fn write_custom_tabular(
         .and_then(|results| results.scope_next)
         .filter(|_| spec.light_length());
     let caught = crate::report::query_bioseq::CaughtLength::of(
-        match (scope_domain.as_deref(), section_next, database) {
-            (Some(side), _, Some(database)) => Some((side.database().seqdb(), database.seqdb())),
-            (None, Some((next, _)), Some(database)) => Some((database.seqdb(), next.seqdb())),
-            _ => None,
+        match (scope_domain.as_deref(), section_next) {
+            (Some(side), _) => Some(side.database().seqdb()),
+            (None, Some(_)) => database.map(|database| database.seqdb()),
+            (None, None) => None,
         },
     );
     // The prefetch of `-db` that runs in the batch's scope before a domain section with one

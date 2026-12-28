@@ -702,6 +702,141 @@ fn end_xml2_line_apart(
     (ended, refused, apart, goes_on_with_first)
 }
 
+// The first line of a query's rounds goes on with format 2 (outfmt 0) after format 0 (outfmt 6)
+// failed alone in a later round of it, while a line apart writes format 1 (outfmt 11): format 2's
+// own lines, its reports' and its PSSM's, go to the diagnostics, and its receiver holds them noted
+// as copies (`LaterPosts::copied`), as where no line apart stands before it; so a caller that takes
+// the copies of every format off the diagnostics has the search's posts left (review of PR #2426:
+// LOSAT Web's stream 3 had format 2's lines twice while the caller read the receivers up to the
+// first written format's, format 1's, as copies).
+#[test]
+fn the_first_lines_format_after_one_of_a_line_apart_notes_what_the_diagnostics_hold() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, LaterPosts, OutputSink};
+    use std::io::Write as _;
+    // Whether the first line runs with format 1 on a line apart, whether the caller has
+    // receivers; the diagnostics, format 2's receiver, what it notes as copies.
+    let written = |apart: bool, receives: bool| {
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let mut later = vec![LaterPosts::default(); 3];
+        let failed = || FormatRefusal::Refused(anyhow::anyhow!("failed alone"));
+        let refusals = match apart {
+            true => [
+                failed(),
+                FormatRefusal::FailsAlone,
+                FormatRefusal::FailsAlone,
+            ],
+            false => [failed(), failed(), FormatRefusal::FailsAlone],
+        };
+        let formats = [&b"6"[..], b"11", b"0"]
+            .into_iter()
+            .zip(refusals)
+            .map(|(outfmt, refusal)| FormatOutput {
+                outfmt,
+                sink: OutputSink::Stdout,
+                refusal,
+            })
+            .collect();
+        let mut outputs = ReportOutputs {
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: receives.then_some(&mut later[..]),
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let masked: &[usize] = if apart { &[1] } else { &[] };
+        let mask = LineMask::apply(&mut outputs, masked, false);
+        let first = outputs.lead();
+        assert_eq!(first, Some(2));
+        let later_search = outputs.later_search();
+        assert!(!later_search);
+        let shared_posts = std::cell::Cell::new(true);
+        let (mut stderr, _) = outputs.formats[2]
+            .later_receivers(&mut outputs.later_warnings, 2, later_search, true)
+            .stderr(
+                &mut *outputs.diagnostics,
+                (false, None),
+                &shared_posts,
+                None,
+            );
+        stderr.write_all(b"search\n").unwrap();
+        shared_posts.set(false);
+        stderr.write_all(b"report\n").unwrap();
+        mask.restore(&mut outputs);
+        assert!(!outputs.later_search());
+        let messages = [&b"no\n"[..], b"no\n", b"pssm\n"].map(<[u8]>::to_vec);
+        write_pssm_messages(&mut outputs, masked, true, &messages).unwrap();
+        drop(outputs);
+        assert!(later[..2].iter().all(|posts| posts.own.is_empty()));
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        let copies = later[2].copies().collect::<Vec<_>>().concat();
+        (text(diagnostics), text(later.remove(2).own), text(copies))
+    };
+    let of = |own: &str| {
+        let all = "search\nreport\npssm\n".to_string();
+        (all, own.to_string(), own.to_string())
+    };
+    let own = "report\npssm\n";
+    assert_eq!(written(true, true), of(own), "after a line apart");
+    assert_eq!(written(false, true), of(own), "the first written format");
+    assert_eq!(written(true, false), of(""), "no receivers");
+}
+
+// A line apart of a query's rounds writes its lead's lines to its receiver alone, as the call's
+// diagnostics are the first line's: the receiver notes none of them as a copy
+// (`LaterPosts::copied`), and keeps the notes of the lines written before the line and after it
+// (review of PR #2426, L1).
+#[test]
+fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, LaterPosts, OutputSink};
+    use std::io::Write as _;
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let mut later = vec![LaterPosts::default(); 2];
+    let formats = [&b"8"[..], b"6"].map(|outfmt| FormatOutput {
+        outfmt,
+        sink: OutputSink::Stdout,
+        refusal: FormatRefusal::FailsAlone,
+    });
+    let mut outputs = ReportOutputs {
+        formats: formats.into(),
+        diagnostics: &mut diagnostics,
+        later_warnings: Some(&mut later[..]),
+        hits: None,
+        observer: None,
+        other_outfmts: &[],
+        html_posts: None,
+    };
+    let report = |outputs: &mut ReportOutputs<'_>, line: &[u8]| {
+        let lead = outputs.lead().expect("a written format");
+        let later_search = outputs.later_search();
+        let shared_posts = std::cell::Cell::new(false);
+        let (mut stderr, _) = outputs.formats[lead]
+            .later_receivers(&mut outputs.later_warnings, lead, later_search, true)
+            .stderr(
+                &mut *outputs.diagnostics,
+                (false, None),
+                &shared_posts,
+                None,
+            );
+        stderr.write_all(line).unwrap();
+    };
+    report(&mut outputs, b"round 1\n");
+    // Each format's line apart of the other's, then the first line again.
+    for (masked, line) in [([1], &b"apart 8\n"[..]), ([0], b"apart 6\n")] {
+        let mask = LineMask::apply(&mut outputs, &masked, true);
+        report(&mut outputs, line);
+        mask.restore(&mut outputs);
+    }
+    report(&mut outputs, b"end\n");
+    drop(outputs);
+    assert_eq!(diagnostics, b"round 1\nend\n");
+    assert_eq!(later[0].own, b"round 1\napart 8\nend\n");
+    assert_eq!(later[0].copies().collect::<Vec<_>>().concat(), diagnostics);
+    assert_eq!(later[1].own, b"apart 6\n");
+    assert!(later[1].copied.is_empty());
+}
+
 // Line RG item X7-2h PR 2, lead item b2p (option B1); lead ruling of 2026-12-17 04:54 (known
 // difference K-6, for v0.2.1): the run hands one held report of the XML2 and JSON documents from
 // call to call (`HeldCarries::take_held_hits`), which the next call's walk loads, so an XML2 or

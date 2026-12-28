@@ -482,7 +482,7 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
     let length = |_: usize| 220_usize;
     let slen = |domain: Option<&str>, loads: &HitLoads, fields: &str| {
         let domain_db = domain.map(pdbchain);
-        let caught = CaughtLength::of(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        let caught = CaughtLength::of(domain_db.as_ref());
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -557,7 +557,6 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             .join(name);
         crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
     }
-    let dual_db = pdbchain("pdbdual");
     let ids = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {})
         .unwrap()
         .into_iter()
@@ -601,7 +600,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
                    iteration: Option<u32>,
                    pssm_read: &[bool]| {
         let domain_db = domain.map(pdbchain);
-        let caught = CaughtLength::of(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        let caught = CaughtLength::of(domain_db.as_ref());
         let sets = earlier_sets(pssm_read, parsed, &[0]);
         let subjects = TabularSubjects::Database {
             ids: &ids,
@@ -965,7 +964,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             .join(name);
         crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
     }
-    let (dbs, deltatest) = (delta("dbs"), delta("deltatest"));
+    let deltatest = delta("deltatest");
     let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![None];
     let loads = |one_by_one: bool| {
         HitLoads::of(
@@ -985,7 +984,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
                 loads: &HitLoads,
                 iteration: Option<u32>,
                 pssm_read: &[bool]| {
-        let caught = CaughtLength::of(domain.then_some((&deltatest, &dbs)));
+        let caught = CaughtLength::of(domain.then_some(&deltatest));
         let length = move |_: usize| own;
         let ordinals = [ordinal];
         let sets = earlier_sets(pssm_read, &parsed, &ordinals);
@@ -1068,7 +1067,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             .join(name);
         crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
     }
-    let (dg, pg) = (dlz("dg"), dlz("pg"));
+    let dg = dlz("dg");
     let set = crate::algorithm::common::database::bioseq_lines(&dg, 1).unwrap();
     let subject = ParsedSubject::new(set).unwrap();
     assert!(!subject.bioseq_load_throws());
@@ -1089,7 +1088,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
     // The holder's length: `-db`'s `gi|777`.
     let length = |_: usize| 20_usize;
     let slen = |loads: &HitLoads, before: PrefetchBefore| {
-        let caught = CaughtLength::of(Some((&dg, &pg)));
+        let caught = CaughtLength::of(Some(&dg));
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -1195,7 +1194,7 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
     let length = |_: usize| 20_usize;
     let slen = |read: Option<ReportRead>, loaded: &[(&ParsedSeqId, u32, &[ParsedSeqId])]| {
         let domain = DomainLoads::of(read, loaded.iter().copied());
-        let caught = CaughtLength::of(Some((&dg, &pg)));
+        let caught = CaughtLength::of(Some(&dg));
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],

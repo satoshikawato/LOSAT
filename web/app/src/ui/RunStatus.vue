@@ -58,6 +58,11 @@ const engineDownload = computed(() => {
   const { status, engineDownload: progress } = props.run;
   return status === 'preparing' && progress !== undefined ? engineDownloadWords(progress) : undefined;
 });
+/** What the line says beside the time: a run waits for the engine before it reads its input. */
+const more = computed(() => {
+  if (engineDownload.value !== undefined) return { id: 'run-status-download', words: engineDownload.value };
+  return inputRead.value === undefined ? undefined : { id: 'run-status-input', words: inputRead.value };
+});
 watch([() => props.run.snapshot.runId, () => engineDownload.value !== undefined], ([runId, downloads], [before]) => {
   if (downloads && runId === before) announce(DOWNLOADING_ENGINE);
 });
@@ -106,11 +111,11 @@ const phaseTimes = computed(() => {
     <p class="run-status-line">
       <span class="muted">Status:</span>
       <span class="phase" data-testid="run-status-phase"><LosatLoader v-if="!isTerminal(run.status)" />{{ phase }}</span>
-      <!-- One item of the line, so that a narrow screen never starts a line with the "·". -->
+      <!-- What comes beside the time while the run goes on takes a row of its own under a narrow line, without the "·", and
+           never moves Cancel (.run-status-more). -->
       <span v-if="elapsed" class="elapsed muted">
         <span data-testid="run-status-elapsed">{{ elapsed }}</span>
-        <template v-if="engineDownload"> · <span data-testid="run-status-download">{{ engineDownload }}</span></template>
-        <template v-if="inputRead"> · <span data-testid="run-status-input">{{ inputRead }}</span></template>
+        <template v-if="more"><span class="run-status-dot"> · </span><span class="run-status-more" :data-testid="more.id">{{ more.words }}</span></template>
       </span>
       <span class="run-status-actions">
         <button v-if="groupCancellable" type="button" class="link" data-testid="run-status-cancel-group" @click="coordinator.cancelGroup(run.snapshot.group!.groupId)">

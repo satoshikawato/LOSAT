@@ -12297,7 +12297,7 @@ impl HitLoads {
                             (&holder_record, holders),
                         ),
                         (ended, &mut *walk),
-                        (&mut loaded, &mut passed, &mut found_keys),
+                        (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
                     continue;
                 }
@@ -13296,14 +13296,16 @@ impl HitLoads {
     /// up by itself, so that a Bioseq that the scope holds for it is shown for every one of them.
     /// Each has an answer and a row of its own. A subject whose load throws (`lookup_throws`) loads
     /// nothing there and is loaded again at its next read; one for which a load gives another
-    /// sequence is shown (`HitLoad::Shown`: an alignment of it ends nothing); every subject that
-    /// neither loads is passed. A subject that a read gives is `loaded` (its holder noted, or none
-    /// where it loads itself: `note_shown`, `note_own`). A subject with parsed Seq-ids that the
-    /// scope of the report's batch finds as a query (`found`, [`CallReads::found`]) is read from
-    /// that query's Bioseq: it loads nothing, throws nothing, looks no title up and notes no row,
-    /// and is one of the `found_keys`, as in the walk's other reports (line DBID dlz-thr-f0: the
-    /// hit of a subject whose lookup throws on its id had thrown where NCBI writes the query's
-    /// record).
+    /// sequence is shown (`HitLoad::Shown`: an alignment of it ends nothing). A subject that a read
+    /// gives is `loaded` (its holder noted, or none where it loads itself: `note_shown`,
+    /// `note_own`). One that neither the lines nor the alignments load has the answer of the
+    /// subject before it in the hit where it is a copy of its record (one line describes both, and
+    /// the same id would give the same Bioseq: `counted`, not `loaded`); else it is passed. A
+    /// subject with parsed Seq-ids that the scope of the report's batch finds as a query (`found`,
+    /// [`CallReads::found`]) is read from that query's Bioseq: it loads nothing, throws nothing,
+    /// looks no title up and notes no row, and is one of the `found_keys`, as in the walk's other
+    /// reports (line DBID dlz-thr-f0: the hit of a subject whose lookup throws on its id had thrown
+    /// where NCBI writes the query's record).
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,
@@ -13317,7 +13319,8 @@ impl HitLoads {
             ),
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
-        (loaded, passed, found_keys): (
+        (loaded, passed, counted, found_keys): (
+            &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
@@ -13463,39 +13466,66 @@ impl HitLoads {
                 false,
             );
         }
-        for (load, key) in subjects.iter().enumerate() {
-            let Some(key) = *key else { continue };
-            match state.borrow()[load] {
-                Some(Read::Throws) => match parsed(key).and_then(ParsedSubject::lookup_throws) {
-                    Some(exception) => {
-                        self.throws.insert(key, exception);
+        let state = state.into_inner();
+        let copies = |earlier: usize, later: usize| match (parsed(earlier), parsed(later)) {
+            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
+            _ => true,
+        };
+        let mut next = reads.hits.len();
+        for (hit, keys) in reads.hits.iter().enumerate() {
+            // The subject before in the hit and its answer.
+            let mut before: Option<(usize, Option<Read>)> = None;
+            for (nth, &key) in keys.iter().enumerate() {
+                let load = if nth == 0 {
+                    hit
+                } else {
+                    next += 1;
+                    next - 1
+                };
+                let read = state[load];
+                let copied = before.filter(|&(earlier, _)| read.is_none() && copies(earlier, key));
+                let now = read.or(copied.and_then(|(_, answer)| answer));
+                before = Some((key, now));
+                match now {
+                    Some(Read::Throws) => {
+                        match parsed(key).and_then(ParsedSubject::lookup_throws) {
+                            Some(exception) => {
+                                self.throws.insert(key, exception);
+                            }
+                            None => {
+                                passed.insert(key);
+                            }
+                        }
+                        continue;
+                    }
+                    Some(Read::Found) => {
+                        found_keys.insert(key);
+                        continue;
                     }
                     None => {
                         passed.insert(key);
+                        continue;
                     }
-                },
-                Some(Read::Shown(shown)) => {
-                    self.show(key, shown);
-                    self.note_shown(key, shown, loaded);
-                    if let Some(&line) = titles.borrow().get(&load) {
-                        self.note_described(key, line.map(Described::Line));
+                    Some(Read::Shown(shown)) => {
+                        self.show(key, shown);
+                        self.note_shown(key, shown, loaded);
+                        if let Some(&line) = titles.borrow().get(&load) {
+                            self.note_described(key, line.map(Described::Line));
+                        }
+                        if threw.borrow().contains(&load) {
+                            self.note_described(key, Some(Described::Thrown));
+                        }
                     }
-                    if threw.borrow().contains(&load) {
-                        self.note_described(key, Some(Described::Thrown));
+                    Some(Read::Loads(answer)) => {
+                        if let Some(subject) = read.and_then(|_| parsed(key)) {
+                            self.note_own(key, answer, subject);
+                        }
                     }
+                }
+                if read.is_some() {
                     loaded.insert(key);
-                }
-                Some(Read::Loads(answer)) => {
-                    if let Some(subject) = parsed(key) {
-                        self.note_own(key, answer, subject);
-                    }
-                    loaded.insert(key);
-                }
-                Some(Read::Found) => {
-                    found_keys.insert(key);
-                }
-                None => {
-                    passed.insert(key);
+                } else {
+                    counted.insert(key);
                 }
             }
         }

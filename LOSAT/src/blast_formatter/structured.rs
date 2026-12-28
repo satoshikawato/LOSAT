@@ -1249,7 +1249,7 @@ impl Document {
             &subject_bioseqs,
             &self.head,
         )?;
-        let mut aligns = object_aligns((sets, alignments), &[], read.as_ref(), inputs.hitlist);
+        let mut aligns = object_aligns((sets, alignments), &[], inputs.hitlist);
         let believe = self.head.believe;
         let (queries, rest, locations): (Vec<QueryEntry<'_>>, _, bool) = if inputs.seq_loc_list {
             let ids = request_queries.seq_locs().map(seq_loc_id);
@@ -1277,12 +1277,15 @@ impl Document {
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
-                Some(PrefetchAligns {
-                    kept: self.bindings.kept().filter(|_| is_xml2),
-                    query_bioseqs: rest_scope.as_ref(),
-                    table: Some(&given),
-                    ..aligns
-                }),
+                Some((
+                    PrefetchAligns {
+                        kept: self.bindings.kept().filter(|_| is_xml2),
+                        query_bioseqs: rest_scope.as_ref(),
+                        table: Some(&given),
+                        ..aligns
+                    },
+                    read.as_ref(),
+                )),
             )?;
             drop(rest_scope);
             // Left here by the locations of a database.
@@ -1424,7 +1427,8 @@ impl Document {
             (&queries, &asked),
             places,
             ids,
-            (&aligns, self.bindings.kept().filter(|_| is_xml2)),
+            (&aligns, read.as_ref()),
+            self.bindings.kept().filter(|_| is_xml2),
         )?;
         // XML2/JSON's one scope keeps the answers of the prefetch's lookups and of the rows of
         // the reports held past their objects that this object flushes (`ScopeBindings`,
@@ -1445,7 +1449,6 @@ impl Document {
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
         let prefetch = read
-            .as_ref()
             .map(|read| {
                 prefetch_object(
                     read,
@@ -1769,7 +1772,7 @@ impl Document {
                             made,
                             &mut self.writer,
                             &self.head,
-                            (&query_scope, scope.table()),
+                            (&query_scope, || scope.table()),
                             &mut self.buf,
                             output,
                             diag,
@@ -1928,7 +1931,7 @@ impl Document {
                 made,
                 &mut self.writer,
                 &self.head,
-                (&query_scope, scope.table()),
+                (&query_scope, || scope.table()),
                 &mut self.buf,
                 output,
                 diag,
@@ -2317,7 +2320,7 @@ impl Document {
             made,
             &mut self.writer,
             &self.head,
-            (&query_scope, &table),
+            (&query_scope, || &table),
             &mut self.buf,
             output,
             diag,
@@ -3601,13 +3604,14 @@ struct HitOf<'s, 'n> {
 
 /// Writes the iterations of the currently held XML2/JSON query, their `Hit`s made at its flush
 /// (`make_held`), to `writer` and `output`; their query is looked up in the scope `query_scope`
-/// of the object whose table is `table`.
+/// of the object whose table `table` gives, asked only where a report is held (the table of an
+/// object whose replay is begun makes the lookups after the prefetch's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
-fn flush_held_iters(
+fn flush_held_iters<'t>(
     iters: Vec<HeldIter<'_>>,
     writer: &mut DocWriter,
     head: &DocHead,
-    (query_scope, table): (&QueryScope<'_, '_>, &Handles),
+    (query_scope, table): (&QueryScope<'_, '_>, impl FnOnce() -> &'t Handles),
     buf: &mut Vec<u8>,
     output: &mut Output<'_>,
     diag: &mut Diag,
@@ -3615,6 +3619,7 @@ fn flush_held_iters(
     if iters.is_empty() {
         return Ok(());
     }
+    let table = table();
     head.report_data()?;
     // The report's one query is the first held iteration's shown query (`HeldPlace::of`).
     let first = &iters[0].query;
@@ -4967,17 +4972,19 @@ impl<'i> ObjectLookups<'i> {
 /// [`EarlierStore`], of the found Bioseqs or of the object's own, `places`; `asked`, the two
 /// Seq-ids of each of the object's own queries, `OwnQueries::seq_ids`), where the scope
 /// has the query data sources of an object 2..N (`QueryScope::sources`), then replays the
-/// rows' lookups of the `-subject` Bioseqs (`aligns`, from the answers `kept`). The one builder of the flushing scope
-/// of a search object (`Document::object`) and of an Error object (`made_at_error`): line RG-F3
-/// item WKF-L3, review 8 M-2, cell `H8e_15p0` (NCBI BLAST+ 2.17.0 rc 0, twice: object 4's held
-/// report flushed at the Error object writes the `catch`'s `Hit`, `lcl|Query_3`).
+/// rows' lookups of the `-subject` Bioseqs (`aligns` after the prefetch's `read`, from the answers
+/// `kept`). The one builder of the flushing scope of a search object (`Document::object`) and of an
+/// Error object (`made_at_error`): line RG-F3 item WKF-L3, review 8 M-2, cell `H8e_15p0` (NCBI
+/// BLAST+ 2.17.0 rc 0, twice: object 4's held report flushed at the Error object writes the
+/// `catch`'s `Hit`, `lcl|Query_3`).
 fn bind_and_replay<'i, 'b, 'r>(
     scope: &mut ScopeBioseqs<'b, 'r>,
     query_scope: &QueryScope<'_, '_>,
     (queries, asked): (&[QueryEntry<'_>], &[QueryIds<'_>]),
     (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
     ids: impl IntoIterator<Item = Asked<'i>>,
-    (aligns, kept): (&PrefetchAligns<'b, 'r>, Option<&KeptAnswers>),
+    (aligns, read): (&PrefetchAligns<'b, 'r>, Option<&PrefetchRead<'_>>),
+    kept: Option<&KeptAnswers>,
 ) -> Result<()> {
     if query_scope.sources.is_some() {
         let positions: Vec<Option<usize>> = (queries.iter())
@@ -4989,23 +4996,22 @@ fn bind_and_replay<'i, 'b, 'r>(
         let binds = query_scope.binds(scope.table(), &positions, ids);
         scope.bind_queries(binds, asked);
     }
-    scope.replay_subjects(aligns, kept, STRUCTURED_FORMATS)
+    scope.replay_subjects(aligns, read, kept, STRUCTURED_FORMATS)
 }
 
 /// The plan of an object's lookups in a structured format ([`PrefetchAligns`]): of its result
-/// sets `sets` of `alignments`, the held report's `held` that it flushes, the prefetch's read
-/// `prefetch` and the pruning to `cut` subjects. Its rows are read of the Seq-aligns until the caller numbers them (`PrefetchAligns::numbered`).
+/// sets `sets` of `alignments`, the held report's `held` that it flushes and the pruning to `cut`
+/// subjects. Its rows are read of the Seq-aligns until the caller numbers them
+/// (`PrefetchAligns::numbered`).
 fn object_aligns<'p, 'a>(
     (sets, alignments): (&'p [Range<usize>], &'p [V<'a>]),
     held: &'p [Vec<V<'a>>],
-    prefetch: Option<&'p PrefetchRead<'a>>,
     cut: u32,
 ) -> PrefetchAligns<'p, 'a> {
     PrefetchAligns {
         sets,
         alignments,
         held,
-        prefetch,
         locations: true,
         rows: RowIds::QuerySubject,
         cut,
@@ -5157,7 +5163,7 @@ fn made_at_error<'q>(
         table,
         |at| queries[at].seq_ids(),
     );
-    let mut aligns = object_aligns((&[], &[]), &sets, None, head.hitlist);
+    let mut aligns = object_aligns((&[], &[]), &sets, head.hitlist);
     aligns.numbered = Some(NumberedRows {
         held: &held_rows,
         own: &own_rows,
@@ -5171,7 +5177,8 @@ fn made_at_error<'q>(
         (&queries, &[]),
         places,
         held_ids.into_iter().map(|id| (None, id)),
-        (&aligns, kept.kept()),
+        (&aligns, None),
+        kept.kept(),
     )?;
     if let Some(lookups) = scope.subject_scope() {
         kept.answers.keep_from(lookups, 0);

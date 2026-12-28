@@ -1406,7 +1406,7 @@ fn a_subject_s_description_line_shows_the_title_that_its_display_id_finds() {
 
     let scope = ScopeBioseqs::new(&[], subjects, &LoaderRun::default(), false);
     let first = (bioseqs[0].place(), Some(0));
-    let shows = |source: usize, id| places(scope.line_shows(&sources[source], id).unwrap());
+    let shows = |source: usize, id| places(scope.line_shows(&sources[source], id, None).unwrap());
     assert_eq!(shows(1, other), Some(first));
     // The Bioseq that its display id finds, by another id and by that id.
     assert_eq!(shows(0, other), None);
@@ -1427,7 +1427,7 @@ fn a_subject_s_description_line_shows_the_title_that_its_display_id_finds() {
     assert!(lines(1).is_empty());
 
     let mut described = subject();
-    let line = scope.line_shows(&sources[1], other).unwrap().unwrap();
+    let line = scope.line_shows(&sources[1], other, None).unwrap().unwrap();
     describe_by_other(&mut described, &scope, line, true).unwrap();
     let (id, title, caught) = described.description_line(true);
     assert_eq!(
@@ -1440,7 +1440,7 @@ fn a_subject_s_description_line_shows_the_title_that_its_display_id_finds() {
     for (query, expected) in [(2, Some(&b"own A"[..])), (3, None)] {
         let queries = &entries[query..=query];
         let scope = ScopeBioseqs::new(queries, subjects, &LoaderRun::default(), false);
-        let line = scope.line_shows(&sources[1], other).unwrap();
+        let line = scope.line_shows(&sources[1], other, None).unwrap();
         assert_eq!(places(line), Some((bioseqs[query].place(), None)));
         for protein_subjects in [true, false] {
             let mut described = subject();
@@ -2789,6 +2789,89 @@ const BY_TOTAL_SCORE: ReportSort = ReportSort {
     hits: Some(2),
     hsps: None,
 };
+
+/// `refuse_unnamed_hits`: a sort that puts another Bioseq first in its hit, two Seq-aligns of a hit
+/// next to each other whose ids do not match, or two hits next to each other whose ids do, and a
+/// hit whose first Seq-align outfmt 0 skips. The same hits are served where the order keeps the
+/// name and the hits, without a sort, and past the hits that the report shows.
+#[test]
+fn a_hit_that_ncbi_names_or_bounds_by_another_seq_align_is_refused() {
+    const BY_BITS: ReportSort = ReportSort {
+        hits: Some(1),
+        hsps: Some(1),
+    };
+    const NAME: &str = "genbank { name \"LOCN\" }";
+    const ACCESSION: &str = "genbank { accession \"XY000002\", version 1 }";
+    const BOTH: &str = "genbank { name \"LOCN\", accession \"XY000002\", version 1 }";
+    const OTHER: &str = "local str \"other\"";
+    let unsorted = ReportSort::default();
+    let hit = |aligns: &[(&str, u32)]| -> Vec<_> {
+        aligns.iter().map(|&at| align_of(at, "", "")).collect()
+    };
+    let why = |pq: PlannedQuery<'_>, sort: ReportSort, shown: usize, skipped: &[usize]| {
+        // The scores of every Seq-align read.
+        pq.lists_in_scores.store(false, Ordering::Relaxed);
+        let refusal = refuse_unnamed_hits(
+            &[pq],
+            (sort, false, shown),
+            (shown, PairwiseView::Pairwise, false),
+            false,
+            &[(0, skipped_aligns(skipped))],
+        );
+        refusal.err().map(|refusal| format!("{refusal:#}"))
+    };
+    let refused_as = |why: Option<String>, words: &str| {
+        assert!(
+            why.as_ref().is_some_and(|why| why.contains(words)),
+            "{why:?}"
+        );
+    };
+
+    // The hits `other` and that of two Bioseqs, whose second Seq-align is the other Bioseq's.
+    let two_bioseqs = |hits: &[Vec<_>], sort, shown, skipped: &[usize]| {
+        let mut pq = plan_of_hits(hits, sort, shown);
+        pq.runs.push(2);
+        pq.joined_aligns.push((2, 0));
+        why(pq, sort, shown, skipped)
+    };
+    let renamed = [hit(&[(OTHER, 95)]), hit(&[(BOTH, 10), (BOTH, 90)])];
+    let kept = [hit(&[(OTHER, 95)]), hit(&[(BOTH, 90), (BOTH, 10)])];
+    refused_as(two_bioseqs(&renamed, BY_BITS, 2, &[]), SORT_RENAMES);
+    assert_eq!(two_bioseqs(&renamed, BY_BITS, 1, &[]), None);
+    assert_eq!(two_bioseqs(&renamed, unsorted, 2, &[]), None);
+    assert_eq!(two_bioseqs(&kept, BY_BITS, 2, &[]), None);
+    refused_as(two_bioseqs(&kept, unsorted, 2, &[1]), SKIP_RENAMES);
+    assert_eq!(two_bioseqs(&kept, unsorted, 2, &[2]), None);
+    assert_eq!(two_bioseqs(&kept, unsorted, 2, &[1, 2]), None);
+
+    // One hit of three ids of one Bioseq: name, both, accession in the archive.
+    let one_bioseq = |bits: [u32; 3], sort| {
+        let ids = [NAME, BOTH, ACCESSION];
+        let hits = [hit(&[0, 1, 2].map(|at| (ids[at], bits[at])))];
+        let pq = PlannedQuery {
+            ids_differ: true,
+            ..plan_of_hits(&hits, sort, 1)
+        };
+        why(pq, sort, 1, &[])
+    };
+    refused_as(one_bioseq([90, 10, 50], BY_BITS), SORT_SPLITS);
+    assert_eq!(one_bioseq([90, 50, 10], BY_BITS), None);
+    assert_eq!(one_bioseq([90, 10, 50], unsorted), None);
+
+    // Two hits of matching ids with another between them.
+    let apart = |bits: [u32; 3], sort, shown| {
+        let ids = [BOTH, OTHER, ACCESSION];
+        let hits = [0, 1, 2].map(|at| hit(&[(ids[at], bits[at])]));
+        let pq = PlannedQuery {
+            ids_shared: true,
+            ..plan_of_hits(&hits, sort, shown)
+        };
+        why(pq, sort, shown, &[])
+    };
+    refused_as(apart([90, 10, 50], BY_BITS, 1), SORT_JOINS);
+    assert_eq!(apart([90, 50, 10], BY_BITS, 3), None);
+    assert_eq!(apart([90, 10, 50], unsorted, 3), None);
+}
 
 /// `shown_lines` under a sort: the shown hits are those after it, and the merged view under
 /// `-html` reads the lines of a shown hit whose row has a local id.

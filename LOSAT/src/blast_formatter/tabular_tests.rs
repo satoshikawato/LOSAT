@@ -896,12 +896,11 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         sets: &'p [std::ops::Range<usize>],
         alignments: &'p [V<'a>],
         prefetch: Option<&'p PrefetchRead<'a>>,
-    ) -> PrefetchAligns<'p, 'a> {
-        PrefetchAligns {
+    ) -> ReplayPlan<'p, 'a> {
+        let aligns = PrefetchAligns {
             sets,
             alignments,
             held: &[],
-            prefetch,
             locations: true,
             rows: RowIds::QuerySubject,
             cut: u32::MAX,
@@ -910,13 +909,14 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             query_bioseqs: None,
             table: None,
             numbered: None,
-        }
+        };
+        (aligns, prefetch)
     }
     // The `-subject` Bioseq that the one location takes. No closure: the plan is invariant in the
     // request's lifetime (`PrefetchAligns::query_bioseqs`), which a closure would take for any.
     fn taken<'r>(
         (inputs, subjects, queries): (&ScopeInputs<'_>, &[Bioseq<'r>], &'r Queries),
-        aligns: Option<PrefetchAligns<'_, 'r>>,
+        aligns: Option<ReplayPlan<'_, 'r>>,
     ) -> Option<usize> {
         match located_queries(inputs, subjects, queries, aligns) {
             Ok(Located::Found(entries)) => {
@@ -961,6 +961,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             subjects: &subjects,
             queries: &[],
             queries_hold: None,
+            deflines: &RefCell::default(),
         };
         let kept_at =
             |id: &ParsedSeqId| scope.lookup(held, &scope.id_entry(id), id, scope.blockers());
@@ -1019,16 +1020,17 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             let mut table = Handles::default();
             let own = AlignRows::of([&alignments[..]].into_iter(), (u32::MAX, false), &mut table);
             let (held_rows, table) = (AlignRows::default(), Cell::new(table));
+            let (aligns, asked) = plan(&sets, &alignments, runs.then_some(&prefetch_read));
             let object = PrefetchAligns {
                 table: Some(&table),
                 numbered: numbered.then_some(NumberedRows {
                     held: &held_rows,
                     own: &own,
                 }),
-                ..plan(&sets, &alignments, runs.then_some(&prefetch_read))
+                ..aligns
             };
             let Ok(Located::Found(entries)) =
-                located_queries(&inputs, &subjects, &lone_q1, Some(object))
+                located_queries(&inputs, &subjects, &lone_q1, Some((object, asked)))
             else {
                 panic!("a location of a local id that none holds is not looked up elsewhere");
             };
@@ -1041,6 +1043,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 subjects: &subjects,
                 queries: &[],
                 queries_hold: None,
+                deflines: &RefCell::default(),
             };
             let kept_at =
                 |id: &ParsedSeqId| scope.lookup(held, &scope.id_entry(id), id, scope.blockers());
@@ -1103,6 +1106,7 @@ fn subject_scope_keeps_a_resolved_handle() {
         subjects: &subjects,
         queries: &[],
         queries_hold: None,
+        deflines: &RefCell::default(),
     };
     assert_eq!(scope.find(held, gb), one(0));
     assert_eq!(scope.find(held, prf), one(0));
@@ -1538,13 +1542,13 @@ fn the_held_ids_are_those_of_the_two_passes() {
             .collect();
         let two = outcome(two, two_ids);
         // One pass.
-        let mut ids = std::borrow::Cow::Borrowed(all.as_slice());
+        let mut ids = all.clone();
         let mut asked_one = Vec::new();
         let one = keep_held(&mut ids, 0..4usize, unheld, |&at| {
             asked_one.push(at);
             flipped_of(kinds[at])
         });
-        let one = outcome(one, ids.into_owned());
+        let one = outcome(one, ids);
         assert_eq!(one, two, "form {kinds:?}");
         assert_eq!(asked_one, asked_two, "form {kinds:?}");
     }
@@ -2123,6 +2127,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         subjects: &subjects,
         queries: &[],
         queries_hold: None,
+        deflines: &RefCell::default(),
     };
     let scope = || {
         let index = scope_index(&subjects, OwnKeys::of);
@@ -2198,35 +2203,45 @@ fn a_description_line_looks_its_title_up_by_the_display_id() {
         subjects: &subjects,
         queries: &queries,
         queries_hold: None,
+        deflines: &RefCell::default(),
     };
     let scope = || {
         let index = scope_index(&subjects, OwnKeys::of);
         SubjectScope::with_handles(None, (index, Handles::default()), subjects.len(), None)
     };
     let one = |at| Ok(Some(Finds::One(at)));
-    // The Bioseqs have no definition lines of their own.
-    fn of_bioseq(bioseq: Bioseq<'_>) -> Option<Cow<'_, ParsedSeqId>> {
-        display_id(bioseq).map(Cow::Borrowed)
-    }
+    // The Bioseqs have no definition lines of their own, so nothing is read of the hit's
+    // Seq-align.
+    let align = format!(
+        "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {}, {} }}, \
+         starts {{ 0, 0 }}, lens {{ 4 }} }} }}",
+        gb("AB000090"),
+        gb("AB000021")
+    );
+    let (align, posts) = read_document(align.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let align = align.unwrap();
+    let set = [V::new(named::SEQ_ALIGN, &align)];
+    let align = &read_set(&set, false)[0];
 
     // `f_l83_32_min`: a lookup before (a location's) has bound the display id to S0; the hit on
     // S1 by its other id shows S0's title.
     let mut bound = scope();
     assert_eq!(bound.find(held, best), one(0));
-    bound.line_lookups(held, other, of_bioseq);
+    bound.line_lookups(held, other, align);
     assert!(bound.shows_other);
     assert_eq!(bound.find(held, best), one(0));
     assert_eq!(bound.find(held, other), one(1));
     // The same hit alone: the display id finds the Bioseq found before, S1, and is bound to it.
     let mut alone = scope();
-    alone.line_lookups(held, other, of_bioseq);
+    alone.line_lookups(held, other, align);
     assert!(!alone.shows_other);
     let entry = alone.id_entry(best);
     assert!(alone.keeps(&entry));
     assert_eq!(alone.find(held, best), one(1));
     // A hit by its best id: the one lookup.
     let mut by_best = scope();
-    by_best.line_lookups(held, best, of_bioseq);
+    by_best.line_lookups(held, best, align);
     assert!(!by_best.shows_other);
     assert_eq!(by_best.find(held, best), one(0));
     // `m10b`: the display id is a query Bioseq's, whose data source answers first.
@@ -2237,7 +2252,7 @@ fn a_description_line_looks_its_title_up_by_the_display_id() {
         ..held
     };
     let mut self_hit = scope();
-    self_hit.line_lookups(queried, other, of_bioseq);
+    self_hit.line_lookups(queried, other, align);
     assert!(self_hit.shows_other);
     assert_eq!(
         self_hit.find_after_queries(queried, best),
@@ -2256,7 +2271,6 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
     use crate::report::hit_sort::ReportSort;
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named, Value};
-    use crate::writedb::deflines::request_deflines_field;
     const GB: &str = "genbank { accession \"ABCDE1\", version 1 }";
     const EMB: &str = "embl { accession \"ABCDE1\", version 1 }";
     // `Blast-def-line-set`s in BER, as the archives hold them, each title "TITLE one": a line of
@@ -2338,6 +2352,7 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
             subjects: &subjects,
             queries: &[],
             queries_hold: None,
+            deflines: &RefCell::default(),
         };
         let gb = aligns[0].seq_id(1).expect("a subject id");
         let emb = subjects[1].ids().next().expect("an id");
@@ -2346,13 +2361,7 @@ fn a_description_line_looks_its_title_up_by_the_id_of_the_bioseqs_own_line() {
             SubjectScope::with_handles(None, (index, Handles::default()), subjects.len(), None)
         };
         let look = |scope: &mut SubjectScope| {
-            scope.line_lookups(held, gb, |bioseq| {
-                line_id(
-                    bioseq,
-                    request_deflines_field(bioseq.value().value),
-                    &aligns[0],
-                )
-            });
+            scope.line_lookups(held, gb, &aligns[0]);
         };
         // After the prefetch, which finds each Bioseq by its own id.
         let prefetched = || {
@@ -4497,8 +4506,8 @@ fn keys_of_one_hash_keep_their_numbers() {
 }
 
 /// The lookups after the prefetch's are made at the first question that they can decide
-/// (`ScopeBioseqs::subject_scope`): in every order of asking, each Seq-id gets the answer that it
-/// has where they are made at once. Over the Seq-aligns of three rows of S0 {`gb|AB000001.1|`} and
+/// (`ScopeBioseqs::subject_scope`): after every first pair of questions, each Seq-id gets the
+/// answer that it has where they are made at once. Over the Seq-aligns of three rows of S0 {`gb|AB000001.1|`} and
 /// S1 {`gb|AB000004.1|`, `gb|AB000001.1|NAMEX`}, one of which may not read (its Seq-align has one
 /// Seq-id: the lookups end there), with the prefetch and without, cut to one subject or not.
 #[test]
@@ -4608,7 +4617,6 @@ fn late_rows_lookups_answer_as_at_once() {
                 sets: &sets,
                 alignments: &alignments,
                 held: &[],
-                prefetch: read.as_ref().filter(|_| prefetch),
                 locations: true,
                 rows,
                 cut,
@@ -4620,7 +4628,8 @@ fn late_rows_lookups_answer_as_at_once() {
             };
             let begun = || {
                 let mut scope = ScopeBioseqs::new(&queries, subjects, &loaders, false);
-                scope.replay_subjects(&plan, None, format).unwrap();
+                let read = read.as_ref().filter(|_| prefetch);
+                scope.replay_subjects(&plan, read, None, format).unwrap();
                 scope
             };
             let answer = |scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId| {
@@ -4631,6 +4640,11 @@ fn late_rows_lookups_answer_as_at_once() {
             let at_once = begun();
             assert!(at_once.subject_scope().is_some());
             let expected: Vec<_> = ids.iter().map(|id| answer(&at_once, id)).collect();
+            // Without the prefetch, a row of `gb|AB000001.1|` finds S0 and the next row's
+            // `gb|AB000001.1|NAMEX` the Bioseq found before, not S1, which holds it exactly.
+            if at[..2] == [0, 1] && !prefetch && cut > 1 && matches!(rows, RowIds::QuerySubject) {
+                assert_eq!(expected[1], (Ok(None), Ok(Some(Finds::One(0)))));
+            }
             for order in 0..ids.len().pow(2) {
                 let scope = begun();
                 let (first, second) = (order % ids.len(), order / ids.len());

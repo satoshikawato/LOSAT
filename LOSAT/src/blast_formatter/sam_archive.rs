@@ -190,7 +190,6 @@ pub(super) fn print_object(
         sets,
         alignments,
         held: &[],
-        prefetch: read.as_ref(),
         locations: false,
         rows: RowIds::RefTarget {
             subject_reference: SamSpec::parse(&inputs.choice.spec).subject_as_reference,
@@ -207,19 +206,18 @@ pub(super) fn print_object(
         &request.queries,
         &subject_bioseqs,
         SAM_FORMAT,
-        Some(aligns),
+        Some((aligns, read.as_ref())),
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, None, SAM_FORMAT)?;
+    scope.replay_subjects(&aligns, read.as_ref(), None, SAM_FORMAT)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetch = read
-        .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();

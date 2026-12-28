@@ -233,7 +233,6 @@ pub(super) fn print_object(
         sets,
         alignments,
         held: &[],
-        prefetch: read.as_ref(),
         locations: true,
         rows: RowIds::TaxSubjects(&steps),
         cut: inputs.hitlist,
@@ -248,7 +247,7 @@ pub(super) fn print_object(
         &request.queries,
         &subject_bioseqs,
         ORGANISM_FORMAT,
-        Some(aligns),
+        Some((aligns, read.as_ref())),
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -262,9 +261,8 @@ pub(super) fn print_object(
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     prefetch_limit?;
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, None, ORGANISM_FORMAT)?;
+    scope.replay_subjects(&aligns, read.as_ref(), None, ORGANISM_FORMAT)?;
     let prefetch = read
-        .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
@@ -409,13 +407,15 @@ pub(super) fn print_object(
             };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1034
             // The one rule of the scope's replay too: whether this HSP's step ends.
-            let found = match subjects.sources[subject] {
+            let source = &subjects.sources[subject];
+            let found = match *source {
                 SubjectSource::Bioseq(at) => Some(scope.subjects[at]),
                 SubjectSource::Query(at) => scope.queries[at].bioseq(),
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
             };
             if skipped.is_none() {
-                previous.step_ended(id, subject, found.map(Some), &align);
+                let found = found.map(|bioseq| Some((bioseq, scope.deflines_field(source))));
+                previous.step_ended(id, subject, found, &align);
             }
             distinct.insert((id, subject));
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949,989-993

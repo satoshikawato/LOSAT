@@ -1722,6 +1722,40 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "whose sequences NCBI BLAST+ asks its servers for",
     },
+    // Line RG-F3 item WKF-L3, merge m121: hits that NCBI names, splits or joins by the order of
+    // the Seq-aligns after a sort, and one that it heads by its first Seq-align not skipped.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Uhp_p1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "names the hit by the first after the sort",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Uhc_p1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "where NCBI BLAST+ shows two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Uhx_h1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "where NCBI BLAST+ joins them in one hit",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Uhs_d0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "heads the hit by another",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "e6_bx_0",

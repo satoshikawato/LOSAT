@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a hit that shows several Bioseqs, where NCBI BLAST+ skips the alignments of the first, whose scores or letters do not read, and heads the hit by another are not supported by LOSAT's BLAST_FORMATTER

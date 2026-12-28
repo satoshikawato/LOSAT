@@ -1650,7 +1650,7 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// which answers its lookups of the `-subject` Bioseqs; empty while its replay is `begun`.
     subject_scope: OnceCell<Arc<SubjectScope>>,
     /// That scope after the prefetch's lookups alone, until a reader asks what the lookups after
-    /// them (of the plan `due`) can decide ([`Self::replayed_scope`]).
+    /// them (of the plan `due`) can decide ([`Self::subject_scope`]).
     begun: RefCell<Option<SubjectScope>>,
     due: Option<PrefetchAligns<'b, 'r>>,
     /// The object's table of Seq-ids and handles ([`Handles`]) before its replay, which takes it
@@ -1776,10 +1776,50 @@ struct DeflinesHeld<'r> {
     found: Vec<DeflinesField<'r>>,
 }
 
-impl DeflinesHeld<'_> {
+impl<'r> DeflinesHeld<'r> {
     const NOT_ASKED: u32 = 0;
     const HOLDS_NONE: u32 = 1;
     const FOUND: u32 = 2;
+
+    /// What the walk of the Bioseq of `source` found (`ScopeBioseqs::deflines_field`), made at the
+    /// first ask for it, in a scope of the queries `queries` and the `-subject` Bioseqs
+    /// `subjects`, the same at each ask.
+    fn field(
+        &mut self,
+        (queries, subjects): (&[QueryEntry<'r>], &[Bioseq<'r>]),
+        source: &SubjectSource,
+    ) -> Option<DeflinesField<'r>> {
+        let place = match *source {
+            SubjectSource::Query(at) => at,
+            SubjectSource::Bioseq(at) => queries.len() + at,
+            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => return None,
+        };
+        match self.asked.get(place).copied() {
+            None | Some(Self::NOT_ASKED) => {}
+            Some(Self::HOLDS_NONE) => return None,
+            Some(found) => return Some(self.found[(found - Self::FOUND) as usize]),
+        }
+        let bioseq = match place.checked_sub(queries.len()) {
+            Some(at) => Some(subjects[at]),
+            None => queries[place].bioseq(),
+        };
+        let field = bioseq.and_then(|bioseq| {
+            crate::writedb::deflines::request_deflines_field(bioseq.value().value)
+        });
+        let answer = match field {
+            None => Self::HOLDS_NONE,
+            Some(field) => {
+                let at = u32::try_from(self.found.len()).expect("a Bioseq index of u32 sources");
+                self.found.push(field);
+                at + Self::FOUND
+            }
+        };
+        if self.asked.is_empty() {
+            self.asked = vec![Self::NOT_ASKED; queries.len() + subjects.len()];
+        }
+        self.asked[place] = answer;
+        field
+    }
 }
 
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
@@ -1834,41 +1874,11 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// Bioseq), or why LOSAT refuses its descriptors: `None` where it holds none; a database
     /// sequence and a hit without a Bioseq are not request Bioseqs. The one walk of the
     /// Bioseq's descriptors by NCBI's rule (`request_deflines_field`), made at the first ask for
-    /// this Bioseq and kept: a report walks those of the subjects that it reads, each once. A
+    /// this Bioseq and kept: the object's replay and its report walk those of the subjects that
+    /// they read, each once ([`ScopeHeld::deflines_field`]). A
     /// refusal is kept as what the walk found and raised by the reader that asks for the lines.
     pub(super) fn deflines_field(&self, source: &SubjectSource) -> Option<DeflinesField<'r>> {
-        let queries = self.queries.len();
-        let place = match *source {
-            SubjectSource::Query(at) => at,
-            SubjectSource::Bioseq(at) => queries + at,
-            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => return None,
-        };
-        let mut held = self.deflines_held.borrow_mut();
-        match held.asked.get(place).copied() {
-            None | Some(DeflinesHeld::NOT_ASKED) => {}
-            Some(DeflinesHeld::HOLDS_NONE) => return None,
-            Some(found) => return Some(held.found[(found - DeflinesHeld::FOUND) as usize]),
-        }
-        let bioseq = match place.checked_sub(queries) {
-            Some(at) => Some(self.subjects[at]),
-            None => self.queries[place].bioseq(),
-        };
-        let field = bioseq.and_then(|bioseq| {
-            crate::writedb::deflines::request_deflines_field(bioseq.value().value)
-        });
-        let answer = match field {
-            None => DeflinesHeld::HOLDS_NONE,
-            Some(field) => {
-                let at = u32::try_from(held.found.len()).expect("a Bioseq index of u32 sources");
-                held.found.push(field);
-                at + DeflinesHeld::FOUND
-            }
-        };
-        if held.asked.is_empty() {
-            held.asked = vec![DeflinesHeld::NOT_ASKED; queries + self.subjects.len()];
-        }
-        held.asked[place] = answer;
-        field
+        (self.deflines_held.borrow_mut()).field((self.queries, self.subjects), source)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
@@ -2484,13 +2494,13 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// Whether a description line of the object can show the title of another Bioseq than its
     /// hit's Bioseq of the request ([`Self::line_shows`]): what the object's replay found
     /// (`SubjectScope::shows_other`); `true` in a run without one (a database's).
-    pub(super) fn lines_show_others(&self) -> bool {
+    fn lines_show_others(&self) -> bool {
         self.subject_scope().is_none_or(|scope| scope.shows_other)
     }
 
     /// The Bioseq of the request that `source` is; `None` for a database sequence and for no
     /// Bioseq.
-    pub(super) fn bioseq_of_source(&self, source: &SubjectSource) -> Option<Bioseq<'r>> {
+    fn bioseq_of_source(&self, source: &SubjectSource) -> Option<Bioseq<'r>> {
         match *source {
             SubjectSource::Bioseq(at) => Some(self.subjects[at]),
             SubjectSource::Query(at) => self.queries[at].bioseq(),
@@ -2498,38 +2508,38 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
-    /// Of a hit whose subject id `id` found the Bioseq `source` of the request, which has no
-    /// definition lines of its own, that Bioseq and the other Seq-id by which the hit's
-    /// description line looks its title up, where there is one ([`Self::line_shows`], `None` for
-    /// every other line).
-    pub(super) fn line_looks_again(
-        &self,
-        source: &SubjectSource,
-        id: &ParsedSeqId,
-    ) -> Option<(Bioseq<'r>, &'r ParsedSeqId)> {
-        let bioseq = self.bioseq_of_source(source)?;
-        display_id(bioseq)
-            .filter(|&display| display != id)
-            .map(|display| (bioseq, display))
-    }
-
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 459-498
     /// The other Bioseq of the request whose title the description line of a hit shows, where the
-    /// Bioseq that the hit's subject id `id` found (`source`) is the request's and has no
-    /// definition lines of its own: the line looks its title up by the display id of that Bioseq
-    /// ([`display_id`]), which a query Bioseq or an earlier `-subject` Bioseq can hold too. `None`
-    /// where the second lookup gives the hit's own Bioseq ([`Self::title_found`]), as where the
-    /// display id is `id`, and for a source that is no Bioseq of the request (a database's:
-    /// [`Self::display_holding`]). Line RG-F3 item WKF-L3, review 9 M-10 (cells `f_l83_32_min`
-    /// and `m10b`, NCBI BLAST+ 2.17.0 rc 0, each twice).
+    /// Bioseq that the hit's subject id `id` found (`source`) is the request's: the line looks its
+    /// title up by the Seq-id that it shows, that of the line which the hit's first Seq-align
+    /// `lined` chooses where that Bioseq has definition lines of its own ([`line_id`]), else
+    /// (`None`) the Bioseq's [`display_id`], which a query Bioseq or an earlier `-subject` Bioseq
+    /// can hold too. `None` where that lookup gives the hit's own Bioseq ([`Self::title_found`]),
+    /// as where that Seq-id is `id`, where the object's replay found no such line
+    /// ([`Self::lines_show_others`], asked only for a line that looks up another Seq-id), and for a
+    /// source that is no Bioseq of the request (a database's: [`Self::display_holding`]). A line
+    /// whose Seq-id matches none of the Bioseq's writes another one, which is refused where the
+    /// hit's bytes are asked for ([`OwnLines::description`]). Line RG-F3 item WKF-L3, review 9
+    /// M-10 (cells `f_l83_32_min` and `m10b`, NCBI BLAST+ 2.17.0 rc 0, each twice).
     pub(super) fn line_shows(
         &self,
         source: &SubjectSource,
         id: &ParsedSeqId,
+        lined: Option<&ReadAlign<'_>>,
     ) -> std::result::Result<Option<LineBioseq<'r>>, Cow<'static, str>> {
-        match self.line_looks_again(source, id) {
-            Some((bioseq, display)) => self.title_found(bioseq, display),
-            None => Ok(None),
+        let Some(bioseq) = self.bioseq_of_source(source) else {
+            return Ok(None);
+        };
+        let line = match lined {
+            Some(align) => line_id(bioseq, self.deflines_field(source), align),
+            None => display_id(bioseq).map(Cow::Borrowed),
+        };
+        let holds = |line: &ParsedSeqId| {
+            (bioseq.ids()).any(|held| held == line || compare(held, line) == Sic::Yes)
+        };
+        match line.filter(|line| **line != *id && holds(line)) {
+            Some(line) if self.lines_show_others() => self.title_found(bioseq, &line),
+            _ => Ok(None),
         }
     }
 
@@ -2540,7 +2550,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// (`queries_holding_own`, then `row_subjects_holding`, which notes the later untitled holders
     /// of the display id: the caller asks before the titles are made). `Err`: LOSAT's words of a
     /// refusal.
-    pub(super) fn title_found(
+    fn title_found(
         &self,
         bioseq: Bioseq<'r>,
         display: &ParsedSeqId,
@@ -2896,6 +2906,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             subjects: self.subjects,
             queries: self.queries,
             queries_hold: None,
+            deflines: &self.deflines_held,
         };
         if let Some(scope) = (self.begun.borrow().as_ref()).filter(|scope| scope.keeps(entry)) {
             return scope.lookup(held, entry, id, blockers);
@@ -3015,13 +3026,18 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// before (cells `Pa`, `N1` to `N3t`, `N2x`, `Lo`; NCBI BLAST+ 2.17.0 rc 0, each twice). An
     /// XML2/JSON object 2..N starts from the answers that the document's scope keeps
     /// (`kept`, [`SubjectScope::seed`]), as one of query locations does (`plan.kept`, which is
-    /// not read here).
+    /// not read here). The scope keeps the plan for the lookups after the prefetch's (`due`), not
+    /// the prefetch's read `read`, which `prefetch_object` takes.
     pub(super) fn replay_subjects(
         &mut self,
         plan: &PrefetchAligns<'s, 'r>,
+        read: Option<&PrefetchRead<'_>>,
         kept: Option<&KeptAnswers>,
         format: FormatsName,
     ) -> Result<()> {
+        // `readded` asks the whole scope alone: the rest of one that starts from kept answers is
+        // made here.
+        debug_assert!(kept.is_none() || plan.numbered.is_some());
         if self.subject_scope.get().is_some() || self.subjects.is_empty() {
             return Ok(());
         }
@@ -3037,7 +3053,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         if let Some(kept) = kept {
             scope.seed(kept);
         }
-        self.with_held(|held| scope.replay_prefetch(held, plan, format))?;
+        self.with_held(|held| scope.replay_prefetch(held, (plan, read), format))?;
         self.begun = RefCell::new(Some(scope));
         self.due = Some(*plan);
         if plan.numbered.is_some() {
@@ -3056,6 +3072,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             subjects: self.subjects,
             queries: self.queries,
             queries_hold: Some(&queries_hold),
+            deflines: &self.deflines_held,
         })
     }
 
@@ -6637,13 +6654,13 @@ fn described_defline<S: AsRef<[u8]>>(
 /// lookup of the hit's subject id found the Bioseq `bioseq` of the request, whose binary
 /// definition lines are `field` and whose first Seq-align is `align`: the one rule of the
 /// object's replay (`SubjectScope::line_lookups`) and of the printing
-/// (`pairwise::lines_of_others`). Without lines, or with a set of none, the Bioseq's
+/// (`ScopeBioseqs::line_shows`). Without lines, or with a set of none, the Bioseq's
 /// [`display_id`]; else that of the line chosen by the Seq-align's list where its scores give an
 /// `hspNum` (`PlannedQuery::lists_description`), or by its subject id. `None` where the lines or
 /// the list do not read: NCBI writes `Unknown` without a lookup, or ends, and the report refuses
 /// them (`BioseqRecords::of`, `OwnLines::description`). Line RG-F3, probe `m121` part B (NCBI
 /// BLAST+ 2.17.0 rc 0, each eight times): cells `h_q_aft`, `p_hits_n`, `p_swap_n`, `g_list_emb`.
-pub(super) fn line_id<'b>(
+fn line_id<'b>(
     bioseq: Bioseq<'b>,
     field: Option<DeflinesField<'b>>,
     align: &ReadAlign<'_>,
@@ -7352,7 +7369,6 @@ pub(super) fn print_object(
         sets,
         alignments,
         held: &[],
-        prefetch: read.as_ref(),
         locations: true,
         rows: RowIds::Fields(row_lookups),
         cut: inputs.hitlist,
@@ -7367,7 +7383,7 @@ pub(super) fn print_object(
         &request.queries,
         &subject_bioseqs,
         inputs.formats(),
-        Some(aligns),
+        Some((aligns, read.as_ref())),
     )?;
     if commented && !queries.iter().all(QueryEntry::found) {
         return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
@@ -7377,7 +7393,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, None, inputs.formats())?;
+    scope.replay_subjects(&aligns, read.as_ref(), None, inputs.formats())?;
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -7392,7 +7408,6 @@ pub(super) fn print_object(
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
     let prefetches = read.is_some();
     let prefetch = read
-        .as_ref()
         .map(|read| {
             prefetch_object(
                 read,
@@ -7961,17 +7976,16 @@ const UNRESOLVED_FRAME: &str =
 
 /// The Seq-aligns of an object whose lookups NCBI's scope makes in a format's order around those
 /// of its query locations ([`object_queries`], `SubjectScope::replay`): its result sets `sets`
-/// of `alignments`, the prefetch's read of them where it runs (`prefetch`), whether each result
-/// set's query location is looked up (`locations`; not at `-outfmt 17`), the Seq-ids of each
-/// Seq-align that the rows look up (`rows`), the number of subjects whose Seq-aligns they
+/// of `alignments`, whether each result set's query location is looked up (`locations`; not at
+/// `-outfmt 17`), the Seq-ids of each Seq-align that the rows look up (`rows`), the number of subjects whose Seq-aligns they
 /// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
 /// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
 /// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
 /// elsewhere), the answers that XML2/JSON's one scope keeps where the object is one of query
 /// locations among objects 2..N (`kept`, [`SubjectScope::seed`]; `None` elsewhere: one of query
-/// Bioseqs gives them to `ScopeBioseqs::replay_subjects`), and the result sets of an earlier object's held XML2/JSON report whose
-/// flush this object makes (`held`, each the Seq-aligns that its pruning reads; empty
-/// elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
+/// Bioseqs gives them to `ScopeBioseqs::replay_subjects`), and the result sets of an earlier
+/// object's held XML2/JSON report whose flush this object makes (`held`, each the Seq-aligns that
+/// its pruning reads; empty elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
 /// before the result sets of this object that join or follow it, so the rows of `held` are the
 /// first of the plan's result sets and the prefetch does not read them; and of an XML2/JSON
 /// object 2..N of query locations, the query data source of its scope (`query_bioseqs`: the
@@ -7987,7 +8001,6 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
     pub(super) alignments: &'p [V<'a>],
     pub(super) held: &'p [Vec<V<'a>>],
-    pub(super) prefetch: Option<&'p PrefetchRead<'a>>,
     pub(super) locations: bool,
     pub(super) rows: RowIds<'p>,
     pub(super) cut: u32,
@@ -7997,6 +8010,10 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) table: Option<&'p Cell<Handles>>,
     pub(super) numbered: Option<NumberedRows<'p>>,
 }
+
+/// The lookups of an object in a format's order: its Seq-aligns, with the prefetch's read of them
+/// where it runs, which only the lookups of the prefetch read.
+pub(super) type ReplayPlan<'p, 'a> = (PrefetchAligns<'p, 'a>, Option<&'p PrefetchRead<'a>>);
 
 impl PrefetchAligns<'_, '_> {
     /// Which of tied `-subject` Bioseqs the lookups of the object begun last find: in the XML,
@@ -8021,7 +8038,7 @@ pub(super) fn object_queries<'r>(
     queries: &'r Queries,
     subjects: &[Bioseq<'r>],
     format: FormatsName,
-    aligns: Option<PrefetchAligns<'_, 'r>>,
+    aligns: Option<ReplayPlan<'_, 'r>>,
 ) -> Result<Vec<QueryEntry<'r>>> {
     match queries {
         Queries::SeqLocList(_) => match located_queries(
@@ -8090,7 +8107,7 @@ pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
-    aligns: Option<PrefetchAligns<'_, 'r>>,
+    aligns: Option<ReplayPlan<'_, 'r>>,
 ) -> Result<Located<'r>> {
     located_in(inputs, subjects, queries, false, aligns).map(|(located, _)| located)
 }
@@ -8126,7 +8143,7 @@ fn located_in<'r>(
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
     archive: bool,
-    aligns: Option<PrefetchAligns<'_, 'r>>,
+    aligns: Option<ReplayPlan<'_, 'r>>,
 ) -> Result<(Located<'r>, Option<Vec<usize>>)> {
     let ScopeInputs {
         database,
@@ -8148,7 +8165,7 @@ fn located_in<'r>(
     let refuse = |miss: SubjectMiss| refused_in(format, &miss.words());
     // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
     // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
-    let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
+    let query_bioseqs = aligns.and_then(|(aligns, _)| aligns.query_bioseqs);
     let Some((name, db)) = database else {
         // The locations up to the first that is not a whole sequence or an interval, which is
         // refused at its turn (after an earlier location that no place holds).
@@ -8167,7 +8184,7 @@ fn located_in<'r>(
         // The object's table so far, which this scope's lookups and the readers after it go on
         // with (`PrefetchAligns::table`).
         let table =
-            (aligns.and_then(|aligns| aligns.table)).map_or_else(Handles::default, Cell::take);
+            (aligns.and_then(|(aligns, _)| aligns.table)).map_or_else(Handles::default, Cell::take);
         let ranks = inputs.loaders.object_ranks();
         let mut scope = SubjectScope::new(ranks, subjects, &locations, table);
         // That scope binds no handle: its data sources read the entry's own keys alone.
@@ -8181,17 +8198,19 @@ fn located_in<'r>(
                 Some(_) => Some(&queries_hold),
                 None => None,
             },
+            // Of this replay: the object's scope is made of what it finds.
+            deflines: &RefCell::default(),
         };
         let plan = if archive { None } else { aligns.as_ref() };
         scope.tied = match plan {
-            Some(plan) => plan.tied_subjects(inputs.loaders),
+            Some((plan, _)) => plan.tied_subjects(inputs.loaders),
             None if archive => TiedSubjects::of_archive(inputs.loaders),
             // Object 1's locations looked up again (`structured`).
             None => TiedSubjects::FirstAdded,
         };
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
         // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
-        if let Some(kept) = plan.and_then(|plan| plan.kept) {
+        if let Some(kept) = plan.and_then(|(plan, _)| plan.kept) {
             scope.seed(kept);
         }
         let answers = scope.replay(held, plan, &locations, format)?;
@@ -8313,30 +8332,43 @@ pub(super) type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
 /// first, finds for an id (`queries_hold`, with its entry and the handles' unpacked accessions
 /// now: `ScopeBioseqs::query_bioseqs_holding`); `None` for query locations, whose Bioseqs the
 /// query data source does not hold, and for the readers after the replay, which ask the queries
-/// themselves first.
+/// themselves first; and the definition lines that the walks of these Bioseqs found so far
+/// (`deflines`).
 #[derive(Clone, Copy)]
 struct ScopeHeld<'h, 'r> {
     subjects: &'h [Bioseq<'r>],
     queries: &'h [QueryEntry<'r>],
     queries_hold: Option<&'h dyn Fn(&IdEntry, &ParsedSeqId, NameBlockers<'_>) -> Option<Finds>>,
+    deflines: &'h RefCell<DeflinesHeld<'r>>,
 }
 
 impl<'r> ScopeHeld<'_, 'r> {
-    /// The Bioseq that the lookup `answer` ([`SubjectScope::find_after_queries`]) found: `None`
-    /// for none, `Some(None)` for several (which the report refuses).
+    /// The Bioseq that the lookup `answer` ([`SubjectScope::find_after_queries`]) found, with its
+    /// place: `None` for none, `Some(None)` for several (which the report refuses).
     fn bioseq_of(
         self,
         answer: std::result::Result<ScopeAnswer, Finds>,
-    ) -> Option<Option<Bioseq<'r>>> {
+    ) -> Option<Option<(Bioseq<'r>, SubjectSource)>> {
         match answer {
-            Err(Finds::One(query)) => Some(self.queries[query].bioseq()),
+            Err(Finds::One(query)) => {
+                let bioseq = self.queries[query].bioseq();
+                Some(bioseq.map(|bioseq| (bioseq, SubjectSource::Query(query))))
+            }
             Ok(answer) => match answer.or_else(SubjectMiss::taken) {
-                Ok(Some(Finds::One(at))) => Some(Some(self.subjects[at])),
+                Ok(Some(Finds::One(at))) => {
+                    Some(Some((self.subjects[at], SubjectSource::Bioseq(at))))
+                }
                 Ok(Some(Finds::Several)) => Some(None),
                 Ok(None) | Err(_) => None,
             },
             Err(Finds::Several) => Some(None),
         }
+    }
+
+    /// [`ScopeBioseqs::deflines_field`] of the Bioseq of `source` ([`Self::bioseq_of`]), of the
+    /// one walk of it.
+    fn deflines_field(self, source: &SubjectSource) -> Option<DeflinesField<'r>> {
+        (self.deflines.borrow_mut()).field((self.queries, self.subjects), source)
     }
 }
 
@@ -8701,6 +8733,10 @@ fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
     bioseq_titles(bioseq, &ids).is_ok_and(|titles| titles.title(false).is_err())
 }
 
+/// A Bioseq of the request and its definition lines, where it has some of its own
+/// (`ScopeBioseqs::deflines_field`).
+type LinedBioseq<'r> = (Bioseq<'r>, Option<DeflinesField<'r>>);
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:932-976, 996-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1050-1056
 /// What the organism report's step of an HSP asks besides the HSP's Bioseq and list
@@ -8742,8 +8778,9 @@ impl TaxSteps {
             .or_insert_with(|| (self.taxdb.as_ref()).is_some_and(|taxdb| taxdb.names(taxid)))
     }
 
-    /// Whether NCBI's step of the HSP `align`, whose lookup found the request Bioseq `bioseq`
-    /// (`None`: several, which the report refuses), ends without an exception, so that its subject
+    /// Whether NCBI's step of the HSP `align`, whose lookup found the request Bioseq of `found`,
+    /// with its definition lines (`ScopeBioseqs::deflines_field`; `None`: several Bioseqs, which
+    /// the report refuses), ends without an exception, so that its subject
     /// id becomes `previousId`. The step walks the definition lines that the Bioseq carries
     /// (`ExtractBlastDefline`): each line needs a Seq-id, and a "use this seqid" list of the
     /// Seq-align that converts up to the string that names the line; a line that the list keeps
@@ -8756,19 +8793,20 @@ impl TaxSteps {
     /// `m121` (NCBI BLAST+ 2.17.0 rc 0, each twice; `wkfl3_Oc1`'s Seq-aligns, the first
     /// Bioseq with lines): cells `Dh`, `Dt`, `Xh`, `Dn`, `De`, `Duh_l`, `Du_no` end where the
     /// database names the taxid shown, `Du`, `Dhu`, `Dhu_l`, `Dhs`, `Dbad`, `Xt` in no database.
-    fn ends(&self, bioseq: Option<Bioseq<'_>>, align: &ReadAlign<'_>) -> bool {
-        use crate::writedb::deflines::{decode_request_deflines, request_deflines_field};
-        let Some(bioseq) = bioseq else {
+    fn ends(&self, found: Option<LinedBioseq<'_>>, align: &ReadAlign<'_>) -> bool {
+        let Some((bioseq, field)) = found else {
             return self.names(0);
         };
         let shown =
             |titled: bool, taxid: i32| self.names(taxid) && (titled || !tax_title_throws(bioseq));
-        let lines = match request_deflines_field(bioseq.value().value) {
+        let lines = match field {
             None => return shown(false, 0),
-            Some(field) => match field.and_then(decode_request_deflines) {
-                Ok(set) => set.deflines,
-                Err(_) => return false,
-            },
+            Some(field) => {
+                match field.and_then(crate::writedb::deflines::decode_request_deflines) {
+                    Ok(set) => set.deflines,
+                    Err(_) => return false,
+                }
+            }
         };
         if lines.is_empty() {
             return shown(false, 0);
@@ -8826,10 +8864,10 @@ impl<'t, 'a, T: Copy> PreviousTaxId<'t, 'a, T> {
         &mut self,
         id: &'a ParsedSeqId,
         held: T,
-        found: Option<Option<Bioseq<'_>>>,
+        found: Option<Option<LinedBioseq<'_>>>,
         align: &ReadAlign<'_>,
     ) {
-        if found.is_some_and(|bioseq| self.steps.ends(bioseq, align)) {
+        if found.is_some_and(|found| self.steps.ends(found, align)) {
             self.previous = Some((id, held));
         }
     }
@@ -9210,25 +9248,26 @@ impl SubjectScope {
     fn replay(
         &mut self,
         held: ScopeHeld<'_, '_>,
-        plan: Option<&PrefetchAligns<'_, '_>>,
+        plan: Option<&ReplayPlan<'_, '_>>,
         locations: &[&ParsedSeqId],
         format: FormatsName,
     ) -> Result<Vec<ScopeAnswer>> {
-        let Some(plan) = plan else {
+        let Some((plan, read)) = plan else {
             return Ok((locations.iter()).map(|id| self.find(held, id)).collect());
         };
-        self.replay_prefetch(held, plan, format)?;
+        self.replay_prefetch(held, (plan, *read), format)?;
         Ok(self.replay_rows(held, plan, locations))
     }
 
-    /// The first step of [`Self::replay`], the prefetch's lookups: the one that can refuse.
+    /// The first step of [`Self::replay`], the lookups of the prefetch, which read its `read`:
+    /// the one that can refuse.
     fn replay_prefetch(
         &mut self,
         held: ScopeHeld<'_, '_>,
-        plan: &PrefetchAligns<'_, '_>,
+        (plan, read): (&PrefetchAligns<'_, '_>, Option<&PrefetchRead<'_>>),
         format: FormatsName,
     ) -> Result<()> {
-        if let Some(firsts) = plan.prefetch.and_then(PrefetchRead::firsts) {
+        if let Some(firsts) = read.and_then(PrefetchRead::firsts) {
             if let Some(handles) = &mut self.handles {
                 handles.add_ids(firsts.iter().map(|&(_, id)| id));
             }
@@ -9280,7 +9319,7 @@ impl SubjectScope {
         }
         let mut header = plan.headers;
         for at in 0..locations.len().max(plan.sets.len()) {
-            // The lookups of the result set `at` (`kept_before`; the prefetch's are turn 0).
+            // The lookups of the result set `at` (`KeptAnswers::keep_from`; the prefetch's: turn 0).
             self.turn = u32::try_from(at).map_or(u32::MAX, |at| at.saturating_add(1));
             if let Some(location) = locations.get(at).filter(|_| plan.locations) {
                 answers.push(self.find(held, location));
@@ -9403,7 +9442,9 @@ impl SubjectScope {
             if previous.skipped(id).is_some() {
                 continue;
             }
-            let found = held.bioseq_of(self.find_after_queries(held, id));
+            let found = held
+                .bioseq_of(self.find_after_queries(held, id))
+                .map(|found| found.map(|(bioseq, source)| (bioseq, held.deflines_field(&source))));
             previous.step_ended(id, (), found, &align);
         }
         true
@@ -9456,10 +9497,7 @@ impl SubjectScope {
                 previous = Some(id);
             }
             for (id, align) in described {
-                self.line_lookups(held, id, |bioseq| {
-                    use crate::writedb::deflines::request_deflines_field;
-                    line_id(bioseq, request_deflines_field(bioseq.value().value), align)
-                });
+                self.line_lookups(held, id, align);
             }
         }
         let cut = u32::try_from(alignments).unwrap_or(u32::MAX);
@@ -9470,21 +9508,17 @@ impl SubjectScope {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588
-    /// The lookups of the description line of a hit whose subject id is `id`
-    /// (`x_GetDeflineInfo`): `id`, then, for the line's title, the id that `line` gives of the
-    /// Bioseq found ([`line_id`]), noted where it gives another answer than that Bioseq
-    /// (`shows_other`). Where that id is `id`, the second lookup is the first one's and is not made
-    /// again.
-    fn line_lookups(
-        &mut self,
-        held: ScopeHeld<'_, '_>,
-        id: &ParsedSeqId,
-        line: impl for<'b> FnOnce(Bioseq<'b>) -> Option<Cow<'b, ParsedSeqId>>,
-    ) {
-        let Some(Some(bioseq)) = held.bioseq_of(self.find_after_queries(held, id)) else {
+    /// The lookups of the description line of a hit whose subject id is `id` and whose first
+    /// Seq-align is `align` (`x_GetDeflineInfo`): `id`, then, for the line's title, the id of the
+    /// line that it shows of the Bioseq found ([`line_id`]), noted where it gives another answer
+    /// than that Bioseq (`shows_other`). Where that id is `id`, the second lookup is the first one's
+    /// and is not made again.
+    fn line_lookups(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId, align: &ReadAlign<'_>) {
+        let Some(Some((bioseq, source))) = held.bioseq_of(self.find_after_queries(held, id)) else {
             return;
         };
-        let Some(display) = line(bioseq).filter(|display| **display != *id) else {
+        let line = line_id(bioseq, held.deflines_field(&source), align);
+        let Some(display) = line.filter(|display| **display != *id) else {
             return;
         };
         let answer = self.find_after_queries(held, &display);
@@ -9492,7 +9526,7 @@ impl SubjectScope {
         // judge.
         let own = !matches!(answer, Ok(Err(_)))
             && (held.bioseq_of(answer).flatten())
-                .is_some_and(|found| found.place() == bioseq.place());
+                .is_some_and(|(found, _)| found.place() == bioseq.place());
         self.shows_other |= !own;
     }
 }
@@ -9872,13 +9906,10 @@ fn prefetch_reads<'a>(
 /// subject id of each ([`prefetch_reads`]) and the family firsts among them ([`family_firsts`],
 /// the Seq-ids that its bulk lookup asks), both of the archive's own values; `None` where one of
 /// NCBI's exceptions ends the reads, and the error of a read that LOSAT refuses. The object's
-/// driver makes it once; the replay's prefetch ([`SubjectScope::replay`], by
-/// [`PrefetchAligns::prefetch`]) and XML2/JSON's binding of the query data sources' Seq-ids
-/// (`structured.rs` `ScopeBindings::prefetch_binds`) read its family firsts, none of a read that
-/// ended, and [`prefetch_object`] reads it and ends where it ended, with its error, which it takes.
-pub(super) struct PrefetchRead<'a>(
-    std::result::Result<Option<PrefetchIds<'a>>, Cell<Option<anyhow::Error>>>,
-);
+/// driver makes it once; the replay's prefetch ([`SubjectScope::replay_prefetch`]) and
+/// XML2/JSON's binding of the query data sources' Seq-ids (`structured.rs` `ScopeBindings::prefetch_binds`) read its family firsts, none of a read that
+/// ended, and [`prefetch_object`] takes it and ends where it ended.
+pub(super) struct PrefetchRead<'a>(Result<Option<PrefetchIds<'a>>>);
 
 /// The Seq-ids of a prefetch's read that did not end.
 struct PrefetchIds<'a> {
@@ -9905,7 +9936,6 @@ impl<'a> PrefetchRead<'a> {
         prefetches(limit, sets).then(|| {
             let ids = prefetch_reads(sets, alignments, rows, format);
             let shared = rows.is_some();
-            let ids = ids.map_err(|error| Cell::new(Some(error)));
             PrefetchRead(ids.map(|ids| {
                 ids.map(|ids| {
                     let number = |at| rows.and_then(|rows| rows.prefetch_number(at));
@@ -10881,7 +10911,7 @@ fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
 /// where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the run's
 /// formats (`ObjectInputs::formats`).
 pub(super) fn prefetch_object<'db, 'r>(
-    read: &PrefetchRead<'_>,
+    read: PrefetchRead<'_>,
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
     subjects: &mut Subjects<'db>,
@@ -10893,16 +10923,14 @@ pub(super) fn prefetch_object<'db, 'r>(
     // `s_ExtractSeqidsAndRanges` makes the handles of the first subject id of each family before
     // the lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's
     // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
-    let read = (read.0.as_ref()).map_err(|error| error.take().expect("taken by the one prefetch"));
     let Some(PrefetchIds {
-        ids,
+        mut ids,
         firsts,
         shared,
-    }) = read?
+    }) = read.0?
     else {
         return Ok(PrefetchRun::THREW);
     };
-    let mut ids = Cow::Borrowed(ids.as_slice());
     scope.note_handles(firsts.iter().map(|&(_, id)| id));
     // Without a database, `GetBioseqHandles` asks NCBI's servers for a first id that no Bioseq
     // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
@@ -10950,7 +10978,7 @@ pub(super) fn prefetch_object<'db, 'r>(
                     return Ok(none);
                 }
                 let none = scope.holds_none(id, None, formats)?;
-                if *shared {
+                if shared {
                     unheld.insert(at, none);
                 }
                 Ok(none)
@@ -11030,7 +11058,7 @@ impl PrefetchRun {
 /// `unheld` (a refusal where the other handles of the run decide, `ScopeBioseqs::holds_none`) or
 /// of `flipped`, as they come in the order of `aligns`.
 fn keep_held<I: Copy, A>(
-    ids: &mut Cow<'_, [I]>,
+    ids: &mut Vec<I>,
     aligns: impl IntoIterator<Item = A>,
     mut unheld: impl FnMut(I) -> Result<bool>,
     mut flipped: impl FnMut(&A) -> Result<bool>,
@@ -11039,17 +11067,13 @@ fn keep_held<I: Copy, A>(
     for (at, align) in aligns.into_iter().enumerate() {
         let id = ids[at];
         if !unheld(id)? {
-            if kept != at {
-                ids.to_mut()[kept] = id;
-            }
+            ids[kept] = id;
             kept += 1;
         } else if flipped(&align)? {
             return Ok(false);
         }
     }
-    if kept < ids.len() {
-        ids.to_mut().truncate(kept);
-    }
+    ids.truncate(kept);
     Ok(true)
 }
 

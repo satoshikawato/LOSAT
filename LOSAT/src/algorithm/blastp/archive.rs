@@ -423,7 +423,7 @@ pub(crate) fn write_blastp_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            warnings.archive_post_sink(),
+            &mut *warnings.sink,
         )
     })
 }

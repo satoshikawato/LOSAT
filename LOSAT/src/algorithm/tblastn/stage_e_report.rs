@@ -964,7 +964,15 @@ pub(super) fn render(
                 formatting.report_sort(),
                 report_counts.num_alignments,
                 |_| crate::report::pairwise::SectionRows::Tblastn,
-                (rows, &titles, shown.parsed_subjects()),
+                (
+                    rows,
+                    &titles,
+                    shown.parsed_subjects(),
+                    match shown {
+                        ShownSubjects::Fasta { .. } => None,
+                        ShownSubjects::Database { reported, .. } => Some(&reported.loads),
+                    },
+                ),
                 |q_idx| query_records[q_idx].seq_loc_believed(),
                 program,
             )?;

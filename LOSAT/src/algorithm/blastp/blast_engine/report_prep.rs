@@ -874,7 +874,9 @@ pub(super) fn pairwise_read_order(
             |(hit, seqalign_num_ident)| {
                 crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
             },
-            crate::report::db_subject::rank_search_joins(parsed),
+            crate::report::db_subject::read_joins(|at: u32| {
+                parsed.get(at as usize).and_then(Option::as_deref)
+            }),
             crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
             reading,
             false,

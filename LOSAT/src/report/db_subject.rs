@@ -8297,21 +8297,17 @@ pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     }
 }
 
-// No NCBI counterpart: NCBI reads its hits as it writes them; LOSAT models a pairwise report's
-// reads before the rows exist, and this is the one owner of the joins of a search's models and
-// writers.
-/// The two joins of a search's subjects that its pairwise report makes and that every model of
-/// the report's reads makes as it does (`QueryGroup::read_order`, `QueryGroup::sorted`,
-/// `writer_reads`; each program's `pairwise_read_order`, for the loads of a database's subjects
-/// and the reads of the `-subject` records, `SeqAlignReads::of_batch`; the described subjects;
-/// the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the keys whose subjects
-/// with parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): before the
-/// sort, a subject joins the hit before as the writer shows it (`joins_in_hit`: two `-subject`
-/// records whose Seq-align ids match, line DBID item s7sort; copies of one database record); in
-/// the reread after it, a subject whose Seq-align id matches continues the hit before
-/// (`rejoins_in_hit`: for `-subject` records the same join, for database sequences also two that
-/// are no copies of one record, line WQA item D63-sh1).
-pub fn search_joins<'p, P>(
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+/// The joins (before a sort, and in the reread after it) of the models of what a pairwise report
+/// reads (each program's `pairwise_read_order`, for the loads of a database's subjects and the
+/// reads of the `-subject` records, `SeqAlignReads::of_batch`), of the keys whose subjects with
+/// parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): both NCBI's, by the
+/// Seq-align ids alone (`rejoins_in_hit`). The writer joins two database sequences before the sort
+/// only where they are copies of one record (`rank_search_joins`); a model that parted others
+/// there would load the second one's id at a description line that NCBI does not write, before
+/// the alignments load the first one's again. Which record the loads give each of them decides
+/// after that whether the writer joins them too (`common::database::refuse_joined_hits`).
+pub fn read_joins<'p, P>(
     parsed: P,
 ) -> (
     impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
@@ -8320,27 +8316,39 @@ pub fn search_joins<'p, P>(
 where
     P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
 {
-    (
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
-            _ => false,
-        },
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
-            _ => false,
-        },
-    )
+    let joins = move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+        (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+        _ => false,
+    };
+    (joins, joins)
 }
 
-/// `search_joins` of the subjects of ranks (or subject indices) of `parsed` (the subjects with
-/// parsed Seq-ids).
+// No NCBI counterpart: LOSAT's writers join before the sort only what they can show in one hit.
+/// The two joins of a search's subjects that its pairwise report makes (`QueryGroup::sorted`; the
+/// described subjects; the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the
+/// subjects of ranks (or subject indices) of `parsed` (the records that the report writes; one
+/// without parsed Seq-ids joins nothing): before the sort, a subject joins the hit before as the
+/// writer shows it (`joins_in_hit`: two `-subject` records whose Seq-align ids match, line DBID
+/// item s7sort; copies of one database record); in the reread after it, a subject whose Seq-align
+/// id matches continues the hit before (`rejoins_in_hit`: for `-subject` records the same join, for
+/// database sequences also two that are no copies of one record, line WQA item D63-sh1).
 pub fn rank_search_joins(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
 ) -> (
     impl Fn(u32, u32) -> bool + Copy + '_,
     impl Fn(u32, u32) -> bool + Copy + '_,
 ) {
-    search_joins(move |at: u32| parsed.get(at as usize).and_then(Option::as_deref))
+    let subject = move |at: u32| parsed.get(at as usize).and_then(Option::as_deref);
+    (
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+            _ => false,
+        },
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+            _ => false,
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
@@ -13486,17 +13494,19 @@ impl HitLoads {
                         }
                     }
                 }
-                (Some(Read::Shown(shown)), Some((&first, copies))) => {
-                    self.show(first, shown);
-                    self.note_shown(first, shown, loaded);
+                (Some(Read::Shown(shown)), Some((&first, _))) => {
+                    // A copy's Seq-align id is the same, by which the scope gives the same Bioseq.
+                    for &key in keys.iter() {
+                        self.show(key, shown);
+                        self.note_shown(key, shown, loaded);
+                    }
                     if let Some(&line) = titles.borrow().get(&lead) {
                         self.note_described(first, line.map(Described::Line));
                     }
                     if threw.borrow().contains(&lead) {
                         self.note_described(first, Some(Described::Thrown));
                     }
-                    loaded.insert(first);
-                    counted.extend(copies);
+                    loaded.extend(keys.iter().copied());
                 }
                 (Some(Read::Loads(answer)), Some((&first, copies))) => {
                     if let Some(subject) = parsed(first) {
@@ -13507,6 +13517,24 @@ impl HitLoads {
                 }
                 (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
                 _ => passed.extend(keys.iter().copied()),
+            }
+        }
+        // The later leads of a hit whose description line is written and whose alignments are not
+        // are never read. The line is the first one's, so they take that one's record, by which
+        // the writer joins them to it (`rank_search_joins`).
+        for &hit in reads.described.iter().filter(|&&hit| hit >= reads.aligned) {
+            let shown = match (state.borrow()[hit], first(hit)) {
+                (Some(Read::Shown(shown)), _) => Some(shown),
+                (Some(Read::Loads(_)), Some(subject)) => subject
+                    .database_sequence()
+                    .map(|own| ShownInstead::unlined(Some(own), ShownBy::Order)),
+                _ => None,
+            };
+            let Some(shown) = shown else { continue };
+            for &key in reads.hits[hit].iter().skip(leads[hit].len()) {
+                self.show(key, shown);
+                self.note_shown(key, shown, loaded);
+                loaded.insert(key);
             }
         }
     }

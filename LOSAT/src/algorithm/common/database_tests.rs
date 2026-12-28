@@ -747,7 +747,10 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         refuse_joined_hits(
             0,
             order.iter().map(|&ordinal| ordinal as usize),
-            |ordinal| Some((ordinal as u32, s.get(ordinal)?)),
+            (
+                |ordinal| Some((ordinal as u32, s.get(ordinal)?)),
+                |ordinal| s.get(ordinal),
+            ),
             || Ok(sorted),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
@@ -778,7 +781,10 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     let error = refuse_joined_hits(
         1,
         pair.iter().flatten().map(|&(ordinal, _)| ordinal as usize),
-        |ordinal| Some((ordinal as u32, f.get(ordinal)?)),
+        (
+            |ordinal| Some((ordinal as u32, f.get(ordinal)?)),
+            |ordinal| f.get(ordinal),
+        ),
         || Ok(None),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
@@ -847,7 +853,7 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
     assert!(blank.scope_finds_none_of_other() && unmatched.scope_finds_none_of_other());
     // The hits of the hit list in its order, each named by its place in `hits`; `sorted`: the
     // places in the order of the pairwise report's sort, read again as hits as the writer and the
-    // models read them (`QueryGroup::read_order` with the joins of `search_joins`).
+    // models read them (`QueryGroup::read_order` with the joins of `read_joins`).
     let refuse = |hits: &[(u32, &ParsedSubject)], sorted: Option<&[usize]>| {
         let sorted = sorted.map(|order| crate::report::db_subject::PairwiseReads {
             hits: order
@@ -860,7 +866,10 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
         refuse_joined_hits(
             0,
             0..hits.len(),
-            |place| hits.get(place).copied(),
+            (
+                |place| hits.get(place).copied(),
+                |place| hits.get(place).map(|&(_, subject)| subject),
+            ),
             || Ok(sorted),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
@@ -913,7 +922,10 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
         refuse_joined_hits(
             0,
             0..full.len(),
-            |place| full.get(place).copied(),
+            (
+                |place| full.get(place).copied(),
+                |place| full.get(place).map(|&(_, subject)| subject),
+            ),
             || -> Result<Option<crate::report::db_subject::PairwiseReads>> {
                 panic!("an order built for a hit list without an empty handle")
             },

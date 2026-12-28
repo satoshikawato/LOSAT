@@ -728,7 +728,7 @@ pub(crate) fn read_ordinals(
 /// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
 /// of the rows' hits as the writer reads them, `reading`; a subject with parsed Seq-ids, `parsed`
 /// of its key, joins the hit before as the writer joins it before the sort and in the reread after
-/// it, `db_subject::search_joins`; the
+/// it, `db_subject::read_joins`; the
 /// rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
 /// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
 /// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
@@ -744,7 +744,7 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
         |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
-        crate::report::db_subject::search_joins(&parsed),
+        crate::report::db_subject::read_joins(&parsed),
         crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         true,
@@ -1777,7 +1777,10 @@ pub(crate) fn reported_subjects(
             shared::refuse_joined_hits(
                 q_idx as usize,
                 ranks.iter().map(|&rank| rank as usize),
-                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                (
+                    |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                    |rank: usize| titled_parsed(titles, *ordinals.get(rank)? as usize),
+                ),
                 sorted,
                 database.db.oid_map(),
                 database.program,

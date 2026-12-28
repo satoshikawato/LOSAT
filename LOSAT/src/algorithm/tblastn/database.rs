@@ -1764,7 +1764,7 @@ pub(super) fn after_throw(
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
 /// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
 /// a key, which joins the hit before as the writer joins it before the sort and in the reread
-/// after it, `db_subject::search_joins`): the one model of those reads, for the loads of a
+/// after it, `db_subject::read_joins`): the one model of those reads, for the loads of a
 /// database's subjects and the reads of the `-subject` records
 /// (`tblastn_app::refuse_parsed_records`).
 pub(super) fn pairwise_read_order<'l, 'p>(
@@ -1795,7 +1795,7 @@ pub(super) fn pairwise_read_order<'l, 'p>(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         hits,
         |scores| *scores,
-        crate::report::db_subject::search_joins(|key: u32| parsed(key as usize)),
+        crate::report::db_subject::read_joins(|key: u32| parsed(key as usize)),
         crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
@@ -2071,7 +2071,13 @@ pub(super) fn reported_subjects(
             shared::refuse_joined_hits(
                 query,
                 lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
-                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                (
+                    |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                    |rank: usize| match titles.get(ordinals.get(rank)?) {
+                        Some(ReportedHeader::Parsed(own)) => Some(own.as_ref()),
+                        _ => None,
+                    },
+                ),
                 sorted,
                 database.db.oid_map(),
                 PROGRAM,

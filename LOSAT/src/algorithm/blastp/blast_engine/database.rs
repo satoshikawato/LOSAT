@@ -6274,10 +6274,13 @@ impl ListedTitles<'_> {
                     hit_list.hsplist_array[..count]
                         .iter()
                         .map(|hsp_list| hsp_list.oid as usize),
-                    |rank| {
-                        self.parsed_subject(rank)
-                            .map(|subject| (self.listed.ordinals[rank], subject))
-                    },
+                    (
+                        |rank| {
+                            self.parsed_subject(rank)
+                                .map(|subject| (self.listed.ordinals[rank], subject))
+                        },
+                        |rank| self.parsed_subject(rank),
+                    ),
                     || Ok(sorted(query)),
                     self.oids,
                     self.program,

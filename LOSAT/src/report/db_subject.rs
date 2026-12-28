@@ -155,26 +155,28 @@ enum ListedBy {
     HeadingAndDescription,
 }
 
-/// The data loader's build of a subject's own Bioseq, with whether the lookup of deltablast's
-/// domain database (`-show_domain_hits`), asked before `-db`'s, gives a length for the Seq-align
-/// id, whose load throws ([`ParsedSubject::length_by_domain`]). The two do not depend on each
-/// other (`-db`'s lookup can throw where the own build would not); one value holds both, so that
-/// a subject takes no more bytes.
+/// Whether the data loader's build of the Bioseq by the Seq-align id throws (the subject's own;
+/// after [`ParsedSubject::thrown_by_domain`], that of the domain database's sequence), with
+/// whether [`ParsedSubject::length_by_domain`] noted that deltablast's domain database
+/// (`-show_domain_hits`) gives the length where `-db`'s throw stays. Without the note a build's
+/// throw keeps its length too ([`ParsedSubject::throw_keeps_length`]), which can be the domain
+/// database's. The two do not depend on each other; one value holds both, so that a subject takes
+/// no more bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum OwnBuild {
     /// It does not throw.
     #[default]
     Built,
-    /// It does not throw, and the domain database gives the length.
+    /// It does not throw, and the domain database's length is noted.
     BuiltDomainLength,
     /// It throws.
     Throws,
-    /// It throws, and the domain database gives the length.
+    /// It throws, and the domain database's length is noted.
     ThrowsDomainLength,
 }
 
 impl OwnBuild {
-    /// The build that throws where `throws`, without a length of the domain database.
+    /// The build that throws where `throws`, without a note of the length.
     fn throwing(throws: bool) -> Self {
         if throws {
             Self::Throws
@@ -188,12 +190,12 @@ impl OwnBuild {
         matches!(self, Self::Throws | Self::ThrowsDomainLength)
     }
 
-    /// Whether the domain database gives the length.
+    /// Whether the domain database's length is noted.
     fn domain_length(self) -> bool {
         matches!(self, Self::BuiltDomainLength | Self::ThrowsDomainLength)
     }
 
-    /// The same build, with the length of the domain database.
+    /// The same build, with the note of the domain database's length.
     fn with_domain_length(self) -> Self {
         if self.throws() {
             Self::ThrowsDomainLength

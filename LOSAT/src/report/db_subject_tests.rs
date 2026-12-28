@@ -4722,7 +4722,8 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     assert_eq!(sseq_loads.load(0), HitLoad::Throws);
     assert!(sseq_loads.stops_report(0));
     assert_eq!(sseq_loads.load(1), HitLoad::Unread);
-    // Precedence: `FoundInstead::Failed` (SeqidToOid failure) supersedes `load_throws`.
+    // Precedence: `FoundInstead::Failed` (SeqidToOid failure) supersedes the own build's throw
+    // (`own_build`).
     let both = one_line
         .clone()
         .found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(

@@ -183,8 +183,8 @@ pub(crate) type QueryCoverage =
 
 /// What the rows of one list of a query's hit list show for `qcovs` and `qcovus`
 /// (`list_coverages`): the coverages in percent of the list's group, -1 (`N/A`) for a score
-/// that NCBI does not compute for the report (`InsertedScores`), a group that covers no letter, or a list whose rows forget
-/// the group's coverages (`SubjectCoverage::Unset`).
+/// that NCBI does not compute for the report (`InsertedScores`), a group that covers no letter,
+/// or a list whose rows forget the group's coverages (`SubjectCoverage::Unset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ListCoverage {
     pub qcovs: i32,
@@ -541,6 +541,8 @@ pub(crate) struct TabularLines<'t, 'a> {
     buf: Vec<u8>,
     query_row: Vec<u8>,
     subject_row: Vec<u8>,
+    /// The buffer of `query_coverage`.
+    query_ranges: Vec<(u64, u64)>,
 }
 
 impl<'t, 'a> TabularLines<'t, 'a> {

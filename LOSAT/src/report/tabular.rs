@@ -6,8 +6,8 @@
 //! the rows.
 //!
 //! `TabularSpec::of_app` returns `None` for the default reports (outfmt 6 and 7 with the `std`
-//! fields and a tab): BLASTX writes them here too (`TabularSpec::std`), the other programs with
-//! their own writers.
+//! fields and a tab; for blastn, whose text also names no score, `InsertedScores`): BLASTX writes
+//! them here too (`TabularSpec::std`), the other programs with their own writers.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
 
@@ -476,7 +476,9 @@ impl TabularSpec {
     /// The tabular report of `format` with the custom specification of `choice` as the formatter
     /// of `app`'s application writes it, or `None` for a format that is not tabular and for the
     /// default outfmt 6 and 7 (the `std` fields and a tab), which BLASTX writes with `std`'s spec
-    /// and the other programs with their own writers. The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
+    /// and the other programs with their own writers. For blastn a text that names a score
+    /// (`std -qcovs`, `InsertedScores`) is not the default: the score can throw there
+    /// (`Dense-seg` rows alone, so in no other program). The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
     /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
     /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
     /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
@@ -504,7 +506,12 @@ impl TabularSpec {
             | RequestKind::PsiTblastn
             | RequestKind::Tblastx => &choice.delimiter,
         };
-        Self::of_fields(format, &choice.spec, delimiter)
+        Self::of_fields(
+            format,
+            &choice.spec,
+            delimiter,
+            matches!(app, RequestKind::Blastn),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:425
@@ -524,13 +531,19 @@ impl TabularSpec {
             return None;
         }
         Some(
-            Self::of_fields(format, &choice.spec, &choice.delimiter)
+            Self::of_fields(format, &choice.spec, &choice.delimiter, false)
                 .unwrap_or_else(|| Self::std(format == ReportFormat::TabularWithComments).clone()),
         )
     }
 
     /// [`TabularSpec::of_app`] with the delimiter `delimiter` (empty: the format's own).
-    fn of_fields(format: ReportFormat, spec: &[u8], delimiter: &[u8]) -> Option<Self> {
+    /// `scores_throw`: a text that names a score is not the default report.
+    fn of_fields(
+        format: ReportFormat,
+        spec: &[u8],
+        delimiter: &[u8],
+        scores_throw: bool,
+    ) -> Option<Self> {
         let (kind, default_delimiter): (_, &[u8]) = match format {
             ReportFormat::Tabular => (TabularKind::Tabular, b"\t"),
             ReportFormat::TabularWithComments => (TabularKind::Commented, b"\t"),
@@ -558,7 +571,7 @@ impl TabularSpec {
         let default_report = matches!(kind, TabularKind::Tabular | TabularKind::Commented)
             && fields == STD_FIELDS
             && delimiter == b"\t"
-            && !scores.any();
+            && !(scores_throw && scores.any());
         (!default_report).then_some(TabularSpec {
             kind,
             fields,

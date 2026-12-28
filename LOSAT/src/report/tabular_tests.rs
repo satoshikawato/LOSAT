@@ -2787,16 +2787,20 @@ fn row_counts_equal_the_loop_they_replaced() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:815-825
 // The scores follow the field list's text, not its fields: a token that names no field or takes
-// one away computes the score that no row shows, and such a list is not the default report.
+// one away computes the score that no row shows, and such a list is not blastn's default report.
+// In the other programs no score throws, and the `std` fields stay the default report.
 #[test]
 fn the_inserted_scores_follow_the_text_of_the_field_list() {
-    let of = |text: &str| {
-        TabularSpec::of_fields(
-            crate::blastinput::app::ReportFormat::Tabular,
-            text.as_bytes(),
-            b"",
-        )
+    use crate::report::archive::options::RequestKind;
+    let of_app = |text: &str, app: RequestKind| {
+        let choice = FormatChoice {
+            number: 6,
+            spec: text.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        TabularSpec::of_app(ReportFormat::Tabular, &choice, app)
     };
+    let of = |text: &str| of_app(text, RequestKind::Blastn);
     for (text, qcovs, qcovus, joins) in [
         ("qseqid qcovs", true, false, true),
         ("qseqid qcovus", false, true, true),
@@ -2812,4 +2816,13 @@ fn the_inserted_scores_follow_the_text_of_the_field_list() {
     }
     assert_eq!(of("std"), None);
     assert_eq!(of(""), None);
+    for app in [
+        RequestKind::Blastp,
+        RequestKind::Blastx,
+        RequestKind::Tblastn,
+        RequestKind::Tblastx,
+        RequestKind::Psiblast,
+    ] {
+        assert_eq!(of_app("std -qcovs", app), None);
+    }
 }

@@ -2199,7 +2199,7 @@ fn parse_ncbi_bool(value: &OsStr) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
+fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
     if !path.as_os_str().is_empty() && !out.contains(&path) {
         out.push(path);
     }

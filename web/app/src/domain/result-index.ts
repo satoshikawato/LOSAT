@@ -275,9 +275,10 @@ export interface FilteredQuery {
 
 /**
  * Applies the HSP filters to one query. `scores` are the E values and bit scores that the
- * filters compare: the ones that the rows show (shownScores). `subjectIds(sIdx)` gives the
- * texts that the text filter searches: the subject's ID in the record table and its outfmt 6
- * `sseqid`.
+ * filters compare: the ones that the rows show (shownScores). `subjectIds(subject)` gives the
+ * texts that the text filter searches, only names that the results show for the subject: its
+ * outfmt 6 `sseqid` and, for a record of the run's subject input, the record's name (`recordName`:
+ * `Subject_N` for a record without an ID). A database's subject has its `sseqid` alone.
  */
 export function filterQuery(
   query: Pick<RoundGroup, 'subjects'>,

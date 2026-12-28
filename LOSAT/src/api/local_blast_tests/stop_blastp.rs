@@ -4,6 +4,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1580-1583
 
+use std::io::Write;
 use std::path::Path;
 
 use super::stop_support::{stop_everywhere, watched, Case};
@@ -108,7 +109,8 @@ fn a_stop_between_query_blocks_cuts_the_report() {
                 let written = |signal: &StopSignal| {
                     let mut report = Vec::new();
                     let inputs = case.inputs().stop(signal);
-                    let formats = &mut [(outfmt, &mut report)];
+                    let formats: &mut [(&str, &mut (dyn Write + Send))] =
+                        &mut [(outfmt, &mut report)];
                     let result = run(search, inputs, formats, &mut Vec::new());
                     (result, report)
                 };

@@ -89,7 +89,7 @@ impl Signal {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571, 851
-// NCBI: `if (interrupt_search && (*interrupt_search)(progress_info) == TRUE)`
+// NCBI's engine tests that the caller gave `interrupt_search` and that it answers TRUE.
 /// What the engine holds of its call's signal: the one owner of a look at it. `NONE` is NCBI's
 /// NULL callback (the command line, LOSAT Web, a library call without a signal).
 ///

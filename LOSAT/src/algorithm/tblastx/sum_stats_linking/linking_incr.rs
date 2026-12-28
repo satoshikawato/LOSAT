@@ -950,7 +950,7 @@ fn link_group<'g, K: LinkKey>(
     while remaining > 0 {
         // A group of a long subject takes seconds: a look every 256 rounds.
         turn = turn.wrapping_add(1);
-        if turn % 256 == 0 && stop.asked() {
+        if turn.is_multiple_of(256) && stop.asked() {
             break;
         }
         let round = LinkRounds {

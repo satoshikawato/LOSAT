@@ -49,6 +49,13 @@ pub(super) struct LogFeed {
     apart: FxHashMap<AccessionKey, FxHashSet<Vec<u8>>>,
 }
 
+impl LogFeed {
+    /// Whether the caller tells the log the run's reports.
+    pub(super) fn is_told(&self) -> bool {
+        !self.reports.is_empty()
+    }
+}
+
 /// The results of a batch, or of one round of it, as its reports have them
 /// ([`QueryScopes::tell_reports`]).
 pub(crate) struct ToldResults<'t> {

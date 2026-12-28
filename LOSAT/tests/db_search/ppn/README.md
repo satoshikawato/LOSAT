@@ -187,3 +187,5 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   180 and twenty-four `AT`, and `gb|KCW91005.2|`, its first 240, for the `-subject` records of `sn_archlist.fna`: the last two
   queries and `gb|KCW91005|`, `lcl|a`'s bases; `archlistctl` (`qn_archlistctl.fna`, `sn_archlistctl.fna`) with the `AT` on
   `gb|KCW91005.2|` instead.
+- Added 2026-12-29 (review RVS2, fuzz case v1 376), for the sequence `gb|KCW91004|` of `kb12c/kcn`: `dustweak`
+  (`qn_dustweak.fna`) `gb|KCW91004.1|`, its bases 1-300 and twenty-four `AT`, and `gb|KCW91004.1|KCNA`, its bases 1-240.

@@ -613,6 +613,11 @@ impl<'f> AccessionForm<'f> {
         (0, self.accession.to_vec())
     }
 
+    /// The accession without case, and its version.
+    pub(crate) fn accession_version(&self) -> (&'f [u8], Option<i32>) {
+        (self.accession, self.version)
+    }
+
     /// Whether the handle packs (`m_Packed`), so that its form keeps no alternative.
     pub(crate) fn packs(&self) -> bool {
         self.alternative.is_none()

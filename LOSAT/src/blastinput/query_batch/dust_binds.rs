@@ -173,6 +173,25 @@ pub(super) fn note_unfollowed(
     }
 }
 
+/// The accessions that the records of `scope` have in several versions.
+fn several_versions(scope: &QueryScope) -> FxHashSet<AccessionKey> {
+    let mut versions: FxHashMap<&[u8], Option<i32>> = FxHashMap::default();
+    let mut several = FxHashSet::default();
+    if !scope.index.shares_kinds() {
+        return several;
+    }
+    for (_, form) in scope.handles.each() {
+        let Some(id) = AccessionForm::of(form) else {
+            continue;
+        };
+        let (accession, version) = id.accession_version();
+        if version.is_some() && *versions.entry(accession).or_insert(version) != version {
+            several.insert(id.accession_key());
+        }
+    }
+    several
+}
+
 impl QueryScopes {
     /// Whether the log of the scopes follows the batches: a scope of the run that no read before
     /// the search filled.
@@ -247,7 +266,14 @@ impl QueryScopes {
         for taken in masked {
             log.ask_synonyms(taken);
         }
-        log.take_asked();
+        // Their warnings go with those of the batch's reports, where they are told.
+        if !self
+            .log_feed
+            .as_deref()
+            .is_some_and(super::scope_feed::LogFeed::is_told)
+        {
+            log.take_asked();
+        }
     }
 
     /// The log covers the accessions of the handles `met`, which a count met in another form in a
@@ -559,7 +585,10 @@ impl QueryScopes {
             match lines.filter(|_| !asked.unexplained) {
                 Some(lines) if !asks.archive || texts.exact(&failed) => Some((walked, lines)),
                 _ => {
-                    counted.refuse_dusted(place.unwrap_or(0), records);
+                    match (place, walked.warned) {
+                        (None, Some(place)) => counted.refuse_warned(place, records),
+                        _ => counted.refuse_dusted(place.unwrap_or(0), records),
+                    }
                     None
                 }
             }
@@ -590,7 +619,7 @@ impl QueryScopes {
     /// of one batch, a sequence loaded for an earlier batch may make it too: its info outlives the
     /// scope (the run's scope is followed from its first batch then, `with_whole_run_of`).
     fn of_several_versions(
-        &self,
+        &mut self,
         counted: &CountedBatch,
         records: &[FastaRecord],
         asks: &DustAsks<'_>,
@@ -615,6 +644,11 @@ impl QueryScopes {
         {
             return several;
         }
+        if earlier.is_some() && self.versions_before.is_none() {
+            self.versions_before = Some(several_versions(&self.adding));
+        }
+        let before = self.versions_before.as_ref();
+        let earlier = (self.span == QueryScopeSpan::Run).then_some(&self.adding);
         let mut versions: FxHashMap<AccessionKey, Option<i32>> = FxHashMap::default();
         let mut form = Vec::new();
         for id in (records.iter().filter_map(FastaRecord::believed)).flat_map(|ids| &ids.ids) {
@@ -626,8 +660,15 @@ impl QueryScopes {
             let Some(accession) = AccessionForm::of(&form).map(|form| form.accession_key()) else {
                 continue;
             };
+            // Else the accession's first record of the scope has this version where it is the first
+            // of the id's own key too: another version came as such a one here.
             let held = earlier.is_some_and(|scope| {
-                version_key(id, true).is_some_and(|key| scope.holds(None, key))
+                let first = |key| super::earlier_holder(Some(scope), usize::MAX, key);
+                before.is_some_and(|before| before.contains(&accession))
+                    || (version_key(id, true).and_then(first)).is_some_and(|of_accession| {
+                        !(OwnKeys::of(id).keys().iter())
+                            .any(|&key| first(key) == Some(of_accession))
+                    })
             });
             let first = *versions.entry(accession.clone()).or_insert(version);
             if held || first != version {
@@ -796,11 +837,16 @@ impl QueryScopes {
                 return Dusted::No;
             }
             let own = record == before + peer.place;
-            if !peer.of_several && own && asks.masks_wait {
+            // The archive holds the warnings of its batch.
+            let now = peer.of_several || asks.archive && own && log.warns_of(taken);
+            if !now && own && asks.masks_wait {
                 // The search masks the query's letters: DUST is not asked twice of them.
                 log.defer(Some(record), taken);
-            } else if (peer.of_several || own) && masks(&letters[from..to]) {
-                if peer.of_several {
+            } else if (now || own) && masks(&letters[from..to]) {
+                if now {
+                    if !peer.of_several {
+                        walked.warned.get_or_insert(peer.place);
+                    }
                     return Dusted::Masks(taken);
                 }
                 log.defer(None, taken);
@@ -869,6 +915,9 @@ struct Walked {
     /// The first record of the batch, by place, that the scope takes for another record than a
     /// query, or of which the log does not know what it takes; whether it takes a `-subject` record.
     untold: Option<(usize, bool)>,
+    /// The first record of the batch, by place, whose masked letters have NCBI warn of a synonym
+    /// that is another record than one of the batch's of its accession, into the archive.
+    warned: Option<usize>,
 }
 
 /// NCBI's warnings of the synonyms that the reports of a batch of the program `program` asked the
@@ -941,6 +990,23 @@ impl CountedBatch {
         );
         // In place of the message of a repeat before it, which the search follows.
         self.refusal = Some(message);
+    }
+
+    /// `refuse_dusted` of an archive for its record at `place`, whose synonym is another record's.
+    fn refuse_warned(&mut self, place: usize, records: &[FastaRecord]) {
+        self.set_read(place, Meets::Other);
+        self.unexplained = true;
+        let mut id = Vec::new();
+        if let Some(believed) = records[place].believed() {
+            crate::seqid::label::fasta(&believed.best, &mut id);
+        }
+        self.refusal = Some(format!(
+            "the query record {} has the accession of another record of the run under -parse_deflines \
+             with -subject (NCBI BLAST+ writes a warning of its scope into the BLAST archive where \
+             DUST masks the query); this is not supported by LOSAT's {}",
+            String::from_utf8_lossy(&id),
+            self.name
+        ));
     }
 
     /// Refuses the batch for its record at `place`, whose Seq-id the scope of the run has resolved to

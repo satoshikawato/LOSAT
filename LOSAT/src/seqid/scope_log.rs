@@ -622,6 +622,29 @@ impl ScopeLog {
         self.peers[at].forms = forms;
     }
 
+    /// Whether a synonym of the record `of` is resolved to another record: NCBI warns of it where the
+    /// synonyms are asked now.
+    pub(crate) fn warns_of(&self, of: Taken) -> bool {
+        let Some(peer) = self.at.get(&of).map(|&at| &self.peers[at]) else {
+            return false;
+        };
+        let others =
+            |form: &[u8]| matches!(self.resolved_to(form), Some(Answer::Of(held)) if held != of);
+        !peer.asked
+            && peer.forms.iter().any(|(_, form)| {
+                let Some(id) = AccessionForm::of(form) else {
+                    return others(form);
+                };
+                let covered =
+                    (self.covered.get(&id.accession_key()).into_iter().flatten()).filter(|held| {
+                        AccessionForm::of(&held.form)
+                            .is_some_and(|other| id.reverse_matches(&other))
+                    });
+                covered.map(|held| &held.form[..]).any(others)
+                    || id.nameless().is_some_and(|nameless| others(&nameless))
+            })
+    }
+
     /// Adds the packed handle of `id`'s accession without a version to the accession's handles
     /// `handles`, where no record holds it but another accession made its info.
     fn make_versionless(&mut self, id: &AccessionForm<'_>, handles: &mut Vec<Held>) {

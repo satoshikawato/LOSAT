@@ -109,6 +109,11 @@ struct JoinedQueries {
     own: Option<usize>,
     /// What the reports show of a found query's record beside its Seq-ids.
     record_shown: RecordParts,
+    /// `ids_shown`, `record_shown` of the reports but SAM and the organism report
+    /// ([`SpanHolders::shown_as_earlier`]), and whether SAM is one.
+    ids_beside_sam: bool,
+    shown_beside_sam: RecordParts,
+    sam: bool,
 }
 
 /// A lookup of a reported id among the queries of a span ([`FoundShown::span_holder`]): what their
@@ -1552,6 +1557,21 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
+        self.joined.sam = false;
+        (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
+        if let Some(writers) = writers.filter(|_| !self.hit_records) {
+            let sam = |writer: &&FoundWriter<'_>| matches!(writer, FoundWriter::Sam { .. });
+            self.joined.sam = writers.writers.iter().any(|writer| sam(&writer));
+            let beside = || {
+                let shows =
+                    |writer: &&FoundWriter<'_>| !sam(writer) && !writer.leaves_queries_out();
+                writers.writers.iter().filter(shows)
+            };
+            self.joined.ids_beside_sam = beside().any(FoundWriter::shows_found_ids);
+            self.joined.shown_beside_sam = beside()
+                .map(|writer| writer.found_parts_shown(writers.program))
+                .fold(writers.found_parts_searched(), RecordParts::with);
+        }
     }
 
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
@@ -2428,15 +2448,52 @@ impl SpanHolders {
                 like: false,
             });
         }
-        let (holder, own_unsure) = (found.filter(|found| !found.weak()))
-            .and_then(|_| self.joined_first(joined, id, (record, skipped)))
-            .ok_or(NotNoted::NoHolder)?;
+        let first = (found.filter(|found| !found.weak()))
+            .and_then(|_| self.joined_first(joined, id, (record, skipped)));
+        if let Some((holder, own_unsure)) = first {
+            return Ok(Picked {
+                holder,
+                weak: false,
+                own_unsure,
+                like: true,
+            });
+        }
+        let (holder, weak) = picked.ok_or(NotNoted::NoHolder)?;
         Ok(Picked {
-            holder,
-            weak: false,
-            own_unsure,
+            holder: (self.shown_as_earlier(joined, holder, (record, skipped)))
+                .ok_or(NotNoted::NoHolder)?,
+            weak,
+            own_unsure: false,
             like: true,
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-187
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1050
+    /// The earlier query that NCBI reads the query `holder` as, where the scope finds that query's
+    /// own Bioseq for a reported id and the reports show nothing by which the two differ. SAM looks
+    /// the Bioseq found up again, by the accession with its version: where that is the query's
+    /// Seq-loc id, what it finds is the earlier query itself. The organism report leaves a query out.
+    fn shown_as_earlier<'r>(
+        &self,
+        joined: &JoinedQueries,
+        holder: usize,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> Option<usize> {
+        let at = (joined.queries).binary_search_by_key(&holder, |&(query, _)| query);
+        let earlier = joined.queries[at.ok()?].1;
+        let record = |holder| holder_record(holder, self.first, record, skipped);
+        let (query, first) = (record(holder)?, record(earlier)?);
+        let own = query.own_ids()?;
+        let named = super::db_subject::forced_accession(&own.best, &own.ids);
+        let alike = accessions_of(query) == accessions_of(first)
+            && !joined.ids_beside_sam
+            && joined.shown_beside_sam.within(query.own_like(first))
+            && (!joined.sam || *named == own.best);
+        alike.then_some(earlier)
     }
 
     /// The earlier query of the queries with an own key of the reported id `id`, where all others
@@ -2461,13 +2518,6 @@ impl SpanHolders {
         let shares = |held: &crate::seqid::model::ParsedSeqId| {
             (OwnKeys::of(held).keys().iter()).any(|key| own.keys().contains(key))
         };
-        let accessions = |query: QueryRecordRef<'r>| -> Vec<(Vec<u8>, Option<i32>)> {
-            (query.scope_ids().iter().filter_map(|id| id.textseq()))
-                .filter_map(|text| {
-                    Some((text.accession.as_ref()?.to_ascii_uppercase(), text.version))
-                })
-                .collect()
-        };
         let mut first: Option<(usize, Vec<_>)> = None;
         let mut own_unsure = false;
         for &holder in &self.holders {
@@ -2477,7 +2527,7 @@ impl SpanHolders {
             }
             own_unsure |= joined.own == Some(holder);
             let Some((earlier, held)) = &first else {
-                first = Some((holder, accessions(query)));
+                first = Some((holder, accessions_of(query)));
                 continue;
             };
             let read_as = (joined
@@ -2485,7 +2535,7 @@ impl SpanHolders {
                 .binary_search_by_key(&holder, |&(query, _)| query))
             .map(|at| joined.queries[at].1);
             if read_as != Ok(*earlier)
-                || accessions(query) != *held
+                || accessions_of(query) != *held
                 || !(joined.record_shown).within(query.own_like(record(*earlier)?))
             {
                 return None;
@@ -2542,6 +2592,13 @@ impl SpanHolders {
         self.handled = places;
         found
     }
+}
+
+/// The accessions, each with its version, of the Seq-ids of the query's own Bioseq.
+fn accessions_of(query: QueryRecordRef<'_>) -> Vec<(Vec<u8>, Option<i32>)> {
+    (query.scope_ids().iter().filter_map(|id| id.textseq()))
+        .filter_map(|text| Some((text.accession.as_ref()?.to_ascii_uppercase(), text.version)))
+        .collect()
 }
 
 /// The record of the holder `holder` of the span whose first searched query is `first`
@@ -2947,6 +3004,18 @@ pub(crate) enum FoundWriter<'s> {
 }
 
 impl FoundWriter<'_> {
+    /// Whether the report leaves a hit out whose Bioseq is a query's, which has no taxid: the
+    /// organism report.
+    fn leaves_queries_out(&self) -> bool {
+        match self {
+            FoundWriter::TaxReport => true,
+            FoundWriter::Table(spec) => {
+                spec.is_some_and(|spec| spec.kind == crate::report::tabular::TabularKind::TaxReport)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the report shows more of a found query's Seq-ids than its accession.
     fn shows_found_ids(&self) -> bool {
         use crate::report::tabular::TabularField::*;
@@ -3252,17 +3321,21 @@ impl FoundWriters<'_> {
     /// What the reports show of a found query's record beside its Seq-ids, and psiblast's and
     /// deltablast's next or saved PSSM reads.
     fn found_parts_shown(&self) -> RecordParts {
-        let searched = match self.search_reads {
+        (self.writers.iter())
+            .map(|writer| writer.found_parts_shown(self.program))
+            .fold(self.found_parts_searched(), RecordParts::with)
+    }
+
+    /// What the run's search reads of a found query's record.
+    fn found_parts_searched(&self) -> RecordParts {
+        match self.search_reads {
             SearchReads::None => RecordParts::default(),
             _ => RecordParts {
                 title: false,
                 length: true,
                 letters: true,
             },
-        };
-        (self.writers.iter())
-            .map(|writer| writer.found_parts_shown(self.program))
-            .fold(searched, RecordParts::with)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-450

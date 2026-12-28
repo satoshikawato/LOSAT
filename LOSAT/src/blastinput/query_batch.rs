@@ -2839,6 +2839,9 @@ pub(crate) struct QueryScopes {
     /// the first batch (`with_whole_run_of`): the log then follows them from there on
     /// (`scope_feed`).
     logs_from_start: bool,
+    /// Of the run's scope: the accessions that its records before the first id of an accession alone
+    /// have in several versions (`of_several_versions`), read once there is such an id.
+    versions_before: Option<rustc_hash::FxHashSet<crate::seqid::scope_log::AccessionKey>>,
     /// The warnings of the run's scope at the set-up of the call's one batch, in place of those of
     /// the call's own scope (`BatchScope::Dusted`).
     dust_warnings: Option<Vec<u8>>,
@@ -4078,6 +4081,7 @@ impl QueryScopes {
             batch_logs: Vec::new(),
             log_feed: None,
             logs_from_start: false,
+            versions_before: None,
             dust_warnings: None,
             types: Default::default(),
             types_written: Default::default(),

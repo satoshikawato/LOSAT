@@ -663,3 +663,25 @@ fn the_log_holds_the_queries_that_its_records_repeat_or_were_found_as() {
     let line = warning("gb|ZZZ91010.1|KCNA", "gb|ZZZ91010.1|", "ref|ZZZ91010.1|");
     assert_eq!((refusal, warnings), (None, line.repeat(2)));
 }
+
+// Review RVS2: in a scope with an id of an accession alone, a repeat of a query's version is no
+// second version: such a run (each query twice) has no log.
+#[test]
+fn a_repeat_of_one_version_makes_no_log() {
+    let logs = |fastas: &[&str]| {
+        let batches: Vec<_> = (fastas.iter())
+            .map(|fasta| nucleotides(fasta.as_bytes()))
+            .collect();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+        assert_eq!(read(&mut scopes, &batches).1, None);
+        scopes.adding.log.is_some()
+    };
+    let alone = ">gb|ZZZ55555| o\nACGT\n";
+    let one = ">gb|ZZZ91010.1| a\nACGTAAAACG\n";
+    let two = ">gb|ZZZ91010.2| b\nACGTAAAAC\n";
+    let other = ">gb|ZZZ91011.1| c\nACGT\n";
+    assert!(!logs(&[alone, one, one, other, one]));
+    assert!(!logs(&[one, two, other]));
+    assert!(logs(&[alone, one, one, two]));
+    assert!(logs(&[one, two, alone, one]));
+}

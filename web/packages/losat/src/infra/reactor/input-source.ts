@@ -86,26 +86,88 @@ export interface BlobRange {
 }
 
 /**
- * An input made of ranges of Blobs that follow each other, none empty. It holds the bytes it read last, at most `windowBytes`,
- * so that an input no larger is read once, however often and in whatever windows the engine reads it.
+ * The most bytes between two ranges of a Blob that one read reads over, rather than read twice: 256 KiB. A read costs 0.4 to 1 ms
+ * whatever its length (Chromium, Firefox and WebKit), about the time that this many bytes take.
+ */
+const GAP_BYTES = 256 * 1024;
+
+/** One read of a Blob for the bytes of an input that follow each other. */
+export interface BlobRead extends BlobRange {
+  /** The input's bytes among those that were read, joined in the memory of `bytes`. */
+  take(bytes: Uint8Array): Uint8Array;
+}
+
+/** An input made of ranges of Blobs that follow each other, none empty, and the reads that give its bytes. */
+export class BlobRanges {
+  readonly size: number;
+  private readonly ends: Float64Array;
+
+  /** `windowBytes`: the most bytes of a Blob that a read of several ranges covers, and that a BlobSource holds. */
+  constructor(
+    private readonly ranges: readonly BlobRange[],
+    readonly windowBytes: number = BLOB_WINDOW_BYTES,
+  ) {
+    this.ends = endsOf(ranges.map(({ start, end }) => end - start));
+    this.size = this.ends.at(-1) ?? 0;
+  }
+
+  /**
+   * The read of the bytes from `offset` of the input on, at most `most` of them: those of one range, and of the ranges after it
+   * in the same Blob that are near (GAP_BYTES) and inside the window. A selection of many short records is read in few reads.
+   */
+  readAt(offset: number, most: number): BlobRead {
+    const first = partAt(this.ends, offset);
+    const { blob, end } = this.ranges[first]!;
+    const start = end - (this.ends[first]! - offset);
+    /** The stretches of the read that are the input's, from its start on: where each begins and ends. */
+    const kept: number[] = [0, Math.min(end - start, most)];
+    let length = kept[1]!;
+    for (let i = first + 1; i < this.ranges.length && length < most; i++) {
+      const range = this.ranges[i]!;
+      const from = range.start - start;
+      const gap = from - kept[kept.length - 1]!;
+      if (range.blob !== blob || !(gap >= 0 && gap <= GAP_BYTES) || from >= this.windowBytes) break;
+      const to = Math.min(range.end - start, from + most - length, this.windowBytes);
+      kept.push(from, to);
+      length += to - from;
+      if (start + to < range.end) break;
+    }
+    const read = kept[kept.length - 1]!;
+    return {
+      blob,
+      start,
+      end: start + read,
+      take: (bytes) => {
+        if (bytes.length !== read) throw new Error(`a file gave ${bytes.length} of the ${read} bytes read`);
+        let at = kept[1]!;
+        for (let i = 2; i < kept.length; i += 2) {
+          bytes.copyWithin(at, kept[i]!, kept[i + 1]!);
+          at += kept[i + 1]! - kept[i]!;
+        }
+        return at === read ? bytes : bytes.subarray(0, at);
+      },
+    };
+  }
+}
+
+/**
+ * The bytes of BlobRanges, read synchronously. It holds the bytes it read last, at most a window of them, so that an input no
+ * larger is read once, however often and in whatever windows the engine reads it.
  */
 export class BlobSource implements InputSource {
   readonly size: number;
   /** Where the read that failed began, if one did; else the end of the bytes read so far. */
   unread = 0;
-  private readonly ends: Float64Array;
   private window: Uint8Array = new Uint8Array();
   /** Where `window` is in the input. */
   private at = 0;
 
   /** `readBlob`: FileReaderSync, so a dedicated worker, unless another reader is given. */
   constructor(
-    private readonly ranges: readonly BlobRange[],
+    private readonly ranges: BlobRanges,
     private readonly readBlob: BlobReader | undefined = fileReaderSync(),
-    private readonly windowBytes: number = BLOB_WINDOW_BYTES,
   ) {
-    this.ends = endsOf(ranges.map(({ start, end }) => end - start));
-    this.size = this.ends.at(-1) ?? 0;
+    this.size = ranges.size;
   }
 
   read(offset: number, into: Uint8Array): void {
@@ -119,15 +181,15 @@ export class BlobSource implements InputSource {
     }
   }
 
-  /** Reads the window that starts at `offset`: of one range as the browser gives it, of several joined. */
+  /** Reads the window that starts at `offset`: of one read as the browser gives it, of several joined. */
   private fill(offset: number): void {
     // The last window goes before the next one is read.
     this.window = new Uint8Array();
     this.at = offset;
-    const length = Math.min(this.windowBytes, this.size - offset);
+    const length = Math.min(this.ranges.windowBytes, this.size - offset);
     let joined: Uint8Array | undefined;
-    for (let done = 0, i = partAt(this.ends, offset); done < length; i++) {
-      const part = this.part(i, offset + done, length - done);
+    for (let done = 0; done < length; ) {
+      const part = this.part(offset + done, length - done);
       if (part.length === length) {
         this.window = part;
         return;
@@ -139,16 +201,13 @@ export class BlobSource implements InputSource {
     this.window = joined!;
   }
 
-  /** The bytes of range `i` from `offset` of the input on, at most `most` of them. */
-  private part(i: number, offset: number, most: number): Uint8Array {
-    const { blob, end } = this.ranges[i]!;
-    const from = end - (this.ends[i]! - offset);
-    const to = Math.min(end, from + most);
+  /** The bytes from `offset` of the input on that one read gives, at most `most` of them. */
+  private part(offset: number, most: number): Uint8Array {
     const { unread } = this;
     this.unread = offset;
     if (this.readBlob === undefined) throw new Error('this thread cannot read a file synchronously (FileReaderSync)');
-    const bytes = this.readBlob(blob, from, to);
-    if (bytes.length !== to - from) throw new Error(`a file gave ${bytes.length} of the ${to - from} bytes read`);
+    const read = this.ranges.readAt(offset, most);
+    const bytes = read.take(this.readBlob(read.blob, read.start, read.end));
     this.unread = Math.max(unread, offset + bytes.length);
     return bytes;
   }

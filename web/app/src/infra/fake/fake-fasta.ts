@@ -19,7 +19,7 @@ import {
   type ProgramId,
   type RecordKey,
 } from 'losat/domain';
-import type { InputCheck, InputChecker, InputPieces, LettersRequest, ReaderStop, RecordLetterReader, RecordLetters, RecordScanner, ScanResponse } from 'losat/ports';
+import type { InputCheck, InputChecker, InputSource, LettersRequest, ReaderStop, RecordLetterReader, RecordLetters, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
@@ -299,10 +299,9 @@ function finish(builder: Builder, index: number, end: number): IndexedRecord {
  * without the engine.
  */
 export class FakeInputChecker implements InputChecker {
-  async check({ program, role }: FastaReader, input: Uint8Array | InputPieces<AsyncIterable<Uint8Array>>): Promise<InputCheck> {
-    const pieces: Uint8Array[] = [];
-    if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) pieces.push(piece);
-    const bytes = input instanceof Uint8Array ? input : concatBytes(pieces);
+  async check({ program, role }: FastaReader, input: Uint8Array | InputSource): Promise<InputCheck> {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input.size);
+    if (!(input instanceof Uint8Array)) input.read(0, bytes);
     let scanned: FakeRecords;
     try {
       scanned = fakeRecords(bytes, program, role);

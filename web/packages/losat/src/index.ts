@@ -48,7 +48,7 @@ export { reactorControl, toProgramDescription, type EngineControl, type ToolCont
 export { ReactorInflater } from './infra/reactor/inflater.js';
 export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
 export { ReactorLetterReader } from './infra/reactor/letters.js';
-export { BLOB_WINDOW_BYTES, BlobSource, fileReaderSync, type BlobRange, type BlobReader } from './infra/reactor/input-source.js';
+export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader } from './infra/reactor/input-source.js';
 export { RunDirectory, TABLE_BYTES } from './infra/reactor/run-directory.js';
 export { ReactorScanner } from './infra/reactor/scanner.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';

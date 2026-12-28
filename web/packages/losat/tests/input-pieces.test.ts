@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { INPUT_PIECE_BYTES, inputPieces, pieceRanges } from '../src/infra/engine-worker/input-pieces.ts';
 import { EngineCallError, EngineStoppedError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
-import { BLOB_WINDOW_BYTES, BlobSource, PieceSource, type BlobRange, type BlobReader } from '../src/infra/reactor/input-source.ts';
+import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, PieceSource, type BlobRange, type BlobReader } from '../src/infra/reactor/input-source.ts';
 import type { InputSource } from '../src/ports/input-check.ts';
 
 const bytesOf = (length: number) => new Uint8Array(length).map((_, i) => (i * 7 + 1) % 256);
@@ -109,29 +109,58 @@ describe('BlobSource', () => {
   it('gives the bytes of its ranges at any offset, across their ends and those of its window, any number of times', () => {
     const { ranges, read, bytes } = ranged();
     for (const windowBytes of [1, 3, 4, 5, 7, 14, 15, 16]) {
-      const source = new BlobSource(ranges, read, windowBytes);
+      const source = new BlobSource(new BlobRanges(ranges, windowBytes), read);
       expect(source.size).toBe(15);
       for (const length of [1, 2, 6, 15]) for (const from of [0, 4, 5, 13, 14]) expect(readBy(source, length, from)).toEqual(bytes.subarray(from));
     }
-    expect(new BlobSource([], read).size).toBe(0);
+    expect(new BlobSource(new BlobRanges([]), read).size).toBe(0);
   });
 
   it('reads no more than a window at once, and an input no larger than one a single time', () => {
     const { ranges, reads, read } = ranged();
-    const small = new BlobSource(ranges, read, 15);
+    const small = new BlobSource(new BlobRanges(ranges, 15), read);
     for (let pass = 0; pass < 3; pass++) readBy(small, 2);
     expect(reads).toEqual([[3, 8], [0, 9], [19, 20]]);
     reads.length = 0;
-    const large = new BlobSource(ranges, read, 4);
+    const large = new BlobSource(new BlobRanges(ranges, 4), read);
     readBy(large, 15);
     expect(reads).toEqual([[3, 7], [7, 8], [0, 3], [3, 7], [7, 9], [19, 20]]);
     expect(BLOB_WINDOW_BYTES).toBe(16 * 1024 * 1024);
   });
 
+  // A read costs a browser 0.4 to 1 ms whatever its length: 50,000 short records left in, read one by one, took over 20 s.
+  it('reads ranges that are near in one Blob with one read, and gives the bytes of the ranges alone', () => {
+    const KIB = 1024;
+    const file = bytesOf(3_000 * KIB);
+    const blob = new Blob([file]);
+    const reads: Array<[number, number]> = [];
+    const read: BlobReader = (_, start, end) => (reads.push([start, end]), file.slice(start, end));
+    const range = (start: number, end: number): BlobRange => ({ blob, start, end });
+    const check = (ranges: readonly BlobRange[], windowBytes?: number) => {
+      reads.length = 0;
+      const bytes = joined(ranges.map(({ start, end }) => file.slice(start, end)));
+      const source = new BlobSource(new BlobRanges(ranges, windowBytes), read);
+      for (const length of [bytes.length, 777]) expect(Buffer.compare(readBy(source, length, 0), bytes)).toBe(0);
+      return reads;
+    };
+    // Every other record of 100 bytes: one read, and none for the second pass.
+    expect(check(Array.from({ length: 5_000 }, (_, i) => range(i * 200, i * 200 + 100)))).toEqual([[0, 999_900]]);
+    // Ranges that touch; a gap of 256 KiB is read over, a longer one is not; nor is a range before the last one.
+    expect(check([range(5, 10), range(10, 20)])).toEqual([[5, 20]]);
+    expect(check([range(0, 10), range(10 + 256 * KIB, 20 + 256 * KIB)])).toEqual([[0, 20 + 256 * KIB]]);
+    expect(check([range(0, 10), range(11 + 256 * KIB, 20 + 256 * KIB)])).toEqual([[0, 10], [11 + 256 * KIB, 20 + 256 * KIB]]);
+    expect(check([range(50, 60), range(0, 10)])).toEqual([[50, 60], [0, 10]]);
+    // No read is longer than the window, wherever the ranges end.
+    for (const windowBytes of [1, 7, 10, 64, 1000]) {
+      check([range(3, 14), range(15, 16), range(20, 90), range(95, 99), range(1200, 1205)], windowBytes);
+      expect(reads.every(([start, end]) => end > start && end - start <= windowBytes)).toBe(true);
+    }
+  });
+
   it('throws the error of a read, tells where it began, and else how far the input was read', () => {
     const gone = new DOMException('The requested file could not be read', 'NotReadableError');
     const { ranges, read } = ranged(8, gone);
-    const source = new BlobSource(ranges, read, 4);
+    const source = new BlobSource(new BlobRanges(ranges, 4), read);
     expect(source.unread).toBe(0);
     readBy(source, 7);
     expect(source.unread).toBe(15);
@@ -139,8 +168,8 @@ describe('BlobSource', () => {
     expect(() => readBy(source, 7)).toThrow(gone);
     expect(source.unread).toBe(4);
     // A file that gives fewer bytes than its size, and a thread that has no synchronous read.
-    expect(() => new BlobSource(ranges, () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('a file gave 2 of the 5 bytes read');
-    expect(() => new BlobSource(ranges).read(0, new Uint8Array(1))).toThrow('this thread cannot read a file synchronously (FileReaderSync)');
+    expect(() => new BlobSource(new BlobRanges(ranges), () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('a file gave 2 of the 5 bytes read');
+    expect(() => new BlobSource(new BlobRanges(ranges)).read(0, new Uint8Array(1))).toThrow('this thread cannot read a file synchronously (FileReaderSync)');
   });
 });
 

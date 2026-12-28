@@ -8,7 +8,7 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { pieceRanges, RunOutputReceiver } from 'losat';
+import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, type BlobRange, type BlobReader } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
@@ -31,7 +31,7 @@ import {
   type FileInflater,
   type HspRecord,
   type InputChecker,
-  type InputPieces,
+  type InputSource,
   type OutputStream,
   type RecordLetterReader,
   type RecordScanner,
@@ -79,7 +79,8 @@ import type {
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
-import { pageMemory, withinMemory } from './input-memory';
+import { pageError, pageMemory, readRange, withinMemory } from './input-memory';
+import { lineEndsBefore, readPieces, readWhole } from './run-input';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -115,7 +116,9 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
-  /** Largest range of a source that a check reads at once; CHECK_PIECE_BYTES by default. */
+  /** The synchronous read of a source for a check, which the engine makes; FileReaderSync's by default. */
+  readonly readBlob?: BlobReader;
+  /** Largest range of a source that a check reads at once and holds; BLOB_WINDOW_BYTES by default. */
   readonly checkPieceBytes?: number;
   /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
@@ -148,8 +151,6 @@ const READING_ENDED = 'this reading of records has ended';
 const HIT_GAP_BYTES = 64 * 1024;
 const LF = 0x0a;
 const CR = 0x0d;
-const NEWLINE = new Uint8Array([LF]);
-const CR_NEWLINE = new Uint8Array([CR]);
 
 /** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records, the subjects' values and the diagnostics. */
 type Lengths = Partial<Record<OutputStream, number>>;
@@ -241,13 +242,6 @@ interface CommittedToolRun {
 
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
-/**
- * The most bytes of an input that its check reads at once: 64 MiB. Each read of a Blob has a cost of its own, whatever its
- * length: in Chromium, an input of 320 MB read one piece after another took about 1.4 times as long as one read of it in
- * pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA, 2026-12-26).
- */
-const CHECK_PIECE_BYTES = 64 * 1024 * 1024;
-
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, File>();
   private readonly firstScans = new Map<string, FirstScan>();
@@ -261,7 +255,7 @@ export class DataService implements DataGateway {
   private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
   /**
-   * Settles, never with an error, when the last check of an input larger than one piece has ended (checkInput). It holds no
+   * Settles, never with an error, when the last check of an input larger than one window has ended (checkInput). It holds no
    * answer: the records of a large input are not kept for the session.
    */
   private largeCheck: Promise<void> = Promise.resolve();
@@ -276,7 +270,7 @@ export class DataService implements DataGateway {
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
-    this.checkPieceBytes = deps.checkPieceBytes ?? CHECK_PIECE_BYTES;
+    this.checkPieceBytes = deps.checkPieceBytes ?? BLOB_WINDOW_BYTES;
     this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
     const { session } = deps;
     if ('then' in session) {
@@ -390,7 +384,8 @@ export class DataService implements DataGateway {
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
     return pageMemory(async () => {
-      const { bytes, parts, assembled } = await this.assembleRunInput(revisionIds);
+      const { ranges, parts, assembled } = await this.assembleRunInput(revisionIds);
+      const bytes = await readWhole(ranges);
       return {
         bytes,
         sha256: await this.deps.digest(bytes),
@@ -402,90 +397,97 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * Assembles the bytes of a run input from its dataset revisions; `parts` are those that it reads, and where each starts. A source whose reading ends with
-   * the reader's error (`DatasetRevision.readerError`) keeps the bytes from the error on after its
-   * included records, so that the run meets the error as the command line meets it in the file, and
-   * ends the input: the engine reads no record after it (line WQA's D10, 2026-11-19). Between parts,
-   * a pure-CR stream stays in CR mode so joining CR files without a trailing CR does not switch
-   * NCBI's line reader to mixed mode (line WQA's D17).
+   * The bytes of a run input as ranges of the sources of its dataset revisions, their number exact; `parts` are the revisions that
+   * it reads, and where each starts. A source whose reading ends with the reader's error (`DatasetRevision.readerError`) keeps
+   * the bytes from the error on after its included records, so that the run meets the error as the command line meets it in the
+   * file, and ends the input: the engine reads no record after it (line WQA's D10, 2026-11-19). Between the parts go the line
+   * ends of `lineEndsBefore`, whose reads are the only ones made here. InputTooLargeError(true) for more than the limit.
    */
   private async assembleRunInput(
     revisionIds: readonly string[],
-  ): Promise<{ readonly bytes: Uint8Array; readonly parts: readonly InputPart[]; readonly assembled: boolean }> {
-    if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
+  ): Promise<{ readonly ranges: BlobRanges; readonly parts: readonly InputPart[]; readonly assembled: boolean }> {
     this.checkRunInputBytes(revisionIds);
-    const parts: Uint8Array[] = [];
-    const read: InputPart[] = [];
-    /** The bytes of `parts`. */
-    let size = 0;
-    const add = (part: Uint8Array) => {
-      parts.push(part);
-      size += part.length;
-    };
-    let assembled = revisionIds.length > 1;
-    const joints = new PartJoints();
+    const revisions: DatasetRevision[] = [];
+    const rangesOf: BlobRange[][] = [];
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
-      const file = this.source(revision.sourceId);
-      const stop = revision.readerError?.offset;
-      if (revision.excluded.length > 0) assembled = true;
-      const bytes = await readRanges(file, runInputRanges(revision, file.size));
-      if (bytes.length > 0) {
-        const joint = joints.next();
-        if (joint !== undefined) add(joint);
-      }
-      read.push({ revision, start: size });
-      if (bytes.length > 0) {
-        add(bytes);
-        joints.saw(bytes);
-      }
-      if (stop !== undefined) break;
+      const blob = this.source(revision.sourceId);
+      const ranges = runInputRanges(revision, blob.size);
+      revisions.push(revision);
+      rangesOf.push(ranges.filter(([start, end]) => end > start).map(([start, end]) => ({ blob, start, end })));
+      if (revision.readerError !== undefined) break;
+    }
+    const inPieces = (ranges: readonly BlobRange[]) => new BlobRanges(ranges, this.checkPieceBytes);
+    const lineEnds = await lineEndsBefore(rangesOf, inPieces);
+    const all: BlobRange[] = [];
+    const parts: InputPart[] = [];
+    let size = 0;
+    for (const [i, revision] of revisions.entries()) {
+      const lineEnd = lineEnds[i];
+      if (lineEnd !== undefined) all.push(lineEnd);
+      parts.push({ revision, start: size + (lineEnd === undefined ? 0 : 1) });
+      for (const range of rangesOf[i]!) all.push(range);
+      size = rangesOf[i]!.reduce((sum, { start, end }) => sum + end - start, parts[i]!.start);
     }
     // The line ends added between the parts count too.
-    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
-    return { bytes: concatBytes(parts), parts: read, assembled };
+    if (size > this.maxInputBytes) throw new InputTooLargeError(true);
+    return { ranges: inPieces(all), parts, assembled: revisionIds.length > 1 || revisions.some(({ excluded }) => excluded.length > 0) };
   }
 
-  /** Refuses the revisions whose parts of a run input hold too much together, by their sizes: nothing is read. */
-  private checkRunInputBytes(revisionIds: readonly string[]): void {
+  /**
+   * How many bytes the revisions' parts of a run input hold together, without the line ends between them; refuses more than the
+   * limit. Nothing is read.
+   */
+  private checkRunInputBytes(revisionIds: readonly string[]): number {
+    if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     let sum = 0;
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       for (const [start, end] of runInputRanges(revision, this.source(revision.sourceId).size)) sum += end - start;
       if (sum > this.maxInputBytes) throw new InputTooLargeError(true);
-      if (revision.readerError !== undefined) return;
+      if (revision.readerError !== undefined) break;
     }
+    return sum;
   }
 
   /**
-   * The engine's check of the run input of the revisions: its bytes (assembleRunInput's) go to the engine in pieces read
-   * from the sources as it takes them (runInputPieces), so that the page holds no copy of the whole input beside the
-   * engine's (line WPUB-BIGFA, 2026-12-22). A check that fails before it has taken them all reads the rest, one piece at a
-   * time, and ends with the first error of those reads (a read's, or the line ends that take the input over the limit),
-   * else with its own: as when the input was read whole before the engine started.
+   * The engine's check of the run input of the revisions: it reads the bytes from the sources itself while it registers them, a
+   * window at a time and more than once (BlobSource), so that neither the page nor the engine holds them whole. A check that
+   * fails reads what it had not read, one window at a time, and ends with the first error of those reads, else with its own:
+   * the words of a file that cannot be read any more are then those of the page's other reads (FileReaderSync's differ).
    *
-   * Inputs larger than one piece (`checkPieceBytes`) are checked one after another. The engine's memory of a check is about
-   * twice its input, and the reads of two large inputs given together would fill both at the same time (two of 1.2 GB: 4.8 GB;
-   * line WPUB-BIGFA, 2026-12-26). A smaller input, such as a query typed meanwhile, waits for none. What the sizes refuse is
-   * refused at once; a source dropped while its check waits is let go, and never read.
+   * Inputs larger than one window (`checkPieceBytes`) are checked one after another: the engine's memory of a check is about its
+   * input, and two large inputs given together would fill both at the same time (line WPUB-BIGFA, 2026-12-26). A smaller input,
+   * such as a query typed meanwhile, waits for none. What the sizes refuse is refused at once; a source dropped while its check
+   * waits is let go, and never read.
    */
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict> {
     return withinMemory(async () => {
-      const check = async (input: InputPieces<AsyncGenerator<Uint8Array>>) => {
+      const check = async () => {
+        // The list of the ranges to read is the page's too: an entry for each run of included records.
+        const { ranges } = await pageMemory(() => this.assembleRunInput(revisionIds));
+        const source = new BlobSource(ranges, this.deps.readBlob);
+        const input: InputSource = {
+          size: source.size,
+          read: (offset, into) => {
+            try {
+              source.read(offset, into);
+            } catch (error) {
+              throw pageError(error);
+            }
+          },
+        };
         try {
           const checked = await this.deps.checker.check(reader, input);
           // The IDs and lengths that the engine read end here: the page keeps the verdict of each selection, and reads their number.
           return checked.ok ? { ...checked, records: checked.records.count } : checked;
         } catch (error) {
-          for await (const piece of input.pieces) void piece;
+          for await (const piece of readPieces(ranges, source.unread)) void piece;
           throw error;
         }
       };
-      // The list of the ranges to read is the page's too: an entry for each run of included records.
-      const pieces = () => pageMemory(() => this.runInputPieces(revisionIds));
-      const input = await pieces();
-      if (input.size <= this.checkPieceBytes) return check(input);
-      return this.afterLargeCheck(async () => check(await pieces()));
+      const bytes = await pageMemory(() => this.checkRunInputBytes(revisionIds));
+      return bytes <= this.checkPieceBytes ? check() : this.afterLargeCheck(check);
     });
   }
 
@@ -571,60 +573,6 @@ export class DataService implements DataGateway {
       () => undefined,
     );
     return checked;
-  }
-
-  /**
-   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most
-   * `checkPieceBytes`, each read when it is asked for (readRange, as a scan reads its ranges): the ranges of each part,
-   * and between two parts the line end that assembleRunInput puts there, decided from the bytes given before it, so that
-   * nothing is read twice. Refuses by their sizes what checkRunInputBytes refuses; the pieces end with
-   * InputTooLargeError(true) where the line ends added between the parts take the input over the limit, and with
-   * InputMemoryError at a range that the page has no memory for (pageMemory). `size`, the engine's memory for them, is
-   * their sum with a line end at each joint, at most the limit.
-   */
-  private runInputPieces(revisionIds: readonly string[]): InputPieces<AsyncGenerator<Uint8Array>> {
-    if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
-    this.checkRunInputBytes(revisionIds);
-    const parts: Array<{ readonly file: Blob; readonly ranges: ReadonlyArray<readonly [number, number]> }> = [];
-    let sum = 0;
-    for (const revisionId of revisionIds) {
-      const revision = this.revision(revisionId);
-      const file = this.source(revision.sourceId);
-      const ranges = joinRanges(runInputRanges(revision, file.size));
-      const bytes = ranges.reduce((total, [start, end]) => total + end - start, 0);
-      if (bytes > 0) {
-        parts.push({ file, ranges });
-        sum += bytes;
-      }
-      if (revision.readerError !== undefined) break;
-    }
-    const { checkPieceBytes, maxInputBytes } = this;
-    return {
-      size: Math.min(maxInputBytes, sum + Math.max(0, parts.length - 1)),
-      pieces: (async function* () {
-        let given = 0;
-        const joints = new PartJoints();
-        for (const [index, { file, ranges }] of parts.entries()) {
-          const joint = joints.next();
-          if (joint !== undefined) {
-            if (given + joint.length > maxInputBytes) throw new InputTooLargeError(true);
-            given += joint.length;
-            yield joint;
-          }
-          // No joint follows the last part.
-          const more = index < parts.length - 1;
-          for (const [start, end] of ranges) {
-            for (const [from, to] of pieceRanges(start, end, checkPieceBytes)) {
-              const piece = await readRange(file, from, to);
-              if (given + piece.length > maxInputBytes) throw new InputTooLargeError(true);
-              given += piece.length;
-              joints.saw(piece, more);
-              yield piece;
-            }
-          }
-        }
-      })(),
-    };
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -1566,60 +1514,6 @@ async function* untilStopped(chunks: AsyncIterable<Uint8Array>, stop: AbortSigna
     stop.throwIfAborted();
     yield chunk;
   }
-}
-
-/**
- * The bytes of a source from `start` to `end` (a scan and a check read a range a piece at a time); InputMemoryError when the
- * page has no memory for them (pageMemory).
- */
-async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
-  return pageMemory(async () => new Uint8Array(await file.slice(start, end).arrayBuffer()));
-}
-
-/**
- * The line ends that a run input puts between its parts (assembleRunInput, runInputPieces): after a part that does not end
- * with LF an LF, but none after a CR and a CR after anything else while the parts before held CR and no LF, so that a pure-CR
- * stream stays in CR mode (line WQA's D17). `saw` takes the bytes of the parts in order, whole or in pieces.
- */
-class PartJoints {
-  private last: number | undefined;
-  private hasLf = false;
-  private hasCr = false;
-
-  /** The line end that goes before the next part (none before the first). */
-  next(): Uint8Array | undefined {
-    if (this.last === undefined || this.last === LF) return undefined;
-    if (!this.hasLf && this.hasCr) return this.last === CR ? undefined : CR_NEWLINE;
-    this.hasLf = true;
-    return NEWLINE;
-  }
-
-  /** Bytes of the part that is given; `more`: whether a part can follow, which only then needs their line ends. */
-  saw(bytes: Uint8Array, more = true): void {
-    if (bytes.length === 0) return;
-    this.last = bytes[bytes.length - 1];
-    if (!more) return;
-    if (!this.hasLf && bytes.includes(LF)) this.hasLf = true;
-    if (!this.hasCr && bytes.includes(CR)) this.hasCr = true;
-  }
-}
-
-/** Ranges in order, with those that touch joined into one. */
-function joinRanges(ranges: ReadonlyArray<readonly [number, number]>): ReadonlyArray<readonly [number, number]> {
-  const joined: Array<[number, number]> = [];
-  for (const [start, end] of ranges) {
-    const last = joined[joined.length - 1];
-    if (last !== undefined && last[1] === start) last[1] = end;
-    else joined.push([start, end]);
-  }
-  return joined;
-}
-
-/** Reads ranges in order, joining ranges that touch into one read. */
-async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, number]>): Promise<Uint8Array> {
-  const parts: Uint8Array[] = [];
-  for (const [start, end] of joinRanges(ranges)) parts.push(await readRange(file, start, end));
-  return concatBytes(parts);
 }
 
 /**

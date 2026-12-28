@@ -76,7 +76,7 @@ if (ENGINE_ASSETS === null) {
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
   // The shared instance serves the control calls, the name rule and the reader of letters. An inflation, a scan and the check of an input take
   // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
-  // memory (a zstd window of up to 128 MiB; the records; the input and its records) cannot shrink, and goes with it.
+  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
   scanner = new ReactorScanner(instantiate);
   const reactorInflater = new ReactorInflater(reactor, instantiate);

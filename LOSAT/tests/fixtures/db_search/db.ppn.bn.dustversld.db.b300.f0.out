@@ -1,0 +1,167 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= z t0
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 kc12c weak_unver subject                                     665     0.0  
+
+
+>KCW91004 kc12c weak_unver subject
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGT  60
+
+Query  61   AAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGC  120
+
+Query  121  CCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  CCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGT  180
+
+Query  181  TACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCG  240
+
+Query  241  CAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATG  300
+
+Query  301  GTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3224720
+
+
+Query= KCW91004.2 version 2
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004.1 version 1                                                  444     4e-128
+
+
+>KCW91004.1 version 1
+Length=300
+
+ Score = 444 bits (240),  Expect = 4e-128
+ Identities = 54/240 (23%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGT  60
+               |    |      |       ||| | | |   |        |    |  |       
+Sbjct  1    AGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACG  60
+
+Query  61   AAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGC  120
+                   | | ||    |        |     ||      |   |     |   |     
+Sbjct  61   GTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCG  120
+
+Query  121  CCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACGGTGCTGACGTTGACAAACGT  180
+                |   | |     |    |  |   |      ||      ||    |  ||   |  
+Sbjct  121  AAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTA  180
+
+Query  181  TACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCG  240
+             |  |        ||       |      | | ||||||              |      
+Sbjct  181  AATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAA  240
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2106320
+
+
+Query= KCW91004.1 version 1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004.1 version 1                                                  481     4e-139
+
+
+>KCW91004.1 version 1
+Length=300
+
+ Score = 481 bits (260),  Expect = 4e-139
+ Identities = 44/260 (17%), Gaps = 0/260 (0%)
+ Strand=Plus/Plus
+
+Query  1    AGAACTCTAACGTTACCTGCCCGACCCGTTGCTACCCGGCTACCAACATGACCAACGACG  60
+            |   |     |   |         |   | |     |    |  |   |      ||   
+Sbjct  101  AATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAA  160
+
+Query  61   GTGCTGACGTTGACAAACGTTACATCTTCCAGCCGCACGAAATGCAGCCGCTGAAATGCG  120
+               ||    |  ||   |   |  |        ||       |      | | |||||| 
+Sbjct  161  CATCTACTCTAAACGTGCTAAATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCA  220
+
+Query  121  AAACCGGTTGGTGGAACCCGCAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTA  180
+                         |             |  |  ||            | || |  |    
+Sbjct  221  GCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCTATATATATATATATATATAT  280
+
+Query  181  AATCTGAATACATCGACATGGTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAA  240
+            |     |                                                     
+Sbjct  281  ATATATATATATATATATAT----------------------------------------  340
+
+Query  241  TGCAGTACGGTATCCGTGCt  260
+                                
+Sbjct  341  --------------------  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2665520
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

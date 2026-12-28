@@ -178,7 +178,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-28 (the reports in the scope's log, `report::lookup_order`; X = `KCW99999`, in no database): `ntoff`
   (`qn_ntoff.fna`) the letters of `dbnameoff` as `gb|X.1|KCNA` without a title and `gb|X.1|`; `ntoffmid` (`qn_ntoffmid.fna`)
   those with `lcl|m`, 120 random bases, between them. `ntrec` (`qn_ntrec.fna`) the same letters as `gi|7|gb|KCW55555|` and
-  `gb|X|`, for the `-subject` record `gb|X.1|KCNA` without a title (`ssubnt.fna`: `lcl|s_kcw`'s letters, then `lcl|o` with
+  `gb|X|` (its first 300 alone: the record is as long), for the `-subject` record `gb|X.1|KCNA` without a title (`ssubnt.fna`: `lcl|s_kcw`'s letters, then `lcl|o` with
   `lcl|s_kcb9`'s), `ntrecctl` for the record with a title (`ssubntctl.fna`). `ntload` (`qn_ntload.fna`) `lcl|z`, the letters of
   the sequence `gb|KCW91004|` of `kb12c/kcn`, then those of `ntoff` as `gb|X.1|KCNA` without a title and `gb|X|`; `ntloadctl`
   (`qn_ntloadctl.fna`) with 120 random bases for `lcl|z`. `dustversld` (`qn_dustversld.fna`) `lcl|z` of `ntload`, then the second

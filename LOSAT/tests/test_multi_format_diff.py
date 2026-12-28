@@ -120,6 +120,28 @@ class ErrorTextTests(unittest.TestCase):
         # The call's first format posts its own: without them the call lost its diagnostics.
         self.assertEqual(diff.classify("5", 0, ("5", "0"), alone, result(1, b"", b"", stderr=error)), "ERROR-TEXT")
 
+    def test_the_posts_of_a_call_with_num_descriptions_are_those_of_its_first_format_above_4(self):
+        # Row db.hlb.ps.phi.sp.nd_yx.0.d1a3 (-num_descriptions 1), [0,6] and [0,6,7]: 0 writes, 6 and 7 fail.
+        ignored, few = b"Warning: [psiblast] ignored\n", b"Warning: [psiblast] few\n"
+        error = b"the error\n"
+        alone = {"0": result(0, b"a", stderr=few), "6": result(1, b"", stderr=ignored + few + error),
+                 "7": result(1, b"", stderr=ignored + few + error), "5": result(0, b"b", stderr=ignored + few)}
+        argv = ["-num_descriptions", "1"]
+        for formats, stderr, words, expected in (
+                (("0", "6"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "6", "7"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "5", "6"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "6"), ignored + few + error, ["-num_alignments", "1"], "BOTH-REFUSE"),
+                (("0", "6"), few + error, argv, "ERROR-TEXT"), (("0", "6"), ignored + few + error, [], "ERROR-TEXT"),
+                (("0", "6"), few + error, [], "BOTH-REFUSE")):
+            multi = result(1, *([b""] * len(formats)), stderr=stderr)
+            got = diff.classify("6", formats.index("6"), formats, alone, multi, None, words)
+            self.assertEqual(got, expected, (formats, stderr, words))
+        # The first format above 4 fails alone too: its warnings come before the error of the format before it.
+        alone["0"] = result(1, b"", stderr=few + b"error of 0\n")
+        multi = result(1, b"", b"", stderr=ignored + few + b"error of 0\n")
+        self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), "BOTH-REFUSE")
+
     def test_a_kept_call_keeps_only_the_error_it_names(self):
         self.assertEqual(self.classes(("5", "0"), b"error of 0", kept="0"), ["ERROR-TEXT-KEPT", "BOTH-REFUSE"])
         self.assertEqual(self.classes(("5", "0"), b"a third text", kept="0"), ["ERROR-TEXT", "BOTH-REFUSE"])

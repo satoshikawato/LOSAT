@@ -3880,7 +3880,7 @@ impl ListedTitles<'_> {
     /// tell whether the two are one. Called once the call's finds are noted (`seen`), before its
     /// checks, walks and writers, which all join by the subjects' places.
     pub(super) fn join_found(&mut self, hit_lists: &[Option<BlastpHitList>]) {
-        use crate::report::db_subject::{joined_in_reports, joins_as_copy};
+        use crate::report::db_subject::{any_joined_in_reports, joined_in_reports, joins_as_copy};
         let found = self.found_keys(hit_lists, &[]);
         if found.is_empty() {
             return;
@@ -3898,15 +3898,23 @@ impl ListedTitles<'_> {
         }
         let mut joined = std::collections::BTreeSet::new();
         for hit_list in hit_lists {
-            let ranks = || Self::reported_ranks(std::slice::from_ref(hit_list));
-            for rank in ranks().filter(|rank| every.contains(rank)) {
+            let list = std::slice::from_ref(hit_list);
+            let ranks: Vec<usize> = Self::walked_subjects(list, &[]).map(|(_, r)| r).collect();
+            // One pass over the list's ids first: few lists hold two that match.
+            let ids: Vec<_> = (ranks.iter())
+                .filter_map(|&rank| Some(self.parsed_subject(rank)?.alignment_id()))
+                .collect();
+            if !ranks.iter().any(|rank| every.contains(rank)) || !any_joined_in_reports(&ids) {
+                continue;
+            }
+            for &rank in ranks.iter().filter(|rank| every.contains(rank)) {
                 let apart = |subject: &ParsedSubject, other: &ParsedSubject| {
                     joined_in_reports(subject.alignment_id(), other.alignment_id())
                         && !joins_as_copy(subject, other)
                 };
                 if self.parsed_subject(rank).is_some_and(|subject| {
-                    (ranks().filter(|&other| other != rank))
-                        .filter_map(|other| self.parsed_subject(other))
+                    (ranks.iter().filter(|&&other| other != rank))
+                        .filter_map(|&other| self.parsed_subject(other))
                         .any(|other| apart(subject, other))
                 }) {
                     joined.insert(rank);

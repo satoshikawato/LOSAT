@@ -3262,6 +3262,7 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
                 &[range],
                 true,
                 select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                (),
                 |start, end, _| starts.push((start, end)),
             );
             assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");

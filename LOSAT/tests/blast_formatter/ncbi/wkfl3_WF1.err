@@ -1,0 +1,2 @@
+Warning: (1202.17) CScope::GetSynonyms: Bioseq[gb|GH000004.1| | gb|ab000007|]: id gb|ab000007| is resolved to another Bioseq[ref|AB000007.1| | gb|ab000007|]
+Warning: (1202.17) CScope::GetSynonyms: Bioseq[gb|GH000004.1| | gb|ab000007|]: id gb|AB000007|NAMEX is resolved to another Bioseq[ref|AB000007.1| | gb|ab000007|]

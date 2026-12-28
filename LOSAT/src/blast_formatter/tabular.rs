@@ -10081,6 +10081,26 @@ impl SubjectScope {
             self.turn = u32::try_from(at).map_or(u32::MAX, |at| at.saturating_add(1));
             self.keep(held.subjects, handle.filter(|_| !bound), answer);
         }
+        // Of two locations' Bioseqs that hold one handle, the first location's was found first
+        // (cell `c2t_l31_19`, NCBI BLAST+ 2.17.0 rc 0, twice), not the first added.
+        let mut first_of: FxHashMap<u32, usize> = FxHashMap::default();
+        for answer in &answers {
+            let (Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. })) =
+                answer
+            else {
+                continue;
+            };
+            for id in held.subjects[*at].ids() {
+                let Some(handle) = self.ids.entry(id).handle else {
+                    continue;
+                };
+                let first = *first_of.entry(handle).or_insert(*at);
+                let free = !self.state(Some(handle)).is_some_and(HandleState::is_bound);
+                if let Some(&turn) = bound.get(&handle).filter(|_| free && first > *at) {
+                    self.state_mut(handle).resolved = Some((Ok(Some(Finds::One(first))), turn));
+                }
+            }
+        }
         // The handles that the lookups bound stay bound for the later objects, to that Bioseq.
         let hits = self.risk.as_ref().filter(|_| self.shared && !self.readded);
         let rebound: Vec<_> = (hits.iter().flat_map(|risk| risk.hits.iter().flatten()))

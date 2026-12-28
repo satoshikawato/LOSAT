@@ -448,6 +448,7 @@ export LOSAT_X_BXDIAG=1
 export LOSAT_X_BXDIAGKEEP=1
 export LOSAT_X_BXENDMEM=1
 export LOSAT_X_BXFLOW=1
+export LOSAT_X_BXGAPKEEP=1
 export LOSAT_X_BXHITBF=1
 export LOSAT_X_BXKAONCE=1
 export LOSAT_X_BXKAPPAFIT=1
@@ -8602,6 +8603,20 @@ Scheduling (each value computed by one thread with the original function; order 
   128 KiB each for a batch of 10,002 bases: 4 MiB per batch at 32 threads, kept in that thread's glibc arena.
   Exactness: a subject's computation depends on the subject and the chunk alone, not on the table's history, while
   no diagonal offset passes 2^30 (`x_subject_flow.rs` module comment, the bound the flow already requires).
+- `LOSAT_X_BXGAPKEEP=1` (BLASTX, speed and allocations; in the strict set from the pull request that added it,
+  2026-12-29: on unless `=0`; class always, no rule of its own): each worker keeps the interval tree and the DP
+  memory of the gapped stage (`blastx/preliminary.rs` `XGapped`, in the worker's diagonal table) from one subject
+  to the next, as NCBI keeps one `BlastGapAlignStruct` per thread, instead of making and dropping both for every
+  (query chunk, subject) pair with an initial HSP; the chunk tasks of `LOSAT_X_BXUNITCAP` hand theirs from task to
+  task, and the ordinary traceback (`-comp_based_stats 0`) keeps one for a query batch. On threaded Wasm, whose
+  allocator has one lock, these two objects took 58-60 % of the lock's waits at 8 and 16 threads. The scratch is
+  dropped when the worker's search of the query batch or chunk ends, so it is not held through the traceback.
+  Exactness: the tree is emptied and takes the next subject's bounds and grid cells before each use
+  (`reset_with_bounds_cells`, the values a new one got), and an extension writes the DP cells before it reads
+  them, as it must between two HSPs of one subject; the unit test `a_kept_scratch_gives_what_a_new_one_gives`
+  compares both, HSP by HSP, on subjects of mixed lengths, and `tests/blastx_gap_keep.rs` the reports with the
+  frozen NCBI ones, with it and with `=0`. With `LOSAT_X_STATS=1` the line `[X_STATS] BXGAPKEEP started= made=`
+  counts the gapped stages and ordinary tracebacks started and the scratches made for them (as many with `=0`).
 - BXLUTPOOL (graduated 2026-10-27, in the set from the pull request that added it, 2026-10-24; no variable; always
   on; every word-size-3 table built in place, outside diagnostics mode; since `LOSAT_X_BXPOOLN1`, 2026-10-26, only in
   searches of two threads or more; the unpooled build of a one-thread search, `x_build_direct`, stays) (BLASTX,

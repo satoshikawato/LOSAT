@@ -314,6 +314,7 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
         // The helpers' own diagonal tables; the batch inside the capped batch flow (K = 2 below
         // the thread count), whose helpers leave once every task is claimed.
         (2, &[("LOSAT_X_BXDIAGKEEP", "0")][..], 1),
+        (2, &[("LOSAT_X_BXGAPKEEP", "0")][..], 1),
         (4, &[("LOSAT_X_BXUNITCAP", "2")][..], 1),
         (16, &[][..], 0),
         (2, &[("LOSAT_X_BXTASKRES", "0")][..], 1),

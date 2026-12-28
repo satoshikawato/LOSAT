@@ -139,7 +139,8 @@ fn save_hsp(hits: &mut Vec<PreliminaryHsp>, h: PreliminaryHsp, max: usize, heap:
 /// No NCBI counterpart (buffer reuse only): the interval tree and the DP memory of a gapped stage,
 /// kept from one subject to the next where NCBI keeps the `BlastGapAlignStruct` of a thread
 /// (`dp_mem`) for all the subjects of its search. BLASTX's preliminary stage keeps one in each
-/// worker's table (`seed::Diagonals::x_gapped`), its ordinary traceback one for a query batch.
+/// worker's table (`seed::Diagonals::x_gapped`; tasks that take a table each hand theirs on,
+/// `x_bx_mem::chunk_subjects_on_pool`), its ordinary traceback one for a query batch.
 ///
 /// No value in it passes from one use to the next: `tree` empties the tree and its indexes and
 /// gives them the bounds of the next one, and each extension writes the cells of the DP memory
@@ -166,6 +167,9 @@ impl XGapped {
     /// The scratch in `slot`, made there on first use.
     fn in_slot(slot: &mut Option<Box<Self>>) -> &mut Self {
         slot.get_or_insert_with(|| {
+            if crate::utils::xstats::on() {
+                X_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             Box::new(Self {
                 tree: BlastIntervalTree::new(0, 1, 0, 1),
                 dp: GapAlignScratch::new(),
@@ -182,8 +186,27 @@ impl XGapped {
         s_max: i32,
         cells: usize,
     ) -> (&mut BlastIntervalTree, &mut GapAlignScratch) {
+        if crate::utils::xstats::on() {
+            X_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.tree.reset_with_bounds_cells(0, q_max, 0, s_max, cells);
         (&mut self.tree, &mut self.dp)
+    }
+}
+
+// No NCBI counterpart: the counts of the line below, kept with `LOSAT_X_STATS` only.
+static X_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The `[X_STATS] BXGAPKEEP started= made=` line `main` prints at exit with `LOSAT_X_STATS`, once a
+/// gapped stage started: the gapped stages and ordinary tracebacks started, and the `XGapped` made
+/// for them (as many with `LOSAT_X_BXGAPKEEP=0`).
+// No NCBI counterpart: prints two counters; it changes no value NCBI computes.
+pub(crate) fn x_gapped_print_summary() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (started, made) = (X_STARTED.load(Relaxed), X_MADE.load(Relaxed));
+    if crate::utils::xstats::on() && started > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] BXGAPKEEP started={started} made={made}");
     }
 }
 

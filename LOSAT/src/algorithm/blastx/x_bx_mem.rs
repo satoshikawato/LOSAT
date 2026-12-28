@@ -776,6 +776,9 @@ pub(super) fn chunk_subjects_on_pool(
     // The fused loop's choice for the chunk's table, worked out once for every task (a thread
     // takes tasks of the wave's chunks in turn).
     let ratio = crate::algorithm::blastx::seed::x_seed_diag::x_shared_table_ratio(lookup, options);
+    // The tasks' scratches of the gapped stage (`preliminary::XGapped`), each back here when its task
+    // ends: at most one per thread for the chunk (a table's slot drops it with the task).
+    let spare = std::sync::Mutex::new(Vec::new());
     let parts: Vec<Result<Vec<(usize, SubjectComputation)>>> = (0..n.div_ceil(k))
         .into_par_iter()
         .with_max_len(1)
@@ -787,6 +790,7 @@ pub(super) fn chunk_subjects_on_pool(
             let subjects = subjects.x_with_block(block.as_ref());
             let mut slot = XDiagSlot::new(length, options.window_size);
             let table = slot.get()?;
+            table.x_gapped = spare.lock().expect("no panic under this lock").pop();
             let mut kept = Vec::new();
             for oid in first..end {
                 let computed = compute_subject_any(
@@ -803,6 +807,12 @@ pub(super) fn chunk_subjects_on_pool(
                 if !computed.is_empty() {
                     kept.push((oid, computed));
                 }
+            }
+            if let Some(scratch) = table.x_gapped.take() {
+                spare
+                    .lock()
+                    .expect("no panic under this lock")
+                    .push(scratch);
             }
             Ok(kept)
         })

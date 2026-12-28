@@ -234,6 +234,7 @@ const ALL_OFF: &[(&str, &str)] = &[
     ("LOSAT_X_BXCAPFILL", "0"),
     ("LOSAT_X_BXCTXONCE", "0"),
     ("LOSAT_X_BXDIAGKEEP", "0"),
+    ("LOSAT_X_BXGAPKEEP", "0"),
     ("LOSAT_X_BXKAPPAFIT", "0"),
     ("LOSAT_X_BXPOOLN1", "0"),
     ("LOSAT_X_BXREDOFLOW", "0"),

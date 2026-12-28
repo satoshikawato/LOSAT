@@ -90,6 +90,7 @@ impl QuerySections for Marks {
         group: &QueryGroup<'_>,
         key: HitKey,
         part: std::ops::Range<usize>,
+        _display: &mut DisplayAt,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let s_idx = group.subject(key);
@@ -559,7 +560,7 @@ fn parallel_reports_equal(
 // Line DBID N3: the hits of a subject whose first hit follows a hit of another subject that
 // shows them (a copy of one record, `QuerySections::joins`) are the other's, after its own;
 // the counts of descriptions and alignments count the two as one, and the subject's own HSPs
-// are still told apart (`subject_hsps` of `heading_subject`, the heading).
+// are still told apart (`subject_hsps`).
 #[test]
 fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     let hits = report_hits();
@@ -574,10 +575,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.subject_hsps(
-                HitKey::of_subject(5),
-                group.heading_subject(HitKey::of_subject(5))
-            )
+            group.subject_hsps(HitKey::of_subject(5), 5)
         ),
         (4, 3)
     );
@@ -598,10 +596,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.subject_hsps(
-                HitKey::of_subject(5),
-                group.heading_subject(HitKey::of_subject(5))
-            )
+            group.subject_hsps(HitKey::of_subject(5), 5)
         ),
         (8, 3)
     );
@@ -653,10 +648,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
             ),
             (2, 1)
         );
-        assert_eq!(
-            (group.description_subject(key), group.heading_subject(key)),
-            (shown, shown)
-        );
+        assert_eq!(group.description_subject(key), shown);
         assert_eq!(group.described(2), [9, shown]);
         assert_eq!(group.aligned(1), [9]);
         let sort = ReportSort { hits, hsps: None };
@@ -1595,13 +1587,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let group = group_of(&same, |_, _| false);
     assert_eq!(group.subject_order, vec![0, 1]);
     assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
-    assert_eq!(
-        group.subject_hsps(
-            HitKey::of_subject(0),
-            group.heading_subject(HitKey::of_subject(0))
-        ),
-        1
-    );
+    assert_eq!(group.subject_hsps(HitKey::of_subject(0), 0), 1);
     assert_eq!(group.aligned(1), &[0]);
     // The model of the reads reads the same hits.
     let scores: Vec<_> = rows
@@ -1747,10 +1733,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!((group.subject(order[0]), group.subject(order[1])), (0, 0));
     assert_eq!(group.subject_hit_indices[&order[0]], vec![0]);
     assert_eq!(group.subject_hit_indices[&order[1]], vec![2, 1]);
-    assert_eq!(
-        group.subject_hsps(order[1], group.heading_subject(order[1])),
-        2
-    );
+    assert_eq!(group.subject_hsps(order[1], 0), 2);
     assert_eq!(group.aligned(1), &order[..1]);
     assert_eq!(group.described(500), &order[..]);
     // The model of the reads reads the same hits.
@@ -1804,7 +1787,8 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
 }
 
 /// Whether each subject `s` (one HSP each, `skips`: every HSP skipped before the heading) of a
-/// group continues the alignment the display showed last (`QueryGroup::heading`), where its
+/// group continues the alignment the display showed last (`QueryGroup::display_before`, counting
+/// the headings and not, which agree), where its
 /// Seq-align id is `ids[s]` (`None`: its load throws, `HeadingStarts::Never`) and its heading
 /// starts `starts[s]`; two ids match where `compare` finds them the same, as
 /// `PairwiseConfig::seq_align_ids_match` asks.
@@ -1839,11 +1823,12 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
             Some(_) => starts[s],
         }
     };
-    (0..ids.len() as u32)
+    let same_ids = |(_, a): HspOfSubject, (_, b): HspOfSubject| same_ids(a, b);
+    (0..ids.len())
         .map(|s| {
-            group
-                .heading(HitKey::of_subject(s), same_ids, starts_of)
-                .continued
+            let before = |ranked| group.display_before((s, 0), ranked, same_ids, starts_of);
+            assert_eq!(before(false).shown_last, before(true).shown_last);
+            before(false).continues((s as u32, s), same_ids)
         })
         .collect()
 }
@@ -1852,7 +1837,7 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
 // with the last shown one's (`CSeq_id::Match`): `blast_formatter`'s two runs of one sequence
 // under `gb|AB000011.1|` and `gi|900011`, around a Seq-align that no Bioseq holds or next to
 // each other after `-sorthits`, are two headings; under one id the second follows the first
-// (`QueryGroup::heading`, the one walk of NCBI's `previousId`).
+// (`AlignmentDisplay`, the one owner of NCBI's `previousId`).
 #[test]
 fn a_subject_follows_a_shown_alignment_of_a_matching_own_id() {
     use HeadingStarts::Once;
@@ -1930,29 +1915,134 @@ fn a_subject_not_shown_leaves_the_last_shown_id() {
     );
 }
 
+/// The displays over hits of one HSP or more, each HSP (its subject, whether it is skipped before
+/// the display), whose subjects' ids match where `same` says (one subject's always do) and whose
+/// headings start `starts[subject]`: the HSPs that have a heading and its rank. Each HSP's display
+/// is asked as a part of the report that starts there asks it (`QueryGroup::display_before`,
+/// counting the headings and not), and must be the one that the HSPs before it leave.
+fn headings(
+    hits: &[&[(u32, bool)]],
+    same: impl Fn(u32, u32) -> bool,
+    starts: &[HeadingStarts],
+) -> Vec<Option<usize>> {
+    let same_ids = |(a, _): HspOfSubject, (b, _): HspOfSubject| a == b || same(a, b);
+    let starts_of = |_: HitKey, s_idx: u32| starts[s_idx as usize];
+    let owned: Vec<Vec<PairwiseHit>> = hits
+        .iter()
+        .map(|hsps| {
+            hsps.iter()
+                .map(|&(s_idx, skipped)| {
+                    let mut hit = hit(0, s_idx, 10);
+                    if skipped {
+                        hit.edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
+                    }
+                    hit
+                })
+                .collect()
+        })
+        .collect();
+    let firsts: Vec<(HspIndex, &PairwiseHit)> =
+        owned.iter().map(|hsps| &hsps[0]).enumerate().collect();
+    let mut group = QueryGroup::new(&firsts, &[], |_, _| false).unwrap();
+    // The hits as a sort's reread leaves them: each its own key, the HSPs of any subjects.
+    let mut index = 0;
+    group.subject_order = (0..hits.len() as u32).map(HitKey).collect();
+    group.subject_hits.clear();
+    group.subject_hit_indices.clear();
+    for (&key, hsps) in group.subject_order.iter().zip(&owned) {
+        group.subject_hits.insert(key, hsps.iter().collect());
+        let indices = (index..index + hsps.len()).collect();
+        group.subject_hit_indices.insert(key, indices);
+        index += hsps.len();
+    }
+    let mut serial = AlignmentDisplay::new();
+    let (mut made, mut index) = (Vec::new(), 0);
+    for (position, hsps) in hits.iter().enumerate() {
+        for (at, &(s_idx, skipped)) in hsps.iter().enumerate() {
+            let before = |ranked| group.display_before((position, at), ranked, same_ids, starts_of);
+            assert_eq!(before(true), serial, "hit {position}, HSP {at}");
+            assert_eq!(before(false).shown_last, serial.shown_last);
+            let rank = serial.rank();
+            let hsp = (s_idx, index);
+            let heading = !skipped && serial.next(hsp, same_ids, starts[s_idx as usize]);
+            made.push(heading.then_some(rank));
+            index += 1;
+        }
+    }
+    made
+}
+
 // Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): before each HSP of a hit the display
-// stands where the HSPs before it leave it (`heading_state`). A heading that throws
-// (`EachAlignment`) is one more start (NCBI's `m_cur_align`), a load that throws (`Never`) none;
-// both leave the next HSP to try its own subject's heading. The first heading made ends the tries,
-// and an HSP skipped before the display (`skips_pairwise_hsp`) tries none.
+// stands where the HSPs before it leave it. A heading that throws (`EachAlignment`) is one more
+// start (NCBI's `m_cur_align`), a load that throws (`Never`) none; both leave the next HSP to try
+// its own subject's heading. After one that is made, the HSPs whose ids match have none, and an
+// HSP skipped before the display (`skips_pairwise_hsp`) tries none.
 #[test]
 fn each_hsp_tries_its_own_subject_s_heading_until_one_is_made() {
     use HeadingStarts::{EachAlignment, Never, Once};
     let starts = [Never, EachAlignment, Once, EachAlignment];
-    let mut owned: Vec<PairwiseHit> = [0, 1, 1, 2, 3].into_iter().map(|s| hit(0, s, 10)).collect();
-    owned[2].edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
-    let hits: Vec<&PairwiseHit> = owned.iter().collect();
-    let state = |at| heading_state(&hits, at, |s| starts[s as usize]);
+    let hit = [
+        (0, false),
+        (1, false),
+        (1, true),
+        (1, false),
+        (2, false),
+        (3, false),
+    ];
     assert_eq!(
-        (0..=hits.len()).map(state).collect::<Vec<_>>(),
-        [
-            HeadingState::Tried(0, None),
-            HeadingState::Tried(0, Some(0)),
-            HeadingState::Tried(1, Some(1)),
-            HeadingState::Tried(1, Some(1)),
-            HeadingState::Made(2),
-            HeadingState::Made(2),
-        ]
+        headings(&[&hit], |_, _| true, &starts),
+        [None, Some(1), None, Some(2), Some(3), None]
+    );
+}
+
+// Review R-2271f, H1 (showalign.cpp:1941-1984): NCBI compares an HSP's id with that of the HSP it
+// showed last, not with that of the hit's heading. The ids `X.1`, `X` and `X.2` `Match` in a chain
+// only: where a sort makes one hit of them, the display that shows `X` writes one heading, and the
+// one that skips `X`, or whose heading or load of `X` throws, a second at `X.2`, one rank on.
+#[test]
+fn an_hsp_whose_id_does_not_match_the_last_shown_one_s_has_a_second_heading_in_the_hit() {
+    use HeadingStarts::{EachAlignment, Never, Once};
+    // The subjects 0 `X.1`, 1 `X`, 2 `X.2`.
+    let chain = |a: u32, b: u32| a.abs_diff(b) == 1;
+    let hit = |skipped| [(0, false), (1, skipped), (2, false), (2, false)];
+    let of = |skipped, x| headings(&[&hit(skipped)], chain, &[Once, x, Once]);
+    assert_eq!(of(false, Once), [Some(1), None, None, None]);
+    assert_eq!(of(true, Once), [Some(1), None, Some(2), None]);
+    // A load that throws leaves the id shown last as it was. A heading is not tried at an HSP
+    // whose id matches, so one that would throw is not: `X` is shown.
+    assert_eq!(of(false, Never), [Some(1), None, Some(2), None]);
+    assert_eq!(of(false, EachAlignment), [Some(1), None, None, None]);
+    // The first heading throws: `X` has its own, and `X.2` follows it.
+    assert_eq!(
+        headings(&[&hit(false)], chain, &[EachAlignment, Once, Once]),
+        [Some(1), Some(2), None, None]
+    );
+}
+
+// Review R-2271f, M1 (showalign.cpp:1941-1984): the id shown last holds across hits. A hit of
+// which the display shows nothing, between two whose ids match, leaves the later one without a
+// heading; one it shows, or a heading that it starts, does not.
+#[test]
+fn a_hit_after_one_not_shown_continues_the_hit_before_it() {
+    use HeadingStarts::{EachAlignment, Never, Once};
+    // The subjects 0 `X.1` and 2 `X` match; 1 is another sequence.
+    let same = |a: u32, b: u32| a.abs_diff(b) == 2;
+    let of = |skipped, other| {
+        let hits: [&[(u32, bool)]; 3] = [
+            &[(0, false), (0, false)],
+            &[(1, skipped), (1, skipped)],
+            &[(2, false), (0, false)],
+        ];
+        headings(&hits, same, &[Once, other, Once])
+    };
+    let (one, none) = (Some(1), None);
+    assert_eq!(of(false, Once), [one, none, Some(2), none, Some(3), none]);
+    assert_eq!(of(true, Once), [one, none, none, none, none, none]);
+    assert_eq!(of(false, Never), [one, none, none, none, none, none]);
+    // Each heading that throws is a start, so the rank goes on.
+    assert_eq!(
+        of(false, EachAlignment),
+        [one, none, Some(2), Some(3), none, none]
     );
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::x_pairwise_par::AlignmentDisplay;
 
 // No sort splits a hit in these tables: each subject's hit has the subject's own key.
 fn keys(subjects: &[u32]) -> Vec<HitKey> {
@@ -1585,6 +1586,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         (&hits[&0], &[0, 1]),
         0..hits[&0].len(),
         None,
+        (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
             false,
@@ -1757,6 +1759,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         (&hits[&1], &[1, 2]),
         0..2,
         None,
+        (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
             false,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::report::x_pairwise_par::SortReread;
+use crate::report::x_pairwise_par::{AlignmentDisplay, HeadingStarts, SortReread};
 
 // No NCBI counterpart: the size of LOSAT's record of an outfmt 0 HSP, one per reported HSP
 // until the report is written. It is not larger than on dev ed9178f49 (376 bytes on 64-bit
@@ -662,6 +662,7 @@ fn heading_of(title: &[u8]) -> String {
         (&[&hit], &[0]),
         0..1,
         None,
+        (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
             false,
@@ -2304,14 +2305,9 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
     let run_parts = |parts: &[std::ops::Range<usize>]| -> (Vec<u8>, Vec<(usize, HtmlPost)>) {
         let mut out = Vec::new();
         let mut placed = Vec::new();
+        let mut display = AlignmentDisplay::new();
         for part in parts {
-            let posts = std::cell::RefCell::new(Vec::new());
-            let html = HtmlHeading {
-                report: &report,
-                s_idx: 0,
-                rank: 1,
-                posts: &posts,
-            };
+            let posts = HeadingPosts::default();
             let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
@@ -2328,7 +2324,8 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 AlignIds::NONE,
                 (&hits, &indices),
                 part.clone(),
-                Some(html),
+                Some((&report, &posts)),
+                (&mut display, |a, b| a.0 == b.0),
                 &mut hook,
                 |writer, _, _| writer.write_all(b"<hsp>\n"),
             )
@@ -2462,14 +2459,9 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
         let source = crate::report::defline::SourceTaxname::default();
         let mut out = Vec::new();
         let mut placed = Vec::new();
+        let mut display = AlignmentDisplay::new();
         for part in parts {
-            let posts = std::cell::RefCell::new(Vec::new());
-            let html = HtmlHeading {
-                report,
-                s_idx: 0,
-                rank: 1,
-                posts: &posts,
-            };
+            let posts = HeadingPosts::default();
             let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
@@ -2487,7 +2479,8 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                     AlignIds::NONE,
                     (&hits, &indices),
                     part.clone(),
-                    Some(html),
+                    Some((report, &posts)),
+                    (&mut display, |a, b| a.0 == b.0),
                     &mut hook,
                     |writer, _, _| writer.write_all(b"<hsp>\n"),
                 )
@@ -2502,7 +2495,8 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                     AlignIds::NONE,
                     (&hits, &indices),
                     part.clone(),
-                    Some(html),
+                    Some((report, &posts)),
+                    (&mut display, |a, b| a.0 == b.0),
                     &mut hook,
                     |writer, _, _| writer.write_all(b"<hsp>\n"),
                 )
@@ -2539,7 +2533,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
 // `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode,
 // write NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
 // under which its HSPs follow (the line with the first's id for every HSP before the fix). Every
-// split of the hit's HSPs into parts writes the same bytes (`heading_state` of each part's start).
+// split of the hit's HSPs into parts writes the same bytes (the display carried from part to part).
 #[test]
 fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
     let titles: [&[u8]; 2] = [b"two \x81", b"one"];
@@ -2558,6 +2552,7 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
         |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
     let run_parts = |parts: &[std::ops::Range<usize>]| -> Vec<u8> {
         let mut out = Vec::new();
+        let mut display = AlignmentDisplay::new();
         for part in parts {
             let mut at = |_: crate::report::query_warnings::ReportPlace,
                           _: &mut Vec<u8>|
@@ -2573,6 +2568,7 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
                 (&hits, &indices),
                 part.clone(),
                 None,
+                (&mut display, |_, _| true),
                 &mut hook,
                 |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
             )
@@ -2595,8 +2591,8 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
 // (`PairwiseHit::skips_pairwise_hsp`) writes NCBI's line with the id of its own Seq-align's
 // subject. In a hit of two `-subject` records whose ids `Match`, where the report holds no
 // Seq-align ids (a search, `AlignIds::NONE`), the second record's skipped HSP names that record
-// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading
-// (`write_subject_alignments_part`) and without one (`write_continued_subject_part`).
+// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading and,
+// where the hit continues the one shown before it, without one.
 #[test]
 fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     let owned: Vec<PairwiseHit> = [0, 1]
@@ -2617,41 +2613,35 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     let titles: [&[u8]; 2] = [b"one", b"two"];
     let heading_of =
         |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
-    let mut out = Vec::new();
-    let mut at = |_: crate::report::query_warnings::ReportPlace,
-                  _: &mut Vec<u8>|
-     -> io::Result<()> { Ok(()) };
-    let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
-    write_subject_alignments_part(
-        &mut out,
-        None,
-        &heading_of,
-        true,
-        (&[], None),
-        AlignIds::NONE,
-        (&hits, &indices),
-        0..2,
-        None,
-        &mut hook,
-        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
-    )
-    .unwrap();
+    let write = |mut display: AlignmentDisplay<HspOfSubject>| {
+        let mut out = Vec::new();
+        write_subject_alignments_part(
+            &mut out,
+            None,
+            &heading_of,
+            true,
+            (&[], None),
+            AlignIds::NONE,
+            (&hits, &indices),
+            0..2,
+            None,
+            (&mut display, |_, _| true),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let mut display = AlignmentDisplay::new();
     assert_eq!(
-        String::from_utf8_lossy(&out),
+        write(display),
         format!("> one\nLength=59\n\n<hsp 0>\n{skipped}")
     );
-    let mut out = Vec::new();
-    write_continued_subject_part(
-        &mut out,
-        None,
-        (AlignIds::NONE, (&[], None)),
-        &hits,
-        &indices,
-        0..2,
-        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
-    )
-    .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+    display.take((0, 7), false, HeadingStarts::Once);
+    assert_eq!(write(display), format!("<hsp 0>\n{skipped}"));
 }
 
 // NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
@@ -2765,13 +2755,8 @@ fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
             assert!(matches!(starts(false), HeadingStarts::Once));
             assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
         }
-        let posts = std::cell::RefCell::new(Vec::new());
-        let html = html.then_some(HtmlHeading {
-            report: &report,
-            s_idx: 0,
-            rank: 1,
-            posts: &posts,
-        });
+        let posts = HeadingPosts::default();
+        let html = html.then_some((&report, &posts));
         let mut out = Vec::new();
         write_subject_alignments_part(
             &mut out,
@@ -2783,6 +2768,7 @@ fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
             (hits, &[0, 1][..hits.len()]),
             0..hits.len(),
             html,
+            (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
             &mut crate::report::query_warnings::ReportHooks::new(
                 &mut crate::report::query_warnings::no_places,
                 false,

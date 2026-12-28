@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "d138_1",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "d138_1.fa",
+  "number-of-letters": 310,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-29T02:53:00",
+  "number-of-volumes": 1,
+  "bytes-total": 690,
+  "bytes-to-cache": 401,
+  "files": [
+    "d138_1.phr",
+    "d138_1.pin",
+    "d138_1.pog",
+    "d138_1.psd",
+    "d138_1.psi",
+    "d138_1.psq"
+  ]
+}

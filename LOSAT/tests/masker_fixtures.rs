@@ -1792,6 +1792,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
+        name: "wkfl3_WD1_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
         name: "e6_bx_0",
         kind: "NotCovered",
         ncbi_status: 255,

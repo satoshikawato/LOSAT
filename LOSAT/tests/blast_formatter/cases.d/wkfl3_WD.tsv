@@ -1,0 +1,2 @@
+# Row wkfl3_WD1_6 (review 20 of item WKF-L3, Outside 1, line RG-F3, implementer D of ad-RG-F3-135, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, eight runs in four glibc malloc settings with identical bytes (cell r20_w1 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p), without a prefetch: gb|P12345| finds the 3rd -subject Bioseq (emb|P12345.1|), as the record of the 4th one's tpg|P12345.1| takes the memory of the outgrown list of -subject Bioseqs. LOSAT refuses (decision D135-1).
+wkfl3_WD1_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WD1.asn -outfmt 6

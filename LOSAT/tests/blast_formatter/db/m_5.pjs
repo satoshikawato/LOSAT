@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "m_5",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "db/m.faa",
+  "number-of-letters": 728,
+  "number-of-sequences": 7,
+  "last-updated": "2026-12-29T00:21:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50836,
+  "bytes-to-cache": 880,
+  "files": [
+    "m_5.pdb",
+    "m_5.phr",
+    "m_5.pin",
+    "m_5.pnd",
+    "m_5.pni",
+    "m_5.pog",
+    "m_5.pos",
+    "m_5.pot",
+    "m_5.psq",
+    "m_5.ptf",
+    "m_5.pto"
+  ]
+}

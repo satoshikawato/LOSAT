@@ -1,0 +1,5 @@
+# Rows wkfl3_WB1 to wkfl3_WB3 (review 20 H-2, M-2 and outside 3 of item WKF-L3, line RG-F3, ad-RG-F3-136, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1, each run eight times (twice in each of four glibc malloc settings) with identical bytes (cells r20_loc_j5 and r20_l3 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p and the real blastp archive r20/real/w16/a138.asn, by its s135/b/rows/rowsB.py), blastp, with a database.
+# wkfl3_WB1: a query location lcl|Loc1 and hits that spell its id otherwise: the spelling that the report reads first is that of the sorted, cut hits, not of the archive's order. wkfl3_WB2: a location whose id an earlier spelling answered: its own block takes that answer too (NCBI BLAST+: "Failed to resolve SeqId"). wkfl3_WB3: two databases; a hit gb|ABCDE7.1| whose later Seq-aligns name gb|ABCDE7|, which a loaded sequence answers.
+wkfl3_WB1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WB1.asn -outfmt 0 -sorthits 1 -num_alignments 1 -num_descriptions 1
+wkfl3_WB2	-archive in/wkfl3_WB2.asn -outfmt 0
+wkfl3_WB3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_WB3.asn -outfmt 5

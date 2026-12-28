@@ -1372,7 +1372,8 @@ impl SubjectFinds {
     /// holds the id's own handle, else the first added of the better weak handle), where it is in
     /// the run's first batch (`OfSeveral::FirstAdded`; line RG-XT item X7-2g-R3, NCBI BLAST+ 2.17.0
     /// rows `db.x72g.*.sub.*`). Else (the ids tell none, a query that the scopes read as a repeat of
-    /// another one, [`repeats_another_handle`], a query of a later batch, whose record an
+    /// another one, [`repeats_another_handle`], a run of several batches without the prefetch of
+    /// each batch's sequences, `PRE_FETCH_SEQS_LIMIT`, a query of a later batch, whose record an
     /// earlier batch may have looked up, or one that rule 1's mapper takes for the record, where
     /// NCBI's remap and LOSAT's, `subject_remap_stop`, stop the batch that aligns them) no query is
     /// numbered: rule 2 refuses the record, and in the other formats the reports' check
@@ -1454,7 +1455,14 @@ impl SubjectFinds {
                     ..
                 }) => first_added_of(queries, (subject, own), read.end, record, &handles)
                     .filter(|&item| item < read.start && !mapped(subject, item))
-                    .filter(|_| !misread.get_or_init(|| repeats_another_handle(read.end, record))),
+                    .filter(|_| !misread.get_or_init(|| repeats_another_handle(read.end, record)))
+                    // Read one by one, a later batch's report can be the first to look the id up:
+                    // NCBI's answer there is not told by the ids (it varies from run to run).
+                    .filter(|_| {
+                        read.is_empty()
+                            || crate::algorithm::common::database::prefetch_seqs_limit()
+                                .is_none_or(|limit| limit == i32::MAX)
+                    }),
                 _ => None,
             };
             let query = item.and_then(ids_of);

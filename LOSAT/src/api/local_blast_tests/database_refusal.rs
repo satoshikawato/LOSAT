@@ -606,6 +606,51 @@ fn a_subject_record_of_queries_that_repeat_an_accession_with_another_handle_is_r
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RVR3FY Y4: the first batch's query `gb|AAQ00002.2|`, which finds
+// nothing, and the second's `gb|AAQ00002.1|` match the `-subject` record weakly. Without the
+// prefetch NCBI BLAST+ 2.17.0 shows the one or the other from run to run (10 and 4 of 14 runs):
+// LOSAT refuses the record, as before; with the prefetch it writes the first.
+#[test]
+fn a_subject_record_of_queries_of_two_batches_is_refused_without_the_prefetch() {
+    let test = "a_subject_record_of_queries_of_two_batches_is_refused_without_the_prefetch";
+    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &variables) {
+        return;
+    }
+    for search in (DISPLAY_ID_SEARCHES.iter())
+        .filter(|search| matches!(search.program, "blastp" | "blastn" | "tblastx"))
+    {
+        let (query, subject) = search.nucleotide;
+        let (none, hit, record) = (drawn(query, 41), drawn(query, 11), drawn(subject, 11));
+        let queries = [
+            ("gb|AAQ00002.2| none", &none[..]),
+            ("gb|AAQ00002.1| hit", &hit[..]),
+        ];
+        let queries = TempFasta::new("two_batches_queries.fa", &queries);
+        let record = TempFasta::new("two_batches_subject.fa", &[("gb|AAQ00002|", &record[..])]);
+        let paths = [&queries, &record].map(|file| file.0.display().to_string());
+        let argv = [
+            "losat",
+            search.program,
+            "-query",
+            &paths[0],
+            "-subject",
+            &paths[1],
+            "-evalue",
+            "1e-10",
+            "-parse_deflines",
+        ];
+        for outfmt in ["5", "6"] {
+            let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
+            let refusal = refusal.unwrap_or_else(|| panic!("{} {outfmt}", search.program));
+            assert!(
+                refusal.contains("a query and a subject record have the Seq-id"),
+                "{refusal}"
+            );
+        }
+    }
+}
+
 // Line RG-XT item X7-2g-R3, review RVR3FY Y1 (NCBI BLAST+ 2.17.0, psiblast's outfmt 15 and 16):
 // the report of a query is held until the next query's result makes it, in the scope of that
 // result's batch alone, also in a library call that writes outfmt 5 too, whose scope is the run's.

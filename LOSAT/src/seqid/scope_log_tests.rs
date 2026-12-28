@@ -181,3 +181,20 @@ fn a_query_that_is_not_at_hand_leaves_its_synonyms_untold() {
         assert_eq!(shown(log.peek(&believed(id).best)), "?", "{id}");
     }
 }
+
+#[test]
+fn the_id_of_a_handle_is_its_first_records() {
+    let mut log = ScopeLog::default();
+    log.begin_batch(1);
+    // GenBank, EMBL and DDBJ ids of one accession, version and name have one handle.
+    add(&mut log, Taken::Query(3), "gi|5|emb|KCW91010.1|KCNA");
+    add(&mut log, Taken::Query(1), "gb|KCW91010.1|KCNA");
+    log.add_unknown(Taken::Query(0), &[form("gb|KCW91010.1|KCNA")]);
+    let first = |log: &ScopeLog, id: &str| log.first_id_of(&form(id)).cloned();
+    let id = |id: &str| Some(believed(id).best.clone());
+    assert_eq!(first(&log, "gb|KCW91010.1|KCNA"), id("gb|KCW91010.1|KCNA"));
+    add(&mut log, Taken::Record(0), "gi|7|dbj|KCW91010.1|KCNA");
+    assert_eq!(first(&log, "gb|KCW91010.1|KCNA"), id("dbj|KCW91010.1|KCNA"));
+    assert_eq!(first(&log, "gi|7"), id("gi|7"));
+    assert_eq!(first(&log, "gb|KCW91010.1|"), None);
+}

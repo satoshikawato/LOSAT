@@ -245,12 +245,8 @@ impl<'r> Texts<'r> {
         }
         let holds = |id: &&ParsedSeqId| is_handle_of(id, &bind.handle);
         let held = self.ids_of(bind.held)?;
-        let of_run = (self.of_log().map(|(_, ids)| ids))
-            .chain(self.batch.iter().filter_map(FastaRecord::believed));
-        if let Some(id) = (std::iter::once(held).chain(of_run))
-            .flat_map(|ids| &ids.ids)
-            .find(holds)
-        {
+        let of_held = held.ids.iter().find(holds);
+        if let Some(id) = of_held.or_else(|| self.log.first_id_of(&bind.handle)) {
             return Some(infos.kept(id));
         }
         // An id that no record holds: one of these without its name, or the accession alone.

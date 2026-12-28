@@ -226,7 +226,8 @@ pub(super) fn print_object(
     let prefetched_subjects = subjects.sources.len();
 
     let spec = SamSpec::parse(&inputs.choice.spec);
-    let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
+    let mut document =
+        SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line).of_application(PROGRAM);
     let db = inputs.database.map(|(_, db)| db);
     let mut slots = Slots::default();
     let mut store = LetterStore::default();

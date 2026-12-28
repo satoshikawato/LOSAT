@@ -5797,6 +5797,16 @@ impl ParsedSubject {
             && self.resolution.gives_build == GivenBuild::Bioseq
     }
 
+    /// The holder that the lookup of the Seq-align id gives ([`ParsedSubject::lookup_gives_holder`])
+    /// and the line by which that load makes its Bioseq: what a load of this subject gives where no
+    /// place of NCBI's answers before the lookup.
+    pub fn lookup_holder(&self) -> Option<(DbSequence, usize)> {
+        let holder = self.resolution.gives?;
+        let keys = self.resolution.gives_keys.as_ref()?;
+        self.lookup_gives_holder(holder)
+            .then_some((holder, keys.target))
+    }
+
     /// The other sequence that the lookup of the Seq-align id gives first, whose header NCBI's
     /// load of this subject reads instead of the subject's own (`x_GetOid`'s `GetSeqIDs`, cited at
     /// `common::database::LoadedRecords`), and whether the load keeps its blob: a copy of this record

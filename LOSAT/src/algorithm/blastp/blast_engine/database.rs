@@ -6622,7 +6622,9 @@ impl ListedTitles<'_> {
     /// with the records returned (`check_joined_hits`). `finds_before`: whether the call is one of
     /// the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those of the
     /// blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that read a
-    /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
+    /// subject's Bioseq write of it, and `joins` whether one joins following hits, so that a
+    /// subject that every report's scope finds as a query takes the record it is joined by
+    /// (`joined_as`; `report::db_subject::BioseqReads`: its taxids or their
     /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
     /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
     /// that throws, a subject that no report loads, one for which NCBI's places give another
@@ -6639,7 +6641,7 @@ impl ListedTitles<'_> {
         &self,
         (database, finds_before): (Option<&BlastpDatabase>, bool),
         hit_lists: &[Option<BlastpHitList>],
-        fetched: bool,
+        (fetched, joins): (bool, bool),
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6782,6 +6784,13 @@ impl ListedTitles<'_> {
                     if let Some((_, Some(shown))) = refused_before {
                         return Err(refuse_shown(shown));
                     }
+                    if let (true, Some((_, record @ None)), Some(holders)) = (
+                        joins && finds.every && !finds.generated,
+                        &mut first,
+                        &holders,
+                    ) {
+                        *record = self.joined_as(holders, (rank, subject), hit_lists)?;
+                    }
                     self.keep_shown(
                         &mut shown_records,
                         (rank, subject),
@@ -6849,9 +6858,12 @@ impl ListedTitles<'_> {
     /// In a call that holds its reports (`HitLoads::holds_reports`), each is asked with its own
     /// record: the walk of the held reports joins their `Hit`s by it (`db_subject::held_hits`), so
     /// a sequence written as the record before it is refused there.
-    /// `joined`: how the call's formats join hits (`shared::JoinedHits`).
+    /// `joined`: how the call's formats join hits (`shared::JoinedHits`); `searched_base`: the
+    /// run's searched query of the call's first (`BlastpRanges::searched_base`), by which the
+    /// refusal numbers the query.
     pub(super) fn check_joined_hits<I, T>(
         &self,
+        searched_base: usize,
         (query, hit_list): (usize, &BlastpHitList),
         (joined, sorts): (
             shared::JoinedHits,
@@ -6868,7 +6880,7 @@ impl ListedTitles<'_> {
             return Ok(());
         }
         shared::check_joined_hits(
-            query,
+            searched_base + query,
             (shown.1, query, joined),
             || self.written_subjects(shown, hit_list),
             (sorts, false),
@@ -6900,6 +6912,34 @@ impl ListedTitles<'_> {
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
         holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
+    }
+
+    /// `shared::ShownHolders::joined_as` of the subject of rank `rank` (with the record
+    /// `subject`), which the scope of every report of `hit_lists` finds as a query: asked where a
+    /// report lists it with another sequence of a matching Seq-align id that is no copy of its
+    /// record.
+    fn joined_as(
+        &self,
+        holders: &shared::ShownHolders<'_>,
+        (rank, subject): (usize, &ParsedSubject),
+        hit_lists: &[Option<BlastpHitList>],
+    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
+        use crate::report::db_subject::{joined_in_reports, joins_as_copy};
+        let apart = |hit_list: &BlastpHitList| {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            let ranks = || (hit_list.hsplist_array[..count].iter()).map(|list| list.oid as usize);
+            ranks().any(|listed| listed == rank)
+                && ranks().any(|listed| {
+                    self.parsed_subject(listed).is_some_and(|other| {
+                        joined_in_reports(subject.alignment_id(), other.alignment_id())
+                            && !joins_as_copy(subject, other)
+                    })
+                })
+        };
+        if subject.lookup_holder().is_none() || !hit_lists.iter().flatten().any(apart) {
+            return Ok(None);
+        }
+        holders.joined_as(self.listed.ordinals[rank], subject)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -7079,9 +7119,11 @@ impl ListedTitles<'_> {
     /// order of the reports) that its cut to `max_target_seqs` subjects keeps for every format,
     /// as NCBI's formatter counts them (`shared::joined_cut`): a copy of one record that follows
     /// another counts with it; two other parsed subjects that follow each other with matching
-    /// Seq-align ids where the count reaches them are LOSAT's refusal.
+    /// Seq-align ids where the count reaches them are LOSAT's refusal (`searched_base` as
+    /// `check_joined_hits` takes it).
     pub(super) fn joined_cut(
         &self,
+        searched_base: usize,
         hit_lists: &[Option<BlastpHitList>],
         max_target_seqs: usize,
     ) -> Result<Vec<usize>> {
@@ -7090,7 +7132,7 @@ impl ListedTitles<'_> {
                 return Ok(max_target_seqs);
             }
             shared::joined_cut(
-                query,
+                searched_base + query,
                 max_target_seqs,
                 hsp_lists.iter().map(|hsp_list| {
                     let rank = hsp_list.oid as usize;

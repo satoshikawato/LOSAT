@@ -331,7 +331,7 @@ impl Volume {
 
     /// Whether the volume has an index of Seq-ids (`SeqDb::has_seqid_index`).
     pub(super) fn has_seqid_index(&self) -> bool {
-        ["og", "si", "ni"]
+        ["og", "os", "si", "ni"]
             .iter()
             .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
     }

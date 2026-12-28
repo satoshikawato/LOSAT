@@ -3964,10 +3964,12 @@ impl SeqDb {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:88-137
-    /// Whether some volume has an index of Seq-ids (`.pog`, or a string or GI index), which
-    /// makeblastdb writes where it keeps parsed Seq-ids (`-parse_seqids`, or `-input_type blastdb` of
-    /// a database that has them): so also for a volume of which a later sequence has them and the
-    /// first, which alone [`SeqDb::has_parsed_seqids`] asks, has none. It reads no file.
+    /// Whether some volume has an index of Seq-ids (`.pog`, a string or GI index, or version 5's
+    /// `.pos`), which makeblastdb writes where it keeps parsed Seq-ids (`-parse_seqids`, or
+    /// `-input_type blastdb` of a database that has them). makeprofiledb `-index true` deletes its
+    /// `.pog` (makeprofiledb.cpp:369-374), so version 5 keeps `.pos` alone. So also for a volume of
+    /// which a later sequence has them and the first, which alone [`SeqDb::has_parsed_seqids`] asks,
+    /// has none. It reads no file.
     pub(crate) fn has_seqid_index(&self) -> bool {
         self.volumes.iter().any(Volume::has_seqid_index)
     }

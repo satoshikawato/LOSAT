@@ -5134,6 +5134,17 @@ fn read_batch_reported(
     }
 }
 
+/// The scope of the batch of the input records `batch` of `records`, whose first searched query is
+/// `query`, as the loads of its titles ask it: the run's scopes `run` where they hold it
+/// (`ScopeQueries::of_scopes`), else of `grown`, in outfmt 5 (`xml`) one index of the run.
+fn loads_scope<'a>(
+    (run, query): (Option<&'a QueryScopes>, usize),
+    (grown, xml): (&'a crate::blastinput::query_batch::GrownScope, bool),
+    (records, batch): (&[FastaRecord], std::ops::Range<usize>),
+) -> ScopeQueries<'a> {
+    ScopeQueries::of_scopes(run, query, || grown.of_batch(xml, records, batch))
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
@@ -5198,10 +5209,8 @@ fn run_batch_loop(
         outputs.formats.iter().map(|format| format.outfmt),
     );
     let batch_scope = |input| scope_of_input(xml_scope, query_runs.input_records, input);
-    // The same as the loads of the batch's titles ask it, where the run's scopes do not hold it
-    // (`ScopeQueries::of_scopes`): in outfmt 5 one index of the run.
+    // The same as the loads of the batch's titles ask it (`loads_scope`).
     let grown = crate::blastinput::query_batch::GrownScope::default();
-    let loads_scope = |input| grown.of_batch(xml_scope, query_runs.input_records, input);
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
     let first_report = outputs
@@ -5626,9 +5635,8 @@ fn run_batch_loop(
                 database,
                 (&mut batch, start, title_reads),
                 (reports, &|| {
-                    ScopeQueries::of_scopes(run_scopes.as_ref(), start, || {
-                        loads_scope(input_start..input_end)
-                    })
+                    let input = (query_runs.input_records, input_start..input_end);
+                    loads_scope((run_scopes.as_ref(), start), (&grown, xml_scope), input)
                 }),
                 outputs,
                 &mut done,

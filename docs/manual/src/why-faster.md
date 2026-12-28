@@ -87,6 +87,10 @@ On 210 bacterial contigs against `ref_prok_rep_genomes` at 16 threads, scanning 
 
 Greedy extension matters most in `megablast` when sequences are related, such as 16S ribosomal RNAs against a 16S database. `megablast` follows identical bases until they differ, and then tries the next number of differences. The database packs four bases into one byte, and BLAST+ unpacks and compares one base per step. LOSAT keeps the surroundings of a hit unpacked and compares eight bases with one ordinary 64-bit operation. It follows the same rules in the same order, so the alignments are the same.
 
+<img src="images/why-greedy-eight-bases.svg" alt="Eight bases of a query and a database sequence that first differ at the sixth: BLAST+ unpacks and compares one base per step and needs six steps, LOSAT compares eight unpacked bases in one step" width="100%">
+
+**Following identical bases.** Both programs stop at the sixth base, the first one that differs. The gain of the whole stage is far smaller than 8×: in the two searches below, LOSAT took 59% and 57% of BLAST+'s cycles.
+
 With the 210 contigs of the last section, this stage took LOSAT 59% of BLAST+'s cycles on `ref_prok_rep_genomes`. On `core_nt` it took 57%. The eight-base comparison does not give all of that. LOSAT also handles each number of differences in a single pass.
 
 ### Lists of alignments: looked up, not walked
@@ -126,9 +130,21 @@ Dividing the work does not change the output. LOSAT puts the results of all thre
 
 Building databases with `makeblastdb` runs on one thread in both programs. BLAST+ builds a set of linked objects for each sequence, encodes its definition line twice, and handles its letters one at a time. LOSAT encodes the definition line once and converts 64 nucleotides at a time. LOSAT ran 3.8× faster than BLAST+ on Swiss-Prot and 8.8× on UniRef50, though which change gives more is not known.
 
+<img src="images/why-makeblastdb-steps.svg" alt="One sequence in makeblastdb: BLAST+ holds it as linked objects, encodes its definition line twice and takes one letter at a time, LOSAT holds it as one record, encodes the definition line once and takes 64 nucleotides at a time" width="100%">
+
+**One sequence in `makeblastdb`.** Drawn without `-parse_seqids`. With it, as in the Swiss-Prot run above, LOSAT also builds objects for the names, but it still encodes the definition line once. The picture shows what each program does, not how long it takes. LOSAT takes 64 letters at a time only in nucleotide sequences, not in the two protein sets above.
+
 When many query letters search a small database, query preparation takes a large part of the run. BLAST+ reads, masks, and builds tables on one thread, while LOSAT masks and fills tables across threads at lower cost. On 5.5 million contig letters against a 0.3-million-letter resistance database in `megablast` at 16 threads, BLAST+ took 0.71 seconds and LOSAT took 0.08 seconds (8.6×). LOSAT needed 2.2 times less CPU time. BLAST+ kept 1.5 cores busy and LOSAT 5.9.
 
+<img src="images/why-small-database.svg" alt="Work of four threads over time: one BLAST+ thread reads the queries, masks them and builds the lookup table while the others are idle, LOSAT splits each of these steps between all threads, and both search on all threads" width="100%">
+
+**Many contigs against a small database.** The lanes are a sketch of which threads do which step, not measured times. The bars are the search described above, where LOSAT reads the queries on all threads. A file under about 4 MB, a report that shows the alignments, or one long query can keep the reading on one thread, and one long query is also masked on one thread.
+
 Start-up cost matters only in pipelines running many calls well under a second each. BLAST+ sets up a manager for sequence objects and opens the database a second time for the report. LOSAT does neither. The one `blastn` call of the tool Easyfig took BLAST+ 0.082 seconds and LOSAT 0.005 seconds at 1 thread.
+
+<img src="images/why-short-call.svg" alt="Steps of one short call: BLAST+ sets up an object manager, opens the database, opens it a second time for the report, searches and writes the report, LOSAT opens the database once, searches and writes the report" width="100%">
+
+**One short call.** The boxes show the order of the steps, not their time; how much of the difference comes from these steps was not measured. BLAST+ opens the database again before the search, to look up its name, date and size for the report, also when the report does not show them, as in this call. The bars are the Easyfig call.
 
 ## Memory
 
@@ -172,11 +188,19 @@ On 1 million 150-nucleotide reads against 16S rRNA at 16 threads, private memory
 
 Sharing volumes matters in multi-threaded `rpsblast` and `rpstblastn` searches on multi-volume databases like CDD. By default, each BLAST+ thread searches a volume of its own, with its own tables and buffers sized for that volume. LOSAT maps one volume once for all threads, and each thread needs only a small working area. Both compare every query with the same profiles by the same rules, so the output is the same. The memory of BLAST+'s other mode, `-mt_mode 1`, was not measured.
 
+<img src="images/why-rps-volumes.svg" alt="Four threads: every BLAST+ thread holds a volume of its own with its own tables and buffers, LOSAT threads share one volume and hold small buffers. Private memory from 1 to 16 threads grows from 72 to 635 MiB in BLAST+ and from 126 to 214 MiB in LOSAT" width="100%">
+
+**What four threads hold.** Not to scale, and with BLAST+ in its default mode, where a thread that has finished a volume goes on to its next one. The bars show the search described below, on one scale for both programs.
+
 In standard `rpsblast` on CDD from 1 to 16 threads, BLAST+'s private memory grew from 72 to 635 MiB. LOSAT grew from 126 to 214 MiB, or 34% (1/3.0) at 16 threads. At 1 thread, LOSAT used more private memory, partly because it kept memory ready for every query at once.
 
 ### `makeblastdb` on genomes: half a byte per base
 
 Compact storage matters in `makeblastdb` on large genomes, though not on protein databases like UniRef50. BLAST+ holds a chromosome at one byte per letter plus extra copies, while LOSAT stores nucleotides at half a byte from the start. Half a byte holds every base and every ambiguity code, so nothing is lost.
+
+<img src="images/why-makeblastdb-half-byte.svg" alt="Eight letters of a chromosome, one of them an N: BLAST+ holds them in eight bytes and makes extra copies, LOSAT holds them in four bytes. Peak memory for GRCh38 is 1,021 MiB in BLAST+ and 192 MiB in LOSAT" width="100%">
+
+**A few letters in memory.** BLAST+ makes the extra copies when a long sequence holds an N or another ambiguity code, as the chromosomes of GRCh38 do. Both programs then pack four bases into one byte for the file. The bars are on one scale for both programs.
 
 On GRCh38, peak memory was 1,021 MiB for BLAST+ and 192 MiB for LOSAT, or 19% (1/5.3). On UniRef50, private memory is close because both keep one table entry per sequence.
 

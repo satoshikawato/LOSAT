@@ -771,7 +771,7 @@ fn hard_mask_rows_of_several_batches_have_ncbis_bytes_with_and_without_blocks() 
 #[test]
 fn hits_joined_with_a_subject_found_as_the_query_need_no_other_batch() {
     for (file, expected) in [
-        ("blastp.sortjoin.tsv", (9, 2 * 5)),
+        ("blastp.sortjoin.tsv", (10, 2 * 5)),
         ("psiblast.tsv", (6, 2 * 3)),
     ] {
         let (rows, block_runs) = frozen_rows_with_blocks(

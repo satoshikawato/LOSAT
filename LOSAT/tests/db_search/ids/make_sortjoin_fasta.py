@@ -69,6 +69,7 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 each other in the part of the sequences found again
   psort_tx.faa  the records of psort_h2.faa, built with taxid 9606
   psort_qw.faa, psort_q1.faa  Q1 as gb|JHT00001.3| and as gb|JHT00001.1|
+  psort_qh.faa  gb|JHT00001.3| as in psort_qf.faa, then residues 1-58 of Q1, which find gb|JHT00001.1| alone
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -195,6 +196,7 @@ def main() -> int:
     found = f">gb|JHT00001.3| another query\n{wrap(q1[:159])}"
     (out / "psort_ql.faa").write_text(f"{found}>psq1 plain query\n{wrap(q1)}")
     (out / "psort_qo.faa").write_text(found)
+    (out / "psort_qh.faa").write_text(f"{found}>psq1h query one, start\n{wrap(q1[:58])}")
     (out / "psort_qn.faa").write_text(f"{found}>psq1s query one, start\n{wrap(q1[:105])}")
     (out / "psort_qe.faa").write_text(f">psq1e query one, end and start\n{wrap(q1[100:145] + q1[:60])}")
     (out / "psort_qm.faa").write_text(f">psq1m query one, middle\n{wrap(q1[34:90])}")

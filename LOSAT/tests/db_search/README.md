@@ -1272,6 +1272,9 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.blastp.found.taxid.5` (`psort_tx`, the records of `psort_h2` with taxid 9606; `psort_qo.faa`): the
   prefetch is off and `BLASTDB` is `seqdb/taxdb/count_smaller`. The load of `gb|JHT00001.1|`, the other subject of the
   `Hit`, looks its taxid up, and NCBI writes the message of the taxonomy database.
+- Row `db.sortjoin.blastp.found.taxid.na0.0` (as above, `-num_alignments 0`, `BLASTDB` `seqdb/taxdb/bad_magic`): the hit has
+  a description line, which reads its first sequence alone, and no alignment. NCBI does not load `gb|JHT00001.1|`, so it
+  writes no message.
 - Rows `db.sortjoin.blastp.found.three.*.reject` (`psort_sp`; `psort_qw.faa`; `-parse_deflines`): `gb|JHT00001|`, found as
   the query, matches `gb|JHT00001.1|` and `gb|JHT00001.2|`, which do not match each other. LOSAT joins by the ids alone
   only where all ids of the hit match one another, so it refuses these reports after the prolog.
@@ -1285,6 +1288,9 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.psiblast.found.dropped.15.reject` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
   from its scope before it makes an outfmt 13 to 16 report, so it reads both sequences of the hit from the database.
   LOSAT refuses the two records, which are not copies.
+- Row `db.sortjoin.deltablast.found.held.15.reject` (`psort_hr`; `psort_qh.faa`, two queries; `-parse_deflines`): NCBI makes
+  the first query's outfmt 13 to 16 report before it drops the queries and joins the two sequences by the ids. LOSAT joins
+  the hits of a report that it holds until the next query by the sequences' own records, so it refuses the two.
 - Row `db.sortjoin.blastp.pdb1.sp2.0` (`-subject ids/psort_pdb1.faa`, `-parse_deflines -sorthsps 2`, the default
   environment): `pdb|1ABC|AA` is found first, but the hit has the name of `pdb|1ABC|`, whose alignment starts first in
   the query.

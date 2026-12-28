@@ -6734,8 +6734,8 @@ pub(crate) struct ParsedShown {
     pub(crate) taxonomy: bool,
     /// The subject ids that the tabular formats print (`ParsedSubject::check_printed_word`).
     pub(crate) words: crate::report::tabular::PrintedIds,
-    /// Whether the batches' prefetch reads the subjects by their Seq-align ids (the first
-    /// format's: outfmt 0, 5, 6, 7, 10, 17 and 20, with `PRE_FETCH_SEQS_LIMIT=2147483647` also the
+    /// Whether the batches' prefetch reads the subjects by their Seq-align ids (that of the call's
+    /// first format whose reports read them, [`FormatBatches::loads_index`]: outfmt 0, 5, 6, 7, 10, 17 and 20, with `PRE_FETCH_SEQS_LIMIT=2147483647` also the
     /// Seq-annots 8, 9 and 12, [`prefetches_subjects`]), unless `PRE_FETCH_SEQS_LIMIT` turns it
     /// off for every batch ([`prefetch_always_off`]). Where no report reads their Bioseqs (the
     /// Seq-annots, a table of fields that read nothing of the subject), what the prefetch

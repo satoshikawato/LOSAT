@@ -3729,7 +3729,9 @@ fn search(
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
-                        // (review 1 of line DBID pf7, H1).
+                        // (review 1 of line DBID pf7, H1). The first format prefetches here
+                        // (`first_prefetches`), as every format that reads the subjects does, so
+                        // the walk's batches (`RunPrefetch::loads`) are its own.
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.

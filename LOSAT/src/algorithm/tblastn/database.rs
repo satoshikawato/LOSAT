@@ -1671,8 +1671,8 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
-/// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
-/// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
+/// the tabular reports of taxonomy fields), and whether the batches of the reports' loads prefetch
+/// the subjects (`format`, `loads_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
 /// (`RunPrefetch`, which makes both once).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
@@ -1769,6 +1769,14 @@ pub(super) fn prefetch_format(
     )
 }
 
+/// The format of `formats` whose prefetch the walk of the reports' loads takes (`report_loads`,
+/// `parsed_shown`): the first that reads the subjects (`shared::FormatBatches::loads_index`: not
+/// outfmt 8, 9, 11 or 12, which NCBI writes without the prefetch), as `prefetch_format` gives it.
+fn loads_format(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> shared::PrefetchFormat {
+    let index = shared::FormatBatches::loads_index(formats.iter().map(format_prefetch));
+    prefetch_format(&formats[index..])
+}
+
 /// The format `format` as NCBI's prefetch of each query batch of its run asks it
 /// (`prefetch_format`): outfmt 10, 18 and 20 as the tabular 6.
 pub(super) fn format_prefetch(
@@ -1783,6 +1791,7 @@ pub(super) fn format_prefetch(
 
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
+/// one whose prefetch the walk of the reports' loads takes (`loads`, `loads_format`), the
 /// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`; the run's one reader
 /// of the limit: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1, and the
 /// record of the batches before a batch's prefetch takes it, `loaded_before`, review 6, R6-N1;
@@ -1792,6 +1801,7 @@ pub(super) fn format_prefetch(
 #[derive(Clone, Copy)]
 pub(super) struct RunPrefetch {
     pub(super) format: shared::PrefetchFormat,
+    loads: shared::PrefetchFormat,
     pub(super) limit: Option<i32>,
     pub(super) shown: shared::ParsedShown,
 }
@@ -1807,11 +1817,12 @@ impl RunPrefetch {
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
     ) -> Self {
-        let format = prefetch_format(formats);
+        let loads = loads_format(formats);
         Self {
-            format,
+            format: prefetch_format(formats),
+            loads,
             limit,
-            shown: parsed_shown(formats, format, limit),
+            shown: parsed_shown(formats, loads, limit),
         }
     }
 
@@ -2583,7 +2594,7 @@ fn report_loads(
         gapped,
         seen,
     } = reading;
-    let format = formats.prefetch.format;
+    let format = formats.prefetch.loads;
     let titled = |ordinal: usize| match titles.get(&u32::try_from(ordinal).ok()?) {
         Some(ReportedHeader::Parsed(subject)) => Some(subject.as_ref()),
         _ => None,

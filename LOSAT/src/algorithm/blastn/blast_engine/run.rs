@@ -12563,7 +12563,7 @@ fn write_reports_untimed(
                 letters,
                 (
                     subjects.parsed,
-                    database::prefetch_format(output_formats),
+                    database::loads_format(output_formats),
                     &found_writers(output_formats, false),
                 ),
                 (
@@ -12577,6 +12577,7 @@ fn write_reports_untimed(
                         args.formatting.report_sort(),
                         args.report_counts,
                     ),
+                    database::batch_scope_throw(output_formats, args.html_links.is_some()),
                 ),
                 &ranges.queries.placements,
                 results.batches,

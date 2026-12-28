@@ -4288,7 +4288,7 @@ fn check_found_queries(
         std::ops::Range<usize>,
     ),
     ordered: &[super::TblastxHsp],
-    prefetch_format: crate::algorithm::common::database::PrefetchFormat,
+    loads_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
     let query_scopes = reports.query_scopes.borrow();
     let scopes = query_scopes.as_ref();
@@ -4437,7 +4437,7 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
+            super::super::database::parsed_shown(&formats, loads_format, reports.prefetch_limit),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -5696,7 +5696,7 @@ fn run_batch_loop(
                     input_start..input_end,
                 ),
                 ordered,
-                prefetch_format,
+                super::super::database::loads_format(&outputs.formats),
             ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
@@ -6379,11 +6379,11 @@ impl BatchReports<'_> {
                     .iter()
                     .map(|format| report::output_format(format.outfmt))
                     .collect();
-                // The first format, whose prefetch the batches ask (`database::prefetch_format`).
-                let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+                // The format whose prefetch the reports' loads take (`database::loads_format`).
+                let loads_format = super::super::database::loads_format(&outputs.formats);
                 let shown = super::super::database::parsed_shown(
                     &formats,
-                    prefetch_format,
+                    loads_format,
                     self.prefetch_limit,
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
@@ -6413,7 +6413,7 @@ impl BatchReports<'_> {
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format, &found_writers(&formats, false)),
+                    (shown, loads_format, &found_writers(&formats, false)),
                     (
                         super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),
@@ -6425,6 +6425,10 @@ impl BatchReports<'_> {
                             &outputs.formats,
                             self.args.formatting.report_sort(),
                             self.args.report_counts,
+                        ),
+                        super::super::database::batch_scope_throw(
+                            &outputs.formats,
+                            self.args.html_links.is_some(),
                         ),
                     ),
                     &|hsp| {

@@ -9931,8 +9931,9 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// run for all ([`FormatThrow::and`]), whose loads may give a subject another record than the
 /// other format's own run does, whose scope holds no more: another sequence that an earlier batch
 /// loaded, or the subject's own that one loaded before a holder. BLASTN, BLASTX, TBLASTN and
-/// TBLASTX walk the other formats' scope too and refuse such a subject (`common::database::refuse_scopes_apart`: the library
-/// then runs each format alone); BLASTP walks once for each answer ([`FormatAnswers`]). The
+/// TBLASTX walk the other formats' scope too and refuse such a subject
+/// (`common::database::refuse_scopes_apart`: the library then runs each format alone); BLASTP
+/// walks once for each answer ([`FormatAnswers`]). The
 /// call's searches by hit list size each walk with their own formats' answer
 /// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
 /// run (review 3 of line DBID pfoff-4, L1).

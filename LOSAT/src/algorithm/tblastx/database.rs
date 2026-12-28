@@ -1170,6 +1170,25 @@ pub(crate) fn after_throw<O: AsRef<[u8]>>(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The throw answer of the formats of `formats` that empty their scope after each query batch,
+/// beside outfmt 5, which keeps it (`FormatThrow::of_batch_scopes`), for the second walk of
+/// [`reported_subjects`]; `None` for a call of one format or without such a pair.
+pub(crate) fn batch_scope_throw(
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    html: bool,
+) -> Option<crate::report::db_subject::FormatThrow> {
+    if formats.len() < 2
+        || !crate::blastinput::query_batch::outfmts_have_xml(
+            formats.iter().map(|format| format.outfmt),
+        )
+    {
+        return None;
+    }
+    let throws = (formats.iter()).map(|format| after_throw([format.outfmt], &[], html));
+    crate::report::db_subject::FormatThrow::of_batch_scopes(throws)
+}
+
 /// How the pairwise reports of the formats `formats` read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
@@ -1282,6 +1301,20 @@ pub(crate) fn prefetch_format(
     )
 }
 
+/// The format of `formats` whose prefetch the walk of the reports' loads takes
+/// ([`reported_subjects`], [`parsed_shown`]): the first that reads the subjects
+/// (`shared::FormatBatches::loads_index`: not outfmt 8, 9, 11 or 12, which NCBI writes without the
+/// prefetch), as [`prefetch_format`] gives it.
+pub(crate) fn loads_format(
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+) -> shared::PrefetchFormat {
+    let index = shared::FormatBatches::loads_index(
+        (formats.iter())
+            .map(|format| super::report::output_format(format.outfmt).prefetch_format()),
+    );
+    prefetch_format(&formats[index..])
+}
+
 /// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
 /// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
 /// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
@@ -1293,7 +1326,7 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(&shown, loads_format(formats), limit).titles == shared::TitleReads::Prefetched
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1338,8 +1371,8 @@ pub(crate) fn batches_prefetch(
 
 /// What the reports `formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches
-/// prefetch the subjects for the first format, as NCBI's prefetch asks it (`prefetch_format`), at
-/// the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
+/// prefetch the subjects for the format of the reports' loads (`prefetch_format`,
+/// [`loads_format`]), at the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
 /// review 3 of line RG-KB item 9b-2, R3-L2).
 pub(crate) fn parsed_shown(
     formats: &[super::report::TblastxOutputFormat],
@@ -1372,9 +1405,8 @@ pub(crate) fn parsed_shown(
             crate::report::tabular::PrintedIds::default(),
             |words, format| words.or(format.printed_ids()),
         ),
-        prefetched: formats
-            .first()
-            .is_some_and(|format| format.prefetches_subjects(limit))
+        prefetched: !formats.is_empty()
+            && shared::prefetches_subjects_at(Some(prefetch_format), limit)
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastx,
@@ -1482,7 +1514,7 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `lengths`, `read_reported_lengths`; a holder that the call's batches do not report from
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
-/// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
+/// `shown` (with the format `format`, whose prefetch the reports' loads take, [`loads_format`]) do not write as NCBI (`common::database::check_reported_parsed`, and with
 /// `shown.joined` `check_joined_hits`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
@@ -1492,7 +1524,8 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// number of queries; `writers`: the reports as line RG item X7 sorts them,
 /// `shared::ShownHolders`). Where each batch's reports are a call of their own, the call's batch is
 /// recorded after that walk, with the walk's loads that NCBI's places answered with another
-/// sequence and its order ([`note_loaded`]).
+/// sequence and its order ([`note_loaded`]). `batch_scopes`: [`batch_scope_throw`], whose loads are
+/// walked too and refused where outfmt 5's differ (`shared::refuse_scopes_apart`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1508,9 +1541,10 @@ pub(crate) fn reported_subjects(
         shared::PrefetchFormat,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
-    (after, pairwise): (
+    (after, pairwise, batch_scopes): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
+        Option<crate::report::db_subject::FormatThrow>,
     ),
     identities: &dyn Fn(&TblastxHsp) -> usize,
     (queries, base): (usize, usize),
@@ -1532,15 +1566,34 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before.loads, (queries, base));
-    let (loads, walk) = hit_loads(
-        &database.db,
-        ordered,
-        (&prefetch, seen),
-        after,
-        titles,
-        identities,
-    );
+    // The other formats' scope, where outfmt 5 keeps the call's over several batches (a call of
+    // both holds every batch: `report_stream::Writes::Whole`).
+    let batch_scopes = batch_scopes
+        .filter(|_| {
+            spans.len() > 1 && after.keeps_scope() == Some(true) && database.parsed_seqids()
+        })
+        .map(|throw| (throw, before.loads.clone()));
+    let walk_loads = |after, pairwise, before| {
+        hit_loads(
+            &database.db,
+            ordered,
+            (&prefetch, seen),
+            (after, pairwise, before, (queries, base)),
+            titles,
+            identities,
+        )
+    };
+    let (loads, walk) = walk_loads(after, pairwise, before.loads);
+    if let Some((throw, before)) = batch_scopes {
+        let (batch_loads, _) = walk_loads(throw, None, before);
+        shared::refuse_scopes_apart(
+            &database.db,
+            (ordered.iter()).map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
+            (&loads, &batch_loads),
+            |ordinal| titled_parsed(titles, ordinal),
+            database.program,
+        )?;
+    }
     if let Some((limit, rows)) = before.note {
         note_loaded(
             database,

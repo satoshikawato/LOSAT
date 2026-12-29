@@ -132,7 +132,7 @@ impl AnswerBatch<'_> {
         let own = std::slice::from_ref(format);
         let gapped = !self.args.ungapped;
         let prefetch_format = format.prefetch_format();
-        let all_seen = prefetch_format.finds_in(self.seen);
+        let all_seen = prefetch_format.own_scope(self.seen);
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         // The batch's finds, numbered as `hit_lists`.

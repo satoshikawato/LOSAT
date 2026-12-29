@@ -11661,7 +11661,7 @@ fn run_in_pool(
                     .and_then(crate::api::local_blast::FormatOutput::report_format);
                 let format = database::prefetch_format(&output_formats);
                 // The finds of the first format's run, whose texts these are.
-                let finds = |first| format.finds_in(query_bioseqs.numbered_from(first));
+                let finds = |first| format.own_scope(query_bioseqs.numbered_from(first));
                 let fetches = database::QueryFetches::of(
                     (database, &titles),
                     (&run_loads, finds(0)),

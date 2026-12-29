@@ -813,7 +813,7 @@ pub(crate) fn batch_prefetch(
 /// later format of the call's `formats` (`shared::FormatBatches::later_prefetch`: outfmt 6 after
 /// 8), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`, stops that format's run alone
 /// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`). `queries` gives
-/// the batch's queries as that format's run finds them (`shared::PrefetchFormat::finds_in`).
+/// the batch's queries as that format's run finds them (`shared::PrefetchFormat::own_scope`).
 pub(crate) fn refuse_later_stop<'q>(
     database: &TblastxDatabase,
     (formats, limit): (&[crate::api::local_blast::FormatOutput<'_>], Option<i32>),

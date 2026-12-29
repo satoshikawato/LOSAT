@@ -5815,7 +5815,7 @@ fn run_batch_loop(
                         (
                             ordered,
                             &reports.titles.borrow(),
-                            prefetch_format.finds_in(reports.seen.borrow().numbered_from(start)),
+                            prefetch_format.own_scope(reports.seen.borrow().numbered_from(start)),
                         ),
                         end - start,
                         &[],
@@ -5856,7 +5856,7 @@ fn run_batch_loop(
                             .where_reports_unchanged_by_load_throws(
                                 reports_unchanged_by_load_throws,
                             )
-                            .finding(prefetch_format.finds_in(seen.numbered_from(0)), start..end);
+                            .finding(prefetch_format.own_scope(seen.numbered_from(0)), start..end);
                         let prefetch = super::super::database::batch_prefetch(
                             (database, &run_loads),
                             super::super::database::LoadedBefore {
@@ -5914,15 +5914,11 @@ fn run_batch_loop(
                                 // Not a subject that no report reaches after one whose load throws
                                 // (`HitLoads::reached`; `database::report_loads`, after the reports
                                 // before it).
-                                // The scope of the batch finds a reported subject as a query
-                                // (`report::query_bioseq::FoundShown`, by the run's searched query).
+                                // The scope finds a reported subject as a query (`FoundShown`).
                                 let seen = reports.seen.borrow();
+                                let finds = prefetch_format.own_scope(seen.numbered_from(start));
                                 let loads = super::super::database::report_loads(
-                                    (
-                                        database,
-                                        &run_loads,
-                                        prefetch_format.finds_in(seen.numbered_from(start)),
-                                    ),
+                                    (database, &run_loads, finds),
                                     &ordered[from..to],
                                     &reports.titles.borrow(),
                                     (pairwise, start, batch_read.prefetch_fails),
@@ -6306,7 +6302,7 @@ impl BatchReports<'_> {
             &self.titles.borrow(),
             &|later| {
                 crate::algorithm::common::database::PrefetchQueries::new(span.start, None, scope)
-                    .finding(later.finds_in(seen.numbered_from(0)), span.clone())
+                    .finding(later.own_scope(seen.numbered_from(0)), span.clone())
             },
         )
     }

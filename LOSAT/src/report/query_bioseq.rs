@@ -307,6 +307,9 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
+    /// Whether NCBI writes the description line of the pair that the caller checks now
+    /// ([`FoundShown::line_written`]).
+    line_written: Option<bool>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -341,6 +344,24 @@ pub struct FoundShown {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
+    /// By the display id's own key (`ReportedKeys::display`), the holder ([`SpanHolders`]) that
+    /// the run's scope found for a `-subject` record's display id at the first reported pair
+    /// whose walk found one ([`FoundShown::note_described`] under [`OfSeveral::Refused`]): NCBI
+    /// keeps the one scope of a `-subject` run over its batches, and with it what the first
+    /// lookup of the id resolved. A pair whose walk found no query is not kept. A database
+    /// search's description lines keep none here: their scope holds one batch.
+    described: rustc_hash::FxHashMap<u64, FirstDescribed>,
+}
+
+/// The holder found at the first reported pair for a display id ([`FirstReports::described`]).
+#[derive(Clone, Copy, Debug)]
+struct FirstDescribed {
+    holder: usize,
+    /// Whether the id finds the holder weakly.
+    weak: bool,
+    /// Whether NCBI surely wrote the line of a pair that found the holder
+    /// ([`FoundShown::line_written`]): the line alone looks the id up.
+    written: bool,
 }
 
 impl FirstReports {
@@ -823,7 +844,11 @@ impl FoundShown {
     /// found query is then written whole, [`FoundFrom::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
-    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
+    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). A `-subject`
+    /// record's (`several` [`OfSeveral::Refused`]) is not noted either where the scope found
+    /// another query for the display id at an earlier pair of the run
+    /// (`FirstReports::described`) whose line NCBI may not have written: where it wrote the line
+    /// ([`Self::line_written`]), its scope keeps that query for the later pairs. Noted into the
     /// notes that `to` names ([`NoteTo`]).
     pub(crate) fn note_described<'r>(
         &mut self,
@@ -844,11 +869,28 @@ impl FoundShown {
             return Err(NotNoted::NoHolder);
         }
         let first = span.start;
-        let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display)
-        })?;
+        let (mut holder, mut weak) =
+            self.span_holder(span, known, (&record, skipped), several, |holders| {
+                (holders.display_found(keys), display)
+            })?;
+        if let (OfSeveral::Refused, Some(&key)) = (several, keys.display.first()) {
+            let written = self.line_written == Some(true);
+            let kept = self.first_reports.described.entry(key);
+            let kept = kept.or_insert(FirstDescribed {
+                holder,
+                weak,
+                written,
+            });
+            if kept.holder == holder {
+                kept.written |= written;
+            } else if kept.written {
+                (holder, weak) = (kept.holder, kept.weak);
+            } else {
+                return Err(NotNoted::NoHolder);
+            }
+        }
         let record = |holder| holder_record(holder, first, &record, skipped);
-        let made = self.holder_bioseq(holder, display, &record, protein)?;
+        let made = self.holder_bioseq((holder, weak), display, &record, protein)?;
         self.note_in(to, made, |notes, made| {
             notes.described.insert((query, ordinal), made);
         });
@@ -877,7 +919,8 @@ impl FoundShown {
     /// not hold the whole span, the scope finds no single query, or the query it finds is a
     /// searched one past the skipped records that the holders hold
     /// ([`SpanHolders::found_holder`]). A find of several records gives the first added under
-    /// `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`].
+    /// `several` [`OfSeveral::FirstAdded`], and under [`OfSeveral::Refused`] where the searched
+    /// queries alone do not give several.
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -887,7 +930,7 @@ impl FoundShown {
             &SkippedOf<'_, 'r>,
         ),
         several: OfSeveral,
-        find: impl FnOnce(
+        find: impl Fn(
             &crate::seqid::relation::QueryIndex,
         ) -> (
             Option<crate::seqid::relation::Found>,
@@ -906,11 +949,20 @@ impl FoundShown {
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined; a `-subject`
-            // record's stays refused (`OfSeveral::Refused`).
-            (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
-                .first_added(id, (record, skipped))
-                .map(|item| (item, weak))
-                .ok_or(NotNoted::NoHolder),
+            // record's stays refused where several searched queries hold the id
+            // (`OfSeveral::Refused`).
+            (Some(Found::Several { weak }), id)
+                if several == OfSeveral::FirstAdded
+                    || !matches!(
+                        find(&holders.searched_alone(record).index).0,
+                        Some(Found::Several { .. })
+                    ) =>
+            {
+                holders
+                    .first_added(id, (record, skipped))
+                    .map(|item| (item, weak))
+                    .ok_or(NotNoted::NoHolder)
+            }
             _ => Err(NotNoted::NoHolder),
         }
     }
@@ -1033,6 +1085,16 @@ impl FoundShown {
     /// hold a [`FoundShown`] of their own carries to the next call ([`Self::with_first_reports`]).
     pub(crate) fn first_reports(&self) -> &FirstReports {
         &self.first_reports
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498, 686-700, 853
+    /// Whether every report of the call that writes description lines writes that of the pair
+    /// checked next, or none does (`x_pairwise_par::described_subjects`): the line alone looks the
+    /// title up by the display id, so the scope of a `-subject` run keeps what the first written
+    /// line found, and a pair without a line looks nothing up. `None`, unless a caller says so,
+    /// where it is not known (BLASTN's lists are not finished at its check) or the reports differ.
+    pub(crate) fn line_written(&mut self, written: Option<bool>) {
+        self.line_written = written;
     }
 
     /// Takes the run's first reports noted by the calls before (`first_reports` of the last).
@@ -1238,7 +1300,9 @@ struct SpanHolders {
     /// The next searched query to read (`read`).
     next: usize,
     /// How many of the span's skipped records (`SeenRun::skipped`, in their order) `read` has
-    /// added, and whether any is left to add.
+    /// added, and whether any is left to add: also where the producer gives those of the batches
+    /// read so far alone (`SpanSkipped::covers`), which it is asked again after `read` reads
+    /// more queries.
     skipped_added: usize,
     skipped_left: bool,
     /// The searched query from which the span's scope may hold skipped records that `read` did
@@ -1261,7 +1325,7 @@ impl SpanHolders {
             next: first,
             skipped_added: 0,
             skipped_left: true,
-            skipped_through: usize::MAX,
+            skipped_through: 0,
             handles: None,
         }
     }
@@ -1283,6 +1347,7 @@ impl SpanHolders {
         ),
     ) -> &mut Self {
         let mut skipped_records = None;
+        let read_before = (self.next, self.holders.is_empty());
         for h in self.next.max(span.start)..span.end {
             let Some(found) = record(h) else {
                 break;
@@ -1290,6 +1355,10 @@ impl SpanHolders {
             self.add_skipped(h - self.first, skipped, &mut skipped_records);
             self.add(h, found);
             self.next = h + 1;
+        }
+        // Nothing more read since the last call: the skipped records are those added then.
+        if read_before == (self.next, false) {
+            return self;
         }
         self.add_skipped(self.next - self.first, skipped, &mut skipped_records);
         self
@@ -1308,7 +1377,11 @@ impl SpanHolders {
             return;
         }
         let records = records.get_or_insert_with(|| skipped(self.first));
-        self.skipped_through = self.first.saturating_add(records.covers);
+        // The most that a call of the span's gave: a later batch's caller that holds the records
+        // of its own batch alone gives none of the span's (`SpanSkipped::default`).
+        self.skipped_through = self
+            .skipped_through
+            .max(self.first.saturating_add(records.covers));
         while let Some(next) = records.records.get(self.skipped_added) {
             if next.after > due {
                 return;
@@ -1316,7 +1389,22 @@ impl SpanHolders {
             self.add(SKIPPED_HOLDER.saturating_add(next.number), next.record);
             self.skipped_added += 1;
         }
-        self.skipped_left = false;
+        self.skipped_left = records.covers != usize::MAX;
+    }
+
+    /// The holders without the skipped records: the searched queries read so far.
+    fn searched_alone<'r>(&self, record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>) -> Self {
+        let mut searched = SpanHolders::from(self.first);
+        for place in 0..self.holders.len() {
+            let holder = self.holder(place);
+            if holder >= SKIPPED_HOLDER {
+                continue;
+            }
+            if let Some(found) = record(holder) {
+                searched.add(holder, found);
+            }
+        }
+        searched
     }
 
     /// Adds the record `found` of the holder `holder` at the next place.
@@ -3340,11 +3428,20 @@ pub(crate) struct SeenRun<'s, 'r> {
 /// the run, `query_batch::BatchOfFind::Earlier` and `Later`): the record that the run's scope
 /// numbers `item` (`record(item)`, whole under `-query_loc`) and the letters of the database
 /// sequence `ordinal` as [`compare_found`] reads them (`letters(ordinal)`, [`found_letters`]), to
-/// tell whether that query is the sequence's own record (`own_record`).
+/// tell whether that query is the sequence's own record (`own_record`), and whether a data loader
+/// that the scope asks before the database's answers the sequence's Seq-align id
+/// (`domain(subject)`, [`ScopeDatabase::answers`] of deltablast's domain database of
+/// `-show_domain_hits`; [`no_domain`] in every other run).
 #[derive(Clone, Copy)]
 pub(crate) struct OtherBatches<'s, 'r> {
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
+    pub domain: &'s dyn Fn(&ParsedSubject) -> bool,
+}
+
+/// `OtherBatches::domain` of a run whose scope asks no data loader before the database's.
+pub(crate) fn no_domain(_: &ParsedSubject) -> bool {
+    false
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -3455,8 +3552,13 @@ pub(crate) enum OfSeveral {
     /// sequence's find (`Named::Database`; decision XT-X7-2g, settled by item b5-2 of line
     /// RG-KB).
     FirstAdded,
-    /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`) by its Seq-align
-    /// id or its display id, which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
+    /// None (`NotNoted::NoHolder`) where several searched queries hold the id, and for a display
+    /// id where an earlier pair of the run found another query (`FirstReports::described`) whose
+    /// line NCBI may not have written (`FoundShown::line_written`), else one of the records
+    /// with those that `-query_loc` skips (of the id itself the first added, of versions the
+    /// highest; `SpanHolders::first_added`): a `-subject` record's find (`Named::Record`) by its
+    /// Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
+    /// line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
     /// the records and keeps a sequence's first lookup for the run
@@ -3469,7 +3571,8 @@ pub(crate) enum OfSeveral {
 pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> SpanSkipped<'r> + 's;
 
 /// The input records that a `-query_loc` range skips in a span's scope (`SeenRun::skipped`): those
-/// of the batch of the span's first searched query.
+/// of the batch of the span's first searched query, or those of every batch read so far where the
+/// caller holds them (a `-subject` run, whose one scope keeps its batches).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpanSkipped<'r> {
     /// The skipped records, in their order.
@@ -3486,8 +3589,8 @@ pub(crate) struct SpanSkipped<'r> {
 pub(crate) struct SkippedRecord<'r> {
     /// Its number among the run's input records.
     pub number: usize,
-    /// How many searched queries of its batch the reader reads before it: NCBI's reader adds it to
-    /// the scope after those (`SpanHolders`; a span starts at its batch's first searched query,
+    /// How many searched queries of the span the reader reads before it: NCBI's reader adds it to
+    /// the scope after those (`SpanHolders`; a span starts at a batch's first searched query,
     /// `QueryScopes::span_of`).
     pub after: usize,
     pub record: QueryRecordRef<'r>,
@@ -3733,6 +3836,20 @@ pub(crate) fn check(
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
     let seq_align = seq_align_find(seen, scopes, (query, keys, finds), (run, alone), one_batch);
+    // A `-subject` record found as several queries, none of them of the run's first batch: a batch
+    // before may have looked the record's id up, a lookup that NCBI's scope keeps for the run
+    // (`SubjectFinds::resolve`, which hands a weak find of several on). Asked of the run's scope:
+    // the reporting batch may hold one of them alone.
+    let several_later = |found: crate::seqid::relation::Found, own: bool| match named {
+        Named::Record(id) if matches!(found, crate::seqid::relation::Found::Several { .. }) => {
+            let find = crate::seqid::relation::RecordFound { found, own };
+            finds
+                .first_query_of(keys, find)
+                .filter(|&first| first >= scopes.read_items().start)
+                .map(|_| crate::seqid::id_scope::subject_find_refusal(id, program))
+        }
+        _ => None,
+    };
     let Some((found, span, batch)) = seq_align else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
@@ -3748,6 +3865,13 @@ pub(crate) fn check(
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
+            // NCBI writes no line of the pair, and nothing else reads the display id.
+            if seen.line_written == Some(false) {
+                return Ok(());
+            }
+            if let Some(refusal) = several_later(display, false) {
+                return Err(refusal);
+            }
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
             let earlier = earlier_batch(
@@ -3765,7 +3889,7 @@ pub(crate) fn check(
             // The query that the line finds is one of the batch's span, also where the run's
             // scope for outfmt 5 holds others that the display id matches: none for a later
             // batch's query, which the line's scope does not hold. A `-subject` record found by
-            // several queries is not noted (`OfSeveral::Refused`).
+            // several searched queries is not noted (`OfSeveral::Refused`).
             let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
@@ -3784,6 +3908,30 @@ pub(crate) fn check(
         }
         return Ok(());
     };
+    if let Some(refusal) = several_later(found, true) {
+        return Err(refusal);
+    }
+    // A later batch's query that outfmt 5's scope of the run finds for a database sequence whose
+    // load by its Seq-align id throws (`ParsedSubject::lookup_throws`, the one owner of that
+    // throw; not where deltablast's domain database of `-show_domain_hits` serves the id, whose
+    // Bioseq enters the kept scope: `ParsedSubject::loaded_by_domain`, refused below by
+    // `own_record_of_another_batch`): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's
+    // load of the reporting batch puts the sequence's Bioseq into the kept scope, which then takes
+    // it for that query). Where the load throws, nothing enters that scope: the reporting batch's
+    // reports load the sequence as one that no query holds (`db_subject::HitLoads`, `FormatThrow`:
+    // a catch, a stop or LOSAT's refusal of that throw), and the later batch searches and reports
+    // its own query. Nothing is noted (probe of line PS item PS-FQB-O3 with `pdbdual`, NCBI BLAST+
+    // 2.17.0: with the prefetch off, outfmt 5 writes the first query's `Hit` of the sequence as its
+    // catch and the later query's report as its own). Before the note of the sequence's first
+    // lookup (`first_report`, below): the lookup that throws resolves no Bioseq that the kept scope
+    // could hold for the id, so the later batch's lookup, among the queries read by then, is the
+    // first.
+    if batch == BatchOfFind::Later
+        && matches!(named, Named::Database(_))
+        && subject.lookup_throws().is_some()
+    {
+        return Ok(());
+    }
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a
     // `-show_domain_hits` section's domain database sequence is apart from the `-db` sequence of
     // its ordinal): noted at every report whose scope finds a query by its Seq-align id, read
@@ -3982,8 +4130,15 @@ fn scopes_pssm_refusal(
 /// 2.17.0): a self-search of more than one batch against a database made of the query file
 /// writes every format (blastp, blastn, tblastx, psiblast). A record that differs (another title,
 /// ids, letters, a taxid), a weak find and a find of several queries keep LOSAT's refusal
-/// (`refuse_id_of_a_query`, `earlier_batch_refusal`). Asked only where `check` refuses
-/// otherwise: it reads the sequence's letters.
+/// (`refuse_id_of_a_query`, `earlier_batch_refusal`), and so does a sequence whose Seq-align id
+/// deltablast's domain database of `-show_domain_hits` answers (`other.domain`): its loader comes
+/// before `-db`'s (`deltablast_app.cpp:252-256`), so NCBI's scope takes the domain database's
+/// Bioseq for the id, or its load throws. Of a later batch, what the scope keeps for the later
+/// query is then not the `-db` record (NCBI writes the domain sequence's title as that query's, or
+/// stops where that sequence is shorter than the query). Of an earlier batch, outfmt 5 alone shows
+/// that query, which its scope holds first, and does not ask here (its find is noted); beside it,
+/// the reports whose scope holds one batch show the domain sequence, not the query's bytes. Asked
+/// only where `check` refuses otherwise: it reads the sequence's letters.
 fn own_record_of_another_batch(
     named: Named<'_>,
     (subject, ordinal): (&ParsedSubject, u32),
@@ -4000,6 +4155,7 @@ fn own_record_of_another_batch(
     };
     (other.record)(item)
         .is_some_and(|record| own_record(subject, record, || (other.letters)(ordinal)))
+        && !(other.domain)(subject)
 }
 
 /// Whether the query record `record` (read under `-parse_deflines`) is the database sequence
@@ -4170,10 +4326,24 @@ fn earlier_batch(
 /// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
 /// LOSAT refuses a query that the scope finds (`Err` with the refusal). The database sequence that
 /// a loader serves is the query's Bioseq in its report (`DroppedFind`): LOSAT gives it
-/// (`Ok(Some)`: the index of its database in `databases` and its OID), the first OID of the
-/// lookup that `x_GetOid` keeps (`common::database::loader_oid`; where several sequences hold the
-/// id, NCBI's lookup tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of review 36 of line RG
-/// item X7-2c, m1); a query that no loader serves is `Ok(None)`. `x_GetOid` answers first the
+/// (`Ok(Some(DroppedLoad::Find))`: the index of its database in `databases` and its OID), the
+/// first OID of the lookup that `x_GetOid` keeps (`common::database::loader_oid`; where several
+/// sequences hold the id, NCBI's lookup tries no other: cells `s1.lcl.f15` and `s2.gb.f15` of
+/// review 36 of line RG item X7-2c, m1); a query that no loader serves is `Ok(None)`. Where
+/// `x_GetOid` keeps the lookup's sequence but none of its definition lines holds the id or its
+/// local form, the load throws (`Served::Throws`: `GetBioseqNoData`'s `oid headers do not contain
+/// target gi/seq_id`), which neither the object manager nor the loader catches: the walk of the
+/// loaders ends there, and the report's `catch` writes the query by its Seq-loc id, as for a
+/// query that no loader serves (`Ok(Some(DroppedLoad::Throws))`, with the database's index and
+/// the OID; probes `o3.*` and `dl.*` of line PS item PS-FQB-O3, NCBI BLAST+ 2.17.0: the query
+/// `pdb|1AB1|A` with `-parse_deflines` against `pdbdual`, whose sequence `dual` the lookup gives
+/// for that id, by psiblast and deltablast in rounds 1 to 3 and outfmt 13 to 16; in a run of two
+/// batches `two.ps.pz.*`, `two.ps.zp.*` and `two.dl.zp.*`). The `Hit` of that sequence in the
+/// query's report is the catch's too (`DroppedReport::hit`), in a run of one batch or several.
+/// No query is refused for such a load: where the prefetch of a batch without the query loads
+/// that sequence, NCBI's run stops there with its database error, which the run's prefetch
+/// writes (`common::database::batch_prefetch`; probes `two.ps.pn.*` and `two.ps.np.*`
+/// of PS-FQB-O3). `x_GetOid` answers first the
 /// ids that the loader's loads registered: where the query's batch loads another sequence of
 /// `-db` that holds the id, NCBI shows that one, which the run refuses at the end of the batch
 /// (`DroppedQueries::refuse_batch_loads`, review 37 of X7-2c, F1; with the loads of every call of
@@ -4223,7 +4393,7 @@ pub(crate) fn found_dropped_query(
     databases: &[ScopeDatabase<'_, '_>],
     batches: usize,
     program: &str,
-) -> anyhow::Result<Option<(usize, u32)>> {
+) -> anyhow::Result<Option<DroppedLoad>> {
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
@@ -4245,13 +4415,32 @@ pub(crate) fn found_dropped_query(
     for (index, database) in databases.iter().enumerate() {
         match database.serves(query_id, LoaderLoads::of(index, databases.len(), batches))? {
             Served::Nothing => continue,
-            Served::Kept(oid) => return Ok(Some((index, oid))),
+            Served::Kept(oid) => return Ok(Some(DroppedLoad::Find(index, oid))),
+            Served::Throws(oid) => return Ok(Some(DroppedLoad::Throws(index, oid))),
             Served::Unsure(unsure) => {
                 return Err(database.unsure_refusal(&id, unsure, batches, program));
             }
         }
     }
     Ok(None)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+/// What NCBI's scope gives a dropped query for its Seq-id where a database's data loader answers
+/// it ([`found_dropped_query`]): each with the index of that database among the scope's databases
+/// and the OID of the sequence that the loader gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DroppedLoad {
+    /// The Bioseq of the sequence ([`Served::Kept`]), which the report shows for the query
+    /// ([`DroppedFind`]).
+    Find(usize, u32),
+    /// The sequence's load throws ([`Served::Throws`]), which ends the scope's walk of its
+    /// loaders: the report's `catch` writes the query by its Seq-loc id, as for a query that no
+    /// loader serves, and the `Hit` of a sequence with the query's Seq-id the catch's
+    /// (`DroppedHit::Caught`).
+    Throws(usize, u32),
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
@@ -4295,16 +4484,17 @@ impl DroppedFind {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1360
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1004-1011
     /// The Bioseq of the sequence `oid` (the lookup's OID) of the protein database `database`
-    /// for the Seq-id `query_id`, which its data loader keeps ([`Served::Kept`]): the definition
-    /// line that holds the handle's Seq-id (`db_subject::loader_seq_id`), of the lines that the
-    /// loader builds the Bioseq of (`common::database::bioseq_lines`: also an ordinal header's,
-    /// which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the sequence's title,
-    /// probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is refused where it is
-    /// read, `believed::refused_id`). Refused: a sequence without a definition line that holds
-    /// the id, a title that NCBI makes of the taxonomy database's name of its source
-    /// (`defline::bioseq_title_from_source`), a title whose generation fails or reads past its
-    /// end, and a letter outside NCBIstdaa; the refusal names the sequence with the database's
-    /// words (`ScopeDatabase::sequence`).
+    /// for the Seq-id `query_id`, which its data loader keeps and builds ([`Served::Kept`]): the
+    /// definition line that holds the handle's Seq-id (`db_subject::loader_seq_id`), of the lines
+    /// that the loader builds the Bioseq of (`common::database::bioseq_lines`: also an ordinal
+    /// header's, which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the
+    /// sequence's title, probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is
+    /// refused where it is read, `believed::refused_id`). A sequence without such a line is no
+    /// find: its load throws ([`Served::Throws`]), and a read of it is LOSAT's internal error.
+    /// Refused: a title that NCBI makes of the
+    /// taxonomy database's name of its source (`defline::bioseq_title_from_source`), a title
+    /// whose generation fails or reads past its end, and a letter outside NCBIstdaa; the refusal
+    /// names the sequence with the database's words (`ScopeDatabase::sequence`).
     pub(crate) fn read(
         database: &ScopeDatabase<'_, '_>,
         oid: u32,
@@ -4327,10 +4517,16 @@ impl DroppedFind {
         let ordinal = seqdb.ordinal_of(oid);
         let set = crate::algorithm::common::database::bioseq_lines(seqdb, ordinal)?;
         let loader_id = crate::report::db_subject::loader_seq_id(query_id);
-        let defline = set
-            .bioseq_defline(&loader_id)
-            .map(|line| &set.deflines[line])
-            .ok_or_else(|| refused("which no definition line of it holds"))?;
+        // `ScopeDatabase::serves` answers `Served::Kept` only where this line exists
+        // (`common::database::kept_bioseq` of the same lines and Seq-id), else `Served::Throws`:
+        // a read of a sequence without it is a caller's error, not an answer of NCBI's.
+        let line = set.bioseq_defline(&loader_id).ok_or_else(|| {
+            anyhow::anyhow!(
+                "LOSAT internal error: the query {label} was read as the {sequence} {oid}, none \
+                 of whose definition lines holds its Seq-id"
+            )
+        })?;
+        let defline = &set.deflines[line];
         let mut id = Vec::new();
         crate::seqid::label::seq_id_string(&defline.ids, &mut id);
         let stored = defline.title.as_deref().unwrap_or_default();
@@ -4403,8 +4599,18 @@ pub(crate) struct DroppedQuery {
 pub(crate) enum DroppedHit {
     /// The database's names and length of the sequence (`SubjectNameCache::hit` of no query).
     Database,
-    /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
-    /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
+    /// The names that the `catch` of the `Hit` writes where its scope's handle or
+    /// `GenerateDefline` threw (`Hit` of its Seq-align id alone;
+    /// `blast_xml::SubjectNames::of_caught_load`), with the length that `sequence::GetLength`
+    /// reads by that id from the first of the scope's data loaders whose lookup gives a sequence
+    /// for it: the domain database's of deltablast's `-show_domain_hits`, whose loader the scope
+    /// asks before `-db`'s (`ScopeDatabase::sequence_length`; rows `db.fqb.o3.dl.doms.it1.15`
+    /// and `.16`), else `-db`'s (the sequence's own, or that of the sequence that the database's
+    /// lookup of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`):
+    /// the scope no longer holds the query's Bioseq for the id, or the load of the id throws
+    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`). The
+    /// same length is that of a `Hit` whose handle is empty (`ParsedSubject::empty_handle`), which
+    /// is no dropped query's.
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
@@ -4532,6 +4738,7 @@ impl DroppedReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
     /// What the report shows for the reported sequence `subject`, where no query of the batch
     /// whose result makes the report has the sequence's Seq-align id (one that does, by an own or
     /// a weak key, or as its generated id `lcl|Query_N`, shows that later query's Bioseq: probes
@@ -4543,7 +4750,8 @@ impl DroppedReport<'_> {
     /// `blastp::held_report::MadeRecord::of_found`, which takes this answer's place):
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
     ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
-    ///   `LoaderLoads::Domain`, other than `Served::Nothing` and `Unsure::Utf8`; `x_GetOid`'s rule
+    ///   `LoaderLoads::Domain`, other than `Served::Nothing`, `Served::Throws` of a sequence that
+    ///   the query's catch shows (below) and `Unsure::Utf8`; `x_GetOid`'s rule
     ///   is `ListedTitles::domain_shown`'s, `common::database::loader_oid`; asked only for a
     ///   sequence that the scope of the query's batch found as a query,
     ///   `ListedTitles::refuse_dropped_hits`): NCBI shows the domain database's sequence once
@@ -4565,22 +4773,46 @@ impl DroppedReport<'_> {
     ///   throws; probes `qc_case.f13`-`f16`, `qc_case_mut.f15` and `qc_case_long.f15` of round
     ///   fixF12: the `Hit`'s one `HitDescr` is that id, its `len` the sequence's). In a run of
     ///   several batches NCBI's scope finds such a sequence for the query instead, which
-    ///   `found_dropped_query` refuses.
+    ///   `found_dropped_query` refuses. So too where the load of the query's own Seq-id throws
+    ///   (`DroppedLoad::Throws`, `find` none), in a run of one batch or several: the scope asks
+    ///   the loader again for the sequence's id, whose load throws as well (probes `o3.*` of line
+    ///   PS item PS-FQB-O3; with two batches `two.ps.pz.*`, `two.ps.zp.*`, `two.dl.zp.*`, NCBI
+    ///   BLAST+ 2.17.0: the `Hit` of `dual`, Seq-align id `pdb|1AB1|A`, for the query
+    ///   `pdb|1AB1|A`; against `pdbdualx`, the `Hit` of X, whose Seq-align id `pdb|1AB1|A` the
+    ///   lookup gives `dual` for, for the query `pdb|1AB1|A` of X's letters, has `len` 220, the
+    ///   length of `dual`, row `db.fqb.o3.ps.qx.it1.15`). So too where the domain loader's load of
+    ///   the Seq-align id throws
+    ///   (`Served::Throws` with `LoaderLoads::Domain`): the scope asks that loader first, the throw
+    ///   ends its walk of the loaders, and the `Hit`'s `catch` writes the sequence, with the
+    ///   length that the domain loader gives for the id where its lookup gives a sequence
+    ///   (`ScopeDatabase::sequence_length`, `SubjectNameCache::make_dropped`; rows
+    ///   `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0: deltablast
+    ///   `-show_domain_hits` with a domain database of `pdbdual`'s sequences, the same `Hit` of
+    ///   `dual`, whose `len` is that of the domain database's `dual`: 220 with `pdbdualdom`, 200
+    ///   with `pdbdualdoms`, where `-db`'s is 220). The report's writer makes the catch's
+    ///   names by the query's own catch alone (`SubjectNameCache::caught`), so such a sequence is
+    ///   refused ([`DroppedHit::Domain`]) where that catch does not hold (a Seq-align id that is
+    ///   the query's by a weak key alone, or a query with a find).
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
+        let caught = self.query.is_some_and(|query| {
+            query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
+        });
         if let Some(domain) = self.domain {
             match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
                 Ok(Served::Nothing) => {}
+                // The catch of the domain loader's throw: the query's catch below writes it
+                // (`SubjectNameCache::caught`, which asks no domain database here), with the
+                // length that the domain loader gives (`SubjectNameCache::make_dropped`).
+                Ok(Served::Throws(_)) if caught => {}
                 Ok(Served::Unsure(Unsure::Utf8(record))) => {
                     return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
                 }
                 _ => return DroppedHit::Domain,
             }
         }
-        if self.query.is_some_and(|query| {
-            query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
-        }) {
+        if caught {
             return DroppedHit::Caught;
         }
         DroppedHit::Database
@@ -4588,9 +4820,10 @@ impl DroppedReport<'_> {
 }
 
 /// The run's dropped queries (`DroppedQuery`) whose reports can differ from a query's that no
-/// lookup finds: the queries with a find, and in a run of one searched batch the queries that it
-/// checked (at most two; in a run of several, `found_dropped_query` refuses a query that a reported
-/// sequence would tie to it, `DroppedReport::hit`). Each is keyed by the query's number among the
+/// lookup finds: the queries with a find or whose own load throws (`DroppedLoad`), and in a run
+/// of one searched batch the queries that it checked (at most two; in a run of several,
+/// `found_dropped_query` refuses another query that a reported sequence would tie to it,
+/// `DroppedReport::hit`). Each is keyed by the query's number among the
 /// run's searched queries (the batches' numbers), one entry per query whatever its ids: two
 /// queries can share their ids and so their local id (`FastaRecord::local_id`, `gb|AB000001.1|`
 /// and `lcl|AB000001.1` both `AB000001.1` with `-parse_deflines`; review 38 of line RG item X7-2c,
@@ -4769,6 +5002,394 @@ pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
 }
 
+/// The lookups of a database of NCBI's scope that a [`ScopeDatabase`] reads (`lookup`,
+/// `indexed`), opened once for the database (`seqdb`): of its ids, and of its ids in its files
+/// with the accession table; `None` where its lookup files do not open.
+pub(crate) struct ScopeLookups<'d> {
+    seqdb: &'d crate::seqdb::SeqDb,
+    lookup: Option<crate::seqdb::lookup::SeqidLookup<'d>>,
+    indexed: Option<crate::seqdb::lookup::SeqidLookup<'d>>,
+}
+
+impl<'d> ScopeLookups<'d> {
+    /// The lookups of `seqdb`.
+    pub(crate) fn of(seqdb: &'d crate::seqdb::SeqDb) -> Self {
+        ScopeLookups {
+            seqdb,
+            lookup: seqdb.seqid_lookup().ok(),
+            indexed: seqdb
+                .seqid_lookup()
+                .ok()
+                .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files),
+        }
+    }
+
+    /// The database of the scope that these lookups read, named `sequence` in the refusals
+    /// ([`ScopeDatabase`]'s fields).
+    pub(crate) fn database<'l>(&'l self, sequence: &'static str) -> ScopeDatabase<'l, 'd> {
+        ScopeDatabase {
+            sequence,
+            seqdb: self.seqdb,
+            lookup: self.lookup.as_ref(),
+            indexed: self.indexed.as_ref(),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+/// The domain database's part of the length that NCBI's scope reads by a reported sequence's
+/// Seq-align id where it holds no Bioseq for it (`GetSequenceLength`, which asks the scope's
+/// data loaders in their order; `ParsedSubject::caught_length`): deltablast's domain database
+/// of `-show_domain_hits` where `-rpsdb` is not `-db` (`domain`; `None`: the scope
+/// has none, or the report reads no such length), whose loader the scope asks before `-db`'s,
+/// in the reports of `-db` and in the domain sections alike. Its lookups are opened at the first
+/// subject that asks, once for the report call that holds this: the XML2 and JSON `Hit` after
+/// the `catch` of its load (`blast_xml::SubjectNameCache::with_caught_domain`) and the tabular
+/// `slen` of every row that reads nothing else of its subject (`TabularSpec::light_length`;
+/// `blastp::tabular::TabularSubjects::Database`), whether the subject's load throws
+/// ([`CaughtLengthRead::thrown`]), gives an empty handle ([`CaughtLengthRead::given`], as the XML2
+/// and JSON `Hit` of such a subject) or its Bioseq ([`CaughtLengthRead::light`], by its parsed
+/// Seq-align id or `gnl|BL_ORD_ID|<OID>`).
+pub struct CaughtLength<'d> {
+    domain: Option<&'d crate::seqdb::SeqDb>,
+    lookups: std::cell::OnceCell<ScopeLookups<'d>>,
+}
+
+impl<'d> CaughtLength<'d> {
+    /// The length of `domain`'s domain database, read by none where `domain` is `None`.
+    pub fn of(domain: Option<&'d crate::seqdb::SeqDb>) -> Self {
+        CaughtLength {
+            domain,
+            lookups: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+/// The reader of [`CaughtLength`], its one form: the reports hold it as `dyn CaughtLengthRead`,
+/// which stays covariant in its lifetime where the cell of the lookups is not (the reports
+/// shorten the lifetimes of what they hold: `blastp::tabular::TabularSubjects::of_occurrences`,
+/// `blast_xml::SubjectNameCache` in a held report).
+pub trait CaughtLengthRead {
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The length that the domain database's loader reads by the Seq-align id `id` of a database
+    /// sequence (`ScopeDatabase::sequence_length`, whether the loader keeps that sequence for the
+    /// id or not; for `gnl|BL_ORD_ID|N`, the domain database's OID N); `None` where the scope has
+    /// no domain database or its lookup gives no sequence. Refused in `program`'s words where
+    /// LOSAT cannot tell it.
+    fn domain_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>>;
+
+    /// Whether the scope has a domain database whose loader is asked: without one,
+    /// [`Self::domain_length`] gives `None` for every id, so a reader that would build the id for
+    /// it alone builds none ([`Self::light`]).
+    fn has_domain(&self) -> bool;
+
+    /// The length other than `subject`'s own that NCBI's scope reads by its Seq-align id without
+    /// its Bioseq (`ParsedSubject::caught_length` of [`Self::domain_length`]).
+    fn given(&self, subject: &ParsedSubject, program: &str) -> anyhow::Result<Option<usize>> {
+        Ok(subject.caught_length(self.domain_length(subject.alignment_id(), program)?))
+    }
+
+    /// The length that NCBI writes after the `catch` of the load of `subject`, whose own length
+    /// is `own` (`ParsedSubject::thrown_length`): the domain database is asked only where the
+    /// scope reads the length (`ParsedSubject::throw_keeps_length`).
+    fn thrown(&self, subject: &ParsedSubject, own: usize, program: &str) -> anyhow::Result<usize> {
+        let domain = if subject.throw_keeps_length() {
+            self.domain_length(subject.alignment_id(), program)?
+        } else {
+            None
+        };
+        Ok(subject.thrown_length(own, domain))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+    /// The tabular `slen` of the database sequence of the Seq-align id that `id` gives (its parsed
+    /// one, else `gnl|BL_ORD_ID|<OID>`; built only where the scope has a domain database,
+    /// [`Self::has_domain`], and what the scope holds needs it), whose load does not throw, in a
+    /// row that reads nothing else of it
+    /// (`TabularSpec::light_length`), `read` being the length that the report reads of it without
+    /// the domain database (its own record's, or its holder's where the report reads a holder's
+    /// record, `HeldLetters::length`, as `ParsedSubject::read_length` gives it for a sequence with
+    /// parsed Seq-ids): NCBI's scope reads
+    /// the length of the Bioseq that it holds for the Seq-align id, else asks its loaders in their
+    /// order, the domain database's first ([`Self::domain_length`]). So what the scope of the
+    /// report's batch holds for the id comes first (`held`, given `id`, which it calls only where
+    /// the Seq-ids that a prefetch loaded decide): the Bioseq that a prefetch of the batch
+    /// or an earlier round's PSSM loaded from `-db`, `read`, and the domain database is not asked;
+    /// else, where the domain database gives none or `read`, `read`; else, where the scope holds
+    /// nothing, the domain database's length; refused in `program`'s words where LOSAT does not
+    /// tell which.
+    fn light<'i>(
+        &self,
+        id: &dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>,
+        read: usize,
+        held: &dyn Fn(&dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>) -> HeldBioseq,
+        program: &str,
+    ) -> anyhow::Result<usize> {
+        if !self.has_domain() {
+            return Ok(read);
+        }
+        let held = held(id);
+        if held == HeldBioseq::Loaded {
+            return Ok(read);
+        }
+        let id = id();
+        let domain = match self.domain_length(&id, program)? {
+            Some(domain) if domain != read => domain,
+            _ => return Ok(read),
+        };
+        match held {
+            HeldBioseq::Loaded => Ok(read),
+            HeldBioseq::Nothing => Ok(domain),
+            HeldBioseq::Untold(why) => {
+                let mut label = Vec::new();
+                crate::seqid::label::fasta(&id, &mut label);
+                let label = String::from_utf8_lossy(&label);
+                let sequence = DOMAIN_DATABASE_SEQUENCE;
+                Err(anyhow::anyhow!(
+                    "the slen of {label} in this tabular report is the length of the sequence \
+                     that NCBI BLAST+ holds for that Seq-id ({read} in the -db database) where \
+                     it holds one, else that of the {sequence} ({domain}), which \
+                     LOSAT cannot tell where {why}; this is not supported by LOSAT's {program}"
+                ))
+            }
+        }
+    }
+}
+
+/// What NCBI's scope of a report's batch holds of a database sequence whose load gives its Bioseq
+/// (it neither throws nor gives an empty handle, `ParsedSubject::empty_handle`) when a tabular row
+/// reads its length by the Seq-align id alone ([`CaughtLengthRead::light`]):
+/// the scope is new for each query batch (`ResetScopeHistory`) and kept across the rounds of its
+/// query, and only a prefetch of the batch, a row that reads the sequence or the PSSM of an
+/// earlier round of the query loads it there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldBioseq {
+    /// The Bioseq that the batch's prefetch of the reported sequences, the prefetch of its domain
+    /// results by this Seq-id ([`DomainLoads`]) or the PSSM of an earlier round of the query
+    /// loaded from `-db`.
+    Loaded,
+    /// Nothing: no prefetch of the batch ran before the report or loaded the sequence by this
+    /// Seq-id, no row of the report reads the sequence and the report is of its batch's first
+    /// round.
+    Nothing,
+    /// What LOSAT does not follow, with the words of why.
+    Untold(&'static str),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// The prefetch that NCBI runs in the scope of a report's batch before the report besides the
+/// report's own ([`HeldBioseq::of`]): with one round, deltablast prefetches the batch's `-db`
+/// results and then its domain results before it formats the domain sections of
+/// `-show_domain_hits` and the `-db` reports; with rounds, it formats the sections before any
+/// prefetch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefetchBefore {
+    /// None: a report of `-db` without domain sections or with rounds, whose prefetch is its own,
+    /// or a domain section with rounds.
+    None,
+    /// `-db`'s prefetch of the batch of a domain section with one round, as the `-db` call of
+    /// the section's query reads its subjects (`HitLoads::prefetch_of_report`).
+    Db(crate::report::db_subject::ReportRead),
+    /// `-db`'s prefetch of the batch of a domain section with one round where LOSAT does not
+    /// know it: no `-db` call of the section's query follows the section.
+    Unknown,
+    /// What the prefetch of the domain results of the batch of a `-db` report with one round
+    /// holds of the row's subject by its Seq-align id ([`DomainLoads::held`]).
+    Domain(HeldBioseq),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-754
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1813-1826
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2934-2961
+/// What deltablast's prefetch of a batch's domain results (`-show_domain_hits`, one round) loads
+/// from `-db` in the scope before the batch's `-db` reports ([`PrefetchBefore::Domain`]): it
+/// loads each domain subject by its Seq-align id, which the scope's loaders resolve in their
+/// order, so it loads `-db`'s Bioseq for the ids for which the domain database's loader serves
+/// none (a domain section's records of `-db`, `ListedTitles::section_shown`), and the scope then
+/// finds that Bioseq by that exact id (`x_FindBioseq_Info`), whose length `GetSequenceLength`
+/// reads before it asks the loaders. The default is a prefetch that LOSAT does not know.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DomainLoads {
+    /// How the batch's domain sections read their subjects (their prefetch's `ReportRead`, one
+    /// for the batch): it runs (`one_by_one` off), does not, or fails; `None` where LOSAT does not
+    /// know it.
+    read: Option<crate::report::db_subject::ReportRead>,
+    /// The handle keys of the ids of the loaded `-db` Bioseqs: `Some(ordinal)` for a Seq-align
+    /// id by which the prefetch loaded the Bioseq of that ordinal id, `None` for the Bioseqs'
+    /// other ids and an id asked for two Bioseqs, by which LOSAT does not tell what the scope
+    /// finds.
+    ids: std::collections::HashMap<crate::report::db_subject::HandleKey, Option<u32>>,
+    /// Whether the prefetch loaded a `-db` Bioseq, for a row's id without a handle key.
+    loads_any: bool,
+}
+
+impl DomainLoads {
+    /// The loads of the domain prefetch whose sections read their subjects as `read` and that
+    /// loaded `loaded` from `-db`: each Bioseq's Seq-align id asked, its ordinal id and its ids.
+    pub fn of<'i>(
+        read: Option<crate::report::db_subject::ReportRead>,
+        loaded: impl IntoIterator<
+            Item = (
+                &'i crate::seqid::ParsedSeqId,
+                u32,
+                &'i [crate::seqid::ParsedSeqId],
+            ),
+        >,
+    ) -> Self {
+        use crate::report::db_subject::{handle_key, HandleKey};
+        // Notes `key` as an id of the sequence of `ordinal` (`None`: of none by that exact id),
+        // or of none where it is noted for another.
+        fn hold(
+            ids: &mut std::collections::HashMap<HandleKey, Option<u32>>,
+            key: HandleKey,
+            ordinal: Option<u32>,
+        ) {
+            let held = ids.entry(key).or_insert(ordinal);
+            if *held != ordinal {
+                *held = None;
+            }
+        }
+        let loaded: Vec<_> = loaded.into_iter().collect();
+        let mut ids = std::collections::HashMap::new();
+        for &(asked, ordinal, _) in &loaded {
+            if let Some(key) = handle_key(asked) {
+                hold(&mut ids, key, Some(ordinal));
+            }
+        }
+        // A loaded Bioseq's other ids, but those asked for the same sequence.
+        for &(_, ordinal, bioseq_ids) in &loaded {
+            for key in bioseq_ids.iter().filter_map(handle_key) {
+                if ids.get(&key) != Some(&Some(ordinal)) {
+                    hold(&mut ids, key, None);
+                }
+            }
+        }
+        DomainLoads {
+            read,
+            ids,
+            loads_any: !loaded.is_empty(),
+        }
+    }
+
+    /// What the scope holds by the Seq-align id `id` of the `-db` sequence of ordinal id
+    /// `ordinal` after the prefetch: its Bioseq where the prefetch loaded it by that id; nothing
+    /// where the prefetch did not run or loaded nothing by that id; refused where it fails, LOSAT
+    /// does not know it, or the id is one of a loaded Bioseq's that the prefetch did not ask for
+    /// that sequence.
+    pub fn held(&self, id: &crate::seqid::ParsedSeqId, ordinal: u32) -> HeldBioseq {
+        const MAY_HAVE: &str = "the prefetch of the query batch's domain results, which runs \
+                                before this report, may have loaded it";
+        match self.read {
+            None => HeldBioseq::Untold(
+                "the prefetch of the query batch's domain results, which runs before this \
+                 report, is unknown",
+            ),
+            Some(read) if read.prefetch_fails => HeldBioseq::Untold(
+                "the prefetch of the query batch's domain results, which runs before this \
+                 report, fails",
+            ),
+            Some(read) if read.one_by_one => HeldBioseq::Nothing,
+            Some(_) => match crate::report::db_subject::handle_key(id) {
+                Some(key) => match self.ids.get(&key) {
+                    Some(&Some(held)) if held == ordinal => HeldBioseq::Loaded,
+                    Some(_) => HeldBioseq::Untold(MAY_HAVE),
+                    None => HeldBioseq::Nothing,
+                },
+                None if self.loads_any => HeldBioseq::Untold(MAY_HAVE),
+                None => HeldBioseq::Nothing,
+            },
+        }
+    }
+}
+
+impl HeldBioseq {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:306-308
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:521
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:571
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:442-446
+    /// What the scope of a report holds of a sequence whose load does not throw before the row of
+    /// `fetch` reads its length (`read`: how the report reads its subjects, `None` where LOSAT
+    /// does not know it; `fetch`: which rows of the report read the subject,
+    /// `TabularSpec::subject_fetch`; `first_round`: the report is of its batch's first round;
+    /// `pssm_read`: whether an earlier round of the query read the sequence for its PSSM, as one
+    /// of its inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in
+    /// the batch's scope before the report besides its own, [`PrefetchBefore`]; `fetch`,
+    /// `pssm_read` and `before` are asked only where they decide).
+    /// The PSSM of a round reads the aligned subject of each Hit that it includes through the
+    /// run's scope (`PsiBlastComputePssmFromAlignment` takes it, and
+    /// `CPsiBlastInputData::x_GetSubjectSequence` reads each subject by its Seq-align id there),
+    /// which every later round of the query keeps, so such a sequence is held. A failed prefetch
+    /// may have loaded the sequence before its failure, a row that reads it loads it for the rows
+    /// after (the HSPs of one subject and the subjects of the queries before in the batch), the
+    /// prefetch or a field of an earlier round's report loads the sequences that it reports, and
+    /// `-db`'s prefetch before a domain section loads the batch's `-db` results, which LOSAT
+    /// follows in none of these; the prefetch of the batch's domain results before a `-db`
+    /// report it follows by the Seq-ids that it loads ([`DomainLoads`]).
+    pub fn of(
+        read: Option<crate::report::db_subject::ReportRead>,
+        fetch: impl Fn() -> crate::report::tabular::SubjectFetch,
+        first_round: bool,
+        pssm_read: impl Fn() -> bool,
+        before: impl FnOnce() -> PrefetchBefore,
+    ) -> Self {
+        match read {
+            Some(read) if !read.one_by_one => HeldBioseq::Loaded,
+            _ if pssm_read() => HeldBioseq::Loaded,
+            None => HeldBioseq::Untold("the query batch's prefetch is unknown"),
+            Some(read) if read.prefetch_fails => {
+                HeldBioseq::Untold("the prefetch of the query batch's reported sequences fails")
+            }
+            Some(_) if fetch() != crate::report::tabular::SubjectFetch::Never => {
+                HeldBioseq::Untold("a field of the report reads the sequence")
+            }
+            Some(_) if !first_round => HeldBioseq::Untold(
+                "the prefetch or report of an earlier round of the query batch may have loaded it",
+            ),
+            Some(_) => match before() {
+                PrefetchBefore::None => HeldBioseq::Nothing,
+                PrefetchBefore::Db(db) if db.one_by_one && !db.prefetch_fails => {
+                    HeldBioseq::Nothing
+                }
+                PrefetchBefore::Db(_) | PrefetchBefore::Unknown => HeldBioseq::Untold(
+                    "the prefetch of the -db results of the query batch, which runs before this \
+                     domain report, may have loaded it",
+                ),
+                PrefetchBefore::Domain(held) => held,
+            },
+        }
+    }
+}
+
+impl CaughtLengthRead for CaughtLength<'_> {
+    fn has_domain(&self) -> bool {
+        self.domain.is_some()
+    }
+
+    fn domain_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let Some(domain) = self.domain else {
+            return Ok(None);
+        };
+        self.lookups
+            .get_or_init(|| ScopeLookups::of(domain))
+            .database(DOMAIN_DATABASE_SEQUENCE)
+            .sequence_length(id, program)
+    }
+}
+
 /// What a BLAST database's data loader serves NCBI's scope for a Seq-id
 /// ([`ScopeDatabase::serves`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4778,9 +5399,15 @@ pub(crate) enum Served {
     /// loader builds of it does not hold the id (`kept_bioseq`).
     Nothing,
     /// The sequence of this OID, which the lookup gives and `x_GetOid` keeps: the scope takes its
-    /// Bioseq for the id, but where none of its definition lines holds the id or its local form
-    /// (the load throws) or it has no parsed Seq-ids, which [`DroppedFind::read`] refuses.
+    /// Bioseq for the id, built of the definition line that holds the id or its local form
+    /// (`common::database::kept_bioseq`; [`DroppedFind::read`] reads that line).
     Kept(u32),
+    /// The sequence of this OID, which the lookup gives and `x_GetOid` keeps, but none of whose
+    /// definition lines holds the id or its local form: its load throws (`GetBioseqNoData`,
+    /// `oid headers do not contain target gi/seq_id`), which nothing in the scope catches, so the
+    /// scope asks no further loader and the caller's own `catch` decides
+    /// ([`found_dropped_query`]).
+    Throws(u32),
     /// What LOSAT cannot decide.
     Unsure(Unsure),
 }
@@ -4913,6 +5540,16 @@ impl ScopeDatabase<'_, '_> {
         served
     }
 
+    /// Whether this database, deltablast's domain database of `-show_domain_hits`, may answer the
+    /// Seq-align id of the `-db` sequence `subject` before `-db`'s loader is asked: it gives a
+    /// sequence, its load throws, or LOSAT cannot tell ([`Self::serves`]).
+    pub(crate) fn answers(&self, subject: &ParsedSubject) -> bool {
+        !matches!(
+            self.serves(subject.alignment_id(), LoaderLoads::Domain),
+            Ok(Served::Nothing)
+        )
+    }
+
     /// [`Self::serves`] before LOSAT's own lookups drop their notes.
     fn served(
         &self,
@@ -4947,14 +5584,14 @@ impl ScopeDatabase<'_, '_> {
                 };
                 match indexed.seqid_to_oids(id, true) {
                     Ok(oids) => match oids.first() {
-                        None => (indexed, None),
+                        None => (indexed, Served::Nothing),
                         Some(&oid) => return Ok(Served::Unsure(Unsure::Unindexed(oid))),
                     },
                     Err(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
                 }
             }
             LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
-            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, None),
+            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, Served::Nothing),
             LoaderOid::Kept(kept) => {
                 let (_, read) = kept
                     .header
@@ -4966,15 +5603,110 @@ impl ScopeDatabase<'_, '_> {
                 let Some(read) = read.sure() else {
                     return Ok(Served::Unsure(Unsure::KeptFind(kept.oid)));
                 };
-                (lookup, (read.bioseq || read.throws).then_some(kept.oid))
+                // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1354
+                // The load builds the Bioseq of the first definition line that holds the id or its
+                // local form, and throws where none does.
+                let served = if read.throws {
+                    Served::Throws(kept.oid)
+                } else if read.bioseq {
+                    Served::Kept(kept.oid)
+                } else {
+                    Served::Nothing
+                };
+                (lookup, served)
             }
         };
         if loads != LoaderLoads::AfterSearch {
-            if let Some(unsure) = self.other_holder(holders, id, served, loads)? {
+            // The sequence that the loader gives for the id, whether its load throws or not.
+            let given = match served {
+                Served::Kept(oid) | Served::Throws(oid) => Some(oid),
+                Served::Nothing | Served::Unsure(_) => None,
+            };
+            if let Some(unsure) = self.other_holder(holders, id, given, loads)? {
                 return Ok(Served::Unsure(unsure));
             }
         }
-        Ok(served.map_or(Served::Nothing, Served::Kept))
+        Ok(served)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1629-1646
+    /// The length that this database's data loader gives NCBI's scope for the Seq-id `id`
+    /// without a Bioseq (`GetSequenceLength`, which the scope asks where it holds no Bioseq for
+    /// the id): that of the sequence whose OID the lookup gives first (`SeqidToOid`), whether
+    /// `x_GetOid` keeps it or not and whether its Bioseq's build throws ([`Self::serves`]'s
+    /// `Served::Kept`, `Served::Throws` and `Served::Nothing` of a sequence that the loader does
+    /// not keep alike); `None` where the lookup gives none, and the scope asks its next loader.
+    /// Refused (`program`'s words) where LOSAT cannot tell it: the lookup fails, a sequence of the
+    /// files without the accession table holds the id (`serves`' `Unsure::LookupFails` and
+    /// `Unsure::Unindexed`), or the lookup reads a header that holds a UTF8String while the run has
+    /// not posted NCBI's warning of it, which that read posts.
+    pub(crate) fn sequence_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let length = self.read_length(id, program);
+        // As in `serves`: the notes of LOSAT's own lookups are no post of NCBI's.
+        for lookup in [self.lookup, self.indexed].into_iter().flatten() {
+            let _ = lookup.take_utf8();
+        }
+        length
+    }
+
+    /// [`Self::sequence_length`] before the lookups drop their notes.
+    fn read_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let refused = |why: &str| {
+            let mut label = Vec::new();
+            crate::seqid::label::fasta(id, &mut label);
+            let label = String::from_utf8_lossy(&label);
+            let sequence = self.sequence;
+            anyhow::anyhow!(
+                "the length of {label} that NCBI BLAST+ reads by that Seq-id without its sequence \
+                 (the tabular slen, and the Hit of the XML2 and JSON reports, outfmt 13 to 16, \
+                 after the catch of its load) is that of the {sequence} that NCBI BLAST+'s data \
+                 loader gives for that Seq-id, if any, which LOSAT cannot tell: {why}; this is not \
+                 supported by LOSAT's {program}"
+            )
+        };
+        let fails = "the lookup of the id fails";
+        let Some(lookup) = self.lookup else {
+            return Err(refused(fails));
+        };
+        // A note of an earlier lookup is not this ask's (as at `common::database::loader_oid`).
+        let _ = lookup.take_utf8();
+        let found = lookup.seqid_to_oid(id);
+        // Posted by either database of the scope, whose state they share, as at `serves`.
+        if lookup.take_utf8().is_some() && !self.seqdb.utf8_posted() {
+            return Err(refused(
+                "the lookup reads a header that holds a UTF8String, and NCBI BLAST+ posts its \
+                 warning of it at that read",
+            ));
+        }
+        let oid = match found {
+            Ok(Some(oid)) => oid,
+            Ok(None) => return Ok(None),
+            Err(error)
+                if error.ncbi_message().as_deref()
+                    == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+            {
+                return match self.indexed.map(|indexed| indexed.seqid_to_oids(id, true)) {
+                    Some(Ok(oids)) if oids.is_empty() => Ok(None),
+                    Some(Ok(_)) => Err(refused(
+                        "a sequence of its files without the accession table holds the id",
+                    )),
+                    Some(Err(_)) | None => Err(refused(fails)),
+                };
+            }
+            Err(_) => return Err(refused(fails)),
+        };
+        let length = self.seqdb.protein_length(self.seqdb.ordinal_of(oid))?;
+        Ok(Some(length as usize))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:382-388

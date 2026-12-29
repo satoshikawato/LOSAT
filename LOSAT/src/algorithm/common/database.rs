@@ -4220,6 +4220,58 @@ impl FormatBatches {
             .collect()
     }
 
+    /// The index, in the call's prefetch formats `formats`, of the one whose batches the call's
+    /// one walk of its reports' loads takes (BLASTN, BLASTX, TBLASTN and TBLASTX, and what
+    /// follows the walk: what the prefetch reads of a subject, the run's record of the loads): the
+    /// first format whose reports read the subjects, since of outfmt 8, 9, 11 and 12, which NCBI
+    /// writes without the prefetch, no loads are written
+    /// ([`PrefetchFormat::reports_load_no_subject`]); the first where none does. Two formats that
+    /// read the subjects prefetch alike at every limit ([`PrefetchFormat::reads_at`]). The texts on
+    /// standard error are still those of the call's first format.
+    pub(crate) fn loads_index(formats: impl IntoIterator<Item = PrefetchFormat>) -> usize {
+        formats
+            .into_iter()
+            .position(|format| !format.reports_load_no_subject())
+            .unwrap_or(0)
+    }
+
+    /// The first of the call's prefetch formats `formats` that prefetches at the limit `limit`
+    /// where the call's first does not: a batch whose prefetch stops ends that format's run where
+    /// the first's goes on ([`later_stop_refusal`]). Not always that of `loads_index`: at the limit
+    /// `INT_MAX` outfmt 8, 9 and 12 prefetch too, after an archive ([`PrefetchFormat::reads_at`]).
+    pub(crate) fn later_prefetch(
+        formats: impl IntoIterator<Item = PrefetchFormat>,
+        limit: Option<i32>,
+    ) -> Option<PrefetchFormat> {
+        let mut formats = formats.into_iter();
+        if formats.next()?.reads_at(limit) {
+            return None;
+        }
+        formats.find(|format| format.reads_at(limit))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Whether two of the call's prefetch formats `formats` read the subjects in different scopes
+    /// where the run has several query batches: outfmt 5, whose formatter keeps one scope for the
+    /// run, and another format that reads or prefetches them at the limit `limit`
+    /// ([`PrefetchFormat::reads_at`]), whose formatter empties its scope after each batch
+    /// (`report::db_subject::FormatThrow::over_batches`). A table of fields that read nothing of a
+    /// subject counts too: its batches prefetch.
+    pub(crate) fn scopes_apart(
+        formats: impl IntoIterator<Item = PrefetchFormat>,
+        limit: Option<i32>,
+    ) -> bool {
+        let (mut run, mut batch) = (false, false);
+        for format in formats {
+            if format.outfmt == crate::blastinput::app::output_format::XML {
+                run = true;
+            } else {
+                batch |= format.reads_at(limit);
+            }
+        }
+        run && batch
+    }
+
     /// The batches of the other answer, `None` where every format reads as the first.
     pub(crate) fn other(&self) -> Option<&BatchPrefetch> {
         self.other.as_ref()
@@ -6083,6 +6135,57 @@ pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str
     anyhow::Error::new(ParsedRefusal::of(refusal_text(oid, reason, program)))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// LOSAT's refusal of a library call whose formats read in different scopes
+/// (`report::db_subject::ThrowRefusal::Scopes`; nothing is asked of any other call), where a query
+/// hides a reported subject from the loads of some of them (outfmt 5's scope still finds an
+/// earlier batch's query) and another sequence may answer the others' load, or their lookup throws
+/// or gives what LOSAT refuses there, or gives no Bioseq (an empty handle,
+/// `report::db_subject::HitLoads::found_apart`). `reported`: the query and the ordinal id of each
+/// list with HSPs, `loads` the loads of those reports. A subject that no query hides is refused by
+/// the checks of the loads themselves ([`check_reported_parsed`]). The refusal is one of the
+/// shared search, after which the library gives each format its run alone
+/// (`ReportOutputs::search_formats_alone`). The one rule of BLASTN, TBLASTN, TBLASTX and BLASTX
+/// for the finds that their walks take (`CallReads::found`); BLASTX asks a subject that a query of
+/// the prefetch's scope hides with no find noted (one that a later format alone reads, or past the
+/// formatter's cut) without the scope there (`blastx::database::ReportedSubjects::for_batch`).
+pub(crate) fn refuse_found_apart<'p>(
+    db: &SeqDb,
+    reported: impl IntoIterator<Item = (usize, u32)>,
+    loads: &crate::report::db_subject::HitLoads,
+    parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    program: &str,
+) -> Result<()> {
+    if !loads.scopes_apart() {
+        return Ok(());
+    }
+    for (query, ordinal) in reported {
+        let key = ordinal as usize;
+        let Some(subject) = parsed(key).filter(|subject| loads.found_apart(query, key, subject))
+        else {
+            continue;
+        };
+        return Err(found_apart_refusal(db.oid(ordinal), subject, program));
+    }
+    Ok(())
+}
+
+/// The refusal of [`refuse_found_apart`] for the subject `subject` of ordinal id `oid`.
+pub(crate) fn found_apart_refusal(
+    oid: crate::seqdb::Oid,
+    subject: &crate::report::db_subject::ParsedSubject,
+    program: &str,
+) -> anyhow::Error {
+    parsed_refusal(
+        oid,
+        &format!(
+            "has the Seq-align id {}, by which a query is found, and for which the formats of the call may write different records",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+        ),
+        program,
+    )
+}
+
 /// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each
 /// format's own finds, where a report whose scope holds one batch shows the sequence itself
 /// (`report::query_bioseq::earlier_batch_refusal`): that format's command line alone does not
@@ -6872,10 +6975,11 @@ pub(crate) struct ParsedShown {
     pub(crate) taxonomy: bool,
     /// The subject ids that the tabular formats print (`ParsedSubject::check_printed_word`).
     pub(crate) words: crate::report::tabular::PrintedIds,
-    /// Whether the batches' prefetch reads the subjects by their Seq-align ids (the first
-    /// format's: outfmt 0, 5, 6, 7, 10, 17 and 20, with `PRE_FETCH_SEQS_LIMIT=2147483647` also the
-    /// Seq-annots 8, 9 and 12, [`prefetches_subjects`]), unless `PRE_FETCH_SEQS_LIMIT` turns it
-    /// off for every batch ([`prefetch_always_off`]). Where no report reads their Bioseqs (the
+    /// Whether the batches' prefetch reads the subjects by their Seq-align ids (that of the call's
+    /// first format whose reports read them, [`FormatBatches::loads_index`]: outfmt 0, 5, 6, 7,
+    /// 10, 17 and 20, with `PRE_FETCH_SEQS_LIMIT=2147483647` also the Seq-annots 8, 9 and 12,
+    /// [`prefetches_subjects`]), unless `PRE_FETCH_SEQS_LIMIT` turns it off for every batch
+    /// ([`prefetch_always_off`]). Where no report reads their Bioseqs (the
     /// Seq-annots, a table of fields that read nothing of the subject), what the prefetch
     /// cannot read as NCBI does is refused (`check_prefetched_parsed`) for a subject that a
     /// batch whose prefetch is on reports ([`BatchReads::shown`], [`BatchPrefetch`]:
@@ -6886,6 +6990,9 @@ pub(crate) struct ParsedShown {
     pub(crate) titles: TitleReads,
     /// What the tables read of a holder besides its record ([`HolderTables`]).
     pub(crate) holder_tables: HolderTables,
+    /// Whether two of the formats read in different scopes over several query batches
+    /// ([`FormatBatches::scopes_apart`]).
+    pub(crate) scopes_apart: bool,
 }
 
 /// What a program's tables read of a holder besides its record (`ShownHolders::shown`), the one
@@ -6910,6 +7017,15 @@ pub(crate) struct HolderTables {
 }
 
 impl HolderTables {
+    /// What two formats' tables read of a holder.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            light_length: self.light_length || other.light_length,
+            search_identities: self.search_identities || other.search_identities,
+            places: self.places || other.places,
+        }
+    }
+
     /// What the tables `tables` of `program` read of a holder (each table's fields; `None`, the
     /// default fields).
     pub(crate) fn of<'t>(
@@ -14108,6 +14224,27 @@ pub(crate) fn batch_stops<'s>(
     stops_before_failure(db, &reached, map)
 }
 
+/// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of a batch of
+/// the subjects `subjects` ([`batch_stops`]; ordinal id and definition lines, `oid` names one),
+/// where the call's first format prefetches nothing and goes on (outfmt 6 after outfmt 8): it ends
+/// the call's shared search before the batch is reported, after which the library gives each
+/// format its run alone, with its own error or its reports (`ReportOutputs::search_formats_alone`).
+pub(crate) fn later_stop_refusal<'s>(
+    subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
+    oid: impl Fn(u32) -> crate::seqdb::Oid,
+    program: &str,
+) -> anyhow::Error {
+    let (ordinal, words) = subjects
+        .into_iter()
+        .find_map(|(ordinal, parsed)| Some((ordinal, parsed?.prefetch_stop_words()?)))
+        .unwrap_or_default();
+    parsed_refusal(
+        oid(ordinal),
+        &format!("{words}, in a call whose first format reads no subject before its report"),
+        program,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396 (cited
 // at `prefetch_stop`)
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
@@ -14519,7 +14656,7 @@ pub(crate) fn ordinal_seqid(db: &SeqDb, ordinal: u32) -> crate::seqid::ParsedSeq
 }
 
 /// The Seq-id `gnl|BL_ORD_ID|n`.
-fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
+pub(crate) fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
     crate::seqid::ParsedSeqId::General(crate::seqid::model::Dbtag {
         db: b"BL_ORD_ID".to_vec(),
         tag: crate::seqid::model::ObjectId::Id(n as i32),

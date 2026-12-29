@@ -1,0 +1,18 @@
+# DELTABLAST 2.17.0+
+# Query: qn0 the letters of pdbnorm's first record
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query id, subject length
+# 2 hits found
+qn0	220
+qn0	220
+# DELTABLAST 2.17.0+
+# Query: qn0 the letters of pdbnorm's first record
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query id, subject length
+# 5 hits found
+qn0	220
+qn0	220
+qn0	200
+qn0	220
+qn0	220
+# BLAST processed 2 queries

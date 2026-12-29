@@ -2287,13 +2287,13 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the first format's batches prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
-/// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
-/// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
+/// taxids; the batches of the reports' loads (`loads_format`) prefetch the subjects. It reads
+/// `PRE_FETCH_SEQS_LIMIT` once (`shared::prefetch_seqs_limit`); the run makes it once and hands it
+/// to its batches (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
 pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
-    let prefetch = prefetch_format(output_formats);
+    let prefetch = loads_format(output_formats);
     ParsedShown {
         holder_tables: shared::HolderTables::of(
             crate::blastinput::app::Program::Blastn,
@@ -2334,7 +2334,7 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             .fold(PrintedIds::default(), |words, format| {
                 words.or(PrintedIds::of(format.tabular_spec()))
             }),
-        // `prefetch` is the first format's (`BlastnOutputFormat::prefetches_subjects`).
+        // `prefetch` is that of the reports' loads (`loads_format`).
         prefetched: !output_formats.is_empty()
             && shared::prefetches_subjects_at(Some(prefetch), limit)
             && !shared::prefetch_always_off_at(prefetch, limit),
@@ -2343,6 +2343,10 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             output_formats
                 .iter()
                 .map(|format| format.report_format() as i32),
+            limit,
+        ),
+        scopes_apart: shared::FormatBatches::scopes_apart(
+            output_formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }
@@ -2356,6 +2360,15 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
         shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
         |format| format.prefetch_format(),
     )
+}
+
+/// The format of `output_formats` whose prefetch the walk of the reports' loads takes
+/// (`reported_subjects`, `parsed_shown`): the first that reads the subjects
+/// (`shared::FormatBatches::loads_index`: not outfmt 8, 9, 11 or 12, which NCBI writes without the
+/// prefetch), as `prefetch_format` gives it.
+pub(super) fn loads_format(output_formats: &[BlastnOutputFormat]) -> shared::PrefetchFormat {
+    let formats = output_formats.iter().map(|format| format.prefetch_format());
+    prefetch_format(&output_formats[shared::FormatBatches::loads_index(formats)..])
 }
 
 /// The Seq-aligns of the results `hit_lists` that NCBI's prefetch counts against
@@ -2989,7 +3002,9 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// take, with how the pairwise reports read them, `pairwise`, `pairwise_reading`, after the loads
 /// of the batches before that the run recorded, `BlastnDatabase::before_batch`, and of the
 /// calls before, `shared::TaxdbRun::unrecorded_calls`; the stream's batch is recorded after this
-/// walk of its loads, `BlastnDatabase::note_written`). The records are made on `pool`
+/// walk of its loads, `BlastnDatabase::note_written`; over several batches formats of different
+/// scopes refuse what may differ, `FormatThrow::over_batches`, `shared::refuse_found_apart`). The
+/// records are made on `pool`
 /// (`x_reported_records`). `writers`: the reports as line RG item X7 sorts them
 /// (`shared::ShownHolders`).
 #[allow(clippy::too_many_arguments)]
@@ -3057,20 +3072,35 @@ pub(super) fn reported_subjects(
         .lock()
         .expect("the written batch")
         .before
-        .clone();
+        .clone()
+        .with_calls_before(database.taxdb.unrecorded_calls());
+    // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
+    // holds every batch: `x_rpt_stream` streams one format alone).
+    let after = after.over_batches(batches.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         hit_lists,
         &prefetch,
         (after, pairwise),
         placements,
         !gapped,
-        (
-            recorded.with_calls_before(database.taxdb.unrecorded_calls()),
-            &database.db,
-        ),
+        (recorded, &database.db),
         |ordinal| titled_parsed(titles, ordinal),
         seen,
     );
+    let reported = (hit_lists.iter().enumerate())
+        .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
+        .flat_map(|(query, hit_list)| {
+            (hit_list.hsplist_array.iter())
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(move |hsp_list| (query, hsp_list.oid))
+        });
+    shared::refuse_found_apart(
+        &database.db,
+        reported,
+        &loads,
+        |ordinal| titled_parsed(titles, ordinal),
+        database.program,
+    )?;
     // The stream's batch is noted after this walk of its loads, which tells their order and the
     // loads that NCBI's places answered with another sequence; the walk's `m_Ids` goes with the
     // note.

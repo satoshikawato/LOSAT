@@ -649,6 +649,54 @@ impl BatchTitles {
         !self.parsed.is_empty()
     }
 
+    /// Whether the prefetch of the query batch whose hit lists are `batches` (their subjects named
+    /// by ordinal id) stops the run at a Seq-align id whose lookup or Bioseq load fails
+    /// (`shared::batch_prefetch`): the batch's one answer, `shared::batch_stops`, of the subjects
+    /// that its prefetch reads (`ReportedSubjects::prefetch_subjects`).
+    fn stops(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> bool {
+        self.any_parsed()
+            && shared::batch_stops(
+                &database.db,
+                batches
+                    .iter()
+                    .flat_map(|batch| batch.queries.iter().flatten())
+                    .filter(|list| super::report::reported(list, gapped))
+                    .filter_map(|list| {
+                        Some(shared::PrefetchSubject::unflipped(
+                            u32::try_from(list.oid).ok()?,
+                            self.parsed.get(&list.oid).map(Arc::as_ref),
+                        ))
+                    }),
+                queries,
+            )
+    }
+
+    /// LOSAT's refusal of the batch where its prefetch, which a later format of the call runs and
+    /// the first does not, stops that format's run alone (`shared::later_stop_refusal`).
+    pub(crate) fn refuse_later_stop(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<()> {
+        if !self.stops(database, batches, gapped, queries) {
+            return Ok(());
+        }
+        Err(shared::later_stop_refusal(
+            self.parsed_subjects()
+                .map(|(ordinal, subject)| (ordinal, Some(subject))),
+            |ordinal| database.db.oid(ordinal),
+            database.program,
+        ))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
     /// The formatter's cut `cut` of each query's hit lists of `batches` (named by ordinal id;
@@ -1190,33 +1238,16 @@ impl ReportedSubjects {
     ) -> Result<Self> {
         let seen = finds.numbered();
         let prefetch_queries = finds.left_out_of(prefetch_queries);
+        // A batch whose prefetch stops the run (`BatchTitles::stops`) stops it before any of its
+        // reports: none of their checks and reads is made.
+        let reports = !(prefetched && titles.stops(database, batches, gapped, &prefetch_queries));
+        let scope = std::cell::OnceCell::new();
         let BatchTitles {
             listed,
             mut parsed,
             mut sources,
             utf8: _,
         } = titles;
-        // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
-        // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
-        // of the subjects that its prefetch reads, `prefetch_subjects`), before any of its
-        // reports: none of their checks and reads is made.
-        let scope = std::cell::OnceCell::new();
-        let reports = !(prefetched
-            && !parsed.is_empty()
-            && shared::batch_stops(
-                &database.db,
-                batches
-                    .iter()
-                    .flat_map(|batch| batch.queries.iter().flatten())
-                    .filter(|list| super::report::reported(list, gapped))
-                    .filter_map(|list| {
-                        Some(shared::PrefetchSubject::unflipped(
-                            u32::try_from(list.oid).ok()?,
-                            parsed.get(&list.oid).map(Arc::as_ref),
-                        ))
-                    }),
-                &prefetch_queries,
-            ));
         // The formatter's cut of the batch's lists: LOSAT's refusal of it is the reports'.
         let ReportCut {
             cut,
@@ -1340,6 +1371,22 @@ impl ReportedSubjects {
                 &|holder| shared::holder_lines(&database.db, holder),
             ),
         );
+        // The noted finds, where the call's formats read in different scopes.
+        let noted = report_lists
+            .iter()
+            .enumerate()
+            .flat_map(|(report, (_, lists))| {
+                (lists.iter())
+                    .filter(|list| super::report::reported(list, gapped))
+                    .filter_map(move |list| Some((report, u32::try_from(list.oid).ok()?)))
+            });
+        shared::refuse_found_apart(
+            &database.db,
+            noted,
+            &loads,
+            |oid| parsed.get(&oid).map(Arc::as_ref),
+            database.program,
+        )?;
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
@@ -1456,13 +1503,23 @@ impl ReportedSubjects {
             };
             if let Some((written, spared)) = written {
                 let (subject, load) = (written.record, written.load);
-                // A query of the batch's scope takes the subject's place (`found`, or
-                // `ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
-                let seen_by_scope = written.seen_by_scope(
-                    spared
-                        || parsed[&oid]
-                            .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
+                // A query of the batch's scope takes the subject's place (`spared`: a noted find,
+                // which `refuse_found_apart` has checked above; or
+                // `ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`),
+                // nor, for a query that no find notes, where some format's scope may not hold it
+                // (`HitLoads::scopes_apart`), whose report reads the subject itself: a hidden
+                // subject without a Bioseq of its own (`scope_finds_none`), which no check below
+                // refuses, is written apart from the query's record.
+                let hidden = written.seen_by_scope(
+                    parsed[&oid]
+                        .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
                 );
+                let apart = loads.scopes_apart();
+                if apart && hidden && subject.empty_handle() {
+                    let oid = database.db.oid(ordinal);
+                    return Err(shared::found_apart_refusal(oid, subject, database.program));
+                }
+                let seen_by_scope = written.seen_by_scope(spared) || hidden && !apart;
                 if read_here && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)

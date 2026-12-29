@@ -1969,10 +1969,12 @@ impl SubjectFound {
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages. Each format of `outputs`
     /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): it
-    /// fails the call or the format alone.
+    /// fails the call or the format alone. Before them, a record whose refusal waits for a later
+    /// batch (`SubjectFinds::deferred_refusal`; `input_end`: the end of the batch's input records)
+    /// stops the run for every format.
     fn check(
         &self,
-        range: std::ops::Range<usize>,
+        (range, input_end): (std::ops::Range<usize>, usize),
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
         (scopes, outputs, query_range): (
@@ -1989,6 +1991,21 @@ impl SubjectFound {
         let Some(scopes) = scopes.as_ref() else {
             return Ok(());
         };
+        let archive = outputs.formats.iter().any(|format| {
+            !format.refusal.refused() && super::stage_e_report::format_number(format.outfmt) == 11
+        });
+        let reported = batch_results.iter().flat_map(|hitlist| {
+            hitlist
+                .lists()
+                .iter()
+                .filter_map(|list| u32::try_from(list.oid).ok())
+        });
+        if let Some(refusal) = self
+            .finds
+            .deferred_refusal(input_end, archive, reported, "TBLASTN")
+        {
+            return Err(refusal);
+        }
         let ranged = query_range.is_some();
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
@@ -2079,8 +2096,8 @@ impl SubjectFound {
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
 /// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
-/// before it searches: a refused find stops the run at the batch of its found query
-/// (`QueryBatches::resolve_run_finds`).
+/// before it searches: a refused find stops the run at the batch of its found query, or of the
+/// later query with the record's id (`QueryBatches::resolve_run_finds`).
 #[cold]
 #[inline(never)]
 fn resolve_subject_finds(
@@ -3368,7 +3385,7 @@ fn search(
             } else if let Some(found) = subject_found.as_ref() {
                 // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
-                    range.clone(),
+                    (range.clone(), batch_input.end),
                     queries,
                     &batch_results,
                     (&batches.query_scopes, &mut *outputs, &resolved.query_range),
@@ -3445,13 +3462,15 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
+        let stopping = prefetch.stopping();
+        let asks_stop = first_number.is_some() && stopping.prefetches_subjects();
+        let mut prefetch_stop = if let Some(database) = database.filter(|_| asks_stop) {
             super::database::prefetch_stop(
                 &database.db,
                 &titles,
                 &results,
                 &spans,
-                (prefetch, resolved.gapped, pssm.is_some()),
+                (stopping, resolved.gapped, pssm.is_some()),
                 &batch_scope,
                 seen,
             )
@@ -3463,6 +3482,7 @@ fn search(
         } else {
             None
         };
+        prefetch.refuse_later_stop(database, prefetch_stop.as_ref())?;
         if let Some((span, _)) = &prefetch_stop {
             failed = Some((
                 span.clone(),
@@ -3733,7 +3753,8 @@ fn search(
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
-                        // (review 1 of line DBID pf7, H1).
+                        // (line DBID pf7, H1). The first format prefetches
+                        // (`first_prefetches`), as all that read do: the walk's batches are its own.
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.

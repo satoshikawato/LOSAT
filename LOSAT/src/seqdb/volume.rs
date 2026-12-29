@@ -1745,6 +1745,29 @@ impl Volume {
         self.header_read_failed.load(Ordering::Relaxed)
     }
 
+    /// What a search changes in the volume, for a held database's later search
+    /// (`SeqDb::search_state`, `seqdb::held`): whether a read of a header failed. The other fields
+    /// are database data, set at the opening or read from the files at first use. Every field, so
+    /// that a new one is put in one kind before it builds.
+    pub(super) fn search_state(&mut self) -> &mut bool {
+        let Volume {
+            base: _,
+            index: _,
+            seq: _,
+            hdr: _,
+            opening: _,
+            defline_rule: _,
+            exclude_model: _,
+            alias_lines: _,
+            oid_mask_type: _,
+            memb_bit: _,
+            columns: _,
+            read_failure: _,
+            header_read_failed,
+        } = self;
+        header_read_failed.get_mut()
+    }
+
     /// `header_read_failed`, cleared.
     pub(super) fn take_header_read_failed(&self) -> bool {
         self.header_read_failed.swap(false, Ordering::Relaxed)

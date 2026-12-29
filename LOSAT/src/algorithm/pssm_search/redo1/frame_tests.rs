@@ -10,7 +10,7 @@ use crate::stats::KarlinParams;
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
 
-fn hsp(frame: i32, s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
+pub(super) fn hsp(frame: i32, s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
     BlastpPreliminaryHsp {
         query_start: 0,
         query_end: s.1 - s.0,
@@ -39,7 +39,7 @@ fn windows(
 }
 
 /// A redo run of the query `consensus` (only the near-identical test reads it).
-fn run_of(consensus: &[u8]) -> RedoRun<'_> {
+pub(super) fn run_of(consensus: &[u8]) -> RedoRun<'_> {
     RedoRun::new(
         consensus,
         consensus,
@@ -61,7 +61,7 @@ fn run_of(consensus: &[u8]) -> RedoRun<'_> {
     )
 }
 
-fn encode(text: &str) -> Vec<u8> {
+pub(super) fn encode(text: &str) -> Vec<u8> {
     text.bytes().map(aa_char_to_ncbistdaa).collect()
 }
 
@@ -195,7 +195,7 @@ fn the_window_composition_is_ncbis() {
     // its letters read from byte 1 + 50, a stop at letter 100 of the window: [121, 210).
     data[1 + 50 + 100] = ncbistdaa::STOP;
     let composition =
-        window_composition::<FrameRedo>(&data, window(50, 40, 1), &align_in(1, (250, 260)));
+        window_composition::<FrameRedo>(&data[50..], window(50, 40, 1), &align_in(1, (250, 260)));
     assert_eq!(composition.num_true_amino_acids, 89);
 }
 

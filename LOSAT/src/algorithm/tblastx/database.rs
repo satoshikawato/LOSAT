@@ -35,6 +35,7 @@ use anyhow::{Context, Result};
 use crate::algorithm::common::database::{
     self as shared, titled_parsed, ParsedShown, ReportedHeader,
 };
+use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -46,6 +47,12 @@ use crate::sequence::packed_subject::PackedNucleotide;
 
 use super::blast_engine::TblastxHsp;
 use super::subjects::SubjectSetNumbers;
+
+/// The TBLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
+/// by the call's first search and read by each later one (`TblastxDatabase::open_held`), and the
+/// total length that the mixer of BLASTN's application running a TBLASTX strategy reads for its
+/// first batch size (`blast_engine::library_batch_sizes`), read once per call.
+pub(crate) type HeldTblastx = HeldDatabase<TblastxDatabase>;
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
@@ -64,6 +71,39 @@ pub(crate) struct TblastxDatabase {
     /// The name in LOSAT's refusals: the running application's (`Program::name`), TBLASTX's or
     /// that of the application that runs a TBLASTX strategy (`TblastxArgs::app`).
     pub(crate) program: &'static str,
+}
+
+impl SearchDatabase for TblastxDatabase {
+    const SEQTYPE: SeqType = SeqType::Nucleotide;
+
+    fn db(&self) -> &SeqDb {
+        &self.db
+    }
+
+    fn db_mut(&mut self) -> &mut SeqDb {
+        &mut self.db
+    }
+
+    fn db_name(&self) -> &[u8] {
+        &self.name
+    }
+
+    fn taxdb_mut(&mut self) -> &mut shared::TaxdbRun {
+        &mut self.taxdb
+    }
+
+    /// `program` is the opening's; no field of its own is made again. What a search reads of the
+    /// sequences (`x_stream`: its checks, blocks and masks) is the search's own stream, dropped
+    /// with it.
+    fn begin_own_fields(&mut self) {
+        let Self {
+            db: _,
+            name: _,
+            taxdb: _,
+            formatter_reads: _,
+            program: _,
+        } = self;
+    }
 }
 
 impl TblastxDatabase {
@@ -85,9 +125,10 @@ impl TblastxDatabase {
         self
     }
 
-    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    /// Whether the search looks its subjects' names up (`shared::TaxdbRun::set_reads_tax_names`).
     pub(crate) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
-        self.db.set_reads_tax_names(reads_tax_names);
+        self.taxdb
+            .set_reads_tax_names(&mut self.db, reads_tax_names);
         self
     }
 
@@ -96,14 +137,6 @@ impl TblastxDatabase {
     /// length (NCBI's multithreaded DB-split scan, `SeqDb::set_mt_stop_at_negative`).
     pub(crate) fn with_mt_stop_at_negative(mut self, stop: bool) -> Self {
         self.db.set_mt_stop_at_negative(stop);
-        self
-    }
-
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(crate) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
         self
     }
 
@@ -172,8 +205,7 @@ impl TblastxDatabase {
         app: crate::blastinput::app::Program,
         opened: Option<shared::OpenedDatabase>,
     ) -> Result<Self> {
-        let mut db =
-            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db = shared::open_database_or(opened, name, Self::SEQTYPE, settings, app.name())?;
         shared::restrict_database(
             &mut db,
             name,
@@ -195,6 +227,34 @@ impl TblastxDatabase {
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
             program: app.name(),
         })
+    }
+
+    /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
+    /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`
+    /// (of the opening made before the search, for the mixer's size or a check, where there is
+    /// one), kept in `held` for the later searches. `stream` and `archive` take the opening's
+    /// writes; `first_query_ordinal` is the run's place of the search's first query.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_held(
+        held: &mut HeldTblastx,
+        name: &[u8],
+        first_query_ordinal: usize,
+        settings: &ApplicationSettings,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        app: crate::blastinput::app::Program,
+    ) -> Result<Self> {
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, opened| {
+                Self::open_restricted(name, settings, list, mask, diagnostics, app, opened)
+            },
+        )
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:

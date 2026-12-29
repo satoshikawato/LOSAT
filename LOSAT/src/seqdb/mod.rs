@@ -45,6 +45,7 @@ pub mod filter;
 pub(crate) mod find;
 pub mod gi_mask;
 pub mod header;
+pub(crate) mod held;
 pub(crate) mod id_list;
 pub mod index;
 pub mod isam;
@@ -1539,8 +1540,9 @@ pub struct NameRecord {
 }
 
 /// The openings of a name alone for its record (`SeqDb::read_name_records`) in this process,
-/// which a test of a call's openings counts in a child process of its own (line RG-XT item X7-2h
-/// V1: a call opens each name of its `-db` list once per search).
+/// which a test of a call's openings counts in a child process of its own: each name of a `-db`
+/// list once per opened database (line RG-XT item X7-2h V1), so once per call where the call's
+/// searches read one held database (line LIB-SESSION `Held`, `seqdb::held`).
 #[cfg(test)]
 pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -2638,8 +2640,9 @@ impl SeqDb {
     /// (BLASTN's mixer reads them for its first size before the search,
     /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
     /// of several names is then not opened again: the first read's lines come again (one opening
-    /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
-    /// errors of its walks again where a list was applied since. A read of another `name` or
+    /// of each name per opened database; line RG-XT item X7-2h V1), also for each later search
+    /// that reads a held database (`seqdb::held`). The database of one name meets the errors of
+    /// its walks again where a list was applied since. A read of another `name` or
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
@@ -4408,7 +4411,8 @@ impl SeqDb {
     /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
     /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
     /// files and the search's own database's are never open at the same time in the first query
-    /// batch, so the table holds the larger of their two rooms, not their sum
+    /// batch, or lie below the room where an earlier search of a held database opened them, so the
+    /// table holds the larger of their two rooms, not their sum
     /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
@@ -6008,6 +6012,24 @@ impl SeqDb {
         state.ended = self.scope_utf8_ended.swap(state.ended, Relaxed);
     }
 
+    /// The state that `swap_utf8_run` swaps, as it is now (`SeqDb::search_state`).
+    fn utf8_run_state(&self) -> Utf8RunState {
+        use std::sync::atomic::Ordering::Relaxed;
+        // Every field, so that a new one is decided here; `restart_utf8_loads` clears `answers`.
+        let Utf8Post {
+            posted,
+            claimed,
+            archive_posted,
+            answers: _,
+        } = &*self.utf8_post;
+        Utf8RunState {
+            posted: posted.load(Relaxed),
+            claimed: claimed.load(Relaxed),
+            archive_posted: archive_posted.load(Relaxed),
+            ended: self.scope_utf8_ended.load(Relaxed),
+        }
+    }
+
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported
     /// sequence's, `algorithm::common::database::HeaderReader`; a failed read's,
     /// `ErrorAfterBatchReports::title_posts`): the reads of NCBI's cache of header records are modelled from here
@@ -6320,6 +6342,14 @@ impl SeqDb {
                 ..Default::default()
             }
         });
+    }
+
+    /// Whether the models of NCBI's caches are made (`title_caches`).
+    #[cfg(test)]
+    pub(crate) fn has_title_caches(&self) -> bool {
+        (self.title_caches.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

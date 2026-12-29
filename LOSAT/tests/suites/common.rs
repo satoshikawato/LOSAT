@@ -73,6 +73,8 @@ mod db_tool_own_output_failures;
 mod db_unreadable_files;
 #[path = "../default_bundle.rs"]
 mod default_bundle;
+#[path = "../deltablast_round_failure_sections.rs"]
+mod deltablast_round_failure_sections;
 #[path = "../entry_names.rs"]
 mod entry_names;
 #[path = "../exit_reports.rs"]
@@ -221,6 +223,8 @@ mod report_counts_cli;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_seg_once.rs"]
+mod rps_seg_once;
 #[path = "../rpsblast_long_query.rs"]
 mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]

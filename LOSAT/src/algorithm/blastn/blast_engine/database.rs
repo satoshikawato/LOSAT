@@ -42,6 +42,7 @@ pub(super) use crate::algorithm::common::database::PreliminaryReadError;
 use crate::algorithm::common::database::{
     self as shared, titled_parsed, ParsedShown, ReportedHeader,
 };
+use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::blastinput::db_mask::{DbMaskOption, ResolvedMask};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -250,7 +251,7 @@ pub(super) use shared::OpenedDatabase;
 /// The database of a `-db` search: the opened database, its name as NCBI keeps it
 /// (`BlastnArgs::database_name`: the `-db` value without white space at its ends) and its
 /// numbers as the search uses them.
-pub(super) struct BlastnDatabase {
+pub(crate) struct BlastnDatabase {
     pub(crate) db: SeqDb,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
@@ -274,6 +275,51 @@ pub(super) struct BlastnDatabase {
     /// rebuild of the whole sequence reads past (`traceback_listed`), for the reports' reads of
     /// them (`reported_subjects`); empty on an undamaged database.
     pub(super) overruns: Overruns,
+}
+
+/// The BLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
+/// by the call's first search and read by each later one (`BlastnDatabase::open_held`), and the
+/// total length that the mixer of BLASTN's application reads for its first batch size
+/// (`QueryBatchSizes::of_database`), read once per call.
+pub(crate) type HeldBlastn = HeldDatabase<BlastnDatabase>;
+
+impl SearchDatabase for BlastnDatabase {
+    const SEQTYPE: SeqType = SeqType::Nucleotide;
+
+    fn db(&self) -> &SeqDb {
+        &self.db
+    }
+
+    fn db_mut(&mut self) -> &mut SeqDb {
+        &mut self.db
+    }
+
+    fn db_name(&self) -> &[u8] {
+        &self.name
+    }
+
+    fn taxdb_mut(&mut self) -> &mut shared::TaxdbRun {
+        &mut self.taxdb
+    }
+
+    /// `program` is the opening's; `written_batch` (the batch the loop writes next), `overruns`
+    /// (the subjects that the search traced past their ambiguity data, which its reports read) and
+    /// `mt_threads` (each search's `with_mt_mode`) are made again.
+    fn begin_own_fields(&mut self) {
+        let Self {
+            db: _,
+            name: _,
+            taxdb: _,
+            formatter_reads: _,
+            program: _,
+            written_batch,
+            mt_threads,
+            overruns,
+        } = self;
+        *written_batch = Default::default();
+        *mt_threads = 1;
+        *overruns = Default::default();
+    }
 }
 
 /// The sequences of `BlastnDatabase::overruns`, by ordinal id: where NCBI's rebuild reads past
@@ -516,9 +562,10 @@ impl BlastnDatabase {
         self
     }
 
-    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    /// Whether the search looks its subjects' names up (`shared::TaxdbRun::set_reads_tax_names`).
     pub(super) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
-        self.db.set_reads_tax_names(reads_tax_names);
+        self.taxdb
+            .set_reads_tax_names(&mut self.db, reads_tax_names);
         self
     }
 
@@ -549,14 +596,6 @@ impl BlastnDatabase {
             min_q,
         );
         self.db.set_mt_stop_at_negative(stop);
-        self
-    }
-
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(super) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
         self
     }
 
@@ -633,8 +672,7 @@ impl BlastnDatabase {
         opened: Option<OpenedDatabase>,
     ) -> Result<Self> {
         let name = name.as_ref();
-        let mut db =
-            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db = shared::open_database_or(opened, name, Self::SEQTYPE, settings, app.name())?;
         shared::restrict_database(
             &mut db,
             name,
@@ -655,6 +693,34 @@ impl BlastnDatabase {
             mt_threads: 1,
             overruns: Default::default(),
         })
+    }
+
+    /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
+    /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`
+    /// (of the opening made before the search, for the mixer's size or a check, where there is
+    /// one), kept in `held` for the later searches. `stream` and `archive` take the opening's
+    /// writes; `first_query_ordinal` is the run's place of the search's first query.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_held(
+        held: &mut HeldBlastn,
+        name: &[u8],
+        first_query_ordinal: usize,
+        settings: &ApplicationSettings,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&DbMaskOption>,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        app: crate::blastinput::app::Program,
+    ) -> Result<Self> {
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, opened| {
+                Self::open_restricted(name, settings, list, mask, diagnostics, app, opened)
+            },
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:643-651

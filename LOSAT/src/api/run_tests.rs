@@ -1386,7 +1386,7 @@ fn the_records_take_the_rows_of_the_hit_lists() {
         let inputs = Inputs::new(&query, &subject).subject_rows(true);
         let search = validate(program, &[]).unwrap();
         let mut diagnostics: Vec<u8> = Vec::new();
-        let mut start = CallStart::new(&search, inputs, &mut diagnostics).unwrap();
+        let mut start = CallStart::new(&search, inputs, &["6", "0"], &mut diagnostics).unwrap();
         let mut log = start.take_log();
         let (_, threads, _, queries) = searches(
             &search,

@@ -262,7 +262,7 @@ test('a search on several threads takes both engine modules from the kept releas
   expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
 });
 
-test('inputs are checked, two at once too, each in a worker from the kept release, where the network does not answer', async ({ page, site }) => {
+test('inputs are checked, two at once too, in workers from the kept release, where the network does not answer', async ({ page, site }) => {
   test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine checks an input without a worker.');
   site.noStore = true;
   await open(site, page);

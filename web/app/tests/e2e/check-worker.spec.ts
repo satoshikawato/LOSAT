@@ -1,5 +1,6 @@
-// The check of an input runs in a worker of its own (WorkerInputChecker), with the real engine: the page's other inputs are
-// answered while a large one is checked, and no such worker is left when a check has ended, has failed or has lost its source.
+// The checks of inputs run in workers (WorkerInputChecker), with the real engine: the page's other inputs are answered while a
+// large one is checked, and when no check runs one worker is left, whose engine holds no memory of an input: that of a large
+// check, of one that failed and of one that lost its source is gone.
 // The reads of a large input are held in its worker, as a long check holds it: the engine waits in its one call.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,16 +27,20 @@ const GONE = {
 const HELD_BYTES = 1024 * 1024;
 const HELD = '/held-check';
 const HELD_START = '/held-check-start';
+/** What the script of a check's worker asks the site as it starts, where the test counts the starts. */
+const STARTED = '/check-worker-started';
+const REFUSED_LOCKS = "LockManager.prototype.request = () => Promise.reject(new DOMException('The request was denied.', 'SecurityError'));\n";
 
 /**
  * A site whose check worker holds each read of a large input until `release`: it asks the site again and again, and gives its
  * thread to nothing else meanwhile. The site serves the script so, as `page.route` does not see the script of a worker that
  * another worker starts, except in WebKit.
  */
-const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void } }>({
+const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void>; readonly withoutLocks: () => () => number } }>({
   site: async ({}, use) => {
     const site = new DeployedSite(DIST);
-    const name = readdirSync(join(DIST, 'assets')).find((file) => /^check-worker-.*\.js$/.test(file))!;
+    const scriptOf = (worker: string) => readdirSync(join(DIST, 'assets')).find((file) => file.startsWith(`${worker}-`) && file.endsWith('.js'))!;
+    const name = scriptOf('check-worker');
     const gate =
       '{ const ask = (path) => { const request = new XMLHttpRequest(); request.open("GET", path, false); request.send(); return request.responseText; }; ' +
       'const read = FileReaderSync.prototype.readAsArrayBuffer; FileReaderSync.prototype.readAsArrayBuffer = function (blob) { ' +
@@ -51,66 +56,91 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
       origin: site.origin,
       held: () => site.asked.filter((path) => path === HELD_START).length,
       release: () => void site.instead.set(HELD, answer('released')),
+      stop: () => site.stop(),
+      withoutLocks: () => {
+        const start = `{ const request = new XMLHttpRequest(); request.open('GET', '${STARTED}', false); request.send(); }\n`;
+        for (const [script, first] of [[scriptOf('data-worker'), REFUSED_LOCKS], [name, REFUSED_LOCKS + start]] as const) {
+          site.instead.set(`/assets/${script}`, answer(first + readFileSync(join(DIST, 'assets', script), 'utf8'), 'text/javascript'));
+        }
+        site.instead.set(STARTED, answer(''));
+        return () => site.asked.filter((path) => path === STARTED).length;
+      },
     });
     await site.stop();
   },
 });
 
-/** How many workers of checks live: each holds a Web Lock until it ends (worker-life.ts). */
-const checkWorkers = (page: Page): Promise<number> =>
-  page.evaluate(async () => (await navigator.locks.query()).held!.filter(({ name }) => name!.startsWith('losat-web:check-life:')).length);
+/** The workers of checks that live: each holds a Web Lock of its own name until it ends (worker-life.ts). */
+const checkWorkers = (page: Page): Promise<string[]> =>
+  page.evaluate(async () => (await navigator.locks.query()).held!.map(({ name }) => name!).filter((name) => name.startsWith('losat-web:check-life:')));
+
+/** Waits until one worker is left that is none of `gone`. */
+async function oneOther(page: Page, gone: readonly string[]): Promise<void> {
+  await expect.poll(async () => (await checkWorkers(page)).map((name) => (gone.includes(name) ? 'an earlier one' : 'a new one'))).toEqual(['a new one']);
+}
 
 async function open(page: Page, origin: string): Promise<void> {
   await navigate(page, `${origin}/`);
   await described(page, 'search-panel', 'ready');
   await program(page, 'blastn');
+  // The worker of the first check is there before it.
+  await expect.poll(() => checkWorkers(page)).toHaveLength(1);
 }
 
 const check = (page: Page, role: 'query' | 'subject') => page.getByTestId(`${role}-source-0-check`);
 
-/** Opens `file` as the subject and waits until its check is held in its worker. */
-async function openHeld(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }, held: () => number): Promise<void> {
+/** Opens `file` as the subject and waits until its check is held in the one worker, whose lock's name it gives. */
+async function openHeld(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }, held: () => number): Promise<string> {
   const before = held();
   await page.getByTestId('subject-files').setInputFiles(file);
   await withStepTime(SOURCE_READ_TIMEOUT, () => expect.poll(held, { timeout: SOURCE_READ_TIMEOUT }).toBe(before + 1));
   await expect(check(page, 'subject')).toHaveAttribute('data-check', 'pending');
-  expect(await checkWorkers(page)).toBe(1);
+  const workers = await checkWorkers(page);
+  expect(workers).toHaveLength(1);
+  return workers[0]!;
 }
 
 const large = { name: 'large.fna', mimeType: 'text/plain', buffer: LARGE };
 
-test('small inputs are answered while a large one is checked, and each check ends its worker', async ({ page, site }) => {
+test('small inputs are answered while a large one is checked, by one worker that stays, and the large check ends its own', async ({ page, site }) => {
   const { held, release } = site;
   await open(page, site.origin);
   // With it the engine refuses two subjects of one Seq-id.
   await openParameters(page);
-  await page.getByTestId('param-extra').fill('-parse_deflines');
-  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
-  await openHeld(page, large, held);
+  // The answer to the words before stays until the check of the new ones starts: from a refusal on, "ok" is that of the option.
+  for (const [words, state] of [['-parse_deflinesx', 'invalid'], ['-parse_deflines', 'ok']] as const) {
+    await page.getByTestId('param-extra').fill(words);
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', state);
+  }
+  const holding = await openHeld(page, large, held);
   await paste(page, 'query', SMALL);
   await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+  const both = await checkWorkers(page);
+  expect(both).toHaveLength(2);
+  expect(both).toContain(holding);
   await openFiles(page, 'subject', [{ name: 'twice.fna', text: `${SMALL}${SMALL}` }]);
   await expect(page.getByTestId('subject-source-1-check')).toHaveAttribute('data-check', 'refused');
   await expect(check(page, 'subject')).toHaveAttribute('data-check', 'pending');
-  await expect.poll(() => checkWorkers(page)).toBe(1);
+  expect((await checkWorkers(page)).sort()).toEqual(both.sort());
   release();
   await settled(page, 'subject');
   await expect(check(page, 'subject')).toHaveAttribute('data-check', 'ok');
-  await expect.poll(() => checkWorkers(page)).toBe(0);
+  await expect.poll(() => checkWorkers(page)).toEqual(both.filter((name) => name !== holding));
 });
 
 test('the removal of an input ends its check, and the next large input is checked', async ({ page, site }) => {
   const { held, release } = site;
   await open(page, site.origin);
-  await openHeld(page, large, held);
+  const removed = await openHeld(page, large, held);
   await page.getByTestId('subject-source-0-remove').click();
-  await expect.poll(() => checkWorkers(page)).toBe(0);
+  await oneOther(page, [removed]);
   // It would wait for the check of the one before.
-  await openHeld(page, large, held);
+  const next = await openHeld(page, large, held);
   release();
   await settled(page, 'subject');
   await expect(check(page, 'subject')).toHaveAttribute('data-check', 'ok');
-  await expect.poll(() => checkWorkers(page)).toBe(0);
+  // Its engine holds the memory of the input.
+  await oneOther(page, [removed, next]);
 });
 
 test('a file that is gone during its check is said to be unreadable, and the worker has ended', async ({ page, site, browserName }) => {
@@ -120,16 +150,56 @@ test('a file that is gone during its check is said to be unreadable, and the wor
     writeFileSync(file, LARGE);
     const { held, release } = site;
     await open(page, site.origin);
-    await openHeld(page, file, held);
+    const failed = await openHeld(page, file, held);
     rmSync(file);
     release();
     await settled(page, 'subject');
     await expect(check(page, 'subject')).toHaveAttribute('data-check', 'error');
     await expect(check(page, 'subject')).toContainText(GONE[browserName]);
-    await expect.poll(() => checkWorkers(page)).toBe(0);
+    await oneOther(page, [failed]);
+    const [ready] = await checkWorkers(page);
     await paste(page, 'query', SMALL);
     await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+    expect(await checkWorkers(page)).toEqual([ready]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('200 files given together are all checked, and one worker is left', async ({ page, site }) => {
+  site.release();
+  await open(page, site.origin);
+  await openFiles(page, 'subject', Array.from({ length: 200 }, (_, i) => ({ name: `s${i}.fna`, text: `>s${i}\n${'ACGTTGCA'.repeat(125)}\n` })));
+  await expect(page.locator('[data-testid^="subject-source-"][data-check="ok"]')).toHaveCount(200);
+  await expect.poll(() => checkWorkers(page)).toHaveLength(1);
+});
+
+test('inputs are checked after the site has gone, small and large ones', async ({ page, site }) => {
+  site.release();
+  await open(page, site.origin);
+  await site.stop();
+  await paste(page, 'query', SMALL);
+  await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+  const first = await checkWorkers(page);
+  await openFiles(page, 'subject', [{ name: 'some.fna', text: `>some\n${'ACGTTGCA'.repeat(50_000)}\n` }]);
+  await expect(check(page, 'subject')).toHaveAttribute('data-check', 'ok');
+  // The script of the next worker comes from the browser's cache.
+  await oneOther(page, first);
+  await paste(page, 'query', `${SMALL}ACGT\n`);
+  await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+});
+
+// As in a browser that blocks the site's data (private-window.spec.ts). The end of a worker is not seen there, and the next
+// check would wait for good for a worker that has ended.
+test('a site that is refused Web Locks starts a worker for each check, and none before it', async ({ page, site }) => {
+  const starts = site.withoutLocks();
+  await navigate(page, `${site.origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await program(page, 'blastn');
+  for (const [i, text] of [SMALL, `${SMALL}ACGT\n`, `${SMALL}ACGTACGT\n`].entries()) {
+    await paste(page, 'query', text);
+    await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+    // One that was prepared, or that stayed, would make it another number.
+    await expect.poll(starts).toBe(i + 1);
   }
 });

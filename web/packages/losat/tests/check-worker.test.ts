@@ -1,4 +1,4 @@
-// The worker of a check (src/infra/reactor/check-worker.ts): what it says at its start, and its answer to a command. With a
+// The worker of checks (src/infra/reactor/check-worker.ts): what it says at its start, and its answer to a command. With a
 // stubbed worker scope, synchronous read and engine, and with the serial reactor of LOSAT_WEB_REACTORS where it is given.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,25 +33,28 @@ function blobOf(text: string, fail?: unknown): Blob {
   return { slice: (start: number, end: number) => ({ bytes: bytes.slice(start, end), fail }) } as unknown as Blob;
 }
 
-const commandOf = (blob: Blob, length: number, module = MODULE): CheckCommand => ({
+const commandOf = (blob: Blob, length: number): Extract<CheckCommand, { type: 'check' }> => ({
+  type: 'check',
   reader: READER,
-  module,
   ranges: { blobs: [blob], blobAt: new Uint32Array(1), starts: new Float64Array(1), ends: new Float64Array([length]) },
   windowBytes: 1024,
 });
 
-/** Starts the worker's script anew; `locks` are its navigator.locks. */
-async function start(locks: unknown = { request: async (name: string, _: unknown, held: () => unknown) => (log.push(`lock ${name}`), held()) }): Promise<void> {
+/** Starts the worker's script anew, with its first command; `locks` are its navigator.locks. */
+async function start(locks: unknown = { request: async (name: string, _: unknown, held: () => unknown) => (log.push(`lock ${name}`), held()) }, module = MODULE): Promise<void> {
   vi.stubGlobal('navigator', { locks });
   vi.resetModules();
   await import('../src/infra/reactor/check-worker.ts');
+  scope.onmessage?.({ data: { type: 'open', module } } as MessageEvent<CheckCommand>);
 }
 
-/** What the worker posts after its start for `command`. */
+/** What the worker posts for `command`, which it gets, as its caller sends it, after it said that it runs. */
 async function ask(command: CheckCommand): Promise<CheckAnswer> {
+  await vi.waitFor(() => expect(scope.posted[0]).toMatchObject({ type: 'started' }));
+  const before = scope.posted.length;
   scope.onmessage?.({ data: command } as MessageEvent<CheckCommand>);
-  await vi.waitFor(() => expect(scope.posted).toHaveLength(2));
-  return scope.posted[1]!;
+  await vi.waitFor(() => expect(scope.posted).toHaveLength(before + 1));
+  return scope.posted[before]!;
 }
 
 beforeEach(() => {
@@ -96,18 +99,26 @@ describe("a check's worker", () => {
             read.push(new TextDecoder().decode(bytes));
             return { handle: 1, records: { count: 2, idBytes: new Uint8Array(4), idEnds: new Float64Array(2), lengths: new Float64Array(2) }, readerError: 'the reader stopped' };
           },
-          release: () => undefined,
+          release: () => log.push('release'),
+          memoryBytes: () => memory,
         },
       };
     };
+    let memory = 100;
     await start();
     const answer = await ask(commandOf(blobOf(TEXT), TEXT.length));
     const { lifeLock } = scope.posted[0] as { lifeLock: string };
     expect(lifeLock).toMatch(/^losat-web:check-life:[-0-9a-f]{36}$/);
-    expect(log).toEqual([`lock ${lifeLock}`, 'started', 'register', 'checked']);
+    expect(log).toEqual([`lock ${lifeLock}`, 'started', 'register', 'release', 'checked']);
     expect(modules).toEqual([MODULE]);
     expect(read).toEqual([TEXT]);
-    expect(answer).toEqual({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' } });
+    const check = { ok: true, records: { count: 2 }, readerError: 'the reader stopped' };
+    expect(answer).toEqual({ type: 'checked', check, grown: false });
+    // The next checks are of the same engine; it says once its memory is larger than when it opened.
+    memory = 101;
+    expect(await ask(commandOf(blobOf('>c\nAC\n'), 6))).toEqual({ type: 'checked', check, grown: true });
+    expect(modules).toEqual([MODULE]);
+    expect(read).toEqual([TEXT, '>c\nAC\n']);
   });
 
   it.each([
@@ -132,14 +143,18 @@ describe("a check's worker", () => {
   it('tells a refusal of the input, a stop for want of memory and a failed read apart', async () => {
     const answerTo = async (blob: Blob, register: (abi: typeof import('../src/infra/reactor/abi.ts'), input: { read(offset: number, into: Uint8Array): void }) => never) => {
       scope.posted = [];
+      engine.instantiate = async () => {
+        // Of the modules that this start loaded, whose errors the worker knows.
+        const abi = await import('../src/infra/reactor/abi.ts');
+        return { abi: { register: (...args: unknown[]) => register(abi, args[4] as never), memoryBytes: () => 100 } };
+      };
       await start();
-      const abi = await import('../src/infra/reactor/abi.ts');
-      engine.instantiate = async () => ({ abi: { register: (...args: unknown[]) => register(abi, args[4] as never) } });
       return ask(commandOf(blob, TEXT.length));
     };
     expect(await answerTo(blobOf(TEXT), (abi) => { throw new abi.EngineCallError('query record 1 is refused'); })).toEqual({
       type: 'checked',
       check: { ok: false, message: 'query record 1 is refused' },
+      grown: false,
     });
     const full = (abi: typeof import('../src/infra/reactor/abi.ts'), input: { read(offset: number, into: Uint8Array): void }): never => {
       input.read(0, new Uint8Array(3));
@@ -186,9 +201,9 @@ describe("a check's worker", () => {
       postMessage.call(this, message);
     };
     engine.instantiate = () => Promise.reject(new Error('no memory for an instance'));
-    await start();
     const later = vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as never);
     try {
+      await start();
       scope.onmessage?.({ data: commandOf(blobOf(TEXT), TEXT.length) } as MessageEvent<CheckCommand>);
       await vi.waitFor(() => expect(later).toHaveBeenCalledOnce());
       expect(later.mock.calls[0]![0]).toThrow(full);
@@ -207,17 +222,16 @@ describe("a check's worker", () => {
 
   it.skipIf(SERIAL === undefined || !existsSync(SERIAL))('checks an input on the serial reactor: its records, and its refusal in the words of the engine', async () => {
     const module = await WebAssembly.compile(readFileSync(SERIAL!));
-    const startReal = async () => {
-      await start();
-      // Of the modules that this start loaded, whose errors the worker knows.
-      engine.instantiate = (await vi.importActual<typeof import('../src/infra/reactor/instance.ts')>('../src/infra/reactor/instance.ts')).instantiateSerial as typeof engine.instantiate;
+    engine.instantiate = async (compiled) => {
+      const instance = await vi.importActual<typeof import('../src/infra/reactor/instance.ts')>('../src/infra/reactor/instance.ts');
+      return instance.instantiateSerial(compiled as WebAssembly.Module);
     };
-    await startReal();
-    expect(await ask(commandOf(blobOf(TEXT), TEXT.length, module))).toEqual({ type: 'checked', check: { ok: true, records: { count: 2 } } });
-    scope.posted = [];
-    await startReal();
+    await start(undefined, module);
+    expect(await ask(commandOf(blobOf(TEXT), TEXT.length))).toEqual({ type: 'checked', check: { ok: true, records: { count: 2 } }, grown: false });
     const id = 'NC_000001\n';
-    const refused = await ask({ ...commandOf(blobOf(id), id.length, module), reader: { ...READER, dataLoaders: true } });
-    expect(refused).toEqual({ type: 'checked', check: { ok: false, message: expect.stringMatching(/^the first line of the query \("NC_000001"\) is not a defline/) } });
+    const refused = await ask({ ...commandOf(blobOf(id), id.length), reader: { ...READER, dataLoaders: true } });
+    expect(refused).toEqual({ type: 'checked', check: { ok: false, message: expect.stringMatching(/^the first line of the query \("NC_000001"\) is not a defline/) }, grown: false });
+    const large = `>c\n${'ACGTTGCA'.repeat(500_000)}\n`;
+    expect(await ask({ ...commandOf(blobOf(large), large.length), windowBytes: 1 << 24 })).toEqual({ type: 'checked', check: { ok: true, records: { count: 1 } }, grown: true });
   });
 });

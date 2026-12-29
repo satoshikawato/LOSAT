@@ -1430,7 +1430,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
   });
 
   // The linear memory of an instance cannot shrink: a check on the shared one left up to 4 GiB beside the search (line WPUB, 2026-12-21).
-  it('checks each input on an instance of its own', async () => {
+  it('checks an input on the instance that it is given: a new one holds no memory of the check before', async () => {
     const grown: Array<() => number> = [];
     const checker = new ReactorInputChecker(async () => {
       const abi = await open();

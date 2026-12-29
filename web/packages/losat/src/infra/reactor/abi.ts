@@ -2,7 +2,7 @@
 // arguments (§6), the error text of a failed call (§4), the `losat_host.emit` stream receiver (§5)
 // and `losat_host.input_read`, through which the engine reads an input (§3). The Engine worker (searches),
 // the Data worker (describe, validate and the name rule of compressed files on a shared instance, and one instance for each
-// index scan and each inflation) and the worker of each check of an input use it.
+// index scan and each inflation) and the workers of the checks of inputs (each one instance for one check after another) use it.
 //
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer

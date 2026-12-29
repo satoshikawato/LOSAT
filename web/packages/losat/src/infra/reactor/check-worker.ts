@@ -1,12 +1,12 @@
-// The worker of one check of an input (worker-checker.ts): the engine reads the input from the ranges of Blobs in one
-// synchronous `register`, which keeps this thread and no other. Its caller ends it with its answer.
+// The worker of the checks of inputs (worker-checker.ts), one after another on one engine: the engine reads an input from the
+// ranges of Blobs in one synchronous `register`, which keeps this thread and no other. Its caller ends it.
 import { failureText } from '../../domain/failure.js';
 import { isUnread } from '../../domain/unread.js';
 import { holdLife, webLocks } from '../worker-life.js';
-import { isOutOfMemory } from './abi.js';
+import { isOutOfMemory, type ReactorAbi } from './abi.js';
 import { ReactorInputChecker } from './checker.js';
 import { BlobRanges, BlobSource } from './input-source.js';
-import { instantiateSerial } from './instance.js';
+import { instantiateSerial, reopening } from './instance.js';
 import type { CheckAnswer, CheckCommand } from './worker-checker.js';
 
 const scope = self as unknown as {
@@ -19,23 +19,39 @@ const unread = (): void => scope.postMessage({ type: 'unread' });
 scope.onmessageerror = unread;
 scope.onmessage = (event) => {
   if (isUnread(event.data)) return unread();
-  // An answer that could not be posted: thrown outside of the promise it is an error event, which ends the check.
-  answer(event.data).catch((error: unknown) => setTimeout(() => { throw error; }));
+  if (event.data.type === 'open') return open(event.data.module);
+  answer(event.data).catch(thrown);
 };
+/** For an answer that could not be posted: thrown outside of its promise it is an error event, for which the caller ends this worker. */
+const thrown = (error: unknown): void => void setTimeout(() => { throw error; });
+
+/** The engine of this worker, and the bytes of its memory when it opened. */
+let engine: () => Promise<ReactorAbi>;
+let openedBytes: number;
+
+/** Opens the engine before the first check. One that does not open is that check's to open again, and to tell. */
+function open(module: WebAssembly.Module): void {
+  engine = reopening(async () => {
+    const { abi } = await instantiateSerial(module);
+    openedBytes = abi.memoryBytes();
+    return abi;
+  });
+  engine().catch(() => undefined);
+}
 
 const lifeLock = `losat-web:check-life:${crypto.randomUUID()}`;
-/** Settles once the caller was told that this script runs, and which lock this worker holds, if it could take it. */
-const started = holdLife(webLocks(), lifeLock).then((held) => scope.postMessage({ type: 'started', ...(held ? { lifeLock } : {}) }));
+// The caller sends a check once it knows that this script runs, and which lock this worker holds, if it could take it: a check
+// keeps this thread, and the lock could not be taken during it.
+holdLife(webLocks(), lifeLock).then((held) => scope.postMessage({ type: 'started', ...(held ? { lifeLock } : {}) })).catch(thrown);
 
-async function answer({ reader, module, ranges, windowBytes }: CheckCommand): Promise<void> {
-  // The check keeps this thread: the lock could not be taken during it.
-  await started;
+async function answer({ reader, ranges, windowBytes }: Extract<CheckCommand, { type: 'check' }>): Promise<void> {
   let source: BlobSource | undefined;
   try {
     source = new BlobSource(new BlobRanges(ranges, windowBytes));
-    const checked = await new ReactorInputChecker(async () => (await instantiateSerial(module)).abi).check(reader, source);
+    const checked = await new ReactorInputChecker(engine).check(reader, source);
     // The records end here: a caller of a check in a worker reads their number.
-    scope.postMessage({ type: 'checked', check: checked.ok ? { ...checked, records: { count: checked.records.count } } : checked });
+    const check = checked.ok ? { ...checked, records: { count: checked.records.count } } : checked;
+    scope.postMessage({ type: 'checked', check, grown: (await engine()).memoryBytes() > openedBytes });
   } catch (error) {
     scope.postMessage({
       type: 'failed',

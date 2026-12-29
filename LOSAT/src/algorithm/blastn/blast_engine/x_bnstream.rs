@@ -1,8 +1,7 @@
 //! EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the threads of
 //! the search pool, each subject claimed once in OID order, and the results handed over in OID
 //! order while the threads go on with the next subjects (by the owner thread with
-//! `LOSAT_X_BNHANDANY=0`; by default by the thread that stores the result at the start of the
-//! window, below). A thread claims a subject only while it is fewer than `window` subjects past
+//! `LOSAT_X_BNHANDANY=0`; by default by a thread that has stored a result, below). A thread claims a subject only while it is fewer than `window` subjects past
 //! the last one handed over, so that at most `window` subjects' results wait to be handed over
 //! (no block ends at which the threads wait for the slowest subject of the block).
 //!
@@ -66,7 +65,7 @@ use crate::utils::xahead::Padded;
 /// to be handed over. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
 /// window is always within `floor`, so it is always claimed and handed over (by the owner, or
-/// with LOSAT_X_BNHANDANY by the thread that stores it).
+/// with LOSAT_X_BNHANDANY by a thread that finds the window full, if none did before).
 pub(super) struct WaitingBound<'a> {
     pub(super) floor: usize,
     pub(super) waiting_bytes: &'a AtomicUsize,
@@ -449,9 +448,11 @@ impl<'a, R> Window<'a, R> {
         self.units.map(|units| units.idle().busy())
     }
 
-    /// LOSAT_X_BNHANDANY: every thread of the pass. It searches the items it claims and hands the
-    /// results over when the one at the start of the window is there (`hand_over_ready`); with
-    /// no item to claim it runs a pending job of the pool, else sleeps until the window moves; it
+    /// LOSAT_X_BNHANDANY: every thread of the pass (`me`: its index in the pool). It searches the
+    /// items it claims and, where the hand-over is its own (`hands_over`), hands the results over
+    /// while the one at the start of the window is there (`hand_over_ready`); with no item to claim
+    /// it does so whoever held the hand-over, then runs a pending job of the pool, else sleeps
+    /// until the window moves; it
     /// leaves when no item is left, or when a search or a hand-over failed. EXPERIMENT
     /// (LOSAT_X_BNUNITS, stage D1): with the batch's registry it also runs a pending job before
     /// it claims an item while a subject's chunk claims have a claimant job spawned and not yet
@@ -717,7 +718,7 @@ fn nap(micros: u64) {
 /// No NCBI counterpart (scheduling only): runs `search` for items `0..n` on every thread of
 /// the pool this thread runs in (each thread with its own state from `init`, made when it
 /// first claims an item), and `hand_over` for every item in item order: with LOSAT_X_BNHANDANY,
-/// on the thread that stores the result at the start of the window (module documentation); with
+/// on threads that have stored a result, one at a time (module documentation); with
 /// `=0`, on one thread (the owner). At most `window` items past the last one handed over are
 /// claimed. A thread that waits runs the pool's pending jobs first: with LOSAT_X_BNHANDANY
 /// always, with `=0` only with `assist` or with the batch's registry `units` (EXPERIMENT

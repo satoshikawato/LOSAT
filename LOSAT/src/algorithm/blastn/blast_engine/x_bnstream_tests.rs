@@ -1146,7 +1146,7 @@ fn a_run_of_results_wakes_the_sleepers_once() {
     };
     let hand = |shared: &Window<'_, usize>, each: &mut (dyn FnMut(usize, usize) + Send)| {
         let before = shared.wakes.0.load(Ordering::SeqCst);
-        shared.hand_over_ready(&std::sync::Mutex::new(each));
+        shared.hand_over_ready(0, &std::sync::Mutex::new(each));
         shared.wakes.0.load(Ordering::SeqCst) - before
     };
     // 8 of 20 items claimed, a window of 8: full.
@@ -1174,4 +1174,73 @@ fn a_run_of_results_wakes_the_sleepers_once() {
         bytes.store(if i == 0 { 100 } else { 0 }, Ordering::SeqCst);
     });
     assert_eq!(wakes, 2, "the bytes went down again");
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::hands_over`): after a result is stored the hand-over is
+// the thread's that held it last; another thread's from half a window claimed past the last item
+// handed over. Catches a hand-over that goes from thread to thread with every short subject, and
+// one that waits for its holder however much is waiting.
+#[test]
+fn the_hand_over_stays_with_its_last_holder_until_half_a_window_waits() {
+    let shared = Window::<usize>::new(20, 8, false, None);
+    shared.next.0.store(1, Ordering::SeqCst);
+    assert!(shared.hands_over(1), "no holder yet");
+    *shared.slots[0].lock().unwrap() = Some(0);
+    shared.ready[0].store(true, Ordering::SeqCst);
+    let mut handed = Vec::new();
+    let mut each = |i: usize, _: usize| handed.push(i);
+    assert!(shared.hand_over_ready(1, &std::sync::Mutex::new(&mut each)));
+    assert!(!shared.hand_over_ready(2, &std::sync::Mutex::new(&mut each)));
+    assert_eq!(handed, [0]);
+    for (next, other) in [(2, false), (4, false), (5, true), (9, true)] {
+        shared.next.0.store(next, Ordering::SeqCst);
+        assert!(shared.hands_over(1), "the holder, {next} claimed");
+        assert_eq!(
+            shared.hands_over(2),
+            other,
+            "another thread, {next} claimed"
+        );
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a result does not wait for the holder where
+// another thread finds no item to claim. Two threads: the one that searched item 0 hands it over
+// and holds the hand-over; its next item, 2, waits until item 1 is handed over, which the other
+// thread stores with less than half a window waiting. That thread hands it over when no item is
+// left (3 items), or when the bytes leave it no room (a bound with a floor of 2 items). Else item 2
+// gives up after a minute and the test fails.
+#[test]
+fn a_thread_with_no_item_to_claim_hands_over_for_a_holder_in_a_long_item() {
+    use crate::utils::thread_wait_tests::wait_for;
+    use std::sync::atomic::AtomicBool;
+    for bounded in [false, true] {
+        let bytes = AtomicUsize::new(100);
+        let bound = bounded.then_some(WaitingBound {
+            floor: 2,
+            waiting_bytes: &bytes,
+            max_bytes: 10,
+        });
+        let n = if bounded { 40 } else { 3 };
+        let (started_2, handed_1) = (AtomicBool::new(false), AtomicBool::new(false));
+        let search = |_: &mut (), i: usize| match i {
+            1 => wait_for(|| started_2.load(Ordering::SeqCst), "item 2's search"),
+            2 => {
+                started_2.store(true, Ordering::SeqCst);
+                wait_for(|| handed_1.load(Ordering::SeqCst), "item 1's hand-over");
+            }
+            _ => {}
+        };
+        let handed = pool(2).install(|| {
+            let mut handed: Vec<usize> = Vec::new();
+            // (half of a window of 64 is never claimed here before item 2 ends)
+            pass(true, n, 64, false, bound, &|| (), &search, &mut |i, ()| {
+                if i == 1 {
+                    handed_1.store(true, Ordering::SeqCst);
+                }
+                handed.push(i);
+            });
+            handed
+        });
+        assert_eq!(handed, (0..n).collect::<Vec<_>>(), "bounded {bounded}");
+    }
 }

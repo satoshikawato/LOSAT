@@ -129,7 +129,7 @@ mod x_bnunits;
 
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
 // OID order with a bounded window of results handed over in OID order (by the owner with
-// LOSAT_X_BNHANDANY=0, else by the thread that stores the result at the start of the window).
+// LOSAT_X_BNHANDANY=0, else by a thread that has stored a result, `x_bnstream::Window::hands_over`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

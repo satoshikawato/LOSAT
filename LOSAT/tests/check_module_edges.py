@@ -33,9 +33,9 @@ on dev and an edge comes back whose row one of them deleted, take the new site o
 pull request.
 
 Not seen: a type or trait of B used without its name (inference, method calls); an item of B named
-through a re-export in C (A -> C and C -> B are seen, or C -> B only when a test names a C that no
-build of the product has); `#[macro_use]` scope; `crate` given to a macro as an argument; code brought in by
-`include!`; an include path built with `concat!`; a file of B declared in A by `#[path]`, and, of a
+through a re-export in C (A -> C and C -> B are seen, but neither when a test names a C that no
+build of the product has); `#[macro_use]` scope; `crate` given to a macro as an argument; code brought
+in by `include!`; an include path built with `concat!`; a file of B declared in A by `#[path]`, and, of a
 file that two modules declare, the second one's edges; files outside `LOSAT/src/`, `main.rs` and
 lib.rs's own code.
 
@@ -175,7 +175,7 @@ def scan(repository: Path) -> Graph:
 
         def add(at: int, src: str, dst: str | None, target: tuple[str, ...]) -> None:
             test = ctx.test or source.in_test(at)
-            if dst == src or src in root.test_modules or (test and dst in root.test_modules):
+            if dst == src or (test and not root.test_modules.isdisjoint((src, dst))):
                 return
             edge = (opaque.setdefault(src, Edge(src, ROOT_NAME)) if dst is None
                     else edges.setdefault((src, dst), Edge(src, dst)))

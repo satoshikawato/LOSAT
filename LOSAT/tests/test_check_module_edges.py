@@ -137,14 +137,21 @@ class EdgeTests(TreeTestCase):
     def test_a_module_in_no_build_of_the_product_may_name_any(self) -> None:
         self.tree({"help.rs": "use super::*;\nuse crate::b::f;\nmod child;\n",
                    "help/child.rs": "use crate::c::f;\n"})
+        product = {"help crate": (1, 0), "help b": (1, 0), "help c": (1, 0)}
         for cfg, edges in (
             ("#[cfg(test)]\n", {}),
             ("#[cfg(losat_fuzz)]\n", {}),
-            ("#[cfg(any(test, unix))]\n", {"help crate": (1, 0), "help b": (1, 0), "help c": (1, 0)}),
+            ("#[cfg(any(test, unix))]\n", product),
+            ("#[cfg(test)]\nmod help;\n#[cfg(not(test))]\n", product),
         ):
             with self.subTest(cfg):
                 self.tree({"lib.rs": LIB + cfg + "mod help;\n"})
                 self.assertEqual(self.edges(), edges)
+
+    def test_a_file_shared_with_the_product_still_counts(self) -> None:
+        self.tree({"lib.rs": LIB + "#[cfg(losat_fuzz)]\nmod help;\n", "a.rs": "mod part;\n",
+                   "a/part.rs": "use crate::b::f;\n", "help.rs": '#[path = "a/part.rs"]\nmod part;\n'})
+        self.assertEqual(list(self.edges().values()), [(1, 0)])
 
     def test_names_that_lib_rs_gives(self) -> None:
         self.tree({

@@ -8686,10 +8686,12 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
         let query = std::slice::from_ref(query);
         scopes.add_batch(query, &[false], at).unwrap();
     }
-    let asked = std::cell::Cell::new(0);
+    // The queries read by the report of `reporting`, as BLASTN's batches hold them.
+    let (asked, reporting) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
     let record = |h: usize| {
+        let found = read.get(h).filter(|_| h <= reporting.get())?;
         asked.set(asked.get() + 1);
-        read.get(h).map(QueryRecordRef::of)
+        Some(QueryRecordRef::of(found))
     };
     let run = one_batch_run(&record, &writers);
     let hsps = ReportedHsps {
@@ -8699,6 +8701,7 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
     };
     let mut first_reports = FirstReports::default();
     for query in 2..read.len() {
+        reporting.set(query);
         let mut seen = FoundShown::default();
         seen.with_first_reports(std::mem::take(&mut first_reports));
         let looked = Looked {
@@ -8757,10 +8760,12 @@ fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
         let query = std::slice::from_ref(query);
         scopes.add_batch(query, &[false], at).unwrap();
     }
-    let asked = std::cell::Cell::new(0);
+    // The queries read by the report of `reporting`, as BLASTN's batches hold them.
+    let (asked, reporting) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
     let record = |h: usize| {
+        let found = read.get(h).filter(|_| h <= reporting.get())?;
         asked.set(asked.get() + 1);
-        read.get(h).map(QueryRecordRef::of)
+        Some(QueryRecordRef::of(found))
     };
     let run = one_batch_run(&record, &writers);
     let mut first_reports = FirstReports::default();
@@ -8768,6 +8773,7 @@ fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
     // The second version of each accession reports the record of its display id first.
     for n in 0..RECORDS {
         let query = 2 * n + 1;
+        reporting.set(query);
         let sequence = subject(&format!("gi|{}|gb|KCW91{n:03}|", n + 1));
         let mut seen = FoundShown::default();
         seen.with_first_reports(std::mem::take(&mut first_reports));

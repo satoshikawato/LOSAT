@@ -196,7 +196,7 @@ fn a_query_that_is_gone_refuses_a_find_of_several() {
 fn the_first_added_of_several_is_found_batch_by_batch() {
     let queries = all(
         "lcl|a gb|KCW91004.1| lcl|b gb|KCW91004.1| lcl|A gb|KCW91004.2| gb|KCW91004.2| \
-         lcl|c gb||NAMEA pir|AB1234| prf||NAM12 lcl|d",
+         lcl|c gb||NAMEA pir|AB1234| prf||NAM12 lcl|d gb|KCW91004.3|",
     );
     let records: Vec<(ParsedSeqId, ReportedKeys)> = [
         "lcl|a",

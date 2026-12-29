@@ -1265,10 +1265,10 @@ impl ScopeIndex {
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         self.name_kinds |= other.name_kinds;
         self.only_name_trees |= other.only_name_trees;
+        let before = self.later.len();
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
-        let before = self.later.len();
         let later = other.later.iter();
         self.later
             .extend(later.map(|&(key, item)| (key, item + offset)));

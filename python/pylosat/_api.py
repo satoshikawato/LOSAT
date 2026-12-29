@@ -426,9 +426,20 @@ class Outcome:
         return _query_hits(self.hsps, q_idx, self.query_stats[q_idx], self.rounds[q_idx])
 
 
+def _formats(outfmt: str | Sequence[str]) -> list[str]:
+    return [outfmt] if isinstance(outfmt, str) else list(outfmt)
+
+
+def _outcome(row: _pylosat._OutcomeRow) -> Outcome:
+    reports, hsps, stats, rounds, diagnostics = row
+    return Outcome(
+        [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
+    )
+
+
 @dataclass(frozen=True)
 class FileOutcome:
-    """What `Search.run_to_file` returned; the report is in its file."""
+    """What `run_to_file` of `Search` or `Session` returned; the report is in its file."""
 
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
@@ -479,7 +490,8 @@ class Batches(Iterator[Batch]):
     error.diagnostics_bytes`. The GIL is released while a batch runs.
 
     Between two steps the search keeps its database open, until the last batch, a failure or the end
-    of this object.
+    of this object. The `Batches` of a `Session` has the session until then: `Session` tells what a
+    call of the session meets meanwhile.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -610,18 +622,16 @@ class Search:
         the failure (a search that fails in a later query batch has written the reports of the
         batches before, as the command line has; a format whose search did not start has `b""`).
         """
-        formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
-        reports, hsps, stats, rounds, diagnostics = _pylosat.run(
-            self._program,
-            list(self._argv),
-            _query(query),
-            _subject(subject),
-            formats,
-            _pattern(phi_pattern),
-            subject_rows,
-        )
-        return Outcome(
-            [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
+        return _outcome(
+            _pylosat.run(
+                self._program,
+                list(self._argv),
+                _query(query),
+                _subject(subject),
+                _formats(outfmt),
+                _pattern(phi_pattern),
+                subject_rows,
+            )
         )
 
     def run_to_file(
@@ -674,6 +684,109 @@ class Search:
                 subject_rows,
             )
         )
+
+    def open_session(self, database: Database) -> Session:
+        """Opens `database` once for many calls of this search (`Session`).
+
+        The opening runs what comes before the first query: the application's start (`.ncbirc`,
+        `-conffile`, `-logfile`), the checks of the options and the opening of the database. A
+        failure there raises what `run` raises for it, with the diagnostics written before it in
+        `diagnostics_bytes`. With `-dryrun` no database is opened, and each call is a dry run. The
+        GIL is released.
+        """
+        if not isinstance(database, Database):
+            raise TypeError(f"a session opens a Database, not {database!r}")
+        return Session(_pylosat.Session(self._program, list(self._argv), database.name))
+
+
+class Session:
+    """A BLAST database that is open for the calls of one `Search` (`Search.open_session`).
+
+    `run`, `run_to_file` and `batches` take the arguments of the `Search` methods of their names
+    without the subject, and return and raise the same; the database is not opened again. The
+    messages of the start about the configuration files come once, with the opening
+    (`diagnostics_bytes`), and not in the diagnostics of the calls.
+
+        with search.open_session(pylosat.Database("swissprot")) as session:
+            for query in queries:
+                outcome = session.run(query, outfmt="6")
+
+    `close`, the end of a `with` block or the end of the object closes the database; a call after
+    `close` raises `ValueError`. A call that fails, or that Ctrl-C stops, leaves the session open for
+    the next one.
+
+    The calls of one session run one at a time: a call from a second thread waits for the call that
+    runs. Several sessions search at the same time. The `Batches` of a session has the session until
+    it ends (its last step raises `StopIteration`), fails or is deleted, as when a `for` loop over
+    `session.batches(query)` is left; another call before that raises `RuntimeError`. It keeps the
+    database open when the `Session` object is gone. `close` closes it too: its next step raises
+    `ValueError`. A call or `close` from inside a call, by a signal handler, raises `RuntimeError`.
+    """
+
+    def __init__(self, session: _pylosat.Session) -> None:
+        self._session = session
+
+    @property
+    def diagnostics_bytes(self) -> bytes:
+        """What the command line writes to its standard error about the configuration files at its
+        start: its bytes. What it writes about the options and the database comes with each call."""
+        return self._session.diagnostics
+
+    @property
+    def diagnostics(self) -> str:
+        """`diagnostics_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.diagnostics_bytes.decode("utf-8", "replace")
+
+    def run(
+        self,
+        query: Sequences | Pssm | Alignment,
+        *,
+        outfmt: str | Sequence[str] = (),
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
+    ) -> Outcome:
+        """`Search.run` against the session's database."""
+        return _outcome(
+            self._session.run(
+                _query(query), _formats(outfmt), _pattern(phi_pattern), subject_rows
+            )
+        )
+
+    def run_to_file(
+        self,
+        query: Sequences | Pssm | Alignment,
+        *,
+        outfmt: str,
+        path: str | os.PathLike[str],
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """`Search.run_to_file` against the session's database."""
+        return FileOutcome(
+            self._session.run_to_file(
+                _query(query), outfmt, os.fspath(path), _pattern(phi_pattern)
+            )
+        )
+
+    def batches(
+        self,
+        query: Sequences | Pssm | Alignment,
+        *,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
+    ) -> Batches:
+        """`Search.batches` against the session's database."""
+        return Batches(self._session.batches(_query(query), _pattern(phi_pattern), subject_rows))
+
+    def close(self) -> None:
+        """Closes the database, after the call that another thread runs. A `Batches` that has not
+        ended is closed with it. Closing a closed session does nothing."""
+        self._session.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
 
 @dataclass(frozen=True)

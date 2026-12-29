@@ -156,6 +156,22 @@ fn a_length_read_asks_all_and_binds_nothing() {
     assert_eq!(scope.look(&request, &gb, Read::Length(1)), one(0));
     assert_eq!(scope.look(&request, &gb, Read::Handle), one(1));
     assert_eq!(scope.look(&request, &gb, Read::Length(1)), one(1));
+    // Nor does it keep a handle: an unpacked accession of a tree keeps `pir|AB12|` from the names
+    // of that tree, which one lookup of a Bioseq brings and a length does not.
+    let set = bioseq_set(&["genbank { name \"AB12\" }", "pir { accession \"AB12\" }"]);
+    let subjects = bioseqs(&set);
+    let request = Request {
+        subjects: &subjects,
+        queries_answer: &|_, _| false,
+    };
+    let (gb, named, pir) = (id("gb||AB12"), id("gb|AB000004|AB12"), id("pir|AB12|"));
+    for (read, found) in [(Read::Length(1), 0), (Read::Handle, 1)] {
+        let kept = UnpackedAccessions::in_trees(u32::MAX, []);
+        let mut scope = SubjectScope::new(&subjects, None, Some(kept));
+        assert_eq!(scope.look(&request, &gb, Read::Handle), one(0));
+        assert_eq!(scope.look(&request, &named, read), one(0));
+        assert_eq!(scope.look(&request, &pir, Read::Handle), one(found));
+    }
 }
 
 // Rows `scope_unread_6` and `scope_later_tie_6`: a pick among several that no row shows is no

@@ -429,7 +429,9 @@ impl SubjectScope {
         if let Some(bound) = key.as_ref().and_then(|key| self.bound.get(key)) {
             return Some(*bound);
         }
-        if let Some(unpacked) = &mut self.unpacked {
+        // A length's handle is gone after its read, as the scope keeps none of it.
+        let kept = !matches!(read, Read::Length(_));
+        if let Some(unpacked) = self.unpacked.as_mut().filter(|_| kept) {
             unpacked.add_ids([id]);
         }
         let found = if (request.queries_answer)(id, self.blockers()) {
@@ -440,7 +442,7 @@ impl SubjectScope {
                 Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
             }?)
         };
-        if !matches!(read, Read::Length(_)) {
+        if kept {
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {

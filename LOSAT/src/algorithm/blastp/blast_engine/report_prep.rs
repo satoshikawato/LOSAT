@@ -1040,6 +1040,9 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
     pub(super) held_reads: bool,
@@ -1080,6 +1083,20 @@ pub(super) type PssmLoadTexts = Vec<(usize, Vec<(u32, Vec<u8>)>)>;
 type FileReadMessages = Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>;
 
 impl ReportedPrefetch {
+    /// The walk of `-db` that a failure of the call's refusals after this prefetch
+    /// (`refuse_unreportable`) carries to the domain section whose arrival made its report
+    /// (`ErrorAfterBatchReports::with_made_first_walk`); `None` where the walk makes no such report.
+    pub(super) fn made_first_walk(
+        &self,
+    ) -> Option<crate::algorithm::blastp::held_report::MadeFirstWalk> {
+        self.makes_first.then(|| {
+            crate::algorithm::blastp::held_report::MadeFirstWalk::of(
+                self.hit_loads().made(),
+                &self.made_records,
+            )
+        })
+    }
+
     /// The messages of the reads of `-out_pssm`'s PSSMs in the run alone of throw answer `answer`
     /// (`pssm_messages`).
     fn messages_of(
@@ -1430,7 +1447,11 @@ impl DomainRecords {
 /// where the first format places them (`ReportFormat::places_subject_reads`), and the texts of
 /// the loads of a query's PSSM go to the PSSM files' read messages (`psiblast_pssms`) or to the
 /// round's outcome. Also returned: what the XML2 and JSON reports do at each subject's `Hit`
-/// (`ListedTitles::hit_loads`), for the writer.
+/// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
+/// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
+/// goes to `made_first_walk` where the function fails after it made it (`WalkOnFailure`), and the
+/// returned prefetch gives it for the refusal of an unreportable subject after that
+/// (`ReportedPrefetch::made_first_walk`, `ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772
 pub(super) fn prefetch_reported_subjects(
@@ -1438,6 +1459,7 @@ pub(super) fn prefetch_reported_subjects(
     query_warning_lines: &mut [Vec<u8>],
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    made_first_walk: &mut Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
 ) -> Result<ReportedPrefetch> {
     let ReportPrep {
         args,
@@ -1665,6 +1687,13 @@ pub(super) fn prefetch_reported_subjects(
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
+    let makes_first =
+        call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db;
+    let on_failure = makes_first.then(|| crate::algorithm::blastp::held_report::WalkOnFailure {
+        made: hit_loads.made(),
+        records: &made_records,
+        carried: made_first_walk,
+    });
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -1743,17 +1772,6 @@ pub(super) fn prefetch_reported_subjects(
         (prefetch_stop.as_ref(), other_reads.as_ref()),
     )?;
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
-    // The reports that the walk made before the stop of a batch's prefetch, with their records, go
-    // to the round driver ahead of the stop's error (`PsiRoundIo::stop_walk`): a domain section of
-    // deltablast's rounds, which NCBI formats before round 1's prefetch, makes its held report's
-    // `-db` `Hit`s from them as from a call that returns (`psi_round::section_db_walk`).
-    // The walk's made reports, also for the makings that the batch loop leaves (below).
-    let walk_made = hit_loads.made();
-    if let Some(io) = reports.psi_round.filter(|_| prefetch_stop.is_some()) {
-        *io.stop_walk.lock().expect("the stopped call's walk") =
-            Some((walk_made.to_vec(), made_records.clone()));
-    }
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2291,7 +2309,7 @@ pub(super) fn prefetch_reported_subjects(
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in walk_made {
+    for made in hit_loads.made() {
         arrive(made, made.at >= reported_lists.len())?;
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's
@@ -2363,6 +2381,7 @@ pub(super) fn prefetch_reported_subjects(
     give_round_texts(reports, (&answers, format_plans.len()), &pssm_texts);
     let answered = (&answers, &walks[..], domain.as_ref());
     let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
+    std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
@@ -2381,6 +2400,7 @@ pub(super) fn prefetch_reported_subjects(
         answer_records,
         held_arrivals,
         made_records,
+        makes_first,
         held_reads,
         domain,
         dropped_loads,
@@ -2419,6 +2439,7 @@ fn call_title_posts(
             )
         }),
         title_reads == crate::algorithm::common::database::TitleReads::Prefetched,
+        prep.args.one_query_batch,
     )?;
     // Made where the database has a title that posts (`shared::title_decodes`); each row asks
     // whether its read posts (`TabularWriter::title_posts`).
@@ -2715,7 +2736,8 @@ fn batch_scope_posts(
     // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
     // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
     // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
-    // scope's lines alone (`DomainFormatter::scope_posts`).
+    // scope's lines alone (`DomainFormatter::scope_posts`), none where every live format holds the
+    // section's result in an XML2 or JSON report that NCBI never makes.
     let mut search_posts = Vec::new();
     let mut scope_posts = Vec::new();
     if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
@@ -2749,10 +2771,14 @@ fn batch_scope_posts(
                         })
                 });
             let (search, scope) = match args.domain_formatter.as_deref() {
-                Some(section) => (
-                    crate::report::diag_log::Posts::default(),
-                    section.scope_posts(reads),
-                ),
+                Some(section) => {
+                    let live = super::live_reports(prep.format_plans, &prep.outputs.formats);
+                    let unmade = live == (true, false) && prep.reports.held_report_unmade();
+                    (
+                        crate::report::diag_log::Posts::default(),
+                        section.scope_posts(reads && !unmade),
+                    )
+                }
                 None => crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),
                     seq_aligns > 0,
@@ -6471,7 +6497,8 @@ pub(super) fn recounts_letters_only(
 /// request to `outputs`), and NCBI's error is returned. Otherwise the call's limit, which the call
 /// holds (`report_values`) and every reader of its prefetch takes: `None` where the variable is not
 /// set, or where the archive alone is written and NCBI cannot convert its value (that archive is
-/// written without the prefetch).
+/// written without the prefetch), or for a domain section with rounds, which NCBI formats with no
+/// prefetch (`BlastpReports::results_prefetched`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -6503,7 +6530,12 @@ pub(super) fn refuse_prefetch_environment(
     // the batches' loop of the prefetch and the scope's posts (`prefetch_reported_subjects`,
     // `batch_scope_posts`) and the check of the scope's finds (`resolve_seen_queries`) take it;
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
-    // every one of them alike (`BlastpReports::prefetch_limit`).
+    // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
+    // first read is round 1's prefetch, which fails after the batch's sections
+    // (`BlastpReports::results_prefetched`, `psi_round::phase_error`).
+    if !reports.results_prefetched() {
+        return Ok(None);
+    }
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     let error = match crate::blastinput::app::prefetch_seqs_limit() {
         Err(error) if !archive_alone => error,

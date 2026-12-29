@@ -1287,6 +1287,7 @@ of `ids/make_sortjoin_fasta.py`):
   query, the prefetch off): the records of the first two databases have a second definition line `gb|JHT00001|`, the id of
   the third's. NCBI's loads of one batch change what the lookup of that id gives in the next, so the four copies of the
   query do not get the same table. Rows `db.sortjoin.blastp.w.gap.b1.*` (`psort_qx.faa`): the second query finds nothing.
+  LOSAT refuses outfmt 0 here with and without blocks: NCBI shows two records in one hit that are not copies.
 - Row `db.sortjoin.psiblast.apart.it2.0` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,

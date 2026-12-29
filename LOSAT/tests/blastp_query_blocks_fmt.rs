@@ -2929,8 +2929,7 @@ fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
 /// the lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query four
 /// times, whose first block loads no blob by the first subject's id though it reports the subject,
 /// alone and with a query without hits between.
-const LOADS_BEFORE_ROWS: [&str; 5] = [
-    "db.sortjoin.blastp.w.b1.0",
+const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.b1.5",
     "db.sortjoin.blastp.w.b1.6",
     "db.sortjoin.blastp.w.gap.b1.5",

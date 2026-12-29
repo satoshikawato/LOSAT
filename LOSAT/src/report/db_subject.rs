@@ -12409,19 +12409,20 @@ impl HitLoads {
             .collect();
         let unordered = matches!(run, FormatThrow::Refused(_))
             && reports.iter().any(|(read, _)| read.one_by_one);
-        let walk_reports = |walk: &mut ScopeWalk, watched| {
-            Self::after_in(
+        let walk_reports = |before, watched| {
+            let mut walk = ScopeWalk::new(before, run.keeps_scope());
+            let loads = Self::after_in(
                 &std::cell::Cell::new(false),
-                walk,
+                &mut walk,
                 (run, call, holders),
                 &reports,
                 &parsed,
                 &identities,
                 scopes.then_some(watched),
-            )
+            );
+            (walk, loads)
         };
-        let mut walk = ScopeWalk::new(before, run.keeps_scope());
-        let mut loads = walk_reports(&mut walk, Default::default());
+        let (mut walk, mut loads) = walk_reports(before, Default::default());
         // 2a's open point O-6 (line DBID hlb): where a scope after the first gave another
         // sequence first for a subject that a load of the call read before, the first walk,
         // which records no scope's own loads, does not know whether that load was of the same
@@ -12429,8 +12430,7 @@ impl HitLoads {
         // subjects alone. A call whose loads give no other sequence is walked once.
         if !loads.scoped.unsure.is_empty() {
             let watched = std::mem::take(&mut loads.scoped.unsure);
-            walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
-            loads = walk_reports(&mut walk, watched);
+            (walk, loads) = walk_reports(std::mem::take(&mut walk.before), watched);
             debug_assert!(
                 loads.scoped.unsure.is_empty(),
                 "the second walk watches them"

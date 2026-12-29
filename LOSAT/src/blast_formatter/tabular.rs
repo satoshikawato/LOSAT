@@ -3929,6 +3929,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         }
     }
 
+    /// Whether a title that the report makes of the object's first `sets` result sets may bind
+    /// Seq-ids ([`KeptAnswers::keep_from`]).
+    pub(super) fn titles_bind_by(&self, sets: usize) -> bool {
+        (self.subject_scope()).is_some_and(|scope| scope.titles_bind_by(sets))
+    }
+
     /// Whether the object is an XML2/JSON object 2..N (of query Bioseqs or of query locations),
     /// before which NCBI added the `-subject` Bioseqs again ([`SubjectScope::seed`]).
     pub(super) fn readded(&self) -> bool {
@@ -9860,7 +9866,7 @@ impl KeptAnswers {
                 self.keep(&ScopeHandle(key.to_vec()), answer);
             }
         }
-        self.by_source |= (scope.binds).is_some_and(|turn| turn as usize <= set);
+        self.by_source |= scope.titles_bind_by(set);
     }
 }
 
@@ -10545,6 +10551,12 @@ impl SubjectScope {
         if let Some(at) = handle {
             self.state_mut(at).resolved = Some((answer.clone(), self.turn));
         }
+    }
+
+    /// Whether the first title that may bind Seq-ids is one of the first `sets` result sets' or
+    /// of the prefetch's turn.
+    fn titles_bind_by(&self, sets: usize) -> bool {
+        self.binds.is_some_and(|turn| turn as usize <= sets)
     }
 
     /// Notes that the report makes the title of the Bioseq `source` of the request; of an

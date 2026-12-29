@@ -472,15 +472,12 @@ enum HeldQuery {
 }
 
 impl<'q> HeldReport<'q> {
-    /// The report whose `Hit`s its object made ([`HeldSet::Made`]), else itself.
-    fn made_before(mut self) -> std::result::Result<HeldIter<'q>, Self> {
-        match std::mem::replace(&mut self.set, HeldSet::Empty) {
-            HeldSet::Made { hits, data } => {
-                let len = self.query.len;
-                Ok(self.made(len, hits, data))
-            }
-            set => Err(HeldReport { set, ..self }),
+    /// Takes the `Hit`s that the report's object made ([`HeldSet::Made`]), if it did.
+    fn take_made(&mut self) -> Option<(Vec<HeldHit<'static>>, HitData)> {
+        if let HeldSet::Made { hits, data } = &mut self.set {
+            return Some((std::mem::take(hits), std::mem::take(data)));
         }
+        None
     }
 
     /// The report kept past its object, which owns its query.
@@ -1602,22 +1599,22 @@ impl Document {
             )?);
         }
         // The rows of a report held past the object are looked up at its flush alone, in the scope
-        // of then (`HeldSet::Kept`): nothing reads groups of them here.
+        // of then (`HeldSet::Kept`): nothing reads groups of them here, unless a title may have
+        // bound Seq-ids before (`HeldSet::Made`).
+        let own = queries.iter().take(sets.len()).enumerate();
+        let result_ids = own.map(|(q, query)| own_bioseqs.result_id(q, query));
         let written_here = if self.writer.holds_back() && !last {
-            let own = queries.iter().take(sets.len()).enumerate();
-            written_results(
-                &self.held_iters,
-                own.map(|(q, query)| own_bioseqs.result_id(q, query)),
-            )
+            written_results(&self.held_iters, result_ids)
         } else {
             sets.len()
         };
+        let made_here = self.bindings.answers.by_source || scope.titles_bind_by(written_here);
         for (q, set) in sets.iter().enumerate() {
             if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
-            if q >= written_here {
+            if q >= written_here && !made_here {
                 query_groups.push(Vec::new());
                 continue;
             }
@@ -1805,6 +1802,10 @@ impl Document {
         // The held reports: those kept past their objects, then the object's own, which borrow
         // its queries.
         let mut held_iters: Vec<HeldReport<'_>> = std::mem::take(&mut self.held_iters);
+        let held_groups = HeldGroups {
+            object: &query_groups,
+            kept: &held_groups,
+        };
         for (q_idx, groups) in query_groups.iter().enumerate() {
             // The masks of the result's own query (the result's masked regions), not those of
             // the query that the report shows for it (`shown_of`): a query
@@ -1823,14 +1824,10 @@ impl Document {
             if is_xml2 {
                 if holds_back {
                     if ends_held(&held_iters, q_stale.result_id()) {
-                        let groups = HeldGroups {
-                            object: &query_groups,
-                            kept: &held_groups,
-                        };
                         let made = make_held(
                             std::mem::take(&mut held_iters),
                             &scope,
-                            &groups,
+                            &held_groups,
                             &mut |groups, data| {
                                 let taxonomy = &mut tax_printer;
                                 maker.fill_hits(groups, &object_subjects, taxonomy, None, data)
@@ -1987,11 +1984,7 @@ impl Document {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:489-491
             // The archive's last object: `PrintEpilog` flushes the held report in the scope
             // that it left, and nothing comes between.
-            let groups = HeldGroups {
-                object: &query_groups,
-                kept: &held_groups,
-            };
-            let made = make_held(held_iters, &scope, &groups, &mut |groups, data| {
+            let made = make_held(held_iters, &scope, &held_groups, &mut |groups, data| {
                 let taxonomy = &mut tax_printer;
                 maker.fill_hits(groups, &object_subjects, taxonomy, None, data)
             })?;
@@ -2036,7 +2029,7 @@ impl Document {
             let (hitlist, ungapped) = (self.head.hitlist, !self.head.formatter.gapped);
             let kept = held_iters.into_iter().map(|mut report| {
                 if let HeldSet::Object(q) = report.set {
-                    report.set = if self.bindings.answers.by_source {
+                    report.set = if made_here {
                         maker.made_set(&query_groups[q], &object_subjects, &mut tax_printer)?
                     } else {
                         let set = &alignments[sets[q].clone()];
@@ -5326,14 +5319,12 @@ fn make_held<'g, 'r, 'n>(
 ) -> Result<Vec<HeldIter<'n>>> {
     let mut kept = groups.kept.iter();
     let mut made = Vec::with_capacity(reports.len());
-    for report in reports {
-        let report = match report.made_before() {
-            Ok(iter) => {
-                made.push(iter);
-                continue;
-            }
-            Err(report) => report,
-        };
+    for mut report in reports {
+        if let Some((hits, data)) = report.take_made() {
+            let len = report.query.len;
+            made.push(report.made(len, hits, data));
+            continue;
+        }
         let of: &'g [HitGroup<'r, usize>] = match report.set {
             HeldSet::Empty | HeldSet::Made { .. } => &[],
             HeldSet::Object(q) => &groups.object[q],
@@ -5385,11 +5376,10 @@ fn made_at_error<'q>(
         |report: &HeldReport<'_>| report.query.whole && report.query.location.is_some();
     if values.sets.is_empty() && !reports.iter().any(reads_scope) {
         let made = (reports.into_iter())
-            .map(|report| {
-                report.made_before().unwrap_or_else(|report| {
-                    let len = report.query.len;
-                    report.made(len, Vec::new(), HitData::default())
-                })
+            .map(|mut report| {
+                let (hits, data) = report.take_made().unwrap_or_default();
+                let len = report.query.len;
+                report.made(len, hits, data)
             })
             .collect();
         return Ok((made, table, Vec::new()));

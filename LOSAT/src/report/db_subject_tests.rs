@@ -11240,6 +11240,7 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program| {
         RecordLookups::of(Some(format), spec, program)

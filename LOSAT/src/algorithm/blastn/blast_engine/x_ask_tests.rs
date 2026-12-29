@@ -146,7 +146,7 @@ fn a_loop_with_look_ahead_waits_for_a_claim_and_posts_nothing() {
 // No NCBI counterpart: the question before a stage's sort. With the other thread free, the pass
 // over the hits meets it; with the other thread busy, without demand or outside a pool of two the
 // answer is no, and the pass runs once in every case.
-// Fails if the post comes after the pass, or if a loop's hook stands in for no answer.
+// Fails if the post comes after the pass.
 #[test]
 fn an_idle_thread_comes_during_the_pass_before_the_sort() {
     let _cut = CutAt::hold();

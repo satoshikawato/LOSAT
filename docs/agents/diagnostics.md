@@ -5758,7 +5758,8 @@ Scheduling (each value computed by one thread with the original function; order 
   by query in the order the seed stage saved them (a counting sort), each query task sorts its hits with the batch's
   comparator (stable), runs the same loop body (the loop is `prelim_hsp_list::gapped_score_list`, called once on the owner with
   the look-ahead helpers or once per query without them) and purges its list; the purged lists are concatenated in query
-  order and sorted by score as before (rayon's stable `par_sort_by` on the search pool). The kept HSPs of the traceback
+  order and sorted by score as before (rayon's stable `par_sort_by` on the search pool for a subject its owner searches
+  alone; serially on the owner for the stages of `LOSAT_X_BNQGANY`, which share the pool). The kept HSPs of the traceback
   are the queries' hit lists one after another, so each query's slice runs the traceback loop (`trace_hsp_list`, no
   helpers and no speculative batches in a task), the passes up to the second purge (`traceback_post_purge`) and the score sort,
   final tree and e-values (`traceback_final_list`); the final lists go to the hit lists query by query
@@ -5844,8 +5845,8 @@ Scheduling (each value computed by one thread with the original function; order 
   or, where `LOSAT_X_QGROUPPAR`'s rule keeps the owner loop, in that loop to its end. The loop asks before each hit
   (`blastn/blast_engine/x_ask.rs`; not when the list holds one query's hits, or fewer than four queries' where the
   loop has look-ahead helpers, since the rule of a quarter would keep the loop): with look-ahead helpers, whether a
-  helper has claimed an index; without, whether another thread has taken the empty job that the owner posts to the
-  pool, at most one every 1 ms per thread (a stage that ends sooner may not be cut; no result depends on it) and none
+  helper has claimed an index; without, and before the sort of every stage that asks, whether another thread has taken
+  the empty job that the owner posts to the pool, at most one every 1 ms per thread (a stage that ends sooner may not be cut; no result depends on it) and none
   while one waits (rayon's idle workers, the `-db` stream's waiters
   and a thread that waits in a join take it). The threads that then take queries are of the same kind. A `-db`
   search's traceback

@@ -137,10 +137,9 @@ impl Ask<'_> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if let Some(asker) = self.0 {
-            // A test that sets where the loops stop gets loops.
             #[cfg(test)]
-            if cut_at::get().is_some() {
-                return false;
+            if let Some(at) = cut_at::get() {
+                return at == cut_at::BEFORE_SORT;
             }
             return asker.asked();
         }
@@ -189,7 +188,8 @@ pub(super) fn with_ask<T>(demand: bool, f: impl FnOnce(Ask<'_>) -> T) -> T {
 /// thread had nothing to do meanwhile (never without `demand`, see `with_ask`): a job is posted
 /// before `work`, if one may be. A list long enough to be worth sorting per query takes longer to
 /// pass over than an idle thread takes to come; a short one is sorted before the answer is there,
-/// and its loop asks again.
+/// and its loop asks again. With `LOSAT_X_BNSORTINPLACE=0` the pass is empty, so nearly every stage
+/// is sorted and asks in its loop.
 pub(super) fn idle_meanwhile(demand: bool, work: impl FnOnce()) -> bool {
     with_ask(demand, |ask| {
         ask.early();
@@ -212,7 +212,8 @@ pub(super) fn posts() -> u64 {
     0
 }
 
-/// Test hook: the index at which every asking loop of the process stops, in place of the answer.
+/// Test hook: the index at which every asking loop of the process stops, or that every asking stage
+/// runs per query before its sort, in place of the answer.
 #[cfg(all(
     test,
     feature = "parallel",

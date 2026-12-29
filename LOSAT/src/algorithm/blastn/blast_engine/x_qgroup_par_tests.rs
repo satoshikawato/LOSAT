@@ -723,7 +723,10 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod whole_searches {
-    use super::super::super::{run_local, run_local_database, x_ask::cut_at::CutAt};
+    use super::super::super::{
+        run_local, run_local_database,
+        x_ask::cut_at::{CutAt, BEFORE_SORT},
+    };
     use super::super::CUT;
     use super::draw;
     use crate::api::local_blast::{OutputSink, ReportOutputs};
@@ -841,8 +844,8 @@ mod whole_searches {
         String::from_utf8(output).unwrap()
     }
 
-    /// At 4 threads, with every preliminary loop stopped at each hit of `cuts`, the report is one
-    /// thread's, and stages were cut.
+    /// At 4 threads, with every preliminary loop stopped at each hit of `cuts` (`BEFORE_SORT`: every
+    /// stage run per query without a loop), the report is one thread's, and stages were cut.
     fn same_report_at_every_cut(
         queries: &[Vec<u8>],
         target: &Target,
@@ -884,7 +887,7 @@ mod whole_searches {
         (queries, subjects)
     }
 
-    const CUTS: [usize; 7] = [0, 1, 2, 7, 31, 32, 33];
+    const CUTS: [usize; 8] = [BEFORE_SORT, 0, 1, 2, 7, 31, 32, 33];
 
     /// `-subject` with four records that the pool searches in parallel (near-equal lengths, so not
     /// one at a time under LOSAT_X_BNFEWSUBJ, whose stages are never cut).
@@ -974,6 +977,6 @@ mod whole_searches {
         subject.extend(copies(&mut seed, &queries));
         let dir = crate::utils::test_dir::TempDir::unique("blastn-qgroup-cut-long");
         let target = database(&dir, &[subject]);
-        same_report_at_every_cut(&queries, &target, &["megablast"], &[0, 7, 33]);
+        same_report_at_every_cut(&queries, &target, &["megablast"], &[BEFORE_SORT, 0, 7, 33]);
     }
 }

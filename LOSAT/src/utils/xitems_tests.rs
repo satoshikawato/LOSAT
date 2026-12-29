@@ -407,15 +407,44 @@ fn an_owner_leaves_one_waiting_job() {
 }
 
 // A set opened inside the body of another takes the thread's place until it ends; then helpers
-// join the outer one again.
+// join the outer one again. The pool's other thread is held until the inner set is open, so the
+// waiting job joins that one, and only the place given back brings it to the outer one.
 #[test]
 fn a_set_inside_a_body_gives_the_place_back() {
+    let (busy, free) = (Signal::<bool>::default(), Signal::<bool>::default());
     let (inner, outer) = (Signal::<bool>::default(), Signal::<bool>::default());
-    pool(2).install(|| {
-        x_beside(1, &|_| outer.update(|outer| *outer = true), || {
-            x_beside(1, &|_| inner.update(|inner| *inner = true), || {});
-            outer.wait_until(|&outer| outer);
+    let too_early = std::sync::atomic::AtomicBool::new(false);
+    pool(2).scope(|scope| {
+        scope.spawn(|_| {
+            rayon::scope(|other| {
+                other.spawn(|_| {
+                    busy.update(|busy| *busy = true);
+                    free.wait_until(|&free| free);
+                });
+                busy.wait_until(|&busy| busy);
+                let done = std::sync::atomic::AtomicBool::new(false);
+                let outer_item = |_: usize| {
+                    too_early.fetch_or(!done.load(Ordering::SeqCst), Ordering::SeqCst);
+                    outer.update(|outer| *outer = true);
+                };
+                x_beside(1, &outer_item, || {
+                    x_beside(1, &|_| inner.update(|inner| *inner = true), || {
+                        free.update(|free| *free = true);
+                        inner.wait_until(|&inner| inner);
+                        done.store(true, Ordering::SeqCst);
+                    });
+                    outer.wait_until(|&outer| outer);
+                });
+            });
         });
     });
+    assert!(
+        !busy.gave_up() && !free.gave_up() && !inner.gave_up(),
+        "the pool's other thread"
+    );
     assert!(!outer.gave_up(), "nobody joined the outer set");
+    assert!(
+        !too_early.load(Ordering::SeqCst),
+        "a helper joined the outer set while the inner one was open"
+    );
 }

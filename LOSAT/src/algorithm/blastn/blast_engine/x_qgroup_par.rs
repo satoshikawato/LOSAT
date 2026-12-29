@@ -46,7 +46,8 @@
 //!   came by then, the stage runs per query from its first hit, as above. Otherwise it is the owner
 //!   loop over the whole list until a thread comes; the hits left then run per query, each query's
 //!   tree filled first with the HSPs the loop has kept for it (`prelim_hsp_list::cut_rest`, which
-//!   says why no result depends on where the loop stopped), and the serial purge and sort follow. With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
+//!   says why no result depends on where the loop stopped), and the serial purge and sort follow.
+//!   With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
 //!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
 //!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
@@ -102,7 +103,8 @@
 //! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner (those with too
 //! few queries to be cut included), `cut=` those cut for an idle thread whose rest ran per query,
 //! `cut_queries=` their tasks, `posts=` the jobs that asked for an idle thread (`x_ask.rs`) and
-//! `helper_items=` the tasks after a cut that another thread than the owner ran. With
+//! `helper_items=` the tasks after a cut in the loop that another thread than the owner ran (a
+//! stage cut before its first hit adds none). With
 //! `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,

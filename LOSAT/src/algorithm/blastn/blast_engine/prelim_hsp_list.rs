@@ -1069,6 +1069,7 @@ pub(super) fn gapped_hsp_list(
         verbose,
         query_concat_length,
         parallel_pool,
+        use_parallel,
         x_qgroup_batch,
         timing_ref,
         ..
@@ -1249,16 +1250,20 @@ pub(super) fn gapped_hsp_list(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:540-557
         // NCBI purges redundant preliminary score-only gapped HSPs
         // before subject chunk offset adjustment and final traceback.
-        // With LOSAT_X_QGROUPPAR the queries' lists were purged by their tasks, and the
-        // same stable sort runs on the pool.
-        if x_purged {
+        // With LOSAT_X_QGROUPPAR the queries' lists were purged by their tasks. The same stable
+        // sort runs on the pool where the other threads have nothing to do; a thread that shares
+        // the pool with other subjects or chunks sorts alone, since a wait in the pool could
+        // start one of those on top of this one.
+        if !x_purged {
+            chunk_prelim_hits = purge_prelim_hits_with_common_endpoints(chunk_prelim_hits);
+        }
+        if x_purged && reuse_prelim_hits && !use_parallel {
             x_qgroup_par::sort_stable(
                 parallel_pool,
                 &mut chunk_prelim_hits,
                 score_compare_prelim_hits,
             );
         } else {
-            chunk_prelim_hits = purge_prelim_hits_with_common_endpoints(chunk_prelim_hits);
             sort_prelim_hits_by_score(&mut chunk_prelim_hits);
         }
         for hit in chunk_prelim_hits.iter_mut() {

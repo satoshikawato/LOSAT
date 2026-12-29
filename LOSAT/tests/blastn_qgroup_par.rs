@@ -16,7 +16,7 @@
 //!
 //! `LOSAT_X_BNQGANY` (strict set) extends them to every subject, also the subjects that the pool
 //! searches in parallel and the chunks of a subject above 5 Mb searched as tasks: the traceback per
-//! query, the preliminary loop per query from the hit at which another thread is idle. Its tests
+//! query, the preliminary loop per query once another thread is idle. Its tests
 //! search `-subject` with four records of LC738868, a database of many sequences
 //! (LC738868, LC738874 in 20 records, random records with targets, copies of some targets), and
 //! databases with a random subject of 5,100,000 letters (two chunks), alone and with a short one:

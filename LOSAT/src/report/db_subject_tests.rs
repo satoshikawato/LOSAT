@@ -487,7 +487,7 @@ fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
             });
         }
         let lines = BlobKeys::other_lines(&deflines);
-        let keys = BlobKeys::of_deflines(None, 0, &deflines);
+        let keys = BlobKeys::of_deflines(None, 0, &deflines, handle_key);
         assert_eq!(keys.other_lines, lines, "{deflines:?}");
         held += usize::from(deflines.len() > 1 && own_lines_hold(&deflines));
         elsewhere += usize::from(!lines.is_empty());

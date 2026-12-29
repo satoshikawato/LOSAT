@@ -4859,3 +4859,21 @@ NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
 of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
+
+## `w14/`: a query whose id finds an earlier query of its batch (line RG-ID item W14)
+
+Inputs of the rows `db.w14.*` of `../db_search_manifest/<program>.w14.tsv`, frozen from NCBI BLAST+ 2.17.0 on 2026-12-29,
+with `-parse_deflines` (but `db.w14.bp.nopd.0`). NCBI's scope finds the earlier query's Bioseq for a later query whose id
+matches, so title and length are the earlier query's; the id of a warning is the one in the later query's own Seq-loc
+(`blast_setup_cxx.cpp:532-545`, `blast_objmgr_tools.cpp:285-295`, `346-379`). The letters are those of `../q1c/pf1_<stem>`,
+for the stems `bp` (blastp), `bn` (blastn), `bx` (blastx), `tn` (tblastn), `tx` (tblastx), `rp` (rpsblast) and `rt`
+(rpstblastn).
+
+- `id_<stem>`: `>q1 a`, then `>Q1 b` with more letters, which NCBI reads past the end of `q1`: the warning names `Q1 a`
+  (on standard error in rows `.id.6`, in `Iteration_message` in rows `.id.5`).
+- `empty_<stem>`: `>q1 a`, `>Q1 b` without letters, `>q2 c`: the second is shown as `Query= q1 a` with the length of `q1`
+  and no hits, and its warning is `Q1 a: Sequence contains no data` (rows `.empty.0`). deltablast stops there with
+  `Bad argument to function detected` (`db.w14.dl.empty.6`); without `-parse_deflines` the second is `Query= Q1 b` of
+  length 0 (`db.w14.bp.nopd.0`).
+- `gi_bp.faa`: `gi|125|gb|AAB00003.1|`, then `gb|AAB00003.1|` with more letters and other long titles: the message is of
+  `AAB00003`, with the first 25 letters of that id and the earlier title (`db.w14.bp.gi.15`).

@@ -616,8 +616,8 @@ enum ScopeSequence {
     /// for).
     Database { ordinal: u32, line: usize },
     /// A query location's Seq-id that no place holds and NCBI asks no server for
-    /// (`asks_no_server`), by the key of NCBI's Seq-id handle ([`FoundKey`]).
-    Unresolved(FoundKey),
+    /// (`asks_no_server`), by its key ([`unheld_key`]).
+    Unresolved(Vec<u8>),
 }
 
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
@@ -899,9 +899,9 @@ impl<'r> QueryEntry<'r> {
                     .as_ref()
                     .map_or(0, |subject| subject.bioseq_line()),
             },
-            QuerySequence::Unresolved => ScopeSequence::Unresolved(
-                FoundKey::of(&self.located_ids[0]).expect("a local or SRA Seq-id has a handle key"),
-            ),
+            QuerySequence::Unresolved => {
+                ScopeSequence::Unresolved(unheld_key(&self.located_ids[0]))
+            }
         }
     }
 
@@ -1977,6 +1977,19 @@ enum LoadedFrom {
 /// `id` has no reusable handle key (a Textseq-id with neither accession nor name, or a `giim` id).
 pub(super) fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
     matches!(mask_handle_key_into(id, out), Ok(true))
+}
+
+/// The key of a local or SRA Seq-id `id` that no place holds: such ids are one where they show the
+/// same, as a local tag written as a string and as a number do (`handle_superset_key`), though
+/// they are two handles (rows of `loc_db_l9` and `loc_subjl_l9`).
+fn unheld_key(id: &ParsedSeqId) -> Vec<u8> {
+    if let ParsedSeqId::Local(_) = id {
+        let mut key = Vec::new();
+        crate::seqid::defline_set::handle_superset_key(id, &mut key);
+        return key;
+    }
+    let key = FoundKey::of(id).expect("a local or SRA Seq-id has a handle key");
+    key.0
 }
 
 /// Whether `FoundKey::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither accession
@@ -3146,9 +3159,9 @@ impl SubjectSource {
             },
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
-            SubjectSource::NoBioseq(subject) => ScopeSequence::Unresolved(
-                FoundKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
-            ),
+            SubjectSource::NoBioseq(subject) => {
+                ScopeSequence::Unresolved(unheld_key(subject.alignment_id()))
+            }
         }
     }
 

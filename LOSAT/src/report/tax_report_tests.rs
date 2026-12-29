@@ -765,7 +765,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
         .unwrap();
     assert_eq!(
         &merged[start..end],
-        format!("read A\nread B\n{}", short_btd_line())
+        format!("read A\n{}read B\n", short_btd_line())
     );
 }
 
@@ -823,7 +823,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
         .unwrap();
     assert_eq!(
         &merged[start..end],
-        format!("read A\n{ta}{ta}{ta}{ta}{tc}{tc}{}", short_btd_line())
+        format!("read A\n{ta}{ta}{}{ta}{ta}{tc}{tc}", short_btd_line())
     );
 }
 

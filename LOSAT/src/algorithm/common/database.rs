@@ -8899,6 +8899,7 @@ pub(crate) struct TaxdbRun {
 struct AnswerRun {
     lookups: RunLookups,
     handed: bool,
+    warned: bool,
     utf8: crate::seqdb::Utf8RunState,
     texts: crate::report::query_warnings::LoadTexts,
 }
@@ -9179,7 +9180,7 @@ impl TaxdbRun {
     }
 
     /// Swaps the run's state that the order of its prefetches decides with `run`'s
-    /// ([`TaxdbRun::as_answer_run`]); the warning of a short `taxdb.btd` stays given, once for all.
+    /// ([`TaxdbRun::as_answer_run`]).
     fn swap_run(&self, db: &SeqDb, run: &mut AnswerRun) {
         std::mem::swap(
             &mut *self.lookups.lock().expect("the lookups"),
@@ -9187,6 +9188,7 @@ impl TaxdbRun {
         );
         if let Some(lazy) = self.lazy.get() {
             run.handed = lazy.swap_handed(run.handed);
+            run.warned = lazy.swap_warned(run.warned);
         }
         db.swap_utf8_run(&mut run.utf8);
         self.load_texts.swap(&run.texts);

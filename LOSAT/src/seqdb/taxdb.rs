@@ -884,6 +884,12 @@ impl LazyTaxDb {
             .swap(handed, std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// [`LazyTaxDb::warned`], swapped as [`LazyTaxDb::swap_handed`] swaps the texts of opening.
+    pub fn swap_warned(&self, warned: bool) -> bool {
+        self.warned
+            .swap(warned, std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Opens the database if no reader of its files has (`CTaxDBFileInfo`, at the first
     /// `GetTaxNames`) and returns the `ERR_POST` texts of opening when this is the first lookup
     /// since the handle was made or restarted, none after it. An open that was refused is the same

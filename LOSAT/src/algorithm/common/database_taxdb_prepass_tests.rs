@@ -268,25 +268,19 @@ fn the_same_record_with_other_taxids_is_shown_apart_by_the_reports_of_taxids_onl
         ("ids/pdup_at", Some("bad_magic"), 0, (None, None)),
         ("ids/pdup_at", Some("bad_magic"), 1, both(texts(0))),
         ("ids/pdup_tu", Some("count_larger"), 1, both(texts(0))),
-        // The offset error of a taxid that neither copy holds.
+        // The warning of a short taxdb.btd, of a taxid that neither copy holds.
         (
             "ids/pdup_at",
             Some("offset_last_past_end"),
             1,
             (None, Some(taxids(0))),
         ),
-        // The same taxids: the texts of opening come at the same lookup, the offset error
-        // once per volume.
+        // The same taxids: the texts come at the same lookup, once a run.
         ("ids/pdup_no", None, 1, (None, None)),
         ("ids/pdup_no", Some("good"), 1, (None, None)),
         ("ids/pdup_no", Some("bad_magic"), 1, (None, None)),
         ("ids/pdup_no", Some("count_larger"), 0, (None, None)),
-        (
-            "ids/pdup_no",
-            Some("offset_last_past_end"),
-            1,
-            both(texts(0)),
-        ),
+        ("ids/pdup_no", Some("offset_last_past_end"), 1, (None, None)),
         ("ids/pdup_no", Some("offset_last_past_end"), 0, (None, None)),
         // The same record without taxids looks nothing up.
         ("ids/pdup_ab", Some("offset_last_past_end"), 1, (None, None)),

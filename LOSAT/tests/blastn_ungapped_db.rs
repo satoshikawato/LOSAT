@@ -579,7 +579,8 @@ fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_sear
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    // The queries as the second volume, after `ug`.
+    // The queries as the second volume, after `ug`: a database has its volumes in the order of their
+    // names.
     tool(
         "makeblastdb",
         &[
@@ -589,10 +590,10 @@ fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_sear
             "nucl",
             "-parse_seqids",
             "-out",
-            "later",
+            "z_later",
         ],
     );
-    std::fs::write(dir.join("mv.nal"), "TITLE two volumes\nDBLIST ug later\n").unwrap();
+    std::fs::write(dir.join("mv.nal"), "TITLE two volumes\nDBLIST ug z_later\n").unwrap();
     // The index of `ug` is made from its sequences without the negative length.
     let stopped = database.read("ug.nin");
     tool(
@@ -608,7 +609,7 @@ fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_sear
         ],
     );
     tool("makembindex", &["-input", "mv"]);
-    let version_7 = dir.join("later.00.idx");
+    let version_7 = dir.join("z_later.00.idx");
     let mut index = std::fs::read(&version_7).unwrap();
     index[..4].copy_from_slice(&7u32.to_le_bytes());
     std::fs::write(&version_7, index).unwrap();

@@ -73,6 +73,12 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     // The chains of one PDB molecule are apart.
     assert!(!meet(&[CHAIN_A, CHAIN_B, REF]));
     assert!(meet(&[CHAIN_A, CHAIN_B, CHAIN_B]));
+    // A release date makes another handle, but not another match.
+    assert!(meet(&[
+        CHAIN_A,
+        REF,
+        "pdb { mol \"1ABC\", chain 65, rel str \"y\" }"
+    ]));
     // NCBI has one handle for a molecule in either case.
     assert!(meet(&[CHAIN_A, CHAIN_B, "pdb { mol \"1abc\", chain 65 }"]));
     // Equal Bioseqs are one.

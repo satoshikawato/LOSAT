@@ -922,6 +922,8 @@ pub(crate) struct ScopeIndex {
     only_name_trees: u32,
     /// The kinds of the accessions added: bit 0 without a version, bit 1 with one.
     version_kinds: u8,
+    /// Whether a PDB id with a release date was added.
+    pdb_dated: bool,
     /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
     /// ([`Self::noting_pairs`]).
     pairs: Option<Vec<(usize, usize)>>,
@@ -1152,6 +1154,7 @@ impl ScopeIndex {
         if let Some(text) = id.textseq().filter(|text| text.accession.is_some()) {
             self.version_kinds |= 1 << u8::from(text.version.is_some());
         }
+        self.pdb_dated |= matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind & 1 != 0 {
@@ -1205,6 +1208,11 @@ impl ScopeIndex {
             }));
         }
         pairs
+    }
+
+    /// Whether a PDB id with a release date was added, whose own key keeps the date.
+    pub(crate) fn holds_dated_pdb(&self) -> bool {
+        self.pdb_dated
     }
 
     /// Whether a Bioseq with a name and no accession was added.

@@ -51,14 +51,13 @@ pub(super) fn ids_meet(
     };
     let ids =
         (subjects.iter().enumerate()).flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
-    let meets = any(&mut index.key_sharers(ids).into_iter());
-    debug_assert!(
-        subjects.len() > 100
-            || meets == {
-                let all = 0..subjects.len();
-                any(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
-            }
-    );
+    let meets = any(&mut index.key_sharers(ids).into_iter())
+        || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()));
+    let every = || {
+        let all = 0..subjects.len();
+        any(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
+    };
+    debug_assert!(meets || subjects.len() > 100 || !every());
     meets
 }
 

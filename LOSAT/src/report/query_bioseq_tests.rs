@@ -7935,22 +7935,12 @@ fn a_title_that_was_refused_stays_so_beside_queries_that_losat_shows_as_one() {
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
-    for (batches, wanted, by_batch) in [
-        // The first lookup took the searched one, before a better one that the range skips was read
-        // (review RVQM V2 c): BLASTN refused a report that would find another query than the first.
-        (".1u qr | .2s qr xu yu", "00", "0!"),
-    ] {
-        let lookup = DisplayLookup::Lines;
-        assert_eq!(
-            described_over_batches(batches, (true, true), lookup),
-            wanted,
-            "{batches}"
-        );
-        assert_eq!(
-            described_over_batches(batches, (false, true), lookup),
-            by_batch,
-            "{batches}"
-        );
+    // The first lookup took the searched one, before a better one that the range skips was read (review
+    // RVQM V2 c): BLASTN refused a report that would find another query than the first.
+    let batches = ".1u qr | .2s qr xu yu";
+    for (ahead, wanted) in [(true, "00"), (false, "0!")] {
+        let shown = described_over_batches(batches, (ahead, true), DisplayLookup::Lines);
+        assert_eq!(shown, wanted, "{ahead}");
     }
     // Two types of the accession: NCBI's walk ends at either, by their memory addresses. The one that the
     // id's keys find, before one that it matches weakly, is written, as before (reviews RVQN N5, RVQO N9),

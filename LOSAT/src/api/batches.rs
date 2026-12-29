@@ -648,9 +648,8 @@ impl Batches<'_> {
         } else {
             match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_of(
-                    self.inputs.query,
-                    &self.skipped,
-                    range.clone(),
+                    (self.inputs.query, &self.skipped),
+                    (range.clone(), true),
                     first_searched,
                 )
             }) {

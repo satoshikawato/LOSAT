@@ -141,7 +141,7 @@ impl NamedIds {
         let lower = may_be_first(id);
         if of_query && !lower {
             self.upper.insert(key);
-            if !self.kept.holds(key) {
+            if !self.kept.has(key) {
                 return false;
             }
             let first = exact_handle_key(id).and_then(|handle| self.first.get(&handle));
@@ -154,7 +154,7 @@ impl NamedIds {
             Entry::Vacant(place) => {
                 place.insert(id.clone());
                 self.kept.insert(key);
-                lower && self.upper.holds(key)
+                lower && self.upper.has(key)
             }
             Entry::Occupied(first) => !handle_gives_back(id, first.get()),
         }
@@ -183,7 +183,7 @@ impl KeyBits {
         self.0[word] |= bit;
     }
 
-    fn holds(&self, key: u64) -> bool {
+    fn has(&self, key: u64) -> bool {
         let (word, bit) = Self::place(key);
         self.0.get(word).is_some_and(|held| held & bit != 0)
     }

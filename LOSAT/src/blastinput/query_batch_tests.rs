@@ -2643,7 +2643,11 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
                 for batch in batches.split(" | ") {
                     let of_batch = start..start + batch.split(' ').count();
                     let added = match whole {
-                        true => scopes.add_batch_of(&records, &skipped, of_batch.clone(), start),
+                        true => scopes.add_batch_of(
+                            (&records, &skipped),
+                            (of_batch.clone(), true),
+                            start,
+                        ),
                         false => scopes.add_batch(
                             &records[of_batch.clone()],
                             &skipped[of_batch.clone()],

@@ -3471,7 +3471,7 @@ impl QueryScopes {
     ) {
         let held = std::mem::take(&mut self.held);
         let refusal = self
-            .add_batch_of(input, skipped, batch, first_searched)
+            .add_batch_of((input, skipped), (batch, true), first_searched)
             .err();
         self.held = held;
         if let Some(repeats) = refusal
@@ -3600,27 +3600,16 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) -> anyhow::Result<()> {
-        self.add_input(
+        self.add_batch_of(
             (records, skipped),
             (0..records.len(), false),
             first_searched,
         )
     }
 
-    /// `add_batch` of the records `batch` of the input records `input`, of which the caller holds every
-    /// one that the batches before added (`skipped`: of each record of `input`).
+    /// `add_batch` of the records `batch` of the input records `input` (`skipped`: of each of them);
+    /// `whole`: the records before `batch` are those that the batches before added.
     pub(crate) fn add_batch_of(
-        &mut self,
-        input: &[FastaRecord],
-        skipped: &[bool],
-        batch: std::ops::Range<usize>,
-        first_searched: usize,
-    ) -> anyhow::Result<()> {
-        self.add_input((input, skipped), (batch, true), first_searched)
-    }
-
-    /// `add_batch` of the records `batch` of `input`; `whole`: `add_batch_of`'s.
-    fn add_input(
         &mut self,
         (input, skipped): (&[FastaRecord], &[bool]),
         (batch, whole): (std::ops::Range<usize>, bool),
@@ -5445,8 +5434,8 @@ fn read_batches(
         let mut refused = false;
         if let Some(scopes) = query_scopes.as_mut() {
             let batch = input_start..input_end;
-            if let Err(refusal) = scopes.add_batch_of(&input_records, &input.skipped, batch, start)
-            {
+            let records = (&input_records[..], &input.skipped[..]);
+            if let Err(refusal) = scopes.add_batch_of(records, (batch, true), start) {
                 refused = true;
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
                     xml_refusals.push((starts.len(), refusal));

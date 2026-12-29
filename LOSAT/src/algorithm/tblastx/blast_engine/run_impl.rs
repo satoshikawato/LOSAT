@@ -4909,7 +4909,8 @@ fn add_batch_to_scopes(
     let Some(scopes) = scopes.as_mut() else {
         return (None, false, None);
     };
-    let (added, shown) = ShownRefusal::split(scopes.add_batch_of(input, skipped, batch, start));
+    let (added, shown) =
+        ShownRefusal::split(scopes.add_batch_of((input, skipped), (batch, true), start));
     let refusal = added.err();
     let viewed = export
         && refusal

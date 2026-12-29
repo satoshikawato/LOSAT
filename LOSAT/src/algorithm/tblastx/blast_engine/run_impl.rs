@@ -5370,7 +5370,7 @@ fn tell_batch_reports(
     batch: std::ops::Range<usize>,
     ordered: &[super::TblastxHsp],
 ) -> Vec<u8> {
-    use crate::blastinput::query_batch::{header_ids, ToldLines, ToldResults};
+    use crate::blastinput::query_batch::ToldLines;
     let mut scopes = reports.query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut().filter(|scopes| scopes.follows_reports()) else {
         return Vec::new();
@@ -5392,14 +5392,11 @@ fn tell_batch_reports(
     };
     let titles = reports.titles.borrow();
     let database = matches!(subjects, ShownSubjects::Database { .. });
-    let told = ToldResults {
-        results: scopes.told_queries(queries, database.then_some(&*titles), lines),
-        ids: &header_ids(&titles),
-        prefetch: (
-            reports.prefetch_limit,
-            super::super::database::seq_aligns_of(ordered),
-        ),
-    };
+    let prefetch = (
+        reports.prefetch_limit,
+        super::super::database::seq_aligns_of(ordered),
+    );
+    let told = scopes.told_results(queries, database.then_some(&*titles), lines, prefetch);
     with_scope_asks(reports, subjects, orders, |asks| {
         asks.map_or_else(Vec::new, |asks| scopes.tell_reports(asks, &[told]))
     })

@@ -8,7 +8,7 @@ use crate::report::query_bioseq::HolderRecord;
 mod dust_binds;
 mod scope_feed;
 pub(crate) use dust_binds::{none_loaded, DustAsks, EarlierQuery};
-pub(crate) use scope_feed::{give_loaded, header_ids, ToldLines, ToldResults};
+pub(crate) use scope_feed::{give_loaded, ToldLines};
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
 /// set: blastn then uses `CBatchSizeMixer`, the other programs their default). `Err` is the

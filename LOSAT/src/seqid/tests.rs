@@ -2524,6 +2524,34 @@ fn matching_ids_are_the_less_specific_forms_ncbi_gives() {
     assert!(matching_ids(&ParsedSeqId::Gi(5)).is_empty());
 }
 
+// Of a query's accession without a version and a `-subject` record that has it with one, whose title
+// NCBI makes of its source (`IdScope::binds_query`): only such a pair has the run follow its reports.
+#[test]
+fn the_scope_tells_a_record_whose_title_may_bind_a_querys_accession_alone() {
+    use super::id_scope::{IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let binds = |query: &str, record: &str, titled: bool| {
+        let scope = IdScope::new();
+        let record = ids(record);
+        scope.add_record(&record, mark(b"MKW"), "subject");
+        scope.add_record(&ids(query), mark(b"MKV"), "query");
+        scope.binds_query([(&record[..], titled)])
+    };
+    let (alone, record) = ("gb|KCW99999|KCNB", "gb|KCW99999.1|KCNA");
+    assert!(binds(alone, record, false));
+    assert!(!binds(alone, record, true), "of a title of its own");
+    assert!(!binds("gb|KCW99999.1|", record, false), "a version");
+    assert!(!binds(alone, "gb|KCW99999|KCNA", false), "none in either");
+    assert!(!binds(alone, "gb|KCW88888.1|KCNA", false), "another");
+}
+
 /// The pairs of a query's and a `-subject`'s Seq-align ids that `-subject`'s remap takes for one
 /// sequence (`mapper_synonyms`: one handle, or one's handle among the other's matching ids), and
 /// pairs that `CSeq_id::Match`es but it does not (NCBI BLAST+ 2.17.0, BLASTX and TBLASTN

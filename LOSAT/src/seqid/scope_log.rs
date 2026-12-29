@@ -7,8 +7,9 @@
 //!   then the `-subject` records that a lookup resolved before (NCBI's scope has read those alone;
 //!   `report::db_subject::archive_listed`), then the others; in each, a Bioseq with the handle
 //!   itself, else NCBI's walk of the handles that the id matches weakly
-//!   (`relation::weak_match_choice_of`). Of several queries with one handle, one that a lookup
-//!   resolved before goes first, then the first added.
+//!   (`relation::weak_match_choice_of`). Of several with one handle, the first added: the reader
+//!   refuses a query that has an earlier one's id beside another, so that none of its repeats is
+//!   looked up before that one.
 //! - PEEK ([`ScopeLog::peek`]): the same answer, nothing kept.
 //! - SYNONYMS ([`ScopeLog::ask_synonyms`]), asked once a Bioseq: each handle that exists and that
 //!   an id of the Bioseq reverse-matches (the tree, the accession, the version or none, any name),
@@ -52,9 +53,11 @@ pub(crate) enum Taken {
     Sequence(u32),
 }
 
-/// What a scope holds of a database sequence that it loaded.
+/// What a scope holds of a database sequence that it loads.
 #[derive(Clone, Debug)]
 pub(crate) struct LoadedIds {
+    /// Whether the scope finds a query for its Seq-align id, so that it does not load it.
+    pub(crate) found: bool,
     /// Those of its Bioseq: of the definition line that has the Seq-id asked for.
     pub(crate) bioseq: Arc<BelievedIds>,
     /// Those of its other lines, which make their handles alone.
@@ -64,8 +67,11 @@ pub(crate) struct LoadedIds {
 impl From<Arc<BelievedIds>> for LoadedIds {
     /// Of a sequence of one definition line.
     fn from(bioseq: Arc<BelievedIds>) -> Self {
-        let other = Vec::new();
-        Self { bioseq, other }
+        Self {
+            found: false,
+            bioseq,
+            other: Vec::new(),
+        }
     }
 }
 
@@ -448,15 +454,10 @@ impl ScopeLog {
         }
     }
 
-    /// The first record of `source` with the handle `form`: one that a lookup resolved before.
+    /// The first record of `source` with the handle `form`.
     fn holder(&self, form: &[u8], source: Source) -> Option<usize> {
-        let mut holders =
-            (self.holders.get(form)?.iter().copied()).filter(|&at| source(&self.peers[at]));
-        let first = holders.next()?;
-        if self.peers[first].looked_up {
-            return Some(first);
-        }
-        Some((holders.find(|&at| self.peers[at].looked_up)).unwrap_or(first))
+        let mut holders = self.holders.get(form)?.iter().copied();
+        holders.find(|&at| source(&self.peers[at]))
     }
 
     /// The pick of a lookup of `id` (`form`: its handle) that nothing resolved.
@@ -690,7 +691,6 @@ impl ScopeLog {
                             .is_some_and(|other| id.reverse_matches(&other))
                     });
                 covered.map(|held| &held.form[..]).any(others)
-                    || id.nameless().is_some_and(|nameless| others(&nameless))
             })
     }
 

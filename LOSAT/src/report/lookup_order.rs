@@ -218,7 +218,7 @@ pub(crate) fn set_up<'i, N: Copy>(
     }
 }
 
-/// The ids of a database sequence by its ordinal id, as the scope has them once it is loaded.
+/// The ids of a database sequence by its ordinal id, as the scope has them where it loads it.
 pub(crate) type SequenceIds<'i> = dyn Fn(u32) -> Option<LoadedIds> + 'i;
 
 /// The reports of a run in one `-outfmt`, as they ask its scope batch by batch.
@@ -417,13 +417,8 @@ fn load(log: &mut ScopeLog, subject: Taken, ids: &SequenceIds<'_>) {
     if log.holds(subject) {
         return;
     }
-    if let Some(ids) = ids(ordinal) {
-        if !matches!(
-            log.peek(&ids.bioseq.best),
-            Some(Answer::Of(Taken::Query(_)))
-        ) {
-            log.load(subject, &ids);
-        }
+    if let Some(ids) = ids(ordinal).filter(|ids| !ids.found) {
+        log.load(subject, &ids);
     }
 }
 

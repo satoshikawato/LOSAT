@@ -2,9 +2,8 @@
 
 use super::super::{
     none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, ToldLines,
-    ToldResults,
 };
-use super::{header_ids, Headers};
+use super::Headers;
 use crate::algorithm::common::database::ReportedHeader;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::SequenceRange;
@@ -193,12 +192,7 @@ fn read(run: &Run<'_>) -> Read {
             alignments: 250,
             sorted: false,
         };
-        let results = scopes.told_queries(hits, (!run.subject).then_some(&headers), lines);
-        let told = ToldResults {
-            results,
-            ids: &header_ids(&headers),
-            prefetch: (None, 1),
-        };
+        let told = scopes.told_results(hits, (!run.subject).then_some(&headers), lines, (None, 1));
         warnings.extend(scopes.tell_reports(&asks, &[told]));
         start = end;
     }
@@ -656,7 +650,7 @@ fn a_query_that_a_report_found_as_its_record_is_read_as_itself_and_so_is_its_rep
 // not the record itself.
 #[test]
 fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
-    let run_of = |outfmt: i32, dust: bool, batch_size, second: &Case, third: usize, record: &Case| {
+    let run_of = |outfmt, dust, batch_size, second: &Case, third, record: &Case| {
         let queries = [
             titled("lcl|a", 70, &[0]),
             second.clone(),
@@ -698,4 +692,127 @@ fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
     assert_eq!(run(5, false, 1, &bare, &bare), repeats);
     let other = titled("gb|KCW99999.2|KCNB", 64, &[]);
     assert_eq!(run(6, true, 1, &masked, &other).1, Some(1));
+}
+
+/// `read` of a database run in outfmt 5 without DUST.
+fn read_database(batch_size: u32, queries: &[Case], subjects: &[Case]) -> Read {
+    read(&Run {
+        outfmts: &[5],
+        subject: false,
+        dust: false,
+        batch_size,
+        range: None,
+        queries,
+        subjects,
+    })
+}
+
+// The archive's list gives the accession alone to the record with a version listed before it (NCBI's
+// run of 2026-12-29: `h/lead153/ST3H/ws/x1.txt` A1 and A2): a later query of that accession alone is
+// that record, though it is itself a `-subject` record, listed after it; listed before it, it is
+// itself.
+#[test]
+fn a_query_that_is_a_record_is_another_where_the_archives_list_gave_its_id_away() {
+    let (first, alone) = (titled("lcl|a", 70, &[]), titled("gb|KCW99999|", 60, &[]));
+    let versioned = titled("gb|KCW99999.1|", 65, &[]);
+    let refused = |subjects: [&Case; 2]| {
+        let found = read(&Run {
+            outfmts: &[11],
+            subject: true,
+            dust: true,
+            batch_size: 1,
+            range: None,
+            queries: &[first.clone(), alone.clone()],
+            subjects: &subjects.map(Case::clone),
+        });
+        found.refused.map(|(batch, _)| batch.start)
+    };
+    assert_eq!(refused([&versioned, &alone]), Some(1));
+    assert_eq!(refused([&alone, &versioned]), None);
+}
+
+// A database sequence that the scope finds as a query is not loaded, whether or not the log holds
+// that query: its other ids make no handle, here that of `gb|X|` for the synonyms of the untitled
+// `gb|X.1|KCNA`. Loaded for another query's hit, it makes it (x1.txt M21 and M21c; TBLASTX).
+#[test]
+fn a_sequence_that_is_found_as_a_query_makes_no_handle() {
+    let sequence = titled("gb|KCW88888.1||gb|KCW55555|", 60, &[]);
+    let read_after = |first: &str| {
+        let queries = [
+            titled(first, 60, &[0]),
+            untitled("gb|KCW99999.1|KCNA", 55, &[]),
+            titled("gb|KCW99999|", 50, &[]),
+        ];
+        let found = read_database(1, &queries, std::slice::from_ref(&sequence));
+        assert_eq!(found.refused, None, "{first}");
+        found.queries
+    };
+    assert_eq!(read_after("gb|KCW88888.1|"), [0, 1, 2]);
+    assert_eq!(read_after("gb|KCW88888.1|KCNB"), [0, 1, 2]);
+    assert_eq!(read_after("lcl|a"), [0, 1, 1]);
+}
+
+// The first hit's sequence `gb|Y.1|KCNA` is found as the query `gb||KCNA` by the name alone, no
+// record of a shared accession: the title of its hit asks for that query's synonyms before the
+// query between them is titled (x1.txt N18; N18c with a sequence of another name).
+#[test]
+fn a_sequence_found_by_a_name_alone_titles_its_query() {
+    let queries = [
+        titled("lcl|z", 60, &[0]),
+        untitled("ref|NP_000111.1|NMA", 55, &[]),
+        untitled("gb||KCNA|ref|NP_000111.1|NMB", 52, &[]),
+        titled("ref|NP_000111.1|", 40, &[]),
+    ];
+    let read_beside = |sequence: &str| {
+        let found = read_database(150, &queries, &[titled(sequence, 70, &[])]);
+        assert_eq!(found.refused, None, "{sequence}");
+        found.queries
+    };
+    assert_eq!(read_beside("gb|KCW88888.1|KCNA"), [0, 1, 2, 2]);
+    assert_eq!(read_beside("gb|KCW88888.1|KCNX"), [0, 1, 2, 1]);
+}
+
+// In outfmt 5 the log of a database search follows the accessions that two queries share from the
+// first batch on: the sequence that it loads there holds its id (x2.txt M39b: NCBI writes this line;
+// LOSAT's check of the first report refuses the run, `report::query_bioseq::check`).
+#[test]
+fn a_sequence_loaded_before_the_accessions_second_query_holds_its_id() {
+    let own = titled("gb|KCW99999.1|KCNB", 50, &[]);
+    let queries = [
+        titled("lcl|a", 60, &[0]),
+        untitled("gb|KCW99999.1|KCNA", 55, &[]),
+        own.clone(),
+    ];
+    let found = read_database(1, &queries, &[own]);
+    assert_eq!((found.queries, found.refused), (vec![0, 1, 2], None));
+    let line = "Warning: (1202.17) [tblastx] Seq-id synonyms: Bioseq[gb|KCW99999.1|KCNA]: id \
+        gb|KCW99999.1|KCNB is resolved to another Bioseq[gb|KCW99999.1|KCNB]\n";
+    assert_eq!(found.warnings, line);
+}
+
+// The ids of a sequence of two definition lines: its Bioseq has those of the line of its Seq-align
+// id (x2.txt M45b: `another Bioseq[gb|X.1|KCNB]`), the others make their handles alone.
+#[test]
+fn a_sequences_bioseq_has_the_ids_of_one_definition_line() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let ids_of = |ids: &str| {
+        let records = records(
+            &[titled(ids, 40, &[])],
+            crate::blastinput::fasta_reader::ReaderConfig::query("BLASTN", false, false),
+            None,
+        );
+        records[0].believed().unwrap().ids.clone()
+    };
+    let (first, second) = (ids_of("gb|KCW99999.1|KCNB"), ids_of("gb|KCW88888.1|"));
+    let line = |ids: &Vec<crate::seqid::ParsedSeqId>| BlastDefline {
+        ids: ids.clone(),
+        ..BlastDefline::default()
+    };
+    let set = DeflineSet {
+        deflines: vec![line(&first), line(&second)],
+        ..DeflineSet::default()
+    };
+    let subject = ParsedSubject::new(set).unwrap();
+    let loaded = super::sequence_ids(&subject, false);
+    assert_eq!((&loaded.bioseq.ids, &loaded.other), (&first, &second));
 }

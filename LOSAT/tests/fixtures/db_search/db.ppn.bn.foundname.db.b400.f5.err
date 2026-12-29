@@ -1,0 +1,4 @@
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[gb||KCNA | ref|NP_000111.1|NMB]: id ref|NP_000111.1|NMA is resolved to another Bioseq[ref|NP_000111.1|NMA]
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[ref|NP_000111.1|NMA]: id ref|NP_000111.1| is resolved to another Bioseq[gb||KCNA | ref|NP_000111.1|NMB]
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[ref|NP_000111.1|NMA]: id ref|NP_000111.1|NMB is resolved to another Bioseq[gb||KCNA | ref|NP_000111.1|NMB]
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[ref|NP_000111.1|NMA]: id ref|NP_000111.1| is resolved to another Bioseq[gb||KCNA | ref|NP_000111.1|NMB]

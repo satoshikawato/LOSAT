@@ -1,6 +1,6 @@
 use super::super::{
     none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, RepeatQuery,
-    ToldLines, ToldResults,
+    ToldLines,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
@@ -96,11 +96,7 @@ fn read_beside(
                 sorted: false,
             };
             let queries = before.map(|query| (query, hits[query].to_vec()));
-            let told = ToldResults {
-                results: scopes.told_queries(queries, None, lines),
-                ids: &|_| None,
-                prefetch: (None, 1),
-            };
+            let told = scopes.told_results(queries, None, lines, (None, 1));
             warnings.extend(scopes.tell_reports(&asks, &[told]));
         }
         letters.extend(scopes.count_dusted(&mut count, &asks, |count, scopes| {

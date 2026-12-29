@@ -264,6 +264,23 @@ fn cut_joined_and_unsure_hits_ask_what_their_reports_do() {
         let best = believed(id).best.clone();
         assert_eq!(log.look_up(&best), Some(Answer::Untold), "{id}");
     }
+
+    // So do two hits that `-sorthits` may write in another order; one alone has no other.
+    let sorted = |hits: Vec<Hit>| {
+        let call = CallShape {
+            sorted: true,
+            ..CLI
+        };
+        let mut log = log_of(true);
+        let mut reports = Reports::of(Lookups::of(0, call));
+        let results = [result(0, 0, false, hits)];
+        reports.report(&mut log, &results, &no_ids, (Some(1), 4));
+        log.look_up(&believed("gb|KCW91030.1|").best)
+    };
+    let bound = Some(Answer::Of(Taken::Record(0)));
+    assert_eq!(sorted(vec![hit(0, true)]), bound);
+    let two = vec![hit(0, true), hit(1, true)];
+    assert_eq!(sorted(two), Some(Answer::Untold));
 }
 
 // Two formats of a call ask alike, or not: each order once.

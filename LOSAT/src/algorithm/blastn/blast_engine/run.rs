@@ -9810,7 +9810,7 @@ fn tell_batch_reports(
     asks: Option<&crate::blastinput::query_batch::DustAsks<'_>>,
     (start, hit_lists, lengths): (usize, &[Option<BlastnHitList>], &[usize]),
 ) -> Vec<u8> {
-    use crate::blastinput::query_batch::{header_ids, ToldLines, ToldResults};
+    use crate::blastinput::query_batch::ToldLines;
     let (Some(scopes), Some(asks)) = (scopes.filter(|scopes| scopes.follows_reports()), asks)
     else {
         return Vec::new();
@@ -9835,14 +9835,11 @@ fn tell_batch_reports(
         alignments: args.report_counts.num_alignments,
         sorted: args.formatting.report_sort().sorts_hits(),
     };
-    let told = ToldResults {
-        results: scopes.told_queries(queries, (!records).then_some(titles), lines),
-        ids: &header_ids(titles),
-        prefetch: (
-            crate::algorithm::common::database::prefetch_seqs_limit(),
-            database::seq_aligns_of(&hit_lists, !args.ungapped),
-        ),
-    };
+    let prefetch = (
+        crate::algorithm::common::database::prefetch_seqs_limit(),
+        database::seq_aligns_of(&hit_lists, !args.ungapped),
+    );
+    let told = scopes.told_results(queries, (!records).then_some(titles), lines, prefetch);
     scopes.tell_reports(asks, &[told])
 }
 

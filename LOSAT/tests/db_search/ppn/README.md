@@ -196,3 +196,12 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   (`qn_subcopyalias.fna`) `lcl|a`, 360 random bases, `gb|KCW91013.2|KCNB`, its first 150 and twenty-four `AT` with 120 more, which
   is the one record of `sn_subcopyalias.fna`, and `gb|KCW91013.2|`, 60 random bases and `lcl|a`'s first 180; `subcopynt`
   (`qn_subcopynt.fna`, `sn_subcopynt.fna`) without the title and the `AT` of that record.
+- Added 2026-12-29 (review RVS3 item 4; random letters, Python `random.Random('ST3H found')`), the database `found`
+  (`found.fna`, NCBI BLAST+ 2.17.0 `makeblastdb -in found.fna -dbtype nucl -parse_seqids -blastdb_version 4 -title "ppn
+  found" -out found`): `gb|KCW88888.1|` with a second definition line `gb|KCW77777|`, `gb|KCW91004|` and
+  `gb|KCW66666.1|KCNA`. `foundown` (`qn_foundown.fna`) the first sequence itself, `gb|KCW99999.1|KCNA` without a title and
+  `gb|KCW99999|`, of other letters; `founddust` (`qn_founddust.fna`) the first sequence itself, `gb|KCW91004.1|` and
+  `gb|KCW91004.2|`, the first and the last 90 bases of the second sequence, each with twenty-four `AT`; `foundownctl` and
+  `founddustctl` with `lcl|z` as the first Seq-id. `foundname` (`qn_foundname.fna`) `lcl|z`, the third sequence's letters, then
+  `ref|NP_000111.1|NMA` and `gb||KCNA|ref|NP_000111.1|NMB` without titles, and `ref|NP_000111.1|`, of other letters.
+  `dustweaktwo` (`qn_dustweaktwo.fna`) `dustweak` with `ref|NP_000111.1|` before the first record's id.

@@ -223,6 +223,7 @@ fn a_sequence_is_found_last_and_a_title_made_binds_the_synonyms() {
     // The ids of another definition line exist, and are none of its Bioseq's.
     let mut merged = beside("lcl|s", "gb|KCW99999.2|");
     let ids = LoadedIds {
+        found: false,
         bioseq: believed("gb|KCW88888.1|"),
         other: believed(named).ids.clone(),
     };

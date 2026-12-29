@@ -110,10 +110,9 @@ struct JoinedQueries {
     /// What the reports show of a found query's record beside its Seq-ids.
     record_shown: RecordParts,
     /// `ids_shown`, `record_shown` of the reports but SAM and the organism report
-    /// ([`SpanHolders::shown_as_earlier`]), and whether SAM is one.
+    /// ([`SpanHolders::shown_as_earlier`]).
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
-    sam: bool,
 }
 
 /// A lookup of a reported id among the queries of a span ([`FoundShown::span_holder`]): what their
@@ -1557,10 +1556,8 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
-        self.joined.sam = false;
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
-            self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
             let beside = || {
                 (writers.writers.iter())
                     .filter(|writer| !writer.is_sam() && !writer.leaves_queries_out())
@@ -2470,8 +2467,9 @@ impl SpanHolders {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1050
     /// The earlier query that NCBI reads the query `holder` as, where the scope finds that query's
     /// own Bioseq for a reported id and the reports show nothing by which the two differ. SAM looks
-    /// the Bioseq found up again, by the accession with its version: where that is the query's
-    /// Seq-loc id, what it finds is the earlier query itself. The organism report leaves a query out.
+    /// the Bioseq found up again, by the accession with its version: that is the query's Seq-loc id
+    /// (a synonym, by which DUST bound it, is no GI), so that it finds the earlier query itself. The
+    /// organism report leaves a query out.
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,
@@ -2485,12 +2483,9 @@ impl SpanHolders {
         let earlier = joined.queries[at.ok()?].1;
         let record = |holder| holder_record(holder, self.first, record, skipped);
         let (query, first) = (record(holder)?, record(earlier)?);
-        let own = query.own_ids()?;
-        let named = super::db_subject::forced_accession(&own.best, &own.ids);
         let alike = accessions_of(query) == accessions_of(first)
             && !joined.ids_beside_sam
-            && joined.shown_beside_sam.within(query.own_like(first))
-            && (!joined.sam || *named == own.best);
+            && joined.shown_beside_sam.within(query.own_like(first));
         alike.then_some(earlier)
     }
 

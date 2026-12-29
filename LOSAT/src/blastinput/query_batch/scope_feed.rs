@@ -37,9 +37,10 @@ use super::dust_binds::{DustAsks, EarlierQuery};
 use super::{QueryScopeSpan, QueryScopes};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::report::lookup_order::{Hit, QueryResult, Reports, SequenceIds};
+use crate::report::lookup_order::{Hit, QueryResult, Reports};
 use crate::report::query_bioseq::{Described, HolderRecord};
 use crate::seqid::mask_handle::compact_handle_key_into;
+use crate::seqid::relation::FindsAtPrefetch;
 use crate::seqid::scope_log::{
     form_of, link_key, link_parts, links_of, AccessionKey, Answer, LoadedIds, ScopeLog, Taken,
 };
@@ -78,11 +79,11 @@ impl LogFeed {
 }
 
 /// The results of a batch, or of one round of it, as its reports have them
-/// ([`QueryScopes::tell_reports`]).
-pub(crate) struct ToldResults<'t> {
+/// ([`QueryScopes::told_results`], for [`QueryScopes::tell_reports`]).
+pub(crate) struct ToldResults {
     pub(crate) results: Vec<ToldQuery>,
-    /// The ids of a hit's database sequence by its ordinal id (`BelievedIds::of_sequence`).
-    pub(crate) ids: &'t SequenceIds<'t>,
+    /// The ids of the database sequences of the hits that the log follows, by ordinal id.
+    pub(crate) ids: FxHashMap<u32, LoadedIds>,
     /// The run's `PRE_FETCH_SEQS_LIMIT` and the Seq-aligns of the results, which decide whether
     /// they are prefetched.
     pub(crate) prefetch: (Option<i32>, usize),
@@ -137,8 +138,9 @@ fn sequence_of(
     }
 }
 
-/// The ids of the sequence `subject` as a scope that loaded it has them.
-fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject) -> LoadedIds {
+/// The ids of the sequence `subject` as a scope that loads it has them (`found`: that finds a query
+/// for it).
+fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject, found: bool) -> LoadedIds {
     let line = &subject.bioseq_defline().ids;
     let mut other = Vec::new();
     for (at, defline) in subject.deflines().iter().enumerate() {
@@ -148,14 +150,10 @@ fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject) -> LoadedIds
     }
     let bioseq = BelievedIds::of_sequence(line.clone(), subject.alignment_id().clone());
     LoadedIds {
+        found,
         bioseq: Arc::new(bioseq),
         other,
     }
-}
-
-/// `SequenceIds` of the sequences `headers`.
-pub(crate) fn header_ids(headers: &Headers) -> impl Fn(u32) -> Option<LoadedIds> + '_ {
-    |ordinal| sequence_of(headers, ordinal).map(sequence_ids)
 }
 
 /// `DustAsks::loaded` of the sequences `headers`: one that the reports of `seen` found as a query is
@@ -576,23 +574,34 @@ impl QueryScopes {
 
     /// The results `queries`, each searched query of the batch added last with its hits in the
     /// reports' order, the ordinal ids of the database sequences `headers`, or the subject indices of
-    /// the `-subject` records (`None`), for [`Self::tell_reports`].
-    pub(crate) fn told_queries(
+    /// the `-subject` records (`None`), for [`Self::tell_reports`]. `prefetch`:
+    /// [`ToldResults::prefetch`].
+    pub(crate) fn told_results(
         &self,
         queries: impl Iterator<Item = (usize, Vec<u32>)>,
         headers: Option<&Headers>,
         lines: ToldLines,
-    ) -> Vec<ToldQuery> {
+        prefetch: (Option<i32>, usize),
+    ) -> ToldResults {
+        let mut ids = FxHashMap::default();
         let told = |(query, subjects): (usize, Vec<u32>)| {
             let hits = subjects.iter().enumerate().filter_map(|(rank, &subject)| {
                 let (taken, follows) = match headers {
                     Some(headers) => {
                         let taken = Taken::Sequence(subject);
-                        let lines = sequence_of(headers, subject)?.deflines().iter();
-                        (
-                            taken,
-                            self.follows_hit(taken, lines.flat_map(|line| &line.ids)),
-                        )
+                        let sequence = sequence_of(headers, subject)?;
+                        let of_lines = sequence.deflines().iter().flat_map(|line| &line.ids);
+                        let follows = self.follows_hit(taken, of_lines);
+                        if follows {
+                            // The log may not hold the query that the scope finds for it.
+                            let finds = |queries: FindsAtPrefetch<'_>| {
+                                queries.finds(sequence.reported_keys())
+                            };
+                            ids.entry(subject).or_insert_with(|| {
+                                sequence_ids(sequence, self.at_prefetch(query).is_some_and(finds))
+                            });
+                        }
+                        (taken, follows)
                     }
                     None => {
                         let taken = Taken::Record(subject);
@@ -607,7 +616,12 @@ impl QueryScopes {
                 hits: hits.collect(),
             }
         };
-        queries.map(told).collect()
+        let results = queries.map(told).collect();
+        ToldResults {
+            results,
+            ids,
+            prefetch,
+        }
     }
 
     /// Whether the log follows the hit `subject`, of a database sequence with the ids `ids`.
@@ -625,11 +639,7 @@ impl QueryScopes {
     /// Tells the scope's log what the reports of the batch added last asked, whose results are
     /// `told` (one after the other of its rounds): the reader of the next batch reads by it. The
     /// warnings that NCBI's scope writes while they ask for synonyms.
-    pub(crate) fn tell_reports(
-        &mut self,
-        asks: &DustAsks<'_>,
-        told: &[ToldResults<'_>],
-    ) -> Vec<u8> {
+    pub(crate) fn tell_reports(&mut self, asks: &DustAsks<'_>, told: &[ToldResults]) -> Vec<u8> {
         if !self.follows_reports() {
             return Vec::new();
         }
@@ -649,7 +659,8 @@ impl QueryScopes {
         let feed = self.log_feed.as_deref_mut().expect("tested above");
         let tell = |reports: &mut Reports, log: &mut ScopeLog| {
             for (told, results) in told.iter().zip(&results) {
-                reports.report(log, results, told.ids, told.prefetch);
+                let ids = |ordinal| told.ids.get(&ordinal).cloned();
+                reports.report(log, results, &ids, told.prefetch);
             }
         };
         let before = (feed.reports.len() > 1).then(|| log.clone());

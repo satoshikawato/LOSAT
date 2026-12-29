@@ -7,6 +7,7 @@ import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
+import { Candidates } from './application/candidates';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
@@ -54,8 +55,10 @@ export interface App {
   readonly subjectDatabase: SubjectDatabase;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
-  /** The FASTA files of the letters of hits: "Download" in the Descriptions and the Alignments (application/sequence-files.ts). */
+  /** The FASTA files of HSPs: "Download" in the Descriptions and the Alignments, and the candidates' (application/sequence-files.ts). */
   readonly sequenceFiles: SequenceFiles;
+  /** HSPs collected from the results of completed runs (application/candidates.ts). */
+  readonly candidates: Candidates;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
@@ -206,15 +209,22 @@ export function createApp(options: AppOptions = {}): App {
       lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
       data,
     },
+    data,
     downloader,
   });
+  const candidates = new Candidates({ runs: coordinator.state, files: sequenceFiles, now: () => Date.now() });
   const attention = new Attention({
     page: browserPage,
     runs: coordinator.state,
     draft: draft.state,
     tools,
+    candidates: candidates.state,
     probe: () => data.storageInfo(),
-    checkStored: () => data.checkStoredResults(),
+    checkStored: async () => {
+      const check = await data.checkStoredResults();
+      candidates.resultsLost(check);
+      return check;
+    },
     now: () => Date.now(),
   });
   // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
@@ -254,6 +264,7 @@ export function createApp(options: AppOptions = {}): App {
     subjectDatabase,
     results,
     sequenceFiles,
+    candidates,
     attention,
     availability,
     selfTest,

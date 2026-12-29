@@ -1,0 +1,76 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: r
+           6 sequences; 1,500 total letters
+
+
+
+Query= AAA00001 badÅtitle
+
+Length=110
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 rec0                                                       231     2e-82
+fill0 filler0                                                         213     2e-75
+AAA00001 Unknown                                                      201     1e-70
+fill1 filler1                                                         171     7e-59
+AAA00001.2 rec2                                                       152     2e-51
+fill2 filler2                                                         144     2e-48
+
+
+
+AAA00001    1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+AAA00001.1  1    ............................................................  60
+fill0       1    ........D.V.................................C......V........  60
+AAA00001    1    ............................................................  60
+fill1       141  .PM...V....H....A.DS......FW........A.....V......P...Q.PPTI.  200
+AAA00001.2  141  ...Q....Y.R..Q.P........E.RI....P.......P.P.NV........SP.K.A  200
+fill2       8           .......VA.D.P...KCN.G..NH.....R...F.S..HK.A..V.......  60
+
+AAA00001    61   ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  110
+AAA00001.1  61   ..................................................  110
+fill0       61   .....K..H.L.......................................  110
+AAA00001    61   ..................................................  110
+fill1       201  ..F..N..................Y......E.....I..........Q.  250
+AAA00001.2  201  .....E.NI..M....T.YCT.L..............L..A..L.H..    248
+fill2       61   NAH....Y..QV..........R..Y..K...K..H........P.G...  110
+
+
+Lambda      K        H        a         alpha
+   0.326    0.136    0.495    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 107406
+
+
+  Database: r
+    Posted date:  Dec 28, 2026  12:55 AM
+  Number of letters in database: 1,500
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

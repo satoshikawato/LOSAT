@@ -31,6 +31,9 @@ test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the 
   // "Run LOSAT" opens the results page of the run: its status, then its results and, in the
   // Outputs view, the outputs as written.
   await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+  // The page's first search loads and compiles the engine: on a busy CI machine Firefox still showed "Preparing" after
+  // the 5 s that a check has by default, so the run's end has its own wait.
+  await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
   await page.getByTestId('results-view-outputs').click();
   // The run's own format (0) first, then another that the run stored.

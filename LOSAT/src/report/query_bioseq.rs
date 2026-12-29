@@ -3319,6 +3319,17 @@ impl FoundWriter<'_> {
         !matches!(self, FoundWriter::Annots)
     }
 
+    /// The run's first searched query at whose report the writer looks the Seq-align id of a `-subject`
+    /// record up that the query `reported` reports first ([`Self::looks_seq_align_id_up`]): the archive
+    /// looks every record up at the run's first batch, reported there or not.
+    fn first_own_lookup(&self, reported: usize) -> Option<usize> {
+        let first = match self {
+            FoundWriter::SubjectArchive => 0,
+            _ => reported,
+        };
+        self.looks_seq_align_id_up().then_some(first)
+    }
+
     /// How the report looks a reported sequence's display id up, apart from its Seq-align id: the
     /// one answer to "does this writer look the id up, and when" (when first in the run:
     /// [`FirstReports`]). The programs that note the lookups of a `-subject` run
@@ -6037,13 +6048,10 @@ fn check_twin(
 ) -> anyhow::Result<()> {
     let keys = subject.reported_keys();
     let first = seen.first_report(keys, query);
-    // The archive looks every record up at the run's first batch, reported there or not.
     let takes_other = |writer: &FoundWriter<'_>| {
-        let at = match writer {
-            FoundWriter::SubjectArchive => 0,
-            _ => first,
-        };
-        writer.looks_seq_align_id_up() && scopes.taken_at(at, &keys.own, &keys.weak) == Some(true)
+        writer.first_own_lookup(first).is_some_and(|first| {
+            scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
+        })
     };
     if (run.writers).is_some_and(|writers| writers.writers.iter().any(takes_other)) {
         return Err(named.generated_refusal(subject, program, ""));
@@ -6165,7 +6173,6 @@ pub(crate) fn check_replaced_queries<'s>(
     if start == 0 {
         return Ok(());
     }
-    let looks_own_up = (writers.writers.iter()).any(FoundWriter::looks_seq_align_id_up);
     let records: Vec<_> = records.into_iter().collect();
     let unread = other_molecule.is_some_and(|has_letters| {
         writers.shows_rows_alone() && unread_in_place(start, &records, run, (has_rows, has_letters))
@@ -6184,7 +6191,11 @@ pub(crate) fn check_replaced_queries<'s>(
         };
         let own = || {
             let id = subject.alignment_id();
-            (reports.reported(keys)).is_some_and(|first| replaced(first, &keys.own, &keys.weak, id))
+            (reports.reported(keys)).is_some_and(|first| {
+                let lookups = writers.writers.iter();
+                let mut lookups = lookups.filter_map(|writer| writer.first_own_lookup(first));
+                lookups.any(|first| replaced(first, &keys.own, &keys.weak, id))
+            })
         };
         let display = |lookup: DisplayLookup| {
             let first = reports.described(keys, start, lookup).possible;
@@ -6195,7 +6206,7 @@ pub(crate) fn check_replaced_queries<'s>(
                     DisplayLookup::Rows => matches!(subject.sam_lookup(), SamLookup::Display),
                 }
         };
-        if looks_own_up && !unread && own()
+        if !unread && own()
             || writers.display_lookups().any(display)
                 && (twin || scopes.of_query(start).found(keys).is_none())
         {

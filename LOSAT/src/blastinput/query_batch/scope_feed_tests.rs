@@ -648,3 +648,48 @@ fn a_query_that_a_report_found_as_its_record_is_read_as_itself_and_so_is_its_rep
         assert_eq!(run(&queries, &[named(60)]), [read.clone(), read]);
     }
 }
+
+// Review RVS3 N1 (h11 P1 to P5, h12 R1 and R3): a report looks up a record that query 2 is, whose
+// synonyms DUST or its title then asks: a later query of the accession alone is that record, so a
+// repeat of query 2, whatever its own letters, in a later batch as in query 2's. Where query 2 is
+// not the record itself it is refused.
+#[test]
+fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
+    let run = |outfmt: i32, dust: bool, batch_size: u32, second: &Case, record: &Case| {
+        let queries = [
+            titled("lcl|a", 70, &[0]),
+            second.clone(),
+            titled("gb|KCW99999.2|", 90, &[0]),
+            titled("gb|KCW99999.2|KCNA", 50, &[]),
+            titled("gb|KCW99999.2|", 40, &[]),
+        ];
+        let found = read(&Run {
+            outfmts: &[outfmt],
+            subject: true,
+            dust,
+            batch_size,
+            range: None,
+            queries: &queries,
+            subjects: std::slice::from_ref(record),
+        });
+        (found.queries, found.refused.map(|(batch, _)| batch.start))
+    };
+    let masked = Case {
+        masked: true,
+        ..titled("gb|KCW99999.2|KCNB", 60, &[])
+    };
+    // Its synonyms are all the names of the accession and version.
+    let repeats = (vec![0, 1, 1, 3, 1], None);
+    for outfmt in [6, 5, 17, 0, 15] {
+        for batch_size in [1, 70] {
+            let found = run(outfmt, true, batch_size, &masked, &masked);
+            assert_eq!(found, repeats, "{outfmt} {batch_size}");
+        }
+    }
+    let plain = titled("gb|KCW99999.2|KCNB", 60, &[]);
+    assert_eq!(run(6, true, 1, &plain, &plain), (vec![0, 1, 2, 3, 2], None));
+    let bare = untitled("gb|KCW99999.2|KCNB", 60, &[0]);
+    assert_eq!(run(5, false, 1, &bare, &bare), repeats);
+    let other = titled("gb|KCW99999.2|KCNB", 64, &[]);
+    assert_eq!(run(6, true, 1, &masked, &other).1, Some(1));
+}

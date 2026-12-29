@@ -212,9 +212,9 @@ pub(crate) struct ScopeLog {
     binds: bool,
     /// The queries of the finds told ([`Self::tell`]) that the log did not hold then.
     told_queries: Vec<usize>,
-    /// The queries that the readers read as themselves though the scope has them as another record of
-    /// the same contents, each with that record ([`Self::note_copy`]).
-    copies: FxHashMap<usize, Taken>,
+    /// The records of another kind that the scope has for a query of the same contents, each with the
+    /// first such query, which the readers read as itself ([`Self::note_copy`]).
+    copies: FxHashMap<Taken, usize>,
     /// The queries whose synonyms are, or may be, asked after the batch ([`Self::defer`]), each with
     /// the record that its lookup took.
     deferred: Vec<(Option<usize>, Taken)>,
@@ -598,14 +598,18 @@ impl ScopeLog {
     }
 
     /// The query `query` is read as itself, though its lookup took the record `taken`: one of the
-    /// same ids, title and letters. So is each later query that repeats it and finds that record.
+    /// same ids, title and letters. Each later query that finds that record is a repeat of it.
     pub(crate) fn note_copy(&mut self, query: usize, taken: Taken) {
-        self.copies.insert(query, taken);
+        self.copies.entry(taken).or_insert(query);
     }
 
-    /// The record that was taken for the query `query` of [`Self::note_copy`].
-    pub(crate) fn copy_of(&self, query: usize) -> Option<Taken> {
-        self.copies.get(&query).copied()
+    /// The query that the readers read for the record `taken`: itself, or the first of
+    /// [`Self::note_copy`].
+    pub(crate) fn read_as(&self, taken: Taken) -> Option<usize> {
+        match taken {
+            Taken::Query(query) => Some(query),
+            _ => self.copies.get(&taken).copied(),
+        }
     }
 
     /// The queries of the finds told since the last call that the log did not hold: their ids are
@@ -900,9 +904,8 @@ impl ScopeLog {
             self.holds_back_versionless
                 && AccessionForm::of(form).is_some_and(|form| form.is_versionless())
         };
-        let told = held.told || held.beyond && !held_back();
         match held.answer {
-            Answer::Of(Taken::Query(query)) if told => Some(query),
+            Answer::Of(taken) if held.told || held.beyond && !held_back() => self.read_as(taken),
             _ => None,
         }
     }

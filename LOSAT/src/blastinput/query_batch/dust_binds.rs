@@ -831,46 +831,38 @@ impl QueryScopes {
                 walked.untold.get_or_insert((peer.place, false));
             }
             let own_record = own == before + peer.place;
-            let taken = match taken {
-                // Else a query that is not at hand, which this one repeats by an id of no
-                // accession.
-                Some(Answer::Of(Taken::Query(record)))
-                    if log.ids_of(Taken::Query(own)).is_some() =>
-                {
-                    Taken::Query(record)
+            // The record that the scope has, and the query that it is.
+            let (taken, record) = match taken {
+                Some(Answer::Of(taken)) if log.read_as(taken).is_some() => {
+                    let record = log.read_as(taken).unwrap_or(own);
+                    // Else a query that is not at hand, which this one repeats by an id of no
+                    // accession.
+                    match log.ids_of(Taken::Query(own)).is_some() {
+                        true => (taken, record),
+                        false => (Taken::Query(own), own),
+                    }
                 }
-                Some(Answer::Of(taken @ (Taken::Record(_) | Taken::Sequence(_))))
+                Some(Answer::Of(taken))
                     if own_record && Self::is_record(log, taken, &records[peer.place]) =>
                 {
                     log.note_copy(own, taken);
-                    taken
+                    (taken, own)
                 }
-                // Its synonyms were asked for there.
-                Some(Answer::Of(taken)) if !own_record && log.copy_of(own) == Some(taken) => {
-                    return Dusted::No;
-                }
-                Some(
-                    untold @ (Answer::Of(Taken::Record(_) | Taken::Sequence(_)) | Answer::Untold),
-                ) => {
+                Some(untold) => {
                     let of_record = matches!(untold, Answer::Of(Taken::Record(_)));
                     walked.untold.get_or_insert((peer.place, of_record));
-                    Taken::Query(own)
+                    (Taken::Query(own), own)
                 }
-                _ => Taken::Query(own),
+                None => (Taken::Query(own), own),
             };
-            let (record, letters) = match taken {
-                Taken::Query(record) => {
-                    if record != own {
-                        walked.changed.push((peer.place, record));
-                    }
-                    // An earlier batch's record: its synonyms were asked for there.
-                    let Some(place) = record.checked_sub(before) else {
-                        return Dusted::No;
-                    };
-                    (record, records[place].seq())
-                }
-                _ => (own, records[peer.place].seq()),
+            if record != own {
+                walked.changed.push((peer.place, record));
+            }
+            // An earlier batch's record: its synonyms were asked for there.
+            let Some(place) = record.checked_sub(before) else {
+                return Dusted::No;
             };
+            let letters = records[place].seq();
             let Some(masks) = asks.masks else {
                 return Dusted::No;
             };

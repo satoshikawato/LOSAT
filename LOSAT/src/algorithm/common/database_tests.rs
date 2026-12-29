@@ -439,6 +439,60 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     assert!(table.runs_at(None, usize::MAX) && seq_annot.runs_at(Some(i32::MAX), usize::MAX));
 }
 
+// Line DBID hlb-mix5-scope: a call of several formats walks the loads of the first that reads the
+// subjects, and asks the stop of the first that prefetches where the call's first does not (at the
+// limit `INT_MAX` outfmt 8 after an archive).
+#[test]
+fn a_calls_loads_and_later_stop_are_of_its_formats() {
+    let of = |outfmts: &[i32]| -> Vec<PrefetchFormat> {
+        outfmts
+            .iter()
+            .map(|&outfmt| PrefetchFormat::of(outfmt, false))
+            .collect()
+    };
+    for (outfmts, loads, later, unlimited) in [
+        (&[8, 6, 0][..], 1, Some(6), None),
+        (&[11, 8, 5], 2, Some(5), Some(8)),
+        (&[11, 8], 0, None, Some(8)),
+        (&[6, 8], 0, None, None),
+        (&[6], 0, None, None),
+        (&[], 0, None, None),
+    ] {
+        assert_eq!(
+            FormatBatches::loads_index(of(outfmts)),
+            loads,
+            "{outfmts:?}"
+        );
+        for (limit, expected) in [(None, later), (Some(1), later), (Some(i32::MAX), unlimited)] {
+            let found = FormatBatches::later_prefetch(of(outfmts), limit);
+            assert_eq!(
+                found.map(PrefetchFormat::outfmt),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
+    // Outfmt 5 keeps one scope for the run; beside it a format that reads or prefetches the
+    // subjects reads them in another (outfmt 8 at the limit `INT_MAX` alone, the archive never).
+    for (outfmts, apart, unlimited) in [
+        (&[5, 6][..], true, true),
+        (&[17, 8, 5], true, true),
+        (&[5, 8], false, true),
+        (&[5, 11], false, false),
+        (&[5, 5], false, false),
+        (&[0, 6], false, false),
+        (&[5], false, false),
+    ] {
+        for (limit, expected) in [(None, apart), (Some(1), apart), (Some(i32::MAX), unlimited)] {
+            assert_eq!(
+                FormatBatches::scopes_apart(of(outfmts), limit),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
+}
+
 // Line WQA D35, item E2: NCBI BLAST+ 2.17.0 looks `taxdb.bti` up where its run loads a subject
 // (traced or read from the source: which cells the open traces that a row names cover is in the
 // decision record of #2478).
@@ -3481,6 +3535,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         prefetched: true,
         titles: TitleReads::Reports,
         holder_tables: HolderTables::default(),
+        scopes_apart: false,
     };
     assert!(Never.shown(shown).is_none());
     let seq_aligns = SeqAligns.shown(shown).unwrap();
@@ -3644,6 +3699,49 @@ fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
         reads.iter().map(|read| read.shows()).collect::<Vec<_>>(),
         [true, true, false, false]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
+// #2201 with #2492: beside outfmt 5, whose scope finds the subject as an earlier batch's query, a
+// table's scope loads it, and the lookup of that load reads the headers of the id's other
+// versions: one whose title posts (`tc_dmg_p`'s sequence 0) is refused as in the table's run alone.
+#[test]
+fn a_subject_found_in_one_scope_is_asked_for_the_titles_of_its_versions_in_the_other() {
+    use crate::report::db_subject::{CallReads, FormatThrow, HitLoads, LoadsBefore, ThrowRefusal};
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let subject = genbank_subject("AAA00001", Some(2))
+        .in_database(crate::seqdb::DbSequence::of_unrestricted(2));
+    let refusal = |why, found: &[(usize, usize)]| {
+        let call = CallReads {
+            found: found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        let parsed = |key: usize| (key == 2).then_some(&subject);
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(why),
+            [(true, vec![Some(2)])],
+            parsed,
+            |_, _| 0,
+            (&call, crate::report::db_subject::NO_HOLDER_LINES),
+        );
+        let refused = refuse_found_apart(&db, [(0, 2)], &loads, parsed, "BLASTN");
+        refused.err().map(|error| error.to_string())
+    };
+    db.note_replaced_title();
+    assert_eq!(refusal(ThrowRefusal::Scopes, &[(0, 2)]), None);
+    db.note_version_reads(2, vec![0]);
+    let text = refusal(ThrowRefusal::Scopes, &[(0, 2)]).unwrap();
+    assert!(
+        text.starts_with("database sequence 0 has a stored title"),
+        "{text}"
+    );
+    // A subject that no query hides is asked by the checks of the loads themselves, and formats of
+    // one scope load nothing of a found one.
+    assert_eq!(refusal(ThrowRefusal::Scopes, &[]), None);
+    assert_eq!(refusal(ThrowRefusal::Mixed, &[(0, 2)]), None);
 }
 
 // Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks

@@ -791,15 +791,15 @@ keep the batch order, so no value changes. Timings are in its entry below.
 
 What runs per target:
 
-- x86_64: the vector X-drop DP (SSE4.1 or AVX 128-bit; the 256-bit kernels with AVX2;
-  the `DPW128` kernels; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
+- x86_64: the vector X-drop DP (the 128-bit `DPW128` kernels, SSE4.1 or AVX; the 256-bit
+  kernels with AVX2; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
   the delayed megablast lookup fill (`MBDELAY`) with the prefetch instruction.
-- wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels replace the first kernel),
+- wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the batched megablast lookup fill (`MBBATCH`) instead of `MBDELAY`, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
   without AVX2.
-- aarch64: the NEON X-drop DP (the `DPW128` kernels where the 128-bit kernel would run; no
-  256-bit AVX2 kernel), the batched lookup fill (`MBBATCH`) instead of `MBDELAY`; the Dekker product is
+- aarch64: the NEON X-drop DP (the two-register `DPNEON2` kernels, the `DPW128` kernels where
+  they decline; no 256-bit AVX2 kernel), the batched lookup fill (`MBBATCH`) instead of `MBDELAY`; the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), and the Newton lanes stay four wide; otherwise as
@@ -815,9 +815,9 @@ What runs per target:
 Same values, faster computation:
 
 - DPFAST (graduated 2026-10-22; no variable, no `LOSAT_X_DPSHADOW`; always on) X-drop gapped DP
-  (score-only and traceback) in 128-bit vectors (16 x i8 or 8 x i16 lanes; AVX2/SSE on x86_64,
+  (score-only and traceback) in vectors (8-bit or 16-bit lanes; AVX2/SSE on x86_64,
   simd128 on Wasm, NEON on aarch64), blastn task blastn and the protein programs
-  (`utils/xdrop_simd.rs`). The scalar ports of `Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl` and
+  (`utils/xdrop_simd.rs`; the 128-bit kernels are in `utils/x_xdrop_w128.rs`). The scalar ports of `Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl` and
   `ALIGN_EX` stay for the calls that do not fit 8/16 bits and for a target without a vector kernel
   (`KERNEL_COMPILED`); the side-by-side comparison at the call sites went with `LOSAT_X_DPSHADOW`.
   The random unit test `simd_kernels_match_scalar_loops_on_random_problems` still compares the
@@ -885,8 +885,10 @@ Same values, faster computation:
   PajaWSV), blastn x0.89-0.91 (AP027202 x LC738875), blastn traceback x0.97; store-forward blocks
   0.5-1.0 -> 0.03-0.12 per row, 7-9 fewer instructions per row. The 8-bit kernel also takes the
   traceback calls whose scores fit 8 bits (blastn; protein traceback with an unscaled matrix, for
-  example `-comp_based_stats 0`). The 16-bit kernel (the traceback of the composition-based
-  redo, whose matrix is scaled) is unchanged: the same change there measured x0.98-1.01.
+  example `-comp_based_stats 0`). The 16-bit kernel (`align16`) has the same row end since 2026-12-29,
+  without a switch: on the wide bands of a scaled matrix (the traceback of the composition-based redo)
+  it measures the same (x0.98-1.01); on bands of one block per row (for example `blastn -task blastn
+  -gapopen 10 -gapextend 10`) x0.90-0.93 (a laptop, made-up problems, wall time per call).
   The rows of the vector kernels (`XdropScratch`: H and E on 16- and 8-bit lanes and the column letters `sb`; the
   traceback rows stay a `Vec`) start on 64-byte boundaries (`Rows` in `utils/xdrop_simd.rs`, no switch: placement
   only, the same values and lengths; perf/dc-fold-lean). The 256-bit kernels store 32 bytes at `PAD + first` plus
@@ -918,9 +920,10 @@ Same values, faster computation:
   same. The fuzz tests against the scalar NCBI loops run each kernel with rows of 128 and 320 lanes to start with
   and with rows that hold every column (`x_test_rows`), and every family and lane width moves rows there
   (20,000 cases); `band_window_keeps_every_result` compares rows of 128 lanes to start with against every
-  column on long problems. All eight kernels move their rows: the six kernels of these three
-  families and the two NEON2 kernels (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default on
-  aarch64; their fuzz and window tests run in the platform checks). Memory on the workstation
+  column on long problems. All six 8-bit and 16-bit kernels of
+  `xdrop_align` move their rows: AVX2, DPW128 and NEON2 (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default
+  on aarch64; its fuzz and window tests run in the platform checks). Until 2026-12-29 the two older
+  ones of `xdrop_simd.rs`, now deleted, did too. Memory on the workstation
   (dev cd8e0f89 / this switch / `=0`, max RSS MiB, `v4-B/results/b16c/mem1/`, same output): Sakai x
   EDL933 `-subject` blastn 16 threads 592-597 / 526-550 / 575-622, dc-megablast 16 threads 689-736 /
   614-630 / 651-684, 4 threads 289-292 / 268-272 / 296-303 (blastn 4 threads and 1 thread, the D.
@@ -964,8 +967,8 @@ Same values, faster computation:
   the size (x86 `pmaddubsw` + `packuswb`, wasm32 a shift, an or and a byte shuffle, aarch64 `usra` +
   `xtn` / `uzp1`), and the walk (`kernel::finish`) follows the codes with the same state machine and
   pushes each operation's NCBI value. A code comes from the same comparisons as the byte, so every script,
-  edit operation, score and offset is the same. All eight kernels (256-bit AVX2, 128-bit DPW128 and base,
-  NEON2); the fuzz tests against the scalar NCBI loops run every family in both layouts (20,000 cases),
+  edit operation, score and offset is the same. All the kernels on 8-bit and 16-bit lanes (256-bit AVX2,
+  128-bit DPW128, NEON2) and the 32-bit lanes; the fuzz tests against the scalar NCBI loops run every family in both layouts (20,000 cases),
   and `nibble_trace_keeps_every_result` compares long problems in both. The rule (conditional): a
   search's scratch takes the codes when it is made on a thread of a Rayon pool, that is in a search on
   two threads or more; a one-thread search
@@ -1021,27 +1024,30 @@ Same values, faster computation:
   survivor kept while the row runs,
   row gap as a prefix maximum with a two-operation carry, the first lane's missing diagonal as a
   lane mask, column residues copied 16 at a time, row tables of `Rows28` / `Flat` matrices built
-  with vector instructions, byte shifts in the form V8 compiles to `palignr`): the same values,
-  lane width, blocks and result as the 128-bit kernels; a call it does not take (8-bit lanes with
-  `16 * gap_extend - (gap_open + gap_extend) > 128`) runs on the 128-bit kernel
-  (`utils/x_xdrop_w128.rs`). The rule: where the 128-bit kernel would run (`x_xdrop_w128::available()`:
-  SSE4.1 on x86_64 after the 256-bit kernels, which keep priority on an AVX2 machine; always on
-  wasm32 simd128 and aarch64). On wasm32 it replaces the simd128 128-bit kernel (the only DP kernel there).
+  with vector instructions, byte shifts in the form V8 compiles to `palignr`)
+  (`utils/x_xdrop_w128.rs`). Since 2026-12-29 they are the only 128-bit kernels of `xdrop_align` on
+  8-bit and 16-bit lanes (the two older ones of `utils/xdrop_simd.rs` were deleted; no result
+  changed): they run every such call on wasm32 simd128 and on an x86_64 CPU without AVX2 (SSE4.1),
+  and on an AVX2 machine or aarch64 the calls the 256-bit or NEON2 kernels, which keep priority,
+  decline. blastn's score-only calls that DPNTSO takes do not come here. A call
+  whose row gap does not fit the 8-bit lanes (`127 - (gap_open + gap_extend) + 16 * gap_extend > 255`)
+  counts as not fitting 8 bits (`fits_8bit`) and runs on 16-bit lanes; a call no kernel takes runs
+  the scalar port.
 - DPNEON (graduated 2026-10-22; no variable; class platform, the name stays in `GRADUATED`; in the
-  strict set from 2026-10-15) the vector X-drop kernels on aarch64: the 128-bit kernels and the DPW128
+  strict set from 2026-10-15) the vector X-drop kernels on aarch64: the DPW128
   kernels built over a NEON `arch` / `ext` layer (`mod arch` in `utils/xdrop_simd.rs`, `mod ext` in
   `utils/x_xdrop_w128.rs`; the kernel bodies are the ones x86_64 and wasm32 run). They always run
   on aarch64; there is no switch back to the scalar port, which stays for the calls the kernels
   decline. Platform checks no longer have the mode `noneon`; they hash the default (NEON) and, on
-  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the 128-bit NEON kernels).
+  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels).
 - `LOSAT_X_DPNEON2=1` (aarch64 only, speed; in the strict set since 2026-10-24: on unless
-  `LOSAT_X_DPNEON2=0`, which runs the DPW128 / 128-bit NEON kernels)
+  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels)
   the X-drop DP kernels of the 256-bit AVX2 kernels on NEON, each
   256-bit vector in two registers (32 x i8 or 16 x i16 lanes per block, the same band steps, the
   row gap in the form of the DPW128 kernels): the same values and result as the 128-bit kernels; a
   call they do not take (8-bit lanes with `32 * gap_extend - (gap_open + gap_extend) > 128`, 16-bit
-  lanes with `16 * gap_extend - (gap_open + gap_extend) > 32768`) runs on the DPW128 /
-  128-bit kernels (`utils/x_xdrop_neon2.rs`). It takes the place the 256-bit AVX2 kernels have on
+  lanes with `16 * gap_extend - (gap_open + gap_extend) > 32768`) runs on the DPW128
+  kernels (`utils/x_xdrop_neon2.rs`). It takes the place the 256-bit AVX2 kernels have on
   x86_64 (first in the dispatch). They move their DP rows with the band like the other
   kernels (`XdropScratch::x_room`; `LOSAT_X_DPWINDOW` until its fold on 2026-11-03). Evidence: #208, bench run 38590719673 on ubuntu-24.04-arm, 1 thread
   x0.867-0.974 on the cases with X-drop DP, x0.994-1.004 without, 4 threads x0.902-0.979, equal
@@ -8173,6 +8179,9 @@ Scheduling (each value computed by one thread with the original function; order 
   instructions x0.911), max RSS the same (25,976 -> 25,968 KiB); the other TBLASTX cases x0.990 to
   x1.002 in cycles; blastp and BLASTX, which run the moved walks, the same instructions (cycles
   x0.983 to x1.005). Numbers: `tool-speed-20261115/results/dt19/ab4`.
+  Since BP-C10T (2026-12-29) the left walk is taken up one letter before the word with the word loop's
+  sums, as in `LOSAT_X_BPUNGAPSENT` (one function, `x_key_walk::word_and_left_walk`):
+  only a word whose scores fall by the X-drop is read again.
 - `LOSAT_X_TBXHITBF=1` (TBLASTX, speed; in the strict set from the pull request that added it,
   2026-10-19; `=0` turns it off) the hit loop of the unit scan of the unit path (`scan_unit`, the
   batched scan of `LOSAT_X_TBXEXTBATCH`, and, from the next pull request (2026-10-19), the scan in slices
@@ -9598,10 +9607,10 @@ X-drop DP capture and replay (diagnostics, not part of the strict set):
   (default 25). The search output does not change.
 - `LOSAT_X_DPREPLAY=<dir>` input of the ignored test `replay_captured_problems`
   (`cargo test --release replay_captured_problems -- --ignored --nocapture`): every captured
-  problem through the scalar loops, the 128-bit, the DPW128 and the 256-bit kernels and
-  the dispatch, compared with the recorded result, then the three kernels timed (median ns per cell
+  problem through the scalar loops, the DPW128 and the 256-bit kernels and
+  the dispatch, compared with the recorded result, then the two kernels timed (median ns per cell
   and per call, traceback and score-only, 8- and 16-bit lanes). `LOSAT_X_DPREPLAY_REPS` (default 7),
   `LOSAT_X_DPREPLAY_OUT=<file>` (append the table to a file). The ignored test
-  `w128_replay_captured_problems` does the same for the 128-bit and the DPW128 kernels
+  `w128_replay_captured_problems` does the same for the DPW128 kernels
   only and also runs in the wasm32-wasip1 test build (the libtest `.wasm` under a WASI host such
   as Node's `wasi` module with a root preopen), which times the simd128 kernels.

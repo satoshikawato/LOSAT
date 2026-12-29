@@ -1187,8 +1187,21 @@ fn the_formats_say_what_loads_after_a_throw() {
     );
     assert_eq!(
         answer(&["0", "17", "6"]),
+        FormatThrow::Refused(ThrowRefusal::FormatBeside)
+    );
+    assert_eq!(
+        answer(&["17", "8"]),
         FormatThrow::Refused(ThrowRefusal::Format)
     );
+    // Over several query batches, formats that read in different scopes refuse, whatever they
+    // answer to a throw; not in one batch.
+    let apart = FormatThrow::Refused(ThrowRefusal::Scopes);
+    for outfmts in [&["5", "6"][..], &["5", "8"], &["0", "5"], &["5", "17"]] {
+        let one = answer(outfmts);
+        assert_eq!(one.over_batches(false, true), one, "{outfmts:?}");
+        assert_eq!(one.over_batches(true, false), one, "{outfmts:?}");
+        assert_eq!(one.over_batches(true, true), apart, "{outfmts:?}");
+    }
     // Outfmt 5 loads after a throw what a table's rows load but its thrown `Hit`'s copies, which a
     // row of such a copy looks up itself; more than outfmt 13 to 16, which end there.
     // The call takes outfmt 5's scope, kept for the run, for both.
@@ -1200,7 +1213,6 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["5", "6"]),
         Some(RunThrow {
             keeps_scope: true,
-            bioseq_mixed: false,
             ..sacc_rows
         })
     );
@@ -1299,7 +1311,6 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["18", "5", "8"]),
         Some(RunThrow {
             keeps_scope: true,
-            bioseq_mixed: false,
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );
@@ -2866,7 +2877,7 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
     // Outfmt 17 in another search: the call's refusal is outfmt 17's.
     assert_eq!(
         search(&["6"], &["17"]),
-        FormatThrow::Refused(ThrowRefusal::Format)
+        FormatThrow::Refused(ThrowRefusal::FormatBeside)
     );
     // Outfmt 5 in another search (line DBID pfoff-4): a table keeps its own answer, outfmt 0
     // refuses the mix.
@@ -2939,6 +2950,7 @@ fn a_refused_throw_gives_the_reason_of_its_situation() {
         ))));
     let reason = |load| thrown.fetched(false, load).unwrap_err();
     let format = reason(HitLoad::Refused(ThrowRefusal::Format));
+    assert_eq!(format, reason(HitLoad::Refused(ThrowRefusal::FormatBeside)));
     assert!(format.contains(LookupFailure::NCBI_THROWS), "{format}");
     assert!(format.contains(ThrowRefusal::Format.words()), "{format}");
     assert!(!format.contains("library"), "{format}");
@@ -9496,17 +9508,17 @@ fn an_empty_handle_whose_sequence_another_load_holds_is_shown_as_itself() {
     };
     assert_eq!(
         of_shown(shown_at(1, ShownBy::Holder, 1)),
-        AnchoredRow::Own {
+        Some(AnchoredRow::Own {
             sequence: Some(b),
             line: 1,
             target: 1,
-        }
+        })
     );
     assert_eq!(
         of_shown(shown_at(0, ShownBy::Holder, 1)),
-        AnchoredRow::Shown(Some((c, 1)))
+        Some(AnchoredRow::Shown(Some((c, 1))))
     );
-    assert_eq!(of_shown(shown_named(1)), AnchoredRow::Shown(None));
+    assert_eq!(of_shown(shown_named(1)), Some(AnchoredRow::Shown(None)));
 }
 
 // Line DBID item pdbblank: the description table's second lookup (`ScopeWalk::display`) of a
@@ -10380,6 +10392,51 @@ fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
     assert_eq!(loads.load(2), HitLoad::Loaded);
     assert!(!loads.loaded(2) && !loads.loaded_in(1..2, 2));
     assert!(loads.loaded(3) && loads.loaded_in(1..2, 3));
+    // Formats that read in different scopes (`ThrowRefusal::Scopes`): a found subject is loaded by
+    // those whose scope does not hold the query, in the prefetch or one by one, so another sequence
+    // with its id (S4) may answer there; one whose lookup throws ends some of them. Not where
+    // nothing answers for it (S3), nor where no query hides it, nor in formats of one scope, which
+    // all find the query.
+    let s4 = sequence(vec![gb("AB000002", 1)], 4);
+    let parsed = |key: usize| match key {
+        4 => Some(&s4),
+        _ => parsed(key),
+    };
+    let every: &[(usize, usize)] = &[(0, 1), (0, 2), (0, 3)];
+    for (why, one_by_one, pairs, apart) in [
+        (ThrowRefusal::Scopes, true, every, [true, true, false]),
+        (ThrowRefusal::Scopes, false, every, [true, true, false]),
+        (ThrowRefusal::Mixed, true, every, [false; 3]),
+        (ThrowRefusal::Mixed, false, every, [false; 3]),
+        (ThrowRefusal::FormatBeside, false, every, [false; 3]),
+        (ThrowRefusal::Format, true, every, [false; 3]),
+        (ThrowRefusal::Scopes, true, &[], [false; 3]),
+        (ThrowRefusal::Mixed, true, &[], [false; 3]),
+    ] {
+        let read = ReportRead {
+            one_by_one,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(why),
+            [(read, vec![Some(1), Some(2), Some(3), Some(4)])],
+            parsed,
+            |_, _| 0,
+            (&found(pairs), NO_HOLDER_LINES),
+        );
+        let case = format!("{why:?} {one_by_one} {pairs:?}");
+        let answers = [1, 2, 3].map(|key| loads.found_apart(0, key, parsed(key).unwrap()));
+        assert_eq!(answers, apart, "{case}");
+        // S2 and S4 share an id: each is another sequence for the other where both are loaded.
+        let shown = why == ThrowRefusal::Scopes || (why == ThrowRefusal::Mixed && pairs.is_empty());
+        assert_eq!(
+            [2, 4].map(|key| matches!(loads.load(key), HitLoad::Shown(_))),
+            [shown; 2],
+            "{case}"
+        );
+    }
     // A run whose formats refuse a throw: every subject is loaded but one found in each report
     // that shows it; one that another report shows unfound is loaded, but not for the rows of
     // the report that finds it.
@@ -11341,6 +11398,7 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program| {
         RecordLookups::of(Some(format), spec, program)

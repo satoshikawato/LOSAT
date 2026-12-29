@@ -1116,10 +1116,9 @@ impl Document {
         if let Some(obj1) = &self.obj1_queries {
             args.run.loaders.keep_first_ranks(obj1, &subject_bioseqs);
         }
-        if !is_xml2 {
-            let bioseqs = request_queries.bioseqs().into_iter();
-            (args.run.loaders).note_packed_types(bioseqs.chain(subject_bioseqs.iter().copied()));
-        }
+        let bioseqs =
+            (request_queries.bioseqs().into_iter()).chain(subject_bioseqs.iter().copied());
+        args.run.loaders.note_packed_types(bioseqs, is_xml2);
         let inputs = self
             .head
             .object_inputs(args.run, matches!(request_queries, Queries::SeqLocList(_)));
@@ -1387,6 +1386,7 @@ impl Document {
                 (scope, asked, shown)
             }
         };
+        scope.own_queries = own_queries;
         // XML2/JSON: the single lookups of the query data sources' Seq-ids that this object's
         // reports make, in NCBI's order after the prefetch ([`ObjectLookups`]: the held report's
         // where a result or the archive's end flushes it, then each own report's written in this
@@ -1946,9 +1946,7 @@ impl Document {
                 // after the `-subject` Bioseqs are added again) stay in the scope; a held tail
                 // looks its rows up at its flush (`PrefetchAligns::held`).
                 let tail = query_groups.len().saturating_sub(held_iters.len());
-                if self.bindings.readded {
-                    self.bindings.answers.keep_titled(lookups, tail);
-                } else {
+                if !self.bindings.readded {
                     self.bindings.answers.keep_from(lookups, tail);
                 }
             }
@@ -2731,7 +2729,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             ids,
             sources,
             bound,
-            readded,
+            readded: readded && !bound.by_source,
         }
     }
 

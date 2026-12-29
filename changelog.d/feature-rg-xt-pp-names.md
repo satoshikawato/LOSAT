@@ -21,3 +21,8 @@
   record's (e.g. `>gb|X.1|KCNA|ref|NP_000001.1|NA` then `>gb|X.1|KCNB|ref|NP_000001.1|NA`) now gets
   LOSAT's existing [partial Seq-id match](docs/manual/src/refusals-edge-cases.md) refusal (exit
   status 1 with LOSAT's message), where LOSAT read it as a repeat before.
+- `psiblast` and `deltablast` with `-parse_deflines`, more than one round and a `-subject_loc` that
+  starts past the first letter: where NCBI BLAST+ finds a query for a `-subject` record of its
+  Seq-id, the next round's PSSM now reads that query's letters at the record's coordinates, as
+  NCBI BLAST+ 2.17.0 does. Before, LOSAT read them at the interval's and wrote other scores without
+  a message.

@@ -524,11 +524,12 @@ impl BatchCount {
             true => (self.scope).reads_by_own_keys(earlier, believed, &self.handles),
             false => Some(false),
         };
-        if by_title.is_none() {
-            meets = Meets::Other;
-        } else if by_title == Some(true) {
+        if by_title != Some(false) {
             self.handles.read_by_own_keys();
             (meets, by_key) = meetings(&self.handles);
+            if by_title.is_none() {
+                meets = Meets::Other;
+            }
         } else if let Meets::Repeat {
             first: Some((first, _)),
         } = meets

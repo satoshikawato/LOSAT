@@ -114,8 +114,6 @@ struct JoinedQueries {
     /// shows more than the accession, and `record_shown`; `sam`: whether SAM is one of all.
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
-    /// Whether these reports are tables, which show one accession of a record.
-    tables_beside_sam: bool,
     /// Where these reports show of the record no more than its aligned rows and its title by the
     /// display id ([`FoundWriter::shows_rows_alone`]): the end of the rows on it, and whether one
     /// shows the title.
@@ -1619,8 +1617,7 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
-        (self.joined.sam, self.joined.tables_beside_sam) = (false, false);
-        self.joined.rows_beside_sam = None;
+        (self.joined.sam, self.joined.rows_beside_sam) = (false, None);
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
             self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
@@ -1629,8 +1626,6 @@ impl FoundShown {
                     .filter(|writer| !writer.is_sam() && !writer.leaves_queries_out())
             };
             self.joined.ids_beside_sam = beside().any(FoundWriter::shows_found_ids);
-            self.joined.tables_beside_sam =
-                beside().all(|writer| matches!(writer, FoundWriter::Table(_)));
             self.joined.shown_beside_sam = beside()
                 .map(|writer| writer.found_parts_shown(writers.program))
                 .fold(writers.found_parts_searched(), RecordParts::with);
@@ -2511,10 +2506,8 @@ impl SpanHolders {
             });
         }
         let shown = match picked {
-            Some((holder, weak)) => {
-                (self.shown_as_earlier(joined, (id, holder), (record, skipped)))
-                    .map(|holder| (holder, weak))
-            }
+            Some((holder, weak)) => (self.shown_as_earlier(joined, holder, (record, skipped)))
+                .map(|holder| (holder, weak)),
             None if found == Some(Found::Several { weak: true }) => self
                 .shown_whichever(joined, id, (record, skipped))
                 .map(|holder| (holder, true)),
@@ -2536,14 +2529,13 @@ impl SpanHolders {
     /// the Bioseq found up again, by the accession with its version: where that is the query's Seq-loc
     /// id, which was found as the earlier query, it finds that one. Where the Seq-loc id is another
     /// (a GI, by which the query repeats the earlier one), nothing resolved the accession: SAM finds
-    /// the query's own Bioseq and writes its length. The organism report leaves a query out, and a
-    /// table shows one accession of each (`id`: the reported one, which picks SAM's). Where the two
+    /// the query's own Bioseq and writes its length. The organism report leaves a query out. Where the two
     /// differ behind the aligned rows alone, a report of no more of the record than these shows both
     /// alike.
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,
-        (id, holder): (&crate::seqid::model::ParsedSeqId, usize),
+        holder: usize,
         (record, skipped): SpanHeld<'_, 'r>,
     ) -> Option<usize> {
         let at = (joined.queries).binary_search_by_key(&holder, |&(query, _)| query);
@@ -2552,16 +2544,6 @@ impl SpanHolders {
         let (query, first) = (record(holder)?, record(earlier)?);
         let own = query.own_ids()?;
         let named = super::db_subject::forced_accession(&own.best, &own.ids);
-        let one_accession = || {
-            let of_first = first.own_ids()?;
-            let sam_accession = |of: &BelievedIds| {
-                let id = super::db_subject::forced_accession(id, &of.ids).textseq()?;
-                Some((id.accession.as_ref()?.to_ascii_uppercase(), id.version))
-            };
-            let alike = own.tabular[1..] == of_first.tabular[1..]
-                && (!joined.sam || sam_accession(own) == sam_accession(of_first));
-            Some(alike)
-        };
         let like = query.own_like(first);
         // The title is that of what the description line's lookup of the display id finds: the
         // earlier query's where that id is the Seq-loc's.
@@ -2572,8 +2554,7 @@ impl SpanHolders {
                 end <= like.first_letters && (!titled || display == Some(&own.best))
             })
         };
-        let alike = (accessions_of(query) == accessions_of(first)
-            || joined.tables_beside_sam && one_accession() == Some(true))
+        let alike = accessions_of(query) == accessions_of(first)
             && !joined.ids_beside_sam
             && (joined.shown_beside_sam.within(like) || rows_alike())
             && (!joined.sam || *named == own.best);
@@ -2600,7 +2581,7 @@ impl SpanHolders {
                 continue;
             }
             let as_shown = match query.reads_as_earlier() {
-                true => self.shown_as_earlier(joined, (id, holder), (record, skipped))?,
+                true => self.shown_as_earlier(joined, holder, (record, skipped))?,
                 false => holder,
             };
             if *shown.get_or_insert(as_shown) != as_shown {
@@ -5731,12 +5712,7 @@ pub(crate) fn check(
                 (held(holder).zip(held(scopes.holder_of(first).number())))
                     .is_some_and(|(held, first)| shown.within(held.own_like(first)))
             };
-            // A `-subject` record's lookup before the batch that brings the query found the record.
-            let is_later = matches!(named, Named::Record(_))
-                && !scopes.read_span_of(query).contains(&holder)
-                && matches!(HolderRecord::of(holder), HolderRecord::Searched(_));
             match repeat {
-                _ if is_later => Err(NotNoted::NoHolder),
                 Some(repeat) if !alike(repeat.first_input) => Err(NotNoted::NoHolder),
                 _ => Ok(holder),
             }

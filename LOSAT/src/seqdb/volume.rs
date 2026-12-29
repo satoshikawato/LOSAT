@@ -3130,7 +3130,7 @@ impl XStageBlock {
     }
 
     /// `SequenceBlock::nucleotide_packed_len` of a sequence that is not deferred (`is_deferred`).
-    #[inline]
+    #[inline(always)]
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         debug_assert!(!self.is_deferred(i));
         self.block.nucleotide_packed_len(i)
@@ -4311,8 +4311,7 @@ impl SequenceBlock {
 
     /// The 2-bit data of nucleotide `i` as stored: four bases per byte from
     /// the high bits down, the last byte holding the remaining bases and,
-    /// in its two low bits, their count. `inline(always)`: a search calls it for every sequence of
-    /// a database, and with the callers it has the compiler left it out of line.
+    /// in its two low bits, their count. `inline(always)`: see `nucleotide_packed_len`.
     #[inline(always)]
     pub fn nucleotide_packed(&self, i: usize) -> &[u8] {
         self.expect(SeqType::Nucleotide);
@@ -4332,7 +4331,10 @@ impl SequenceBlock {
     // NCBI's `x_GetSequence` returns the data (`*buffer`) and the length from one pair of
     // offsets; a database search reads both for every sequence (`blastn` `block_subject`).
     /// `nucleotide_packed(i)` and `nucleotide_len(i)`, from one read of the block's offsets.
-    #[inline]
+    /// `inline(always)`: `blastn -db` calls it for every sequence that a block holds whole. Out of
+    /// line, as the compiler left it among its other callers, half of its 45 instructions pass the
+    /// arguments and the result.
+    #[inline(always)]
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         let packed = self.nucleotide_packed(i);
         let whole_bytes = packed.len() - 1;

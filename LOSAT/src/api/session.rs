@@ -115,7 +115,10 @@ impl<'a> Queries<'a> {
     /// The same queries, shown with the name `query_name` ([`Inputs::named`]).
     pub fn named(self, query_name: &'a str) -> Self {
         Self {
-            inputs: self.inputs.named(query_name, ""),
+            inputs: Inputs {
+                query_name,
+                ..self.inputs
+            },
         }
     }
 

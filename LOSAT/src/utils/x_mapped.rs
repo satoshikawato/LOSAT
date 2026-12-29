@@ -470,10 +470,11 @@ impl<T: Copy> XPool<T> {
     /// buffer that holds `need` is lent, so that it is not moved before it is given back (its
     /// touched bytes are kept by its address).
     pub(crate) fn take(&self, need: usize) -> Option<Vec<T>> {
-        self.take_touched::<false>(need, usize::MAX).map(|mut v| {
-            v.clear();
-            v
-        })
+        self.take_touched::<false>(need, need, usize::MAX)
+            .map(|mut v| {
+                v.clear();
+                v
+            })
     }
 
     /// No NCBI counterpart: an idle buffer that has touched `need` elements' bytes already (of
@@ -485,7 +486,7 @@ impl<T: Copy> XPool<T> {
         if need.saturating_mul(std::mem::size_of::<T>().max(1)) < X_MAPPED_FROM {
             return None;
         }
-        self.take_touched::<true>(need, usize::MAX)
+        self.take_touched::<true>(need, need, usize::MAX)
     }
 
     /// `reserve` of an empty buffer for `len` elements, then the buffer filled to `len` elements:
@@ -494,14 +495,22 @@ impl<T: Copy> XPool<T> {
     /// elements past a buffer's length. For a reader that then writes all `len` elements (the
     /// database's block reads, `seqdb::file`), which need not have them zeroed first.
     pub(crate) fn x_filled(&self, len: usize, fill: T) -> Vec<T> {
+        self.x_filled_room(len, len, fill)
+    }
+
+    /// `x_filled(len, fill)` of a buffer with room for `room` elements (`len` or more), of which
+    /// only the first `len` are touched: a short read of a reader whose reads are up to `room` long
+    /// takes a buffer of the pool and touches no more bytes than it reads.
+    pub(crate) fn x_filled_room(&self, len: usize, room: usize, fill: T) -> Vec<T> {
+        debug_assert!(len <= room);
         let mut v = Vec::new();
-        if len.saturating_mul(std::mem::size_of::<T>().max(1)) >= X_MAPPED_FROM {
-            if let Some(pooled) = self.take_touched::<false>(len, usize::MAX) {
+        if room.saturating_mul(std::mem::size_of::<T>().max(1)) >= X_MAPPED_FROM {
+            if let Some(pooled) = self.take_touched::<false>(len, room, usize::MAX) {
                 v = pooled;
                 v.truncate(len);
             }
         }
-        let additional = len - v.len();
+        let additional = room - v.len();
         x_reserve_mapped(&mut v, additional);
         v.resize(len, fill);
         v
@@ -543,17 +552,23 @@ impl<T: Copy> XPool<T> {
     /// pool's idle bound no longer counts.
     pub(crate) fn x_take_near(&self, need: usize) -> Option<Vec<T>> {
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
-        self.take_touched::<false>(need, bytes.saturating_mul(2))
+        self.take_touched::<false>(need, need, bytes.saturating_mul(2))
             .map(|mut v| {
                 v.clear();
                 v
             })
     }
 
-    /// The idle buffer `take` lends among those that touched at most `most` bytes, with the
-    /// elements its last user left in it (`give`); with `RESIDENT` only one that touched `need`
-    /// elements' bytes already (a constant, so that the other callers' code has no test of it).
-    fn take_touched<const RESIDENT: bool>(&self, need: usize, most: usize) -> Option<Vec<T>> {
+    /// The idle buffer `take` lends for `need` elements among those with room for `room` elements
+    /// that touched at most `most` bytes, with the elements its last user left in it (`give`); with
+    /// `RESIDENT` only one that touched `need` elements' bytes already (a constant, so that the
+    /// other callers' code has no test of it).
+    fn take_touched<const RESIDENT: bool>(
+        &self,
+        need: usize,
+        room: usize,
+        most: usize,
+    ) -> Option<Vec<T>> {
         if !X_MAPPED_ALLOCATOR {
             return None;
         }
@@ -561,7 +576,7 @@ impl<T: Copy> XPool<T> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let (v, touched) = st
             .idle
-            .take::<RESIDENT>(bytes, |v, touched| v.capacity() >= need && touched <= most)?;
+            .take::<RESIDENT>(bytes, |v, touched| v.capacity() >= room && touched <= most)?;
         st.lend(&v, touched);
         Some(v)
     }

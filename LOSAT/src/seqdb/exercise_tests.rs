@@ -91,6 +91,7 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
                 tally.check(db.protein_length(ordinal));
             }
             SeqType::Nucleotide => {
+                listed_as_whole(&db, ordinal);
                 if let Some(length) = tally.check(db.nucleotide_length(ordinal)) {
                     let ranges = [
                         (0, length.min(40)),
@@ -202,6 +203,36 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
             }
         }
     }
+}
+
+/// The traceback's read of nucleotide `ordinal` with its packed bytes in the file
+/// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole.
+fn listed_as_whole(db: &SeqDb, ordinal: u32) {
+    let read = |min_bases: Option<u64>| -> Result<_, String> {
+        let text = |error: SeqDbError| error.to_string();
+        let stored = db
+            .x_read_listed_letters(
+                ordinal,
+                min_bases.map(|min| (min, (|| true) as fn() -> bool)),
+                false,
+            )
+            .map_err(text)?;
+        let length = stored.block().nucleotide_len(0).map_err(text)?;
+        let (_, runs, reach) = stored.block().nucleotide_stored_reach(0).map_err(text)?;
+        let ranges = [(0, length / 3), (length / 2, length - length / 8)];
+        let slices = [true, false]
+            .map(|slices| stored.x_blastna_ranges(&ranges, slices, None).map_err(text));
+        let whole = stored.x_blastna_whole(false, length, &runs).map_err(text)?;
+        let overrun = stored.block().overrun_error(0).to_string();
+        Ok((length, runs, reach, slices, whole, overrun))
+    };
+    let (listed, whole) = (read(Some(0)), read(None));
+    assert!(
+        listed == whole,
+        "sequence {ordinal} in the file: {:?}, whole: {:?}",
+        listed.map(|read| (read.0, read.1)),
+        whole.map(|read| (read.0, read.1))
+    );
 }
 
 /// Decodes every sequence of a block in each form the searches take.

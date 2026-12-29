@@ -11080,7 +11080,42 @@ fn check_batch_finds(
     Ok(found_refusal)
 }
 
-/// The scope of a batch (`run_in_pool`'s `batch_scope` up to the batch's last input record,
+/// NCBI's scope of a batch's queries, the one producer for the check of line RG item X7, the
+/// batch's titles, whose subjects that it finds no load reads (`BlastnDatabase::batch_titles`), and
+/// the prefetch (`shared::PrefetchQueries`; review 1 of X7-1, S1): the batch's input records `batch`
+/// (those that `-query_loc` drops included, each with its `Query_N` of the run,
+/// `FastaRecord::local_id`), in outfmt 5 (`xml_end`), whose scope the formatter keeps, the records
+/// read before them too, up to the record `xml_end` (the prefetch: the batch's last; the reports:
+/// every record of the run, so that a later batch's query, which NCBI's kept scope searches as the
+/// sequence, is found; or the scope kept of the batches read, `xml_scope`, where the records are
+/// read batch by batch; or where it is not kept, the records of the batches before that the database
+/// may hold and the batch's, `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3).
+/// Where the records are read batch by batch, the scope numbers them by their input records of the
+/// run, the batch's from `input_start`.
+fn batch_scope(
+    (queries, xml_scope): (
+        &x_query_stream::Queries<'_>,
+        Option<&crate::seqid::relation::QueryIndex>,
+    ),
+    (batch, input_start, earlier): (
+        &[FastaRecord],
+        usize,
+        &crate::report::query_bioseq::EarlierQueries,
+    ),
+    xml_end: Option<usize>,
+) -> crate::seqid::relation::QueryIndex {
+    let records = match (queries, xml_end, xml_scope) {
+        (_, None, _) => batch,
+        (x_query_stream::Queries::Records { input, .. }, Some(end), _) => {
+            &input[..end.min(input.len())]
+        }
+        (_, _, Some(kept)) => return kept.clone(),
+        _ => return earlier.scope_with(input_start, batch),
+    };
+    crate::blastinput::query_batch::index_of_shown_records(records)
+}
+
+/// The scope of a batch ([`batch_scope`] up to the batch's last input record,
 /// `input_end`) as the loads of its titles ask it, where the run's scopes do not hold it
 /// (`ScopeQueries::of_scopes`): in outfmt 5 (`xml`) the batches before are not
 /// copied. They are in the scope that the loop keeps of the batches read (`xml_scope`, the
@@ -11910,31 +11945,10 @@ fn run_in_pool(
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         // The batch's first read of a UTF8String header (`batch_titles`).
         let mut utf8_read = None;
-        // NCBI's scope of the batch's queries, the one producer for the check of line RG item
-        // X7, the batch's titles, whose subjects that it finds no load reads
-        // (`BlastnDatabase::batch_titles`), and the prefetch (`shared::PrefetchQueries`; review 1 of
-        // X7-1, S1): the batch's input records (those that `-query_loc` drops included, each with
-        // its `Query_N` of the run, `FastaRecord::local_id`), in outfmt 5, whose scope the
-        // formatter keeps, the records
-        // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
-        // reports: every record of the run, so that a later batch's query, which NCBI's kept
-        // scope searches as the sequence, is found; or the scope kept of the batches read,
-        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
-        // records of the batches before that the database may hold and the batch's,
-        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
-        // records are read batch by batch, the scope numbers them by their input records of the
-        // run.
-        let own_batch_scope =
-            || crate::blastinput::query_batch::index_of_shown_records(batch_records.input());
-        let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
-            (x_query_stream::Queries::Records { input, .. }, _) if xml => {
-                crate::blastinput::query_batch::index_of_shown_records(
-                    &input[..xml_end.min(input.len())],
-                )
-            }
-            (_, Some(kept)) => kept.clone(),
-            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
-            _ => own_batch_scope(),
+        // NCBI's scope of the batch's queries (`batch_scope`).
+        let batch_scope = |xml_end| {
+            let (batch, scope) = (batch_records.input(), (&queries, xml_scope.as_ref()));
+            batch_scope(scope, (batch, input_start, &earlier), xml_end)
         };
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
@@ -12045,7 +12059,7 @@ fn run_in_pool(
             // The scope of a batch read batch by batch numbers the batch's records from its
             // first.
             (
-                &batch_scope,
+                &|xml_end| batch_scope(Some(xml_end).filter(|_| xml)),
                 if keeps_xml_scope { input_start } else { 0 },
                 &earlier,
             ),
@@ -12085,18 +12099,11 @@ fn run_in_pool(
             let taxdb_found = database.taxdb_found();
             let first_rows = database::format_rows(output_formats.first());
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
-            // stops (both forms of the prefetch below) for the format whose prefetch it is: in
-            // outfmt 5 `batch_scope` up to the batch's last record (the records read before the
-            // search, or `xml_scope` where the records are read batch by batch, as `query_scopes`
-            // above), else the batch's records, also beside outfmt 5. A subject that it finds as a
-            // query (`query_bioseqs`, by the run's searched query) is neither looked up nor loaded
-            // there.
+            // stops (both forms of the prefetch below) for the format whose prefetch it is, also beside
+            // outfmt 5. A subject that it finds as a query (`query_bioseqs`, by the run's searched
+            // query) is neither looked up nor loaded there.
             let scope_of = |format: crate::algorithm::common::database::PrefetchFormat| {
-                if format.keeps_scope() {
-                    batch_scope(input_end)
-                } else {
-                    own_batch_scope()
-                }
+                batch_scope(format.keeps_scope().then_some(input_end))
             };
             let scope = || scope_of(database::prefetch_format(&output_formats));
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399

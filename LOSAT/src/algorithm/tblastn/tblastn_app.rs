@@ -14,7 +14,7 @@ use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{render, ShownSubjects};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::blastn::blast_engine::QueryReading;
-use crate::algorithm::common::database::{prefetch_warning, PreliminaryReadError};
+use crate::algorithm::common::database::{prefetch_warning, PrefetchFormat, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
@@ -1970,7 +1970,8 @@ fn scope_of_batch(
 
 /// [`scope_of_batch`] of the batch of `batches` with the searched queries `span`, as its titles
 /// (`CallReads::titles`) and, where it stops, its prefetch (`shared::PrefetchQueries`) ask it;
-/// `xml`: a format keeps the scope (outfmt 5).
+/// `xml`: a format keeps the scope (outfmt 5; of the prefetch, the format whose prefetch it is,
+/// `shared::PrefetchFormat::keeps_scope`).
 fn scope_of_searched(
     batches: &[crate::blastinput::seq_range::RangedBatch],
     span: &std::ops::Range<usize>,
@@ -3299,7 +3300,7 @@ fn search(
             )?;
         }
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
-        // prefetch's (`batch_scope`).
+        // prefetch's.
         let ranged_batches = query_input.batches(batch_size);
         let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
@@ -3537,11 +3538,8 @@ fn search(
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
         let first_prefetches = first_number.is_some() && prefetch.prefetches_subjects();
-        // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-        // queries `span` (`shared::PrefetchQueries`, made only where the batch stops), for the format
-        // whose prefetch it is (`shared::PrefetchFormat::keeps_scope`).
-        let batch_scope = |format: crate::algorithm::common::database::PrefetchFormat,
-                           span: &std::ops::Range<usize>| {
+        // `scope_of_searched` at the prefetch of a batch that stops (`shared::PrefetchQueries`).
+        let batch_scope = |format: PrefetchFormat, span: &std::ops::Range<usize>| {
             scope_of_searched(&ranged_batches, span, scope_records, format.keeps_scope())
         };
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in

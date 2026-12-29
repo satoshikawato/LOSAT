@@ -1033,7 +1033,8 @@ pub(super) enum BatchRecords<'a> {
         cut: Option<Vec<FastaRecord>>,
     },
     /// One-pass streamed batch (`Mode::Live`): owned input records (and cut records with
-    /// `-query_loc`).
+    /// `-query_loc`). Also a batch taken out of the `Store` of a library caller's packed records
+    /// whose letters a report reads (`x_query_drop::Store::keeps_letters`).
     Live {
         input: Vec<FastaRecord>,
         cut: Option<Vec<FastaRecord>>,
@@ -1234,7 +1235,15 @@ impl<'a> Queries<'a> {
             }),
             Queries::Taken(store) => {
                 debug_assert_eq!(input, searched, "no -query_loc");
-                Ok(BatchRecords::Taken(store.take(input, pool)?))
+                let records = store.take(input, pool)?;
+                Ok(if store.keeps_letters() {
+                    BatchRecords::Live {
+                        input: records,
+                        cut: None,
+                    }
+                } else {
+                    BatchRecords::Taken(records)
+                })
             }
             Queries::Streamed(store) => match store.mode() {
                 #[cfg(all(unix, feature = "parallel"))]

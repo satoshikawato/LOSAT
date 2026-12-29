@@ -10,6 +10,7 @@
 #![warn(missing_docs, unused)]
 
 use super::error::Error;
+use super::packed::{PackedRecords, PackedSides};
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
@@ -870,7 +871,8 @@ pub(super) fn subject_find_end(
 /// `Database:` line of a `-subject` search, `User specified sequence set (Input: NAME)`).
 ///
 /// The records come from [`read_fasta`] with the search's program and the input's role, or
-/// from [`FastaRecord::new`]. A database subject comes from [`Inputs::database`]: the engine
+/// from [`FastaRecord::new`]; blastn also takes records with packed letters ([`Inputs::packed`],
+/// [`Inputs::packed_database`]). A database subject comes from [`Inputs::database`]: the engine
 /// opens it by its name, as the command line opens `-db`. A PSSM query of psiblast and tblastn
 /// comes from [`Inputs::pssm`] and [`Inputs::pssm_database`]: the engine reads the file, as the
 /// command line reads `-in_pssm`. A query alignment of psiblast comes from [`Inputs::msa`] and
@@ -923,8 +925,8 @@ pub struct Inputs<'a> {
     /// The options of the reading of the subject records, as `query_read`.
     pub(crate) subject_read: Option<&'a ReadOptions>,
     /// The packed letters of the query and subject records, whose `sequence` is then empty
-    /// (`super::packed`); none for records that hold their letters.
-    pub(crate) packed: Option<super::packed::PackedSides<'a>>,
+    /// (`Inputs::packed`); none for records that hold their letters.
+    pub(crate) packed: Option<PackedSides<'a>>,
 }
 
 impl<'a> Inputs<'a> {
@@ -994,6 +996,34 @@ impl<'a> Inputs<'a> {
             query_read: None,
             subject_read: None,
             packed: None,
+        }
+    }
+
+    /// The query and subject records of two sets with packed letters, or of one set in both roles,
+    /// shown as `query` and `subject`: [`Inputs::new`] for blastn records that hold their letters
+    /// in less memory. [`run`](super::run()) and [`run_to_file`](super::run_to_file) write what they
+    /// write for the same records in `Inputs::new`; the calls that hand over records
+    /// ([`run_collect`](super::run_collect), [`run_batches`](super::run_batches) and their
+    /// `_written` forms) and the other programs refuse packed records (`Error::Argv`).
+    pub fn packed(query: &'a PackedRecords, subject: &'a PackedRecords) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.side()),
+                subject: Some(subject.side()),
+            }),
+            ..Self::new(query.records(), subject.records())
+        }
+    }
+
+    /// The query records of a set with packed letters against the BLAST database `name`
+    /// ([`Inputs::packed`], [`Inputs::database`]).
+    pub fn packed_database(query: &'a PackedRecords, name: &'a str) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.side()),
+                subject: None,
+            }),
+            ..Self::database(query.records(), name)
         }
     }
 

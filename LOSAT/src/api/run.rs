@@ -19,8 +19,8 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
-    run_local_blastp, run_local_blastx, run_local_database_blastn, run_local_database_blastp,
-    run_local_database_blastx, run_local_database_tblastn, run_local_database_tblastx,
+    run_local_blastp, run_local_blastx, run_local_database_blastp, run_local_database_blastx,
+    run_local_database_letters_blastn, run_local_database_tblastn, run_local_database_tblastx,
     run_local_letters_blastn, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
     FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence, PostsFirst, ReportOutputs,
     ReportedSubject,
@@ -946,7 +946,8 @@ fn run_local_entry(
                 run_local_database_tblastn(args, query, end, settings, outputs)
             }
             Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
+                let packed = inputs.packed.and_then(|packed| packed.query);
+                run_local_database_letters_blastn(args, query, packed, end, settings, outputs)
             }
             Commands::Tblastx(args) => {
                 run_local_database_tblastx(args, query, end, settings, outputs)
@@ -1487,6 +1488,7 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
+    super::packed::check_call(search, inputs, false)?;
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
     if start.dry_run() {
@@ -1729,6 +1731,7 @@ pub fn run_to_file(
             "run_to_file writes a file: `run` gives a report to a writer".into(),
         ));
     }
+    super::packed::check_call(search, inputs, false)?;
     let search = &search.writing_to(path);
     let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
@@ -2181,6 +2184,7 @@ fn collect(
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
+    super::packed::check_call(search, inputs, true)?;
     let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;

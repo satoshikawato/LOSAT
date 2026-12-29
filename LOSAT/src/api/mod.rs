@@ -201,9 +201,7 @@ pub(crate) mod error;
 pub(crate) mod exercise_tests;
 mod id;
 pub(crate) mod input;
-// A prototype for a measurement (`packed.rs`), outside the public API.
-#[doc(hidden)]
-pub mod packed;
+pub(crate) mod packed;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.
@@ -227,6 +225,7 @@ pub use input::{
     read_fasta, read_input_file, read_input_records, read_inputs, InputRecords, Inputs, QueryEnd,
     QueryError, Role,
 };
+pub use packed::PackedRecords;
 pub use program::Program;
 pub(crate) use run::{report_counts_of, search_groups};
 pub use run::{

@@ -39,7 +39,9 @@
 //! queries found alone, line RG-XT item X7-6, `BatchQueries::Held`) and no caller takes the hits'
 //! records (their query rows), without `-query_loc` (its input records keep their letters), and for
 //! the records read before the search only (not a streamed search, and not `run_local`, whose
-//! caller holds its records).
+//! caller holds its records). Packed records of a library caller (`Store::of_set`) are in a store
+//! whatever the rule says: where it does not hold, the batch keeps the letters made for it until
+//! its reports are written (`Store::keeps_letters`).
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before
@@ -105,6 +107,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
+use crate::api::packed::PackedSide;
 use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
@@ -195,33 +198,32 @@ struct PartsLeft {
     in_parts: bool,
 }
 
-/// The packed records of a library caller (`api::packed`), one packed sequence per record, whose
-/// `sequence` is empty. A search reads them and changes nothing, so one set serves several
-/// searches, and both roles of a search.
+/// The packed query records of a library caller (`api::packed`), whose `sequence` is empty. A
+/// search reads them and changes nothing, so one set serves several searches, and both roles of a
+/// search.
 #[derive(Clone, Copy)]
 struct PackedSet<'s> {
     records: &'s [FastaRecord],
-    letters: &'s [PackedNucleotide],
-    /// The prefix of a query's local ID (`ReaderConfig::id_prefix`).
-    id_prefix: &'static str,
+    side: PackedSide<'s>,
+    /// Whether a report reads a query's letters after the search (`Store::keeps_letters`).
+    keeps_letters: bool,
 }
 
 impl PackedSet<'_> {
-    /// The records `range` with their letters, as the query reader gives them. The local ID is
-    /// made here because the set may hold the IDs of the subject reader.
+    /// The records `range` with their letters and the IDs they have as queries.
     fn records(&self, range: std::ops::Range<usize>, pool: &SearchPool<'_>) -> Vec<FastaRecord> {
         let mut batch: Vec<FastaRecord> = self.records[range.clone()]
             .iter()
             .zip(range.clone())
             .map(|(record, ordinal)| FastaRecord {
-                local_id: format!("{}{}", self.id_prefix, ordinal + 1),
+                local_id: self.side.query_id(ordinal, record),
                 title: record.title.clone(),
                 sequence: Vec::new(),
                 warnings: record.warnings.clone(),
                 source: record.source.clone(),
             })
             .collect();
-        let stores = self.letters[range].iter().map(Some).collect();
+        let stores = self.side.letters[range].iter().map(Some).collect();
         unpack(
             &mut batch,
             stores,
@@ -317,30 +319,38 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The store of a library caller's packed records: `letters` holds the letters of each of
-    /// `records`, and `id_prefix` is the query reader's (`ReaderConfig::id_prefix`). The store
-    /// borrows them, and `take` makes each batch's records from them.
+    /// The store of a library caller's packed records: `side` holds the letters of each of
+    /// `records`. The store borrows them, and `take` makes each batch's records from them.
+    /// `keeps_letters`: a report reads a query's letters after the search (`Rule::acts` is false).
     pub(super) fn of_set(
         records: &'s [FastaRecord],
-        letters: &'s [PackedNucleotide],
-        id_prefix: &'static str,
+        side: PackedSide<'s>,
+        keeps_letters: bool,
     ) -> Self {
         assert_eq!(
             records.len(),
-            letters.len(),
+            side.letters.len(),
             "one packed sequence per record"
         );
+        let lengths = side.letters.iter().map(PackedNucleotide::len).collect();
         Self {
-            query_input: QueryInput::whole_of(letters.iter().map(PackedNucleotide::len).collect()),
+            query_input: QueryInput::whole_of(lengths),
             left: Mutex::new(Left::nothing()),
             parts: None,
             set: Some(PackedSet {
                 records,
-                letters,
-                id_prefix,
+                side,
+                keeps_letters,
             }),
             earlier: None,
         }
+    }
+
+    /// Whether a report reads the letters of a batch's records after its search, so that the batch
+    /// must not drop them after its encoding: never of the records that the command line reads,
+    /// which are in a store only where `Rule::acts` holds.
+    pub(super) fn keeps_letters(&self) -> bool {
+        self.set.is_some_and(|set| set.keeps_letters)
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPARTS): the store of the records of `parts`, in order (`in_parts`:

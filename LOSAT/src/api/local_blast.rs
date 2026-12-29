@@ -33,7 +33,10 @@ pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
-pub(crate) use crate::algorithm::blastn::blast_engine::run_local_letters as run_local_letters_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::{
+    run_local_database_letters as run_local_database_letters_blastn,
+    run_local_letters as run_local_letters_blastn,
+};
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
 pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 

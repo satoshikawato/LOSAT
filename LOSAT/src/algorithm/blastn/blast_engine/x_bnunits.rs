@@ -29,8 +29,8 @@
 //! `plan_strips` cuts only the walk from
 //! the point (`ScanPoint::clip` again, ranges by ordinal), with the strips on the grid of their
 //! ranges, and the stages fold those strips on the table and after the hits the reference prefix
-//! left (the partitioned folds copy the table and append after the hits there). A disc stage from
-//! a later point takes the chains, not the maps of LOSAT_X_DCLATEST (`count_chains_fallback`). So
+//! left (the partitioned folds copy the table and append after the hits there; on the maps of
+//! LOSAT_X_DCLATEST a disc stage takes over the table's live cells, `x_dc_latest.rs` (viii)). So
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
 //! stage from `START`, which is the reference's (the strips' exactness).
 //!
@@ -168,7 +168,7 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// board made a scratch: the chunks
 /// in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage ran
 /// from their start (`at_start`), from a later point (`splits`) or not at all (`none`),
-/// `CHAINS_FALLBACK`, the most chunk hit lists alive at once across one query batch's
+/// the most chunk hit lists alive at once across one query batch's
 /// subjects, the largest over the run (`live_max`, `XUnits`), and the most look-ahead scratches
 /// one query batch's board made, the largest over the run (`ahead_scratch_max`,
 /// `XUnits::ahead_made`: at most the batch's threads); then, over the run, the participants that
@@ -180,51 +180,18 @@ pub(super) fn print_summary() {
         let [at_start, splits, none] = CHUNK_STAGES
             .each_ref()
             .map(|count| count.load(Ordering::Relaxed));
-        let chains_fallback = CHAINS_FALLBACK.load(Ordering::Relaxed);
         let live_max = LIVE_MAX.load(Ordering::Relaxed);
         let ahead_scratch_max = AHEAD_SCRATCH_MAX.load(Ordering::Relaxed);
         let joined = crate::utils::threading::X_JOINED.load(Ordering::Relaxed);
         let offers = crate::utils::threading::X_OFFERS_TAKEN.load(Ordering::Relaxed);
         let chunks = at_start + splits + none;
-        if chunks + chains_fallback + live_max + ahead_scratch_max > 0 {
+        if chunks + live_max + ahead_scratch_max > 0 {
             crate::report::ostream::diag_line!(
                 "[X_STATS] BNUNITS chunks={chunks} at_start={at_start} splits={splits} none={none} \
-                 chains_fallback={chains_fallback} live_max={live_max} \
-                 ahead_scratch_max={ahead_scratch_max} joined={joined} offers={offers}"
+                 live_max={live_max} ahead_scratch_max={ahead_scratch_max} joined={joined} offers={offers}"
             );
         }
     }
-}
-
-/// The disc stages (`x_pair_seed_disc::run`) from a point after the chunk's start that took the
-/// chains where LOSAT_X_DCLATEST would have taken its maps (`count_chains_fallback`).
-static CHAINS_FALLBACK: AtomicU64 = AtomicU64::new(0);
-
-/// Count a disc stage from a point after the chunk's start that goes to the chains (the maps of
-/// LOSAT_X_DCLATEST start empty at the chunk's first position, so they do not take over the table
-/// the reference prefix left).
-pub(super) fn count_chains_fallback() {
-    CHAINS_FALLBACK.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
-    CHAINS_FALLBACK_HERE.with(|count| count.set(count.get() + 1));
-}
-
-// The tests' count of `count_chains_fallback` on this thread (the thread that calls the stage).
-#[cfg(test)]
-thread_local! {
-    static CHAINS_FALLBACK_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// The count of `count_chains_fallback` on this thread: the tests of the stages from a point read
-/// it around a stage they run on a pool thread, so that the stages of other tests running at the
-/// same time do not count (stage C reports `CHAINS_FALLBACK`).
-#[cfg(all(
-    test,
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-pub(super) fn chains_fallback() -> u64 {
-    CHAINS_FALLBACK_HERE.with(std::cell::Cell::get)
 }
 
 /// A point of a chunk's walk: the ordinal of a scan range (the count of the ranges that
@@ -398,6 +365,8 @@ pub(super) const SPLIT_SEG: usize = 1 << 14;
 /// choose the segment and the stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {
     helpers: &'h crate::utils::threading::XHelpers<'a>,
+    /// the grid points left at the first check
+    at_first: Option<usize>,
     #[cfg(test)]
     test: Option<TestSplit>,
 }
@@ -410,6 +379,7 @@ impl<'h, 'a> Split<'h, 'a> {
         let _ = s_id;
         Split {
             helpers,
+            at_first: None,
             #[cfg(test)]
             test: test_split(s_id),
         }
@@ -438,6 +408,10 @@ impl ScanHook for Split<'_, '_> {
                 self.helpers.force();
             }
             return hit;
+        }
+        // (a chunk that waits, `XHelpers::waits`, takes idle threads once a segment is behind it)
+        if *self.at_first.get_or_insert(left.points) - left.points >= self.seg() {
+            self.helpers.wait_over();
         }
         if left.strips() > 1 && self.helpers.split() {
             return true;

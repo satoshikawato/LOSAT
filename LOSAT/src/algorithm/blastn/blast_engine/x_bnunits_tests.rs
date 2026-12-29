@@ -488,6 +488,31 @@ fn the_split_hook_shares_no_single_strip_and_closes_at_the_last_segment() {
     assert_eq!(idle.idle(), 0);
 }
 
+// A chunk whose thread has more sequences of its block (`XItemsLeft`) stops for an idle thread only
+// once a segment of grid points is behind it: not at its start, nor after short ranges that add up to
+// less (a masked sequence of about 1 kb has many).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_split_hook_waits_for_a_segment_while_the_thread_has_more_sequences() {
+    use crate::utils::threading::{XHelpers, XIdle, XItemsLeft};
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let items = XItemsLeft::here();
+    items.set(true);
+    let helpers = XHelpers::new(&idle);
+    let left = |ranges, points| ScanLeft { ranges, points };
+    let mut split = Split::new(&helpers, "bnunitswaits");
+    assert!(!split.split(left(5, 3 * SPLIT_SEG)), "the first check");
+    assert!(!split.split(left(4, 3 * SPLIT_SEG - 100)), "a short range");
+    assert!(!split.split(left(3, 2 * SPLIT_SEG + 1)), "a point too few");
+    assert_eq!(idle.idle(), 1);
+    assert!(split.split(left(2, 2 * SPLIT_SEG)), "a segment behind it");
+    assert_eq!(idle.idle(), 0);
+}
+
 /// A subject of the end-to-end splits: random letters around four diverged copies of `query`
 /// (two of them reverse complements; about one letter in 40, then one in 12, drawn again), so
 /// that every part of the chunk has initial hits.

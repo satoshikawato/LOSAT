@@ -2994,8 +2994,10 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 // tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
 // LOSAT_X_DCCSR). Points: the checks of walks in segments of 64 and 16,384 grid points
 // (`stop_checks`); unmasked and masked subjects, ranges out of order (their walk steps back).
-// Entries: `run` on 2 and 4 threads, which from a point after the chunk's start takes the chains
-// where LOSAT_X_DCLATEST takes its maps (`x_bnunits::count_chains_fallback`, counted here);
+// Entries: `run` on 2 and 4 threads (with LOSAT_X_DCLATEST on the maps, which leave the table
+// alone: its hits; else, and where the ranges step back, also the table); `seed_stage_latest`, whose
+// maps take over the live cells of the prefix's table, on 1 thread and partitioned (the hits), with
+// a control: the same fold on a map that took nothing misses or adds a hit at some points;
 // `stage_of` (the instance `seed_stage` picks, its memo made again) on 1 thread and partitioned,
 // with and without LOSAT_X_FOLDLEAN and LOSAT_X_DCSEEDLEAN's lists; the diagonal array's
 // `seed_stage_array` and `run` (LOSAT_X_PAIRPARDISCARR). A plan that dropped the point's own
@@ -3006,11 +3008,11 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 ))]
 #[test]
 fn stage_from_a_stop_point_completes_the_reference_scan() {
-    use super::super::super::x_bnunits::{chains_fallback, SplitAt};
+    use super::super::super::x_bnunits::SplitAt;
     use super::super::tests::{range_layouts, stop_checks, walk_ranges};
     let mut rng = Lcg(0xD15C_B4A1_5EED);
-    let mut fallback_want = 0u64;
-    let mut fallback_got = 0u64;
+    let mut taken = 0usize;
+    let mut untaken_differs = 0usize;
     let mut stops = 0usize;
     for (case_no, (word_size, word_type, template_length)) in [
         (11usize, DiscWordType::Coding, 16usize),
@@ -3050,6 +3052,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 ..x
             };
             assert!(in_scope(&x) && in_scope_array(&x_arr));
+            let ascend = latest_ranges_ascend(&x, template_length);
             let new_hash = || {
                 let mut h = DiagHashTable::new(window_size as i32);
                 h.offset = diag_offset as i32;
@@ -3203,9 +3206,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
                         let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
-                        let (ran, fallback) = pool.install(|| {
-                            let before = chains_fallback();
-                            let ran = run(
+                        let ran = pool.install(|| {
+                            run(
                                 &xp,
                                 &mut hash,
                                 DiagArray {
@@ -3220,24 +3222,91 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     own: &mut PartScratch::default(),
                                     pool: None,
                                 },
-                            );
-                            (ran, chains_fallback() - before)
+                            )
                         });
-                        fallback_got += fallback;
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if !ran {
                             continue;
                         }
-                        let from_p = p != ScanPoint::START;
-                        if latest_on() && latest_bound(&xp).is_some() && from_p {
-                            fallback_want += 1;
-                        }
-                        if from_p || !latest_on() {
-                            check(&hash, &hits, &format!("run threads {threads}"));
+                        if latest_on() && ascend {
+                            assert_eq!(
+                                hits.iter().map(key).collect::<Vec<_>>(),
+                                want.0,
+                                "{at} run threads {threads}"
+                            );
                         } else {
-                            // (from the chunk's start the maps may take the stage: the hits)
-                            assert_eq!(hits.iter().map(key).collect::<Vec<_>>(), want.0, "{at}");
+                            check(&hash, &hits, &format!("run threads {threads}"));
                         }
+                    }
+                    if ascend {
+                        let bound0 = latest_bound(&xp).expect("a chunk with bounds");
+                        latest::take_over_live(
+                            &prefix_hash,
+                            latest_start(&xp, bound0),
+                            |_, _, _| {
+                                taken += 1;
+                            },
+                        );
+                        for (lean, lists, threads, parts) in [
+                            (true, true, 1usize, None),
+                            (false, false, 2, None),
+                            (true, true, 3, Some(3usize)),
+                            (false, false, 2, Some(5)),
+                        ] {
+                            let pool = rayon::ThreadPoolBuilder::new()
+                                .num_threads(threads)
+                                .build()
+                                .unwrap();
+                            let mut hash = super::super::copy_hash(&prefix_hash);
+                            let mut hits = prefix_hits.clone();
+                            let mut scratch = PartScratch::default();
+                            let stats = pool.install(|| {
+                                seed_stage_latest(
+                                    &xp,
+                                    disc,
+                                    threads,
+                                    &mut hash,
+                                    &mut hits,
+                                    None,
+                                    false,
+                                    &mut scratch,
+                                    parts,
+                                    bound0,
+                                    lean,
+                                    lists,
+                                )
+                            });
+                            let what = format!(
+                                "maps lean {lean} lists {lists} threads {threads} parts {parts:?}"
+                            );
+                            assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                            assert_eq!(
+                                hits.iter().map(key).collect::<Vec<_>>(),
+                                want.0,
+                                "{at} {what}: hits"
+                            );
+                            assert!(
+                                hash_state(&hash) == hash_state(&prefix_hash),
+                                "{at} {what}: the table changed"
+                            );
+                        }
+                        // the control: the rest folded on a map that took nothing over
+                        let mut map = DiagLatest::default();
+                        map.begin(bound0);
+                        let mut hits = prefix_hits.clone();
+                        fold_two_hit_latest::<false, true>(
+                            &xp,
+                            &seeds[prefix.len()..],
+                            &mut map,
+                            &mut hits,
+                            None,
+                            &mut 0,
+                            &mut FoldCounts::default(),
+                            &mut part::PartOut::default(),
+                            &[],
+                        );
+                        untaken_differs +=
+                            usize::from(hits.iter().map(key).collect::<Vec<_>>() != want.0);
                     }
                     for (lean, lists, threads, parts) in [
                         (false, false, 1usize, 0usize),
@@ -3336,6 +3405,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         }
     }
     assert!(stops > 50, "{stops} stops");
-    assert_eq!(fallback_got, fallback_want);
-    assert!(!(latest_on() && on()) || fallback_want > 0);
+    assert!(
+        taken > 0 && untaken_differs > 0,
+        "{taken} live cells at the stops, {untaken_differs} stops where they decide a hit"
+    );
 }

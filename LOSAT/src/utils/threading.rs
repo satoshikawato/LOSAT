@@ -825,6 +825,37 @@ thread_local! {
     // claim to the chunk's helpers, which take them over (`XHelpers::new`).
     static X_OFFERS_HELD: std::cell::RefCell<Option<std::sync::Arc<XOffers>>> =
         const { std::cell::RefCell::new(None) };
+    // No NCBI counterpart: whether this thread has more sequences of the item it claimed to search
+    // after the one it searches (`XItemsLeft`).
+    static X_ITEMS_LEFT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): what the thread that searches
+/// the sequences of one item of a pass (a block of a database) says of them: whether more come after
+/// the one it searches now, so that the idle threads help this one only once its scan has a
+/// segment behind it (`XHelpers::waits`). What the thread said before comes back when this drops.
+pub(crate) struct XItemsLeft {
+    outer: bool,
+}
+
+impl XItemsLeft {
+    pub(crate) fn here() -> Self {
+        XItemsLeft {
+            outer: X_ITEMS_LEFT.get(),
+        }
+    }
+
+    /// Before each sequence: whether more come after it.
+    #[inline(always)]
+    pub(crate) fn set(&self, more: bool) {
+        X_ITEMS_LEFT.set(more);
+    }
+}
+
+impl Drop for XItemsLeft {
+    fn drop(&mut self) {
+        X_ITEMS_LEFT.set(self.outer);
+    }
 }
 
 /// Wakes the threads that wait to help or to claim (`x_flow_wait`): a chunk with offers closed, or
@@ -1343,6 +1374,12 @@ pub(crate) struct XHelpers<'a> {
     wanted: std::sync::atomic::AtomicBool,
     /// the last `top_up` was for a scan of one strip
     one_strip: std::sync::atomic::AtomicBool,
+    /// The chunk's thread has more sequences of its block after this one (`XItemsLeft`), and no
+    /// claimant took the chunk: it takes no idle thread before its scan has a segment behind it
+    /// (`wait_over`, `x_bnunits::Split`). A stage has a fixed cost (the partitions' tables, the
+    /// merge, the threads it wakes) that a sequence of 1 to 2 kb does not pay for; the last sequence
+    /// of the block, or the only one, does not wait.
+    waits: std::sync::atomic::AtomicBool,
     /// the offers of this chunk's claim (`None`: a chunk that no claimant took)
     offers: Option<std::sync::Arc<XOffers>>,
     /// the tests' split (`XHelpers::held`): `top_up` takes nothing, so a stage runs only from the
@@ -1376,12 +1413,14 @@ impl<'a> XHelpers<'a> {
     /// The helpers of one stage of a chunk: none yet; the offers of the chunk's claim, if this
     /// thread claimed it (`XOffersHeld`), are theirs from here.
     pub(crate) fn new(idle: &'a XIdle) -> Self {
+        let offers = X_OFFERS_HELD.with(std::cell::RefCell::take);
         XHelpers {
             idle,
             held: std::sync::Mutex::new(XHeld::default()),
             wanted: std::sync::atomic::AtomicBool::new(false),
             one_strip: std::sync::atomic::AtomicBool::new(false),
-            offers: X_OFFERS_HELD.with(std::cell::RefCell::take),
+            waits: std::sync::atomic::AtomicBool::new(offers.is_none() && X_ITEMS_LEFT.get()),
+            offers,
             #[cfg(test)]
             by_hand: false,
             #[cfg(all(
@@ -1414,6 +1453,9 @@ impl<'a> XHelpers<'a> {
             X_OFFERS_TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             held.offers += 1;
             return true;
+        }
+        if self.waits() {
+            return false;
         }
         match self.idle.try_take() {
             Some(token) => {
@@ -1486,7 +1528,20 @@ impl<'a> XHelpers<'a> {
         self.offers
             .as_ref()
             .is_some_and(|offers| offers.standing() > 0)
-            || self.idle.idle() > 0
+            || (!self.waits() && self.idle.idle() > 0)
+    }
+
+    fn waits(&self) -> bool {
+        self.waits.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The chunk's scan has a segment behind it: it takes idle threads from here on, whatever its
+    /// thread has left (`waits`).
+    pub(crate) fn wait_over(&self) {
+        if self.waits() {
+            self.waits
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// The test of a split hook before a segment: two loads (`any`) while no thread is there, else

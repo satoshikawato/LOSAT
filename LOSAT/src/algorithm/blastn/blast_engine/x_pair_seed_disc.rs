@@ -162,17 +162,27 @@ fn reach_latest(own_path: bool) {
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCLATEST) the level bound (`x_diag_lv::LvSeeds`) of
-/// the first position of the chunk's stage, where every position of the chunk has one (module
-/// comment of `x_dc_latest.rs`, (ii) and (vii)). Every chunk has: its positions lie between the
+/// the first position of the chunk's stage (`Inputs::from`), where every position of the stage has
+/// one (module comment of `x_dc_latest.rs`, (ii), (vii) and (viii)). Every chunk has: its positions lie between the
 /// hash offset and the offset plus its length, the offset at least the window and below
 /// a quarter of the largest Int4 plus a chunk (NCBI's clear), and a chunk at most twice `MAX_DBSEQ_LEN` letters,
 /// far below `i32::MAX` less a word. `None` would send the chunk to the chains.
 fn latest_bound(x: &Inputs<'_>) -> Option<i32> {
     let seeds =
         super::super::x_diag_lv::LvSeeds::new(true, x.two_stage.word_length(), x.window_size);
-    let first = x.diag_offset as usize;
-    let bound0 = seeds.bound(first);
-    (bound0 != i32::MIN && seeds.bound(first + x.s_len) != i32::MIN).then_some(bound0)
+    let offset = x.diag_offset as usize;
+    let bound0 = seeds.bound(offset + x.from.s);
+    (bound0 != i32::MIN && seeds.bound(offset + x.s_len) != i32::MIN).then_some(bound0)
+}
+
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCLATEST) the start of the chunk's stage on the maps, of
+/// the level bound `bound0` (`latest_bound`): from a later point than the chunk's start with the
+/// chains' live cells (module comment of `x_dc_latest.rs`, (viii)).
+fn latest_start(x: &Inputs<'_>, bound0: i32) -> latest::Start {
+    latest::Start {
+        bound0,
+        from_s: (x.from != ScanPoint::START).then(|| (x.diag_offset as usize + x.from.s) as i32),
+    }
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
@@ -1775,7 +1785,8 @@ fn seed_stage(
 }
 
 /// EXPERIMENT (LOSAT_X_DCLATEST): `seed_stage` on maps of the latest inserts (`x_dc_latest.rs`)
-/// instead of the diagonal hash `hash`, which the stage neither reads nor changes: with `parts`
+/// instead of the diagonal hash `hash`, which the stage does not change and reads only at its start,
+/// where that is a later point of the chunk (`latest_start`): with `parts`
 /// (LOSAT_X_PAIRPARFOLD) each partition's map (`part::PartState::latest`), else the owner's
 /// (`PartScratch::latest`); each starts the stage at `bound0`, the level bound of the stage's
 /// first position (`latest_bound`). No memo (LOSAT_X_DIAGLV2) is made. `lean`: LOSAT_X_FOLDLEAN,
@@ -1795,20 +1806,22 @@ fn seed_stage_latest(
     lean: bool,
     lists: bool,
 ) -> StageStats {
-    // the maps start at `bound0`, the chunk's first position: a stage from its start only
-    debug_assert_eq!(x.from, ScanPoint::START);
+    let start = latest_start(x, bound0);
     let (fold_part, owner) = match parts {
         Some(parts) => (
             Some(part::FoldPart {
                 scratch,
                 parts,
-                latest: Some(bound0),
+                latest: Some(start),
                 helpers: x.helpers,
             }),
             None,
         ),
         None => {
             scratch.latest.begin(bound0);
+            latest::take_over_live(hash, start, |_, cell, s0| {
+                scratch.latest.take_over(cell, s0, bound0);
+            });
             (None, Some(&mut scratch.latest))
         }
     };
@@ -2107,15 +2120,10 @@ pub(super) fn run(
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
     // the stage has the bounds, `latest_bound`), unless the chunk's scan ranges step back
     // (`latest_ranges_ascend`: those go to the chains). EXPERIMENT (LOSAT_X_BNUNITS): a stage
-    // from a later point than the chunk's start (`x.from`) goes to the chains too, the exact path
-    // on the table its reference prefix left (the maps start empty at the chunk's first
-    // position), counted as `x_bnunits::count_chains_fallback`.
+    // from a later point than the chunk's start (`x.from`) takes over the live cells of the table
+    // its reference prefix left (`latest_start`).
     let latest = if latest_on() {
         latest_bound(x).filter(|_| {
-            if x.from != ScanPoint::START {
-                x_bnunits::count_chains_fallback();
-                return false;
-            }
             let ascend = latest_ranges_ascend(x, disc.template_length);
             latest::count_stage(ascend);
             ascend

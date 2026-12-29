@@ -104,6 +104,23 @@
 //!   depend on where the levels come from: with `top` below the bound of the stage's first
 //!   position every entry is dead for the whole stage (a stage's bounds ascend from it), and
 //!   otherwise the map is emptied, so it starts every stage as an empty map does.
+//! - (viii) A stage from a later point of its chunk (LOSAT_X_BNUNITS, `Inputs::from`): the
+//!   reference fold searched the chunk's seeds before the point on the chains, and the maps take
+//!   over what it left (`take_over_live`, after `begin`), with S0 the S of the point and `bound0`
+//!   its bound. The ranges ascend ((vi), asked of the whole chunk), so every seed of the stage has
+//!   S >= S0, and a cell dead at S0 is dead for the whole stage (ii): only the live cells matter.
+//!   The cells of a diagonal d lie in its bucket's chain in the order of their inserts, the latest
+//!   first: an insert of d writes the first cell of the chain that is d's or stale, so none of d's
+//!   lies before the cell it wrote, an append goes to the head, and no later insert moves a cell.
+//!   By (iii) a cell taken over was dead, so where d's latest insert is live it is d's first cell,
+//!   and where it is dead every cell of d is dead (their levels are no higher). The first live
+//!   cell of each diagonal in the chain is therefore its latest insert, and a diagonal without one
+//!   has no live insert. `take_over` puts these cells as inserts of a seed at S0, a further cell of
+//!   a diagonal it holds live is passed over, and so the map returns for every seed the live latest
+//!   insert or something dead, as (iv) needs. In the band of (v) LOSAT's chains may have lost a live
+//!   cell, and no output depends on it. Partition p takes the buckets b with b modulo the partitions
+//!   equal to p, those of its seeds. The stage's inserts do not go back to the chains, whose cells
+//!   of the chunk are dead at the next chunk (vii).
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home
@@ -119,6 +136,7 @@
 //! table double too, `DiagHashTable::insert_inl`), the same code for every input; it chooses no
 //! path.
 
+use super::super::{DiagHashCell, DiagHashTable};
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -150,13 +168,14 @@ pub(super) const MISS: u32 = 7;
 pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
-// the chains because their scan ranges step back, the map's growths, its largest size and the
-// calls of the fold in registers of LOSAT_X_DCFOLDREG).
+// the chains because their scan ranges step back, the map's growths, its largest size, the
+// calls of the fold in registers of LOSAT_X_DCFOLDREG and the cells taken over from the chains).
 static STAGES: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
 static GROWS: AtomicU64 = AtomicU64::new(0);
 static MOST_BUCKETS: AtomicU64 = AtomicU64::new(0);
 static REG_CALLS: AtomicU64 = AtomicU64::new(0);
+static TAKEN: AtomicU64 = AtomicU64::new(0);
 
 /// One cache line: slots 0 to 6 (`diag`, `lvl`), the bucket's `stash_until` (`diag[UNTIL]`) and
 /// its slots' saved bits (`lvl[SAVED]`).
@@ -206,6 +225,48 @@ impl Found {
     #[cfg(test)]
     pub(super) fn in_stash(&self) -> bool {
         self.at >= STASHED
+    }
+}
+
+/// No NCBI counterpart: how a stage on the maps starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Start {
+    /// The level bound of the stage's first position (`DiagLatest::begin`).
+    pub(super) bound0: i32,
+    /// A stage from a later point of its chunk (module comment (viii)): the S of the point, where the
+    /// maps take over the live cells of the chains (`take_over_live`).
+    pub(super) from_s: Option<i32>,
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
+/// The live cells of the table `hash` at the start `start` of a stage from a later point (module
+/// comment (viii)) in chain order: `take(bucket, cell, s0)` puts each into its bucket's map
+/// (`DiagLatest::take_over`). A stage from its chunk's start takes nothing. A bucket whose level
+/// bound (LOSAT_X_DIAGLV) is dead is not walked.
+pub(super) fn take_over_live(
+    hash: &DiagHashTable,
+    start: Start,
+    mut take: impl FnMut(usize, &DiagHashCell, i32),
+) {
+    let Some(s0) = start.from_s else {
+        return;
+    };
+    for (bucket, &head) in hash.backbone.iter().enumerate() {
+        if hash
+            .max_level
+            .get(bucket)
+            .is_some_and(|&level| level < start.bound0)
+        {
+            continue;
+        }
+        let mut index = head;
+        while index != 0 {
+            let cell = &hash.chain[index as usize];
+            if cell.level >= start.bound0 {
+                take(bucket, cell, s0);
+            }
+            index = cell.next;
+        }
     }
 }
 
@@ -399,6 +460,17 @@ impl DiagLatest {
         #[cfg(debug_assertions)]
         {
             self.last_s = i32::MIN;
+        }
+    }
+
+    /// The live cell `cell` of the chains into the map, as the insert of a seed at S `s` of bound
+    /// `bound`, unless the map holds the diagonal live: then this cell is an older insert (module
+    /// comment (viii)).
+    pub(super) fn take_over(&mut self, cell: &DiagHashCell, s: i32, bound: i32) {
+        let found = self.find(cell.diag, s);
+        if found.level < bound {
+            self.put(found, cell.diag, cell.level, cell.hit_saved, s, bound);
+            TAKEN.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -941,15 +1013,17 @@ pub(super) fn count_reg_call() {
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's
 /// `x_pairpardisc_seed:` line while the switch is on): the stages folded on the maps, the chunks
 /// whose scan ranges step back (sent to the chains), the maps' growths, the most buckets a map
-/// had, and the calls of the fold in registers (`LOSAT_X_DCFOLDREG`).
+/// had, the calls of the fold in registers (`LOSAT_X_DCFOLDREG`), and the cells that stages from a
+/// later point took over from the chains.
 pub(super) fn timing_fields() -> String {
     format!(
-        " stages={} back={} grows={} buckets={} reg_calls={}",
+        " stages={} back={} grows={} buckets={} reg_calls={} taken={}",
         STAGES.load(Ordering::Relaxed),
         BACK.load(Ordering::Relaxed),
         GROWS.load(Ordering::Relaxed),
         MOST_BUCKETS.load(Ordering::Relaxed),
-        REG_CALLS.load(Ordering::Relaxed)
+        REG_CALLS.load(Ordering::Relaxed),
+        TAKEN.load(Ordering::Relaxed)
     )
 }
 

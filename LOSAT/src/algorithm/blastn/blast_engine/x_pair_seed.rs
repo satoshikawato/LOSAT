@@ -1117,6 +1117,18 @@ fn seed_of_pair<O: SeedOut>(
     seed_of_pair_in(x, q_off0, kmer_start, s_range, false, out);
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
+/// The context of a pair at query offset `q_off0`, or none where the pair passes the context's end.
+/// (Always inlined: `seed_of_pair_in` calls it at two places, and a closure there became a call per
+/// pair.)
+#[inline(always)]
+fn context_of_pair(x: &Inputs<'_>, q_off0: usize, lut_word_length: usize) -> Option<usize> {
+    let context_idx = x.query_context_index.context_for_offset(q_off0);
+    let ctx = &x.query_contexts[context_idx];
+    let q_context_end = ctx.query_offset as usize + ctx.len;
+    (q_off0 + lut_word_length <= q_context_end).then_some(context_idx)
+}
+
 /// `seed_of_pair`; EXPERIMENT (LOSAT_X_BNEXTFIRST): with `ext_first` (the function of
 /// that name, asked once per scan) a pair is extended to its word before its context is looked up, as NCBI's
 /// `s_BlastNaExtend` does, so a pair whose word is not found costs only its extension. The
@@ -1138,20 +1150,12 @@ fn seed_of_pair_in<O: SeedOut>(
     let word_length = two_stage.word_length();
     let search_seq_packed = x.search_seq_packed;
     let encoded_query_concat_blastna_with_sentinels = x.encoded_query_concat_blastna_with_sentinels;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-    // (the pair's context, or none where the pair passes the context's end)
-    let context = || {
-        let context_idx = x.query_context_index.context_for_offset(q_off0);
-        let ctx = &x.query_contexts[context_idx];
-        let q_context_end = ctx.query_offset as usize + ctx.len;
-        (q_off0 + lut_word_length <= q_context_end).then_some(context_idx)
-    };
     if kmer_start + lut_word_length > s_range {
         return;
     }
     let mut context_idx = 0usize;
     if !ext_first {
-        let Some(c) = context() else {
+        let Some(c) = context_of_pair(x, q_off0, lut_word_length) else {
             return;
         };
         context_idx = c;
@@ -1220,7 +1224,7 @@ fn seed_of_pair_in<O: SeedOut>(
         (q_off0, kmer_start)
     };
     if ext_first {
-        let Some(c) = context() else {
+        let Some(c) = context_of_pair(x, q_off0, lut_word_length) else {
             return;
         };
         context_idx = c;

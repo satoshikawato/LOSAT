@@ -715,3 +715,30 @@ fn a_promised_token_goes_back_once() {
     assert!(unwound.is_err());
     assert_eq!(now(), (2, 0, 0), "unwound");
 }
+
+// A chunk whose thread has more sequences of its block to search (`XItemsLeft`) takes no idle thread
+// at its start nor at a split until its scan has a segment behind it (`wait_over`); the block's last
+// sequence, and a chunk that a claimant took (it has offers), do not wait. Catches a stage for every
+// short sequence at the end of a database pass, and a thread left waiting for its whole block.
+#[test]
+fn a_chunk_waits_while_its_thread_has_more_sequences() {
+    let idle = XIdle::new(3);
+    let _busy = idle.busy();
+    {
+        let left = XItemsLeft::here();
+        left.set(true);
+        let helpers = XHelpers::new(&idle);
+        assert_eq!(helpers.top_up(2), 0, "idle threads wait");
+        assert!(helpers.wanted() && helpers.splittable());
+        assert!(!helpers.split());
+        assert_eq!(idle.idle(), 2);
+        helpers.wait_over();
+        assert!(helpers.split());
+        assert_eq!(helpers.top_up(2), 2);
+        drop(helpers);
+        left.set(false);
+        assert_eq!(XHelpers::new(&idle).top_up(2), 2, "the last sequence");
+        left.set(true);
+    }
+    assert_eq!(XHelpers::new(&idle).top_up(2), 2, "after the block");
+}

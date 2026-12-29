@@ -57,7 +57,9 @@
 //! folds on the maps instead and copies no table (`rebuild` calls `DiagLatest::begin` on each
 //! partition's map): the maps (`PartState::latest`) carry their entries from stage to stage,
 //! all dead at the next stage's start (module comment (vii) of `x_dc_latest.rs`), and are emptied
-//! where they may not be (after the offset's clear, or on another thread's table).
+//! where they may not be (after the offset's clear, or on another thread's table). A stage from a
+//! later point of its chunk gives each map the live cells of its buckets (module comment (viii)
+//! there).
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
@@ -583,7 +585,8 @@ impl Drop for StageScratch<'_> {
 pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
     pub(super) parts: usize,
-    pub(super) latest: Option<i32>,
+    /// EXPERIMENT (LOSAT_X_DCLATEST): the partitions fold into their maps, which start so.
+    pub(super) latest: Option<super::latest::Start>,
     /// EXPERIMENT (LOSAT_X_BNUNITS): the offers of the subject's claimants and the
     /// tokens of the idle threads that help the stage (`Inputs::helpers`): one participant job for
     /// each (`run_participants`).
@@ -1713,15 +1716,15 @@ fn run_participants(
 
 /// No NCBI counterpart: every partition's table made a copy of the stage's table, and its
 /// per-stage fields reset (at the start of every stage; only the allocations are reused).
-/// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` (the level bound of the stage's first position)
-/// the partitions fold into their maps instead, which start the stage (`DiagLatest::begin`), and
-/// the tables are not copied.
+/// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
+/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live cells of
+/// their buckets, `take_over_live`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
     hash: &DiagHashTable,
     parts: usize,
     all_dirty: bool,
-    latest: Option<i32>,
+    latest: Option<super::latest::Start>,
 ) {
     scratch.parts.truncate(parts);
     while scratch.parts.len() < parts {
@@ -1731,8 +1734,8 @@ fn rebuild(
         st.reset();
         st.out.all_dirty = all_dirty;
         st.out.latest = latest.is_some();
-        if let Some(bound0) = latest {
-            st.latest.begin(bound0);
+        if let Some(start) = latest {
+            st.latest.begin(start.bound0);
             continue;
         }
         let t = &mut st.hash;
@@ -1753,6 +1756,14 @@ fn rebuild(
         {
             t.x_last_fresh = hash.x_last_fresh;
         }
+    }
+    if let Some(start) = latest {
+        let states = &mut scratch.parts;
+        super::latest::take_over_live(hash, start, |bucket, cell, s0| {
+            states[bucket % parts]
+                .latest
+                .take_over(cell, s0, start.bound0);
+        });
     }
 }
 

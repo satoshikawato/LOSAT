@@ -162,8 +162,8 @@
 //! and two lanes round (the six pairs within it) and the low half with the high one zero to three
 //! lanes round (the sixteen pairs across), so it sees all 28 pairs of lanes, as the AVX2 test does.
 //! Its batch reads and stores the entries by lane, as the AVX2 batch does, and computes
-//! `x_test_hit`'s test in wrapping 32-bit operations on each half, exact for every sum. A piece of a cell is
-//! staged as six vectors of four lanes (`XHit::x_load24_w128`: `u16` hits by three 16-byte loads,
+//! `x_test_hit`'s test in wrapping 32-bit operations on each half, exact for every sum. A piece
+//! of a cell is staged as six vectors of four lanes (`XHit::x_load24_w128`: `u16` hits by three 16-byte loads,
 //! the reads of the AVX2 stage; `i32` hits by a 16-byte load for each four hits inside the list and
 //! scalar loads for the rest, as SSE and simd128 have no masked load). A window with a repeated entry
 //! is tested hit by hit (`x_cross_window_w128`: `x_cross_hit`, the reference's order) instead of
@@ -272,6 +272,7 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
+use crate::algorithm::tblastx::blast_aascan::XNoBase;
 use crate::algorithm::tblastx::blast_aascan::XScanCells;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::{
@@ -1163,8 +1164,9 @@ where
 
 // No NCBI counterpart: LOSAT's choice of a loop; the loops give the reference's outcomes.
 /// The cell tests of [`XCellTest::Diag`] for [`x_scan_two_hit_with`]. Out of line: blastx runs them
-/// only with a value of `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW`, and inlined they cost the caller
-/// of its default loop registers (nine more instructions per subject scan).
+/// only with a value of `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW`, or for a subject outside
+/// [`XCellTest::in_range`], and inlined they cost the caller of its default loop registers
+/// (nine more instructions per subject scan).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn x_scan_two_hit_diag<K: XCell, F>(
@@ -1908,6 +1910,7 @@ fn x_scan_cells_bf<K: XCell, C>(
                 (block_first, block_last),
                 &mut index,
                 &mut cand,
+                XNoBase,
             )
         };
         for c in &cand[..n] {

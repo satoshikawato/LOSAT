@@ -144,10 +144,20 @@ fn own_side_reached(reach: &Path, switch: &str) -> bool {
 
 /// The numbers of a `[TIMING] blastx_subject_flow` or `blastx_subject_waves` line: `name=value`.
 fn timing(stderr: &str, line: &str, name: &str) -> u64 {
+    number(stderr, &format!("[TIMING] {line}: "), name)
+}
+
+/// The same of an `[X_STATS]` line.
+fn stats(stderr: &str, line: &str, name: &str) -> u64 {
+    number(stderr, &format!("[X_STATS] {line} "), name)
+}
+
+/// The number `name=value` of the first line that starts with `start`.
+fn number(stderr: &str, start: &str, name: &str) -> u64 {
     let text = stderr
         .lines()
-        .find(|l| l.starts_with(&format!("[TIMING] {line}: ")))
-        .unwrap_or_else(|| panic!("no {line} line: {stderr}"));
+        .find(|line| line.starts_with(start))
+        .unwrap_or_else(|| panic!("no {start}line: {stderr}"));
     text.split_whitespace()
         .find_map(|word| word.strip_prefix(&format!("{name}=")))
         .and_then(|value| value.parse().ok())
@@ -278,6 +288,20 @@ fn the_flow_takes_the_subject_loop() {
     assert_eq!(timing(&stderr, "blastx_subject_flow", "tasks"), 1_143);
     assert!(timing(&stderr, "blastx_subject_flow", "ahead") > 0);
     assert!(timing(&stderr, "blastx_subject_flow", "taken") > 0);
+    // Each worker keeps its tree and DP memory of the gapped stage for all its tasks
+    // (LOSAT_X_BXGAPKEEP): at most one scratch per thread in these 1,143 tasks.
+    let (report, stderr) = blastx(
+        &query,
+        &args,
+        4,
+        &[("LOSAT_X_BXSUBJFLOW", "2"), ("LOSAT_X_STATS", "1")],
+    );
+    assert!(report == reference);
+    let [started, made] = ["started", "made"].map(|name| stats(&stderr, "BXGAPKEEP", name));
+    assert!(
+        started > 4 && (1..=4).contains(&made),
+        "{made} scratches for {started} starts"
+    );
     // One thread: no pool, so the subject loop of the waves runs (on this thread).
     let (report, stderr) = blastx(&query, &args, 1, &[("LOSAT_TIMING", "1")]);
     assert!(report == reference);
@@ -311,9 +335,11 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
         (2, &[][..], 1),
         (8, &[][..], 1),
         (3, &[("LOSAT_X_BXBUILDPAR", "0")][..], 1),
-        // The helpers' own diagonal tables; the batch inside the capped batch flow (K = 2 below
-        // the thread count), whose helpers leave once every task is claimed.
+        // The helpers' own diagonal tables; a new tree and DP memory for each gapped stage; the
+        // batch inside the capped batch flow (K = 2 below the thread count), whose helpers leave
+        // once every task is claimed.
         (2, &[("LOSAT_X_BXDIAGKEEP", "0")][..], 1),
+        (2, &[("LOSAT_X_BXGAPKEEP", "0")][..], 1),
         (4, &[("LOSAT_X_BXUNITCAP", "2")][..], 1),
         (16, &[][..], 0),
         (2, &[("LOSAT_X_BXTASKRES", "0")][..], 1),

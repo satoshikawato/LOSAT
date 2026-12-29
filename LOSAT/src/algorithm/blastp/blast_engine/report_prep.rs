@@ -358,6 +358,39 @@ impl<'a> BatchScopes<'a> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
+    /// The input records that the `-query_loc` range skips in the one scope that NCBI keeps for a
+    /// `-subject` run (`QueryScopeSpan::Run`), as it holds them at the reports of the batch
+    /// `batch` (`query_batches`; psiblast's and deltablast's rounds: the round's batch whatever
+    /// `batch`): those of the run's batches up to that one's end, each as `skipped_records` gives
+    /// a batch's (whose rules for a run without them hold here), with how many searched queries
+    /// the run has read by then (`SpanSkipped::covers`).
+    pub(super) fn run_skipped_records(
+        self,
+        batch: Option<&'a RangedBatch>,
+    ) -> crate::report::query_bioseq::SpanSkipped<'a> {
+        if self.args.query_range.is_none() || self.in_pssm().is_some() {
+            return crate::report::query_bioseq::no_skipped(0);
+        }
+        let (records, batch, skipped) = self.batch_input(|_| batch);
+        let read = records.get(..batch.end).zip(skipped.get(..batch.end));
+        let covers = read.map_or(0, |(_, skipped)| {
+            skipped.iter().filter(|&&skip| !skip).count()
+        });
+        crate::report::query_bioseq::span_skipped(
+            Some(skipped),
+            read.map(|(records, skipped)| {
+                skipped
+                    .iter()
+                    .zip(records)
+                    .enumerate()
+                    .map(|(number, (&skip, record))| (number, skip, record))
+            }),
+            covers,
+            crate::report::query_bioseq::QueryRecordRef::of,
+        )
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
@@ -1040,6 +1073,9 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
     pub(super) held_reads: bool,
@@ -1080,6 +1116,20 @@ pub(super) type PssmLoadTexts = Vec<(usize, Vec<(u32, Vec<u8>)>)>;
 type FileReadMessages = Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>;
 
 impl ReportedPrefetch {
+    /// The walk of `-db` that a failure of the call's refusals after this prefetch
+    /// (`refuse_unreportable`) carries to the domain section whose arrival made its report
+    /// (`ErrorAfterBatchReports::with_made_first_walk`); `None` where the walk makes no such report.
+    pub(super) fn made_first_walk(
+        &self,
+    ) -> Option<crate::algorithm::blastp::held_report::MadeFirstWalk> {
+        self.makes_first.then(|| {
+            crate::algorithm::blastp::held_report::MadeFirstWalk::of(
+                self.hit_loads().made(),
+                &self.made_records,
+            )
+        })
+    }
+
     /// The messages of the reads of `-out_pssm`'s PSSMs in the run alone of throw answer `answer`
     /// (`pssm_messages`).
     fn messages_of(
@@ -1430,7 +1480,11 @@ impl DomainRecords {
 /// where the first format places them (`ReportFormat::places_subject_reads`), and the texts of
 /// the loads of a query's PSSM go to the PSSM files' read messages (`psiblast_pssms`) or to the
 /// round's outcome. Also returned: what the XML2 and JSON reports do at each subject's `Hit`
-/// (`ListedTitles::hit_loads`), for the writer.
+/// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
+/// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
+/// goes to `made_first_walk` where the function fails after it made it (`WalkOnFailure`), and the
+/// returned prefetch gives it for the refusal of an unreportable subject after that
+/// (`ReportedPrefetch::made_first_walk`, `ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772
 pub(super) fn prefetch_reported_subjects(
@@ -1438,6 +1492,7 @@ pub(super) fn prefetch_reported_subjects(
     query_warning_lines: &mut [Vec<u8>],
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    made_first_walk: &mut Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
 ) -> Result<ReportedPrefetch> {
     let ReportPrep {
         args,
@@ -1609,22 +1664,11 @@ pub(super) fn prefetch_reported_subjects(
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
-    // A domain section's `-db`, whose loader the scope asks after the domain database's.
-    let scope_next = reports
-        .domain_results
-        .and_then(|results| results.scope_next);
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
-    let domain = call_domain_records(
-        args,
-        listed_titles,
-        reported_lists,
-        (pssm_made, pssm_reads),
-        (database, scope_next),
-        (batch_prefetch, reports.made_after_drop(ranges)),
-        &mut call_reads,
-    )?;
+    let (domain, section_caught) =
+        call_domain_records(prep, (listed_titles, reported_lists), &mut call_reads)?;
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
@@ -1651,13 +1695,18 @@ pub(super) fn prefetch_reported_subjects(
         Some(other) => (&other.reads, other.reported_lists),
         None => (&call_reads, reported_lists),
     };
-    let (walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
+    let (mut walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
         prep,
         (&answers, &reads_of),
         (pairwise_reading, found_before),
     )
     .into_iter()
     .unzip();
+    // A domain section's subjects whose `-db` load throws (`ListedTitles::section_shown`): in every
+    // format of the call a table's rows write NCBI's `catch` of it (`HitLoads::section_thrown`).
+    for walk in &mut walks {
+        walk.note_section_throws(&section_caught);
+    }
     // The run-wide reads take the first format's answer's walk (the posts and texts of the first
     // format's own).
     let hit_loads = &walks[crate::report::db_subject::FormatAnswers::FIRST];
@@ -1665,6 +1714,13 @@ pub(super) fn prefetch_reported_subjects(
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
+    let makes_first =
+        call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db;
+    let on_failure = makes_first.then(|| crate::algorithm::blastp::held_report::WalkOnFailure {
+        made: hit_loads.made(),
+        records: &made_records,
+        carried: made_first_walk,
+    });
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -1743,17 +1799,6 @@ pub(super) fn prefetch_reported_subjects(
         (prefetch_stop.as_ref(), other_reads.as_ref()),
     )?;
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
-    // The reports that the walk made before the stop of a batch's prefetch, with their records, go
-    // to the round driver ahead of the stop's error (`PsiRoundIo::stop_walk`): a domain section of
-    // deltablast's rounds, which NCBI formats before round 1's prefetch, makes its held report's
-    // `-db` `Hit`s from them as from a call that returns (`psi_round::section_db_walk`).
-    // The walk's made reports, also for the makings that the batch loop leaves (below).
-    let walk_made = hit_loads.made();
-    if let Some(io) = reports.psi_round.filter(|_| prefetch_stop.is_some()) {
-        *io.stop_walk.lock().expect("the stopped call's walk") =
-            Some((walk_made.to_vec(), made_records.clone()));
-    }
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2011,7 +2056,13 @@ pub(super) fn prefetch_reported_subjects(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
         (&answers, &walks, &stop_error_of),
-        (domain.as_ref(), scope_next.map(|(main, _)| main)),
+        (
+            domain.as_ref(),
+            reports
+                .domain_results
+                .and_then(|results| results.scope_next)
+                .map(|(main, _)| main),
+        ),
         psiblast_pssms,
         refusals,
     )?;
@@ -2291,7 +2342,7 @@ pub(super) fn prefetch_reported_subjects(
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in walk_made {
+    for made in hit_loads.made() {
         arrive(made, made.at >= reported_lists.len())?;
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's
@@ -2363,6 +2414,7 @@ pub(super) fn prefetch_reported_subjects(
     give_round_texts(reports, (&answers, format_plans.len()), &pssm_texts);
     let answered = (&answers, &walks[..], domain.as_ref());
     let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
+    std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
@@ -2381,6 +2433,7 @@ pub(super) fn prefetch_reported_subjects(
         answer_records,
         held_arrivals,
         made_records,
+        makes_first,
         held_reads,
         domain,
         dropped_loads,
@@ -2716,7 +2769,8 @@ fn batch_scope_posts(
     // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
     // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
     // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
-    // scope's lines alone (`DomainFormatter::scope_posts`).
+    // scope's lines alone (`DomainFormatter::scope_posts`), none where every live format holds the
+    // section's result in an XML2 or JSON report that NCBI never makes.
     let mut search_posts = Vec::new();
     let mut scope_posts = Vec::new();
     if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
@@ -2750,10 +2804,14 @@ fn batch_scope_posts(
                         })
                 });
             let (search, scope) = match args.domain_formatter.as_deref() {
-                Some(section) => (
-                    crate::report::diag_log::Posts::default(),
-                    section.scope_posts(reads),
-                ),
+                Some(section) => {
+                    let live = super::live_reports(prep.format_plans, &prep.outputs.formats);
+                    let unmade = live == (true, false) && prep.reports.held_report_unmade();
+                    (
+                        crate::report::diag_log::Posts::default(),
+                        section.scope_posts(reads && !unmade),
+                    )
+                }
                 None => crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),
                     seq_aligns > 0,
@@ -4679,25 +4737,41 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
-/// it, and a domain section's subjects that the scope asks `-db`'s loader for; `last_report`,
-/// whether the call's report is in the batch's last report, made after NCBI drops the batch (a
-/// query of the batch's trailing joined run, `BlastpReports::made_after_drop`).
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for (asked with whether
+/// the call's report is in the batch's last report, made after NCBI drops the batch, a query of
+/// the batch's trailing joined run, `BlastpReports::made_after_drop`, and with the query records
+/// of the batch's scope at its prefetch, `ListedTitles::section_shown`). The domain loader's loads
+/// of both go to the run's record (`DroppedQueries::note_domain_loads`), which the end of a run's
+/// one batch checks its dropped queries against. With them, the ranks of a domain section's
+/// subjects whose `-db` load throws and after which NCBI's run of each format of the call alone
+/// goes on (`database::SectionShown`).
 fn call_domain_records(
-    args: &ResolvedBlastpArgs,
-    listed_titles: &Option<database::ListedTitles<'_>>,
-    reported_lists: &[Option<BlastpHitList>],
-    (pssm_made, pssm_reads): (bool, &database::PssmReads),
-    (database, scope_next): (
-        Option<&database::BlastpDatabase>,
-        Option<(
-            &database::BlastpDatabase,
-            &std::sync::Mutex<database::LoaderAnswers>,
-        )>,
+    prep: &ReportPrep<'_, '_>,
+    (listed_titles, reported_lists): (
+        &Option<database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
     ),
-    (batch_prefetch, last_report): (&BatchPrefetch, bool),
     call_reads: &mut crate::report::db_subject::CallReads,
-) -> Result<Option<DomainRecords>> {
-    Ok(
+) -> Result<(Option<DomainRecords>, Vec<usize>)> {
+    let (args, reports) = (prep.args, prep.reports);
+    let (database, batch_prefetch) = (prep.database, prep.batch_prefetch);
+    let last_report = reports.made_after_drop(prep.ranges);
+    // A domain section's `-db`, whose loader the scope asks after the domain database's.
+    let scope_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next);
+    // A section is one query's, of the round's batch, whose scope the call's reports give
+    // (`BlastpReports::scope_records`).
+    let section_scope = || {
+        let span = (prep.batch_ranges.iter())
+            .find(|span| span.contains(&0))
+            .cloned()
+            .unwrap_or(0..1);
+        prep.batch_scope(&span, false)
+    };
+    let mut caught = Vec::new();
+    // The domain records, then the caught ranks that the match gives (`caught`).
+    Ok((
         match (
             args.delta
                 .as_deref()
@@ -4707,21 +4781,33 @@ fn call_domain_records(
             (Some(side), Some(titles)) => {
                 // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
                 // not take (`PssmReads::domain_reads`).
-                let after = if pssm_made {
-                    pssm_reads.domain_reads(reported_lists.len())
+                let after = if prep.pssm_making.made {
+                    prep.pssm_reads.domain_reads(reported_lists.len())
                 } else {
                     Vec::new()
                 };
-                let shown = titles.domain_shown(
+                let mut loads = Vec::new();
+                let mut shown = titles.domain_shown(
                     reported_lists,
                     (&call_reads.prefetched, &after),
                     (
                         side.database(),
                         database.expect("listed titles are a database's"),
                     ),
+                    &mut loads,
                     (side.answers(), batch_prefetch),
                     last_report,
                 )?;
+                titles.describe_shown(
+                    (&mut shown.0, false),
+                    reported_lists,
+                    (
+                        side.database(),
+                        database.expect("listed titles are a database's"),
+                    ),
+                    side.answers(),
+                )?;
+                args.dropped_queries.note_domain_loads(loads);
                 (!shown.0.is_empty() || !shown.1.is_empty())
                     .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
             }
@@ -4730,12 +4816,22 @@ fn call_domain_records(
             // section's own loads is the domain database's as before.
             (None, Some(titles)) => match scope_next {
                 Some((main, answers)) => {
-                    let records = titles.section_shown(
+                    let mut loads = Vec::new();
+                    let (mut records, section_caught) = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
+                        &mut loads,
                         (answers, batch_prefetch),
-                        last_report,
+                        (last_report, &section_scope),
                     )?;
+                    titles.describe_shown(
+                        (&mut records, true),
+                        reported_lists,
+                        (database.expect("listed titles are a database's"), main),
+                        answers,
+                    )?;
+                    args.dropped_queries.note_domain_loads(loads);
+                    caught = section_caught;
                     (!records.is_empty()).then_some(DomainRecords {
                         side: None,
                         records,
@@ -4746,7 +4842,8 @@ fn call_domain_records(
             },
             _ => None,
         },
-    )
+        caught,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
@@ -6472,7 +6569,8 @@ pub(super) fn recounts_letters_only(
 /// request to `outputs`), and NCBI's error is returned. Otherwise the call's limit, which the call
 /// holds (`report_values`) and every reader of its prefetch takes: `None` where the variable is not
 /// set, or where the archive alone is written and NCBI cannot convert its value (that archive is
-/// written without the prefetch).
+/// written without the prefetch), or for a domain section with rounds, which NCBI formats with no
+/// prefetch (`BlastpReports::results_prefetched`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -6504,7 +6602,12 @@ pub(super) fn refuse_prefetch_environment(
     // the batches' loop of the prefetch and the scope's posts (`prefetch_reported_subjects`,
     // `batch_scope_posts`) and the check of the scope's finds (`resolve_seen_queries`) take it;
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
-    // every one of them alike (`BlastpReports::prefetch_limit`).
+    // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
+    // first read is round 1's prefetch, which fails after the batch's sections
+    // (`BlastpReports::results_prefetched`, `psi_round::phase_error`).
+    if !reports.results_prefetched() {
+        return Ok(None);
+    }
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     let error = match crate::blastinput::app::prefetch_seqs_limit() {
         Err(error) if !archive_alone => error,

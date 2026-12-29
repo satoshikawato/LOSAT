@@ -349,7 +349,10 @@ impl RpsTraceback<'_> {
                     redo,
                     lists,
                     &buffer,
-                    FrameSubject { frames: &frames },
+                    FrameSubject {
+                        frames: &frames,
+                        segs: query.segs,
+                    },
                     q_idx,
                     statistics,
                     scratch,

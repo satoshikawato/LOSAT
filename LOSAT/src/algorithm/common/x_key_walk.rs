@@ -2,7 +2,7 @@
 //! `s_BlastAaExtendTwoHit` with its left walk, on keys that carry the score and the step in one
 //! `i64` (item SC2e). blastp's and BLASTX's sentinel two-hit extension
 //! (`blastp/x_ungapped_sent.rs` `two_hit_in`, which `blastx/x_ungap_sent.rs` calls) and TBLASTX's
-//! (`tblastx/extension/x_two_hit_fast.rs` `two_hit_sent_on`, LOSAT_X_TBXUNGAPSENT) take them. They
+//! (`tblastx/extension/x_two_hit_fast.rs` `two_hit_sent_walks`, LOSAT_X_TBXUNGAPSENT) take them. They
 //! live here, below every program, because they read only two code buffers and a table of keys.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 (the right walk),

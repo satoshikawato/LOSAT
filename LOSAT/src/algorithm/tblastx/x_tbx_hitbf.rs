@@ -146,7 +146,7 @@ fn steps_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXHITSTEP"))
 }
 
-/// LOSAT_X_TBXHITSTEP: the hits of a step of `x_hits_run` (one count and one loop branch a step).
+/// LOSAT_X_TBXHITSTEP: the hits of a step of `x_hits_run` (one bound and one loop branch a step).
 const X_HIT_STEP: usize = 2;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
@@ -339,10 +339,14 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
     let base = diag_ptr.wrapping_offset(cells.lowest_diagonal().wrapping_neg());
     // SAFETY: the caller's bound (n entries).
     let end = unsafe { pairs.add(n) };
+    // A whole step starts below `stop`: `p < stop` is `p + X_HIT_STEP <= end` for every p from
+    // `pairs` on (with fewer hits than a step, no p is below `pairs`).
+    // SAFETY: at most n entries on.
+    let stop = unsafe { pairs.add(n.saturating_sub(X_HIT_STEP - 1)) };
     let mut p = pairs;
     loop {
         // SAFETY: pairs <= p <= end (the bounds `x_hits_run` keeps).
-        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, end, cells, width, window_u, k) };
+        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, stop, end, cells, width, window_u, k) };
         if p == end {
             break;
         }
@@ -368,8 +372,8 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
 /// From `p` up to `end`: `x_hit_step` on each hit. Returns the first hit whose cell has flag 1 or
 /// that passes the test, its cell holding the word it held, or `end`.
 ///
-/// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `base` as in
-/// `x_hits_steps`, `window_u` the window, `k` = window - wordsize).
+/// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `base` and `stop` as
+/// in `x_hits_steps`, `window_u` the window, `k` = window - wordsize).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -377,17 +381,16 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
     diag_ptr: *mut DiagStruct,
     base: *mut DiagStruct,
     mut p: *const OffsetPair,
+    stop: *const OffsetPair,
     end: *const OffsetPair,
     cells: C,
     width: usize,
     window_u: u32,
     k: u32,
 ) -> *const OffsetPair {
-    // SAFETY: p and end are in the batch (or one past it), p <= end.
-    let mut steps = unsafe { end.offset_from(p) } as usize / X_HIT_STEP;
-    while steps != 0 {
+    while p < stop {
         for j in 0..X_HIT_STEP {
-            // SAFETY: steps >= 1, so the X_HIT_STEP entries from p are below end.
+            // SAFETY: p < stop, so the X_HIT_STEP entries from p are below end.
             let at = unsafe { p.add(j) };
             // SAFETY: at < end.
             if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, at, cells, width, window_u, k) } {
@@ -396,9 +399,12 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
         }
         // SAFETY: as above, p + X_HIT_STEP <= end.
         p = unsafe { p.add(X_HIT_STEP) };
-        steps -= 1;
     }
-    while p < end {
+    // Fewer than a step's hits are left.
+    for _ in 1..X_HIT_STEP {
+        if p == end {
+            break;
+        }
         // SAFETY: p < end.
         if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, p, cells, width, window_u, k) } {
             return p;

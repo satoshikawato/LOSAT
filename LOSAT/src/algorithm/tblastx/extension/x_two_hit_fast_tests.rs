@@ -421,7 +421,9 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
             let sent = unsafe { sc.sent_two_hit(qf, InBatch::ALONE, frame, sl, sr, qr, d) };
             assert_eq!(sent, expect, "sent base={base} {what}");
             // SAFETY: as above, and the words have `W` letters (the unit path's walks).
-            let sent = unsafe { sc.sent_two_hit_of::<W>(qf, InBatch::ALONE, frame, sl, sr, qr, d) };
+            let sent = unsafe {
+                sc.sent_two_hit_of::<W>(t.x_keys(), qf, InBatch::ALONE, frame, sl, sr, qr, d)
+            };
             assert_eq!(sent, expect, "sent_two_hit_of base={base} {what}");
         }
     };
@@ -474,8 +476,9 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
             let sent = unsafe { sc.sent_two_hit(q_full, InBatch::ALONE, frame, sl, sr, qr, d) };
             assert_eq!(sent, expect, "sent {what}");
             // SAFETY: as above, and the words have `W` letters.
-            let sent =
-                unsafe { sc.sent_two_hit_of::<W>(q_full, InBatch::ALONE, frame, sl, sr, qr, d) };
+            let sent = unsafe {
+                sc.sent_two_hit_of::<W>(t.x_keys(), q_full, InBatch::ALONE, frame, sl, sr, qr, d)
+            };
             assert_eq!(sent, expect, "sent_two_hit_of {what}");
         }
     }

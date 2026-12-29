@@ -593,7 +593,8 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
         None => extend_hit_two_hit_sent_refused(
             q_full,
             qb,
-            s_full,
+            s_full.full,
+            s_full.base,
             s_left_off,
             s_right_off,
             q_right_off,
@@ -602,22 +603,28 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
     }
 }
 
-/// The calls `extend_hit_two_hit_sent` leaves to `extend_hit_two_hit_fitting` (an X-drop outside
-/// 1..=127; `two_hit_sent` also refuses a word past the letters, which a lookup hit's is not), out
-/// of the callers' code.
+/// The calls `extend_hit_two_hit_sent` and the unit path's walks (`TbxScore::sent_two_hit_of`)
+/// leave to `extend_hit_two_hit_fitting` (an X-drop outside 1..=127; `two_hit_sent` also refuses a
+/// word past the letters, which a lookup hit's is not), out of the callers' code. `s_buf` and
+/// `s_base` are the two parts of the subject's `XSentFrame` (`TbxScore::x_sent_refused`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[cold]
 #[inline(never)]
-fn extend_hit_two_hit_sent_refused(
+pub(crate) fn extend_hit_two_hit_sent_refused(
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: XSentFrame<'_>,
+    s_buf: &[u8],
+    s_base: usize,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
     x_drop: i32,
 ) -> (usize, usize, usize, usize, i32, bool, usize) {
-    s_full.on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+    XSentFrame {
+        full: s_buf,
+        base: s_base,
+    }
+    .on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
         extend_hit_two_hit_fitting(
             &q_full[1..q_full.len() - 1],
             qb,

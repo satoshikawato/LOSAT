@@ -611,6 +611,7 @@ impl<M: TbxScore> XPairPar<M> {
             x_dropoff_per_context: inp.x_dropoff_per_context,
             subject,
             subject_sent: if sent { subject_full } else { &[] },
+            sent_keys: self.x_unit_keys(sent),
             s_f_idx: unit.f,
             s_frame: s_frame.frame,
             s_idx: inp.s_idx,

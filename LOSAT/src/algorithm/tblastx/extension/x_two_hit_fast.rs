@@ -258,6 +258,12 @@ fn fill_keys<const SHIFT: u32>(k: &mut KeyTable, t: &[i8]) {
 }
 
 impl MatrixWalkTable {
+    /// The keys of the sentinel walks.
+    #[inline(always)]
+    pub(crate) fn x_keys(&self) -> &KeyTable {
+        &self.1
+    }
+
     /// Code 0 against anything reads -128, so that the sentinel walks stop at a sentinel.
     pub(crate) fn x_sentinels_stop(&self) -> bool {
         (0..MATRIX_LETTERS).all(|c| self.0[c] == -128 && self.0[c << 5] == -128)
@@ -980,20 +986,64 @@ unsafe fn two_hit_sent_on<const W: usize>(
     q_right_off: usize,
     x_drop: i32,
 ) -> Option<TwoHit> {
+    let q_len = q_full.len() - 2;
+    // The end of the letters, in the offsets' own count (`XSentFrame`).
+    let s_len = s_full.full.len() - 2 + s_full.base;
+    if !x_sent_x_drop(x_drop) || q_right_off + W > q_len || s_right_off + W > s_len {
+        return None;
+    }
+    let tab = keys()?;
+    Some(two_hit_sent_walks::<W>(
+        tab,
+        q_full,
+        s_full,
+        s_left_off,
+        s_right_off,
+        q_right_off,
+        x_drop,
+    ))
+}
+
+/// LOSAT_X_TBXUNGAPSENT: whether the sentinel walks take the X-drop (`x_key_walk::walk`: a
+/// sentinel's score, -128, stops them).
+#[inline(always)]
+pub(crate) fn x_sent_x_drop(x_drop: i32) -> bool {
+    (1..=MAX_X_DROP).contains(&x_drop)
+}
+
+/// The keys of BLOSUM62's sentinel walks, those of [`two_hit_sent`]; `None` when the path is off.
+pub(crate) fn x_blosum62_sent_keys() -> Option<&'static KeyTable> {
+    state().keys.as_deref()
+}
+
+/// The walks of [`two_hit_sent`] themselves, on the keys `tab` and with words of `W` letters: the
+/// unit path's extensions (`TbxScore::sent_two_hit_of`), whose unit holds the keys and whose words
+/// are the lookup's, so that no extension tests them again.
+///
+/// SAFETY: those of [`two_hit_sent`]; `tab` is the keys of a table that stops at a sentinel
+/// (`KeyTable`), `x_drop` one [`x_sent_x_drop`] takes, and the word at `q_right_off` and
+/// `s_right_off` less the base lies in the letters.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it; `W` is
+// its `word_size`).
+#[inline(always)]
+pub(crate) unsafe fn two_hit_sent_walks<const W: usize>(
+    tab: *const i64,
+    q_full: &[u8],
+    s_full: XSentFrame<'_>,
+    s_left_off: usize,
+    s_right_off: usize,
+    q_right_off: usize,
+    x_drop: i32,
+) -> TwoHit {
     // The word loop's argument (module comment) holds for `W` letters.
     const { assert!(W >= 1 && W <= MAX_MATRIX_WORD) };
-    let q_len = q_full.len() - 2;
     let XSentFrame {
         full: s_full,
         base: s_base,
     } = s_full;
-    debug_assert!(s_right_off >= s_base);
-    // The end of the letters, in the offsets' own count (`XSentFrame`).
-    let s_len = s_full.len() - 2 + s_base;
-    if !(1..=MAX_X_DROP).contains(&x_drop) || q_right_off + W > q_len || s_right_off + W > s_len {
-        return None;
-    }
-    let tab = keys()?;
+    debug_assert!(x_sent_x_drop(x_drop) && s_right_off >= s_base);
+    debug_assert!(q_right_off + W <= q_full.len() - 2);
+    debug_assert!(s_right_off - s_base + W <= s_full.len() - 2);
     // offset 0 of the reference's sequences; one sentinel before each. The subject's lies `s_base`
     // letters before its first one: an address that is only added to (`wrapping_add`), never read.
     let qb = q_full.as_ptr().add(1);
@@ -1034,7 +1084,7 @@ unsafe fn two_hit_sent_on<const W: usize>(
         (0, 0, s_r)
     };
 
-    Some((
+    (
         q_r - left_disp,
         q_r + right_disp,
         s_r - left_disp,
@@ -1042,7 +1092,7 @@ unsafe fn two_hit_sent_on<const W: usize>(
         left_score.max(right_score),
         reached_first_hit,
         s_last_off,
-    ))
+    )
 }
 
 #[cfg(test)]

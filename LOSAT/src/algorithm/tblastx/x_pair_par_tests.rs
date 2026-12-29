@@ -223,6 +223,7 @@ fn masked_reference<M: TbxScore>(
                 x_dropoff_per_context,
                 subject,
                 subject_sent: &[],
+                sent_keys: None,
                 s_f_idx: f,
                 s_frame: s_frame.frame,
                 s_idx: 0,

@@ -273,6 +273,7 @@ fn batch_resolution_equals_extend_hit_two_hit() {
             x_dropoff_per_context: &x_dropoff_per_context,
             subject: &subject,
             subject_sent: &[],
+            sent_keys: None,
             s_f_idx: 2,
             s_frame: -1,
             s_idx: 7,

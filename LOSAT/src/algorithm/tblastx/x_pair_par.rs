@@ -234,6 +234,7 @@
 
 use super::*;
 use crate::algorithm::common::x_context_table::XContextTable;
+use crate::algorithm::common::x_key_walk::KeyTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
@@ -1918,6 +1919,8 @@ struct XHitCtx<'a, M: TbxScore = Blosum62Score> {
     /// EXPERIMENT (LOSAT_X_TBXUNGAPSENT): with `SENT` (a unit `x_unit_sent` accepted: its chunk is
     /// the whole frame), the frame's buffer `[0, subject.., 0]`; else empty.
     subject_sent: &'a [u8],
+    /// LOSAT_X_TBXUNGAPSENT: with `SENT`, the keys of the search's matrix (`TbxScore::x_sent_keys`).
+    sent_keys: Option<&'static KeyTable>,
     s_f_idx: usize,
     s_frame: i8,
     s_idx: usize,
@@ -2634,6 +2637,7 @@ impl<M: TbxScore> XPairPar<M> {
             x_dropoff_per_context: inp.x_dropoff_per_context,
             subject,
             subject_sent: &[],
+            sent_keys: None,
             s_f_idx: unit0.f,
             s_frame: s_frame.frame,
             s_idx: inp.s_idx,
@@ -3240,6 +3244,14 @@ impl<M: TbxScore> XPairPar<M> {
             )
     }
 
+    /// LOSAT_X_TBXUNGAPSENT: the keys of the walks of a unit `x_unit_sent` accepted (`sent`).
+    #[inline(always)]
+    fn x_unit_keys(&self, sent: bool) -> Option<&'static KeyTable> {
+        let keys = self.sc.x_sent_keys().filter(|_| sent);
+        assert!(keys.is_some() || !sent);
+        keys
+    }
+
     // The statements of `scan_unit_hits` for one form of the unit's cells (`XCells`): with
     // `XUnmasked` the table and the loop before LOSAT_X_TBXUNITMASK, with `XMasked` a table of
     // `mask + 1` cells and the masked cell of every hit.
@@ -3317,6 +3329,7 @@ impl<M: TbxScore> XPairPar<M> {
             x_dropoff_per_context: inp.x_dropoff_per_context,
             subject,
             subject_sent: if sent { subject_full } else { &[] },
+            sent_keys: self.x_unit_keys(sent),
             s_f_idx: unit.f,
             s_frame: s_frame.frame,
             s_idx: inp.s_idx,
@@ -3553,7 +3566,12 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         let ctx = unsafe { h.contexts.get_unchecked(ctx_idx) };
         let q_raw = query_offset.wrapping_sub(ctx.frame_base as u32) as usize;
         let query_full = &ctx.aa_seq;
-        let query = &query_full[1..query_full.len() - 1];
+        let query = if SENT == 0 {
+            &query_full[1..query_full.len() - 1]
+        } else {
+            // SAFETY: the buffer has its two sentinels (`x_tbx_sent_contexts`, XPairPar::sent).
+            unsafe { query_full.get_unchecked(1..query_full.len() - 1) }
+        };
 
         // Reject hits whose earlier partner lies before the start of the current query context.
         let q_minus_diff = query_offset.wrapping_sub(diff as u32);
@@ -3613,9 +3631,11 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
                 // batch's contexts passed `x_tbx_sent_contexts` (XPairPar::sent), and `h.subject_sent`
                 // is the buffer of a frame `x_tbx_sent_subject` accepted; `SENT` is the search's
                 // word length (the dispatch `scan_unit_or_bf` chooses and checks it). The scan adds
-                // the bias to every offset it writes, so `s_scanned` is not below it.
+                // the bias to every offset it writes, so `s_scanned` is not below it. `x_unit_keys` gave
+                // the keys, and a lookup hit's word lies in the letters.
                 unsafe {
                     h.sc.sent_two_hit_of::<SENT>(
+                        h.sent_keys.unwrap_unchecked(),
                         query_full,
                         in_batch,
                         XSentFrame {

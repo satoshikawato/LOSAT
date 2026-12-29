@@ -1797,7 +1797,8 @@ fn a_volume_of_another_scoring_than_the_runs_is_refused() {
     let aux = dir.join("rps_mini.aux");
     let text = std::fs::read_to_string(&aux).unwrap();
     let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
-    let refusal = |setup: &mut RpsVolumeSetup| setup.check(volume, false).unwrap_err().to_string();
+    let refusal =
+        |setup: &mut RpsVolumeSetup| setup.check(volume, false).err().unwrap().to_string();
     let read = || RpsScoring::of_database(&db, "RPSBLAST").map(|scoring| scoring.spec);
 
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
@@ -1806,7 +1807,7 @@ fn a_volume_of_another_scoring_than_the_runs_is_refused() {
         std::fs::write(&aux, format!("{header}{values}")).unwrap();
         assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));
         let spec = read().unwrap();
-        assert_eq!(spec.matrix, ScoringMatrix::Blosum45);
+        assert_eq!(spec.matrix, crate::config::ScoringMatrix::Blosum45);
         let mut own = RpsVolumeSetup::new("RPSBLAST").with_scoring(&MatrixSearch::default(), spec);
         assert!(own.check(volume, false).unwrap().is_ok());
     }

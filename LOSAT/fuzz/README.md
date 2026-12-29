@@ -33,6 +33,10 @@ Not read by the `asn_` targets either:
 - delta sequences whose gaps and literals without data state more than 2^26 letters, summed over the
   sequences of an input: makeblastdb allocates the length that they state, as NCBI's does, so the
   allocation is no finding, and `asn_seq_entry` does not expand them;
+- a file with a feature table (Seq-table) that states more than 2^18 rows, from that table on: the fuzz
+  program refuses it, as LOSAT refuses one of more than 10,000,000 (NCBI's index makes an object for each
+  row);
+- the messages of a string in ASN.1 binary after its first 256 bad characters: each quotes the whole string;
 - the second reading of an archive that blast_formatter makes with `-logfile` (`next_request`);
 - the merging of the masks read, by sequence (`MaskedRangeSet::insert`): `asn_seq_entry` stops at the
   objects of the mask file.

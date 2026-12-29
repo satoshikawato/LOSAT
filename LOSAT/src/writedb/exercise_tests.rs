@@ -100,7 +100,9 @@ fn read_entries(format: AsnFormat, bytes: &[u8], trace: &mut Trace) {
         }
     };
     trace.note(&error);
-    trace.note(&lines);
+    for line in &lines {
+        trace.note_bytes(line);
+    }
 }
 
 /// What `BuildDatabase::add_asn_bioseqs` reads of a Bioseq of the database's type, behind the same
@@ -218,7 +220,7 @@ fn read_masks(bytes: &[u8], trace: &mut Trace) {
             })
         };
         for post in reader.take_posts() {
-            trace.note(&post.line(None));
+            trace.note_bytes(&post.line(None));
         }
         match read {
             Ok(true) => trace.opened += 1,

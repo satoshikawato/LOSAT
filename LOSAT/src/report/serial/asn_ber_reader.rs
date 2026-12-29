@@ -1367,6 +1367,10 @@ pub(crate) fn fix_visible_chars(
     }
 }
 
+/// The most bytes of one string that the fuzz program posts: each post quotes the whole string, so the
+/// posts of a string of 60 KB would be some GB, which the callers of the targets collect.
+const FUZZ_POSTS_OF_A_STRING: usize = 256;
+
 /// [`fix_visible_chars`] of a string whose first byte outside `' '..='~'` is at `first`.
 #[cold]
 #[inline(never)]
@@ -1377,14 +1381,18 @@ fn fix_visible_chars_from(
     posts: &mut dyn FnMut(StringPost<'_>),
 ) {
     let stored: std::sync::Arc<[u8]> = std::sync::Arc::from(&*s);
+    let mut posted = 0;
     for (i, &byte) in stored.iter().enumerate().skip(first) {
         if !(b' '..=b'~').contains(&byte) {
-            posts(StringPost::BadChar {
-                position: end,
-                byte,
-                string: &stored,
-                fixed: i,
-            });
+            if !cfg!(losat_fuzz) || posted < FUZZ_POSTS_OF_A_STRING {
+                posts(StringPost::BadChar {
+                    position: end,
+                    byte,
+                    string: &stored,
+                    fixed: i,
+                });
+                posted += 1;
+            }
             s[i] = b'#';
         }
     }

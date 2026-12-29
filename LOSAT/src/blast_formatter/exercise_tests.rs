@@ -17,5 +17,7 @@ pub(crate) fn format_archive_as(format: u8, archive: &[u8], trace: &mut Trace) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = super::run_with(&words, &mut &archive[..], &mut out, &mut err);
     trace.opened += usize::from(status == 0);
-    trace.note(&(status, out, err));
+    trace.note(&status);
+    trace.note_bytes(&out);
+    trace.note_bytes(&err);
 }

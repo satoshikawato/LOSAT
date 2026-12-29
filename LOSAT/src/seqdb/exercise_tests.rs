@@ -359,7 +359,8 @@ impl Trace {
         self.digest.write_u8(0xff);
     }
 
-    /// A long run of bytes read, without the text of `note`.
+    /// A long run of bytes read, without the text of `note`, which takes about a microsecond a byte
+    /// in the sanitized build. The text of a post is one: a damaged file can have a post for each byte.
     pub(crate) fn note_bytes(&mut self, bytes: &[u8]) {
         bytes.hash(&mut self.digest);
     }

@@ -15,8 +15,15 @@ pub(crate) fn read_deflines(record: &[u8], trace: &mut Trace) {
         trace.note(&error.to_string());
     }
     trace.note(&set);
-    trace.note(&ber::replaced_char_posts(record));
-    trace.note(&ber::title_replaced_chars(record));
+    for posts in [
+        ber::replaced_char_posts(record),
+        ber::title_replaced_chars(record),
+    ] {
+        trace.note(&posts.len());
+        for post in &posts {
+            trace.note_bytes(&post.post(None));
+        }
+    }
     trace.note(&ber::utf8_string_path(record));
     let mut strings = ber::IdStrings::default();
     let id = ber::decode_seq_id(&mut ber::Reader::new(record), &mut strings);

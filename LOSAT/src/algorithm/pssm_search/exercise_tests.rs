@@ -21,10 +21,12 @@ pub(crate) fn read_pssm_file(bytes: &[u8], trace: &mut Trace) {
 pub(crate) fn read_in_pssm_file(bytes: &[u8], trace: &mut Trace) {
     let mut posts = Vec::new();
     let read = read_in_pssm_bytes(bytes, Path::new("pssm"), PssmReader::PSIBLAST, &mut posts);
-    trace.note(&posts);
+    trace.note_bytes(&posts);
     match read {
-        Ok((search, file)) => {
+        Ok((mut search, file)) => {
             trace.opened += 1;
+            let posts = std::mem::take(&mut search.annot.posts);
+            trace.note_bytes(&posts.text());
             trace.note(&search);
             trace.note(&file.object);
             trace.note(&(file.computed, file.valid, &file.ascii_refusal));
@@ -40,7 +42,7 @@ pub(crate) fn read_profile_file(bytes: &[u8], trace: &mut Trace) {
         trace.opened += usize::from(read.result.is_ok());
         trace.note(&read.result);
         for post in &read.posts {
-            trace.note(&post.line(None));
+            trace.note_bytes(&post.line(None));
         }
     }
 }

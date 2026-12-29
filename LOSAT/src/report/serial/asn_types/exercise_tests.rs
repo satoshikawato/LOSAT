@@ -61,7 +61,7 @@ fn read_objects<I: Input, C: Classes>(
     for _ in 0..MAX_OBJECTS {
         let (result, posts) = stream.read_object(root);
         for post in &posts {
-            trace.note(&post.line(None));
+            trace.note_bytes(&post.line(None));
         }
         let value = match result {
             Ok(value) => value,
@@ -71,9 +71,9 @@ fn read_objects<I: Input, C: Classes>(
         trace.note(&value.clone());
         let mut out = Vec::new();
         write_document(&mut AsnTextEncoder::new(&mut out), root, &value);
-        trace.note(&out);
+        trace.note_bytes(&out);
         out.clear();
         write_document(&mut AsnBinaryEncoder::new(&mut out), root, &value);
-        trace.note(&out);
+        trace.note_bytes(&out);
     }
 }

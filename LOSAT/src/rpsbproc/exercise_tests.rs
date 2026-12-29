@@ -26,7 +26,7 @@ pub(crate) fn read_archives(text: &[u8], trace: &mut Trace) {
     loop {
         let read = stream.next_archive();
         for post in std::mem::take(stream.posts()) {
-            trace.note(&post.line(None));
+            trace.note_bytes(&post.line(None));
         }
         match read {
             Ok(Some(archive)) => {

@@ -3711,6 +3711,135 @@ fn weak_id_family_subjects_by_format() {
     );
 }
 
+/// Such a pair of which one record has no title (`x7s7/v_map_s.fa`: `gb|AAA00001| part A` and
+/// `gb|AAA00001.1|`): a call is refused with the command line's message where one of its formats
+/// makes titles (row `db.x7.s7.v.bp.map1.reject`); the tables, the archive and `run_batches` take
+/// the records.
+#[test]
+fn an_untitled_weak_pair_is_refused_where_a_format_makes_titles() {
+    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
+    let (queries, subjects) = read_inputs(
+        &search,
+        &std::fs::read(engine_tests("db_search/x7s7/v_map_q.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/v_map_s.fa")).unwrap(),
+    )
+    .unwrap();
+    let inputs = Inputs::new(&queries, &subjects);
+    for formats in [&["0"][..], &["0", "6"], &["6", "0"], &["11", "5"]] {
+        let error = run_collect(&search, inputs, formats).unwrap_err();
+        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
+        assert_eq!(
+            error.to_string(),
+            untitled_pair_refusal("gb|AAA00001.1|"),
+            "{formats:?}"
+        );
+    }
+    for formats in [&["6"][..], &["11"], &["11", "6"]] {
+        let outcome = run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert!(
+            outcome
+                .reports
+                .iter()
+                .all(|report| !report.bytes.is_empty()),
+            "{formats:?}"
+        );
+    }
+    let batches: Vec<_> = run_batches(&search, inputs)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let whole = run_collect(&search, inputs, &["6"]).unwrap();
+    assert!(!whole.hsps.is_empty());
+    assert_eq!(
+        batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
+        whole.hsps.len()
+    );
+}
+
+/// LOSAT's refusal of BLASTP of a pair of one accession with and without a version of which one
+/// record has no title; `id`: the later record's.
+fn untitled_pair_refusal(id: &str) -> String {
+    format!(
+        "two subject records have the accession of {id} with and without a version under \
+         -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and may \
+         then show one record in the other's place); this is not supported by LOSAT's BLASTP"
+    )
+}
+
+/// The `-subject` records of two readings in one call: a pair that they join is judged as a pair
+/// of one reading is, and two records of one id are refused, as the reader refuses them in one
+/// file.
+#[test]
+fn the_subjects_of_two_readings_are_judged_as_one() {
+    const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let read = |defline: &str| {
+        read_inputs(
+            &search,
+            format!(">q1 a\n{LETTERS}\n").as_bytes(),
+            format!(">{defline}\n{LETTERS}\n").as_bytes(),
+        )
+        .unwrap()
+    };
+    let joined = |first: &str, second: &str| {
+        let ((queries, mut subjects), (_, more)) = (read(first), read(second));
+        subjects.extend(more);
+        (queries, subjects)
+    };
+    let formats: [&[&str]; 4] = [&["0"], &["6"], &["11"], &["0", "6"]];
+
+    let (queries, subjects) = joined("gb|AAA00001| x", "gb|AAA00001.1| y");
+    for formats in formats {
+        run_collect(&search, Inputs::new(&queries, &subjects), formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+    }
+
+    let (queries, subjects) = joined("gb|AAA00001|", "gb|AAA00001.1| y");
+    let inputs = Inputs::new(&queries, &subjects);
+    for formats in formats {
+        let outcome = run_collect(&search, inputs, formats);
+        if formats.contains(&"0") {
+            let error = outcome.unwrap_err();
+            assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
+            assert_eq!(
+                error.to_string(),
+                untitled_pair_refusal("gb|AAA00001.1|"),
+                "{formats:?}"
+            );
+        } else {
+            outcome.unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        }
+    }
+    let hsps: usize = run_batches(&search, inputs)
+        .unwrap()
+        .map(|batch| batch.unwrap().hsps.len())
+        .sum();
+    assert_eq!(hsps, 2);
+
+    let (queries, subjects) = joined("gb|AAA00001.1| x", "gb|AAA00001.1| y");
+    let inputs = Inputs::new(&queries, &subjects);
+    let refused = |error: Error, context: &str| {
+        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("two subject records have the Seq-id gb|AAA00001.1| "),
+            "{context}: {error}"
+        );
+    };
+    for formats in formats {
+        refused(
+            run_collect(&search, inputs, formats).unwrap_err(),
+            &format!("{formats:?}"),
+        );
+    }
+    let Err(error) = run_batches(&search, inputs) else {
+        panic!("run_batches searched two records of one id");
+    };
+    refused(error, "run_batches");
+}
+
 /// A query alignment (line LIB item 1.6): `Inputs::msa` and `Inputs::msa_database`, the command
 /// line's `-in_msa` of psiblast, against records and a database. The PS6 alignments are those
 /// `tests/db_search_manifest/psiblast.tsv` freezes from NCBI 2.17.0; the whole set of them

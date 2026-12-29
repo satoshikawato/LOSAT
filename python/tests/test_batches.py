@@ -85,6 +85,27 @@ def test_a_weak_id_family_of_subjects_is_read_by_each_search():
     assert search.run(*records, outfmt="11").reports[0].bytes
 
 
+def test_a_weak_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles():
+    from pylosat import SearchError
+
+    # Such a pair of which one record has no title (`gb|AAA00001| part A`, `gb|AAA00001.1|`,
+    # `x7s7/v_map_s.fa`): the pairwise report is refused as on the command line (row
+    # db.x7.s7.v.bp.map1.reject); the table and the batches show each record as itself.
+    x7s7 = FASTA.parent / "db_search" / "x7s7"
+    search = Search("blastp", parse_deflines=True, evalue=1e-3)
+    records = Sequences.from_fasta(x7s7 / "v_map_q.fa"), Sequences.from_fasta(x7s7 / "v_map_s.fa")
+    with pytest.raises(SearchError) as error:
+        search.run(*records, outfmt="0")
+    assert str(error.value) == (
+        "two subject records have the accession of gb|AAA00001.1| with and without a version "
+        "under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and "
+        "may then show one record in the other's place); this is not supported by LOSAT's BLASTP"
+    )
+    table = search.run(*records, outfmt="6")
+    assert table.reports[0].bytes
+    assert [hsp for batch in search.batches(*records) for hsp in batch.hsps] == list(table.hsps)
+
+
 def test_ctrl_c_stops_between_two_batches(many_batches):
     batches = Search("blastp").batches(*inputs(many_batches))
     seen = 0

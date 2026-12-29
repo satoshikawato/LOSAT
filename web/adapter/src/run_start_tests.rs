@@ -3135,6 +3135,70 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
     }
 }
 
+// Such a pair of which one record has no title: the registration takes it, and the run refuses it
+// in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
+// argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run.
+#[test]
+fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
+    use super::tests::{registered_streams, try_registered_streams};
+    const NUCLEOTIDES: &str =
+        "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
+    const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    for (program, query, letters) in [
+        ("blastn", NUCLEOTIDES, NUCLEOTIDES),
+        ("blastp", PROTEIN, PROTEIN),
+        ("blastx", NUCLEOTIDES, PROTEIN),
+        ("tblastn", PROTEIN, NUCLEOTIDES),
+        ("tblastx", NUCLEOTIDES, NUCLEOTIDES),
+    ] {
+        let query = format!(">q1 a\n{query}\n");
+        let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
+        let (query, subject) = (query.as_bytes(), subject.as_bytes());
+        let refusal = format!(
+            "two subject records have the accession of ref|NP_000001.1| with and without a version \
+             under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
+             may then show one record in the other's place); this is not supported by LOSAT's {}",
+            program.to_uppercase()
+        );
+        let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
+        let of = |outfmt: &str| {
+            registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
+        };
+        let (table, own_11) = (of("6"), of("11"));
+        for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
+            assert!(
+                streams.get(&0).is_none_or(Vec::is_empty),
+                "{program} {argv}"
+            );
+            let signal = [0u32, STREAM_DIAGNOSTICS].map(u32::to_le_bytes).concat();
+            assert_eq!(
+                streams.get(&STREAM_DISCARD),
+                Some(&signal),
+                "{program} {argv}"
+            );
+            let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+            assert_eq!(
+                messages.matches(&refusal).count(),
+                1,
+                "{program} {argv}: {messages}"
+            );
+            for stream in [6, 7] {
+                let table = text(&streams[&stream]);
+                assert!(
+                    table.contains("\tNP_000001\t") && table.contains("\tNP_000001.1\t"),
+                    "{program} {argv}: stream {stream}: {table}"
+                );
+            }
+        }
+        let archive = text(&own_11[&STREAM_CUSTOM]);
+        assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
+        assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
+        let error = try_registered_streams(&words, query, subject).unwrap_err();
+        assert!(error.contains(&refusal), "{program}: {error}");
+    }
+}
+
 /// The subjects of a psiblast run of the library (`library_pssm`): records, or the BLAST database
 /// of `-db`.
 enum Target<'a> {

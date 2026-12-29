@@ -5,9 +5,9 @@
   on the command line only. LOSAT refused them but for the archive (`-outfmt 11`). Two such records of which one has no
   title are still refused in the formats for which NCBI makes a title (`-outfmt 0` to `5`, `13` to `16` and `18`, and
   the archive of `psiblast -phi_pattern`), and so is a query without a title whose Seq-id matches one of two such
-  records, titled or not. Two such records that are also the queries, in several query batches (`psiblast`: one query a
-  batch), are refused where the one with the version (or the accession) comes first, as NCBI may show it in the other's
-  place and then stop. Where NCBI's prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails and its reports
+  records, titled or not. Where both records are also the queries, LOSAT still refuses a pair of one name, any pair in
+  `blastn`, and a pair in two query batches (`psiblast`: one query a batch) whose first query has the version, as NCBI
+  may show it in the other's place and then stop. Where NCBI's prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails and its reports
   can show one record in the other's place, or where the archive cannot tell which record NCBI lists, LOSAT stops
   with a named error.
 - `psiblast` and `deltablast` with `-db`: two reported sequences whose IDs are one sequence to NCBI's rounds (IDs that

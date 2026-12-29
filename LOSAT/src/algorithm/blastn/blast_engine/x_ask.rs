@@ -9,6 +9,9 @@
 //! The answer is a hint: it moves the hit at which the loop stops, and no result depends on that
 //! hit (`cut_rest`), so its accesses are `Relaxed`.
 //!
+//! The first question comes before the stage's hits are sorted (`idle_meanwhile`): when a thread
+//! is idle by then, the stage runs per query from its first hit and never sorts the whole list.
+//!
 //! No NCBI counterpart (scheduling only).
 
 use crate::utils::xahead::Ahead;
@@ -58,6 +61,12 @@ mod pool {
                 }
                 f(asker)
             })
+        }
+
+        /// The state of this thread's post, read without forgetting an answer.
+        #[cfg(test)]
+        pub(super) fn with_state() -> u8 {
+            ASKER.with(|asker| asker.post.load(Ordering::Relaxed))
         }
 
         /// Whether another thread has taken the post; posts when none waits.
@@ -121,6 +130,24 @@ impl Ask<'_> {
     /// The loop runs to its end.
     pub(super) const NEVER: Ask<'static> = Ask(None);
 
+    /// `now` before a loop starts: always by a post, since no helper can have claimed an index.
+    fn early(self) -> bool {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        if let Some(asker) = self.0 {
+            // A test that sets where the loops stop gets loops.
+            #[cfg(test)]
+            if cut_at::get().is_some() {
+                return false;
+            }
+            return asker.asked();
+        }
+        let _ = self.0;
+        false
+    }
+
     /// Whether another thread has nothing to do, asked at index `idx` of the loop, whose
     /// look-ahead is `ahead`.
     #[inline(always)]
@@ -156,6 +183,19 @@ pub(super) fn with_ask<T>(demand: bool, f: impl FnOnce(Ask<'_>) -> T) -> T {
     }
     let _ = demand;
     f(Ask::NEVER)
+}
+
+/// Runs `work`, a pass over a stage's hits before they are sorted, and returns whether another
+/// thread had nothing to do meanwhile (never without `demand`, see `with_ask`): a job is posted
+/// before `work`, if one may be. A list long enough to be worth sorting per query takes longer to
+/// pass over than an idle thread takes to come; a short one is sorted before the answer is there,
+/// and its loop asks again.
+pub(super) fn idle_meanwhile(demand: bool, work: impl FnOnce()) -> bool {
+    with_ask(demand, |ask| {
+        ask.early();
+        work();
+        ask.early()
+    })
 }
 
 /// The jobs posted so far (`LOSAT_X_STATS`).

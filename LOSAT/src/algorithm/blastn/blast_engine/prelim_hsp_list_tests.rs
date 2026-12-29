@@ -371,9 +371,17 @@ fn chunk_list(
 ) -> (Vec<String>, u64) {
     let timing = gapped.batch.timing_ref.expect("the test's counters");
     let before = timing.gapped_calls.load(Ordering::Relaxed);
+    let batch = gapped.batch;
+    let ahead = x_ahead_window_for(
+        batch.x_ahead_window,
+        gapped.reuse_prelim_hits,
+        batch.blastn_trace_enabled,
+        hits.len(),
+    );
     let drive = GappedDrive {
         x_census: &None,
         x_order: &None,
+        x_asks: x_enough_queries(hits, batch.query_contexts, ahead.is_some()),
         gapped_start_time: None,
     };
     cut.set(at);
@@ -418,10 +426,10 @@ fn a_dominant_query_keeps_the_owner_loop_from_two_windows_of_hits() {
         for at in 0..n {
             lists.hit(at % queries * 2, (0, 0), 12, 20, (0, 0));
         }
-        let (census, order, total) = sort_ungapped_hits_for_gapped(
+        let (census, order, _, total) = sort_ungapped_hits_for_gapped(
             &mut lists.hits,
             &lists.contexts,
-            true,
+            PerQuery::FromStart,
             window,
             &lists.queries,
             &AtomicU64::new(0),

@@ -996,14 +996,28 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
     // query group tasks (LOSAT_X_QGROUPPAR), and counted
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
-        ungapped_hits,
-        batch.query_contexts,
-        batch.x_qgroup_batch && reuse_prelim_hits && !batch.use_parallel,
-        batch.x_ahead_window,
-        batch.queries,
-        good_init_extends,
-    );
+    let x_per_query = if !batch.x_qgroup_batch {
+        prelim_hsp_list::PerQuery::No
+    } else if reuse_prelim_hits && !batch.use_parallel {
+        prelim_hsp_list::PerQuery::FromStart
+    } else if x_qgroup_par::any() {
+        prelim_hsp_list::PerQuery::WhenIdle
+    } else {
+        prelim_hsp_list::PerQuery::No
+    };
+    // EXPERIMENT (LOSAT_X_BNQGANY): the chunk tasks' stages are its own.
+    if x_per_query == prelim_hsp_list::PerQuery::WhenIdle && !reuse_prelim_hits {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
+    }
+    let (x_census, x_order, x_asks, total_ungapped) =
+        prelim_hsp_list::sort_ungapped_hits_for_gapped(
+            ungapped_hits,
+            batch.query_contexts,
+            x_per_query,
+            batch.x_ahead_window.filter(|_| reuse_prelim_hits),
+            batch.queries,
+            good_init_extends,
+        );
     // No NCBI counterpart: the clock of the gapped stage, read only by LOSAT_TIMING's
     // `gapped_ns` and the `-verbose` line (`prelim_hsp_list::gapped_hsp_list`), so it is read
     // only when one of them is on (NCBI's engine reads no clock; the scan's clock is kept the same
@@ -1037,6 +1051,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         &prelim_hsp_list::GappedDrive {
             x_census: &x_census,
             x_order: &x_order,
+            x_asks,
             gapped_start_time,
         },
         ungapped_hits,

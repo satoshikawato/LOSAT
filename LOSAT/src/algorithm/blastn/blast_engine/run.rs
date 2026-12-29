@@ -3447,6 +3447,14 @@ fn x_sort_ungapped_hits(
 /// buffer of `X_SORT`. Records for `LOSAT_X_REACH` whether the list is mapped (LOSAT_X_BNMAPPED's
 /// own path, `x_push_ungapped`; the scratch of `0`'s sort is as long).
 fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
+    if x_bn_sort_in_place() {
+        x_number_hits(hits);
+    }
+    x_sort_numbered_chunk_hits(hits);
+}
+
+/// `x_sort_chunk_hits` of hits that `x_number_hits` has numbered where the sort in place needs it.
+fn x_sort_numbered_chunk_hits(hits: &mut [UngappedHit]) {
     let in_place = x_bn_sort_in_place();
     let mapped = x_bn_mapped();
     if mapped {
@@ -3454,9 +3462,6 @@ fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
             hits.len()
                 .saturating_mul(std::mem::size_of::<UngappedHit>()),
         );
-    }
-    if in_place {
-        x_number_hits(hits);
     }
     x_sort_ungapped_hits(hits, in_place, mapped.then_some(&X_SORT));
 }

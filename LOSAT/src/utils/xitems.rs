@@ -30,7 +30,7 @@
 //! left to take, then blocks until the items others took have run. A helper of the board (a thread
 //! of the batch's subject loop without a subject) takes items until there is nothing left it may
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
-//! queues the set's next helper job and takes one item. Items are pure work: they make no pool call
+//! queues the next helper job and takes one item (one job per owner thread waits at a time, `XPlace`). Items are pure work: they make no pool call
 //! and wait for no other item (a window of a subject's frames takes the two short locks that hand out
 //! the windows, always in the same order), so an item that was taken always ends, and a blocked owner
 //! always wakes. The items of `x_beside` are helpers that work beside the owner's own loop: they may
@@ -196,53 +196,150 @@ pub(crate) fn in_item() -> bool {
     IN_ITEM.with(Cell::get)
 }
 
-/// A set of `x_each` or `x_beside` and its helper jobs.
+/// A set of `x_each` or `x_beside` that helper jobs may join.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 struct XHelped {
     set: Arc<XSet>,
-    /// A helper job waits in a thread's queue.
-    queued: std::sync::atomic::AtomicBool,
     /// The first panic of an item that a helper job ran, raised again by the owner (a panic in a
     /// `rayon::spawn` job would end the process).
     panic: Mutex<Option<Box<dyn Any + Send>>>,
 }
 
-/// The set's helper job, one in the threads' queues at a time: a thread that runs it spawns the
-/// next while items are left, so idle threads join one after the other, and a set whose items its
-/// owner ran alone leaves one job behind, which ends at once. One item per job: a job that a thread
-/// runs inside a pool wait holds that thread for one item (of `x_beside`, up to its owner's whole
-/// loop).
+/// Where a thread's helper jobs find the set it owns now. One helper job per owner thread waits in
+/// the pool's queues at a time, for whichever set is open when a thread runs it, so the sets that
+/// nobody came to leave no job each behind (a search of many small stages opens hundreds of
+/// thousands of sets, and a busy pool would keep a job of each).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn x_spawn_helper(helped: &Arc<XHelped>) {
-    if helped.set.taken() || helped.queued.swap(true, Ordering::AcqRel) {
-        return;
+#[derive(Default)]
+struct XPlace {
+    /// A helper job waits in a thread's queue.
+    queued: std::sync::atomic::AtomicBool,
+    open: Mutex<Option<Arc<XHelped>>>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+thread_local! {
+    static PLACE: Arc<XPlace> = Arc::default();
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XPlace {
+    fn open(&self) -> std::sync::MutexGuard<'_, Option<Arc<XHelped>>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
-    let helped = Arc::clone(helped);
-    rayon::spawn(move || {
-        helped.queued.store(false, Ordering::Release);
-        x_spawn_helper(&helped);
-        let mut taker = XTaker::default();
-        // The payload is stored before the item counts as run (`run_one_catching`), so the owner,
-        // which reads it once every item has run, cannot miss it.
-        helped.set.run_one_catching(&mut taker, |panic| {
-            helped
-                .panic
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert(panic);
+
+    /// Queues the place's helper job unless one waits. The job queues the next one while items are
+    /// left, so idle threads join one after the other. It takes one item: a job that a thread runs
+    /// inside a pool wait holds that thread for one item (of `x_beside`, up to its owner's whole
+    /// loop).
+    ///
+    /// No set is missed: its owner opens it before it looks at `queued`, and a job clears `queued`
+    /// before it looks at `open`, both through the lock of `open`. So either the job sees the set,
+    /// or the owner sees that no job waits and queues one.
+    fn invite(self: &Arc<Self>) {
+        if self.queued.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let place = Arc::clone(self);
+        rayon::spawn(move || {
+            place.queued.store(false, Ordering::Release);
+            let Some(helped) = place.open().clone() else {
+                return;
+            };
+            if helped.set.taken() {
+                return;
+            }
+            place.invite();
+            let mut taker = XTaker::default();
+            // The payload is stored before the item counts as run (`run_one_catching`), so the
+            // owner, which reads it once every item has run, cannot miss it.
+            helped.set.run_one_catching(&mut taker, |panic| {
+                helped
+                    .panic
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert(panic);
+            });
         });
-    });
-    crate::utils::threading::x_flow_wake();
+        crate::utils::threading::x_flow_wake();
+    }
+}
+
+/// The owner's set while helper jobs may join it; the drop, also when the owner unwinds, takes it
+/// out of the thread's place and puts back the one that was there.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XOpen {
+    place: Arc<XPlace>,
+    helped: Arc<XHelped>,
+    outer: Option<Arc<XHelped>>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XOpen {
+    fn new(set: &Arc<XSet>) -> Self {
+        let place = PLACE.with(Arc::clone);
+        let helped = Arc::new(XHelped {
+            set: Arc::clone(set),
+            panic: Mutex::new(None),
+        });
+        let outer = place.open().replace(Arc::clone(&helped));
+        place.invite();
+        Self {
+            place,
+            helped,
+            outer,
+        }
+    }
+
+    /// Raises the first panic of an item that a helper job ran; called once every item has run.
+    fn raise(&self) {
+        let panic = self
+            .helped
+            .panic
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(panic) = panic {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XOpen {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        let invites = outer.is_some();
+        *self.place.open() = outer;
+        if invites {
+            self.place.invite();
+        }
+    }
 }
 
 /// `run(i)` for every `i < n`; returns when every item has run. In a pool of 2+ threads this thread
-/// takes the items in index order and the pool's idle threads take the next ones (the set's helper
+/// takes the items in index order and the pool's idle threads take the next ones (helper
 /// jobs); this thread never runs a pool job, and once no item is left to take it blocks until the
 /// items other threads took have run. Outside a pool, in a pool of one thread, and inside an item
 /// (`in_item`) the items run here one after the other. A panic of an item is raised here.
@@ -259,24 +356,12 @@ pub(crate) fn x_each(n: usize, run: &(dyn Fn(usize) + Sync)) {
         let item = |i: usize, _: &mut XTaker| run(i);
         let set = XSet::new(&item, n);
         let owned = XOwned(&set);
-        let helped = Arc::new(XHelped {
-            set: Arc::clone(&set),
-            queued: std::sync::atomic::AtomicBool::new(false),
-            panic: Mutex::new(None),
-        });
-        x_spawn_helper(&helped);
+        let open = XOpen::new(&set);
         let mut taker = XTaker::default();
         while set.run_one(&mut taker) {}
         set.wait();
         drop(owned);
-        let panic = helped
-            .panic
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(panic) = panic {
-            std::panic::resume_unwind(panic);
-        }
+        open.raise();
         return;
     }
     for i in 0..n {
@@ -299,7 +384,7 @@ fn x_threads() -> usize {
 }
 
 /// `body()` on this thread, with `item(0)` to `item(n - 1)` beside it on the pool's idle threads
-/// (the set's helper jobs, one item each). This thread takes no item and runs no pool job: once
+/// (helper jobs, one item each). This thread takes no item and runs no pool job: once
 /// `body` has returned, or unwinds, no item is taken any more, and it blocks until the taken ones
 /// have run. An item may wait for the end of `body` only if `body` always announces that end, also
 /// when it unwinds. `body` makes no pool call (this thread could then take an item that waits for
@@ -316,23 +401,11 @@ pub(crate) fn x_beside<T>(n: usize, item: &(dyn Fn(usize) + Sync), body: impl Fn
     let run = |i: usize, _: &mut XTaker| item(i);
     let set = XSet::new(&run, n);
     let owned = XOwned(&set);
-    let helped = Arc::new(XHelped {
-        set: Arc::clone(&set),
-        queued: std::sync::atomic::AtomicBool::new(false),
-        panic: Mutex::new(None),
-    });
-    x_spawn_helper(&helped);
+    let open = XOpen::new(&set);
     let value = body();
     set.close();
     drop(owned);
-    let panic = helped
-        .panic
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take();
-    if let Some(panic) = panic {
-        std::panic::resume_unwind(panic);
-    }
+    open.raise();
     value
 }
 

@@ -364,3 +364,58 @@ fn an_owner_in_a_parallel_iterator_starts_no_other_item() {
     });
     assert_eq!(deepest.load(Ordering::SeqCst), 1);
 }
+
+// While every other thread is busy, the sets an owner opens leave one waiting helper job, not one
+// each; and a set opened while that job still waits is the one it joins.
+#[test]
+fn an_owner_leaves_one_waiting_job() {
+    let pool = pool(2);
+    let (busy, free, joined) = (
+        Signal::<bool>::default(),
+        Signal::<bool>::default(),
+        Signal::<bool>::default(),
+    );
+    pool.scope(|scope| {
+        scope.spawn(|_| {
+            let owner = rayon::current_thread_index();
+            rayon::scope(|other| {
+                other.spawn(|_| {
+                    assert_ne!(rayon::current_thread_index(), owner);
+                    busy.update(|busy| *busy = true);
+                    free.wait_until(|&free| free);
+                });
+                busy.wait_until(|&busy| busy);
+                for round in 0..100 {
+                    x_each(3, &|_| {});
+                    assert_eq!(x_beside(1, &|_| panic!("a thread came"), || round), round);
+                }
+                // The thread's own hold on its place and the one of the waiting job.
+                assert_eq!(PLACE.with(Arc::strong_count), 2);
+                assert!(PLACE.with(|place| place.open().is_none()));
+                x_beside(1, &|_| joined.update(|joined| *joined = true), || {
+                    free.update(|free| *free = true);
+                    joined.wait_until(|&joined| joined);
+                });
+            });
+        });
+    });
+    assert!(
+        !busy.gave_up() && !free.gave_up(),
+        "the pool's other thread"
+    );
+    assert!(!joined.gave_up(), "the waiting job joined no later set");
+}
+
+// A set opened inside the body of another takes the thread's place until it ends; then helpers
+// join the outer one again.
+#[test]
+fn a_set_inside_a_body_gives_the_place_back() {
+    let (inner, outer) = (Signal::<bool>::default(), Signal::<bool>::default());
+    pool(2).install(|| {
+        x_beside(1, &|_| outer.update(|outer| *outer = true), || {
+            x_beside(1, &|_| inner.update(|inner| *inner = true), || {});
+            outer.wait_until(|&outer| outer);
+        });
+    });
+    assert!(!outer.gave_up(), "nobody joined the outer set");
+}

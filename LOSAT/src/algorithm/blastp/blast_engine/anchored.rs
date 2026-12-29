@@ -134,16 +134,11 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// the holder's vector, none of the gap residues that `HeldLetters` keeps past the holder's end
     /// for the pairwise rows (`row_letters::shown_subject_row`), so a row's inserted letters past
     /// that end show none (BLASTN's `subject_size`); a found query's Bioseq likewise (line RG item
-    /// X7-3), and so the record of a copy of the query, whose row holds the HSPs of the records
-    /// found as the query too (`pairwise::section_hsps_of`). Any other subject's own letters hold
-    /// every row.
+    /// X7-3). A subject's own letters hold every row.
     fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
-        let s = s_idx as usize;
-        if let Some(held) = self.held.subject(q_idx, s) {
-            return Some(held.aa_len as u64);
-        }
-        self.subject_is_query(q_idx, s_idx)
-            .then(|| self.subject_placements.length(s, self.subjects[s].aa_len) as u64)
+        self.held
+            .subject(q_idx, s_idx as usize)
+            .map(|held| held.aa_len as u64)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

@@ -4398,7 +4398,9 @@ fn section_hsps(
 /// in the scope of the section's query). The subjects that the scope finds as one query Bioseq
 /// (the section's own query or another) have one row, the first aligned one's, as a holder's
 /// copies do; and so have all subjects that are the section's own query's Bioseq (`is_query`), a
-/// copy of the query and a record found as it alike.
+/// copy of the query and a record found as it alike: the row of the first record found, where there
+/// is one, whose letters are the query's whole Bioseq (a copy's are the `-subject_loc` interval of
+/// its record, and its row is clipped nowhere, `ReportSequences::subject_size`).
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
@@ -4439,8 +4441,8 @@ fn section_hsps_of(
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
     let is_found = |s_idx: u32| found.query_ids(q_idx, s_idx).is_some();
-    // The row of the first aligned subject that is the section's query's Bioseq: every such
-    // subject's, as they are one `CAlnMixSeq`.
+    // The row of every aligned subject that is the section's query's Bioseq, as they are one
+    // `CAlnMixSeq`.
     let mut own_row: Option<u32> = None;
     let rows = HitRows {
         group,
@@ -4487,8 +4489,18 @@ fn section_hsps_of(
                         if !is_query(own) {
                             return row;
                         }
-                        let row = *own_row.get_or_insert(row);
+                        let row = *own_row.get_or_insert_with(|| {
+                            if found.is_empty() || is_found(own) {
+                                return row;
+                            }
+                            (aligned.iter())
+                                .flat_map(|key| &group.subject_hits[key])
+                                .map(|hit| hit.hit.s_idx)
+                                .find(|&subject| is_query(subject) && is_found(subject))
+                                .unwrap_or(row)
+                        });
                         hsps.set_query_bioseq(row);
+                        hsps.add_query_subject(own);
                         row
                     });
                     last = Some((own, row));

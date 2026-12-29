@@ -6,8 +6,10 @@
   one has no title are still refused in the formats for which NCBI makes a title (`-outfmt 0` to `5`, `13` to `16` and
   `18`, and the archive of `psiblast -phi_pattern`), and so is a query without a title whose Seq-id matches one of two
   such records, titled or not. Where one record is also a query and the other matches it, LOSAT still refuses a query
-  after the first query batch (`psiblast`: one query a batch; in the archive only for a pair of one name whose other
-  record comes first), and `tblastx` refuses `-outfmt 0` to `4`. Where both records are also queries, LOSAT still
+  after the first query batch (`psiblast`: one query a batch) in every format but the archive, and `tblastx` refuses
+  `-outfmt 0` to `4`. The archive is refused at a query after the first batch that is also a subject and whose Seq-id
+  finds another subject before it (such as `gb|X|` after `gb|X.1|`, or two subjects of one name), where NCBI writes that
+  subject in its place or stops; LOSAT wrote it. Where both records are also queries, LOSAT still
   refuses a pair of one name, any pair in `blastn`, and a pair in two query batches whose first query has the version,
   as NCBI may show it in the other's place and then stop. Where NCBI's prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails
   and its reports can show one record in the other's place, or where the archive cannot tell which record NCBI lists,

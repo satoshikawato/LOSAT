@@ -61,7 +61,10 @@ export interface InputSnapshot {
    */
   readonly recordStarts?: Float64Array;
   readonly recordEnds?: Float64Array;
-  /** The engine's reader of the input in this run, which reads those letters. Absent as they are. */
+  /**
+   * The engine's reader of the input for the command's program. Those letters are read with it, for the program that searched
+   * (`searchedProgram`; application/residues.ts). Absent as they are.
+   */
   readonly reader?: FastaReader;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records

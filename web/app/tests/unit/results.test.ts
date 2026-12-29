@@ -906,7 +906,8 @@ describe('a run with a search strategy file', () => {
     expect(other.limits).toEqual({ maxTargetSeqs: 5 });
     const limitsOf = async (...words: string[]) =>
       (await loaded({ argv: [...argv.slice(0, 5), ...words], snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } })).limits;
-    expect(await limitsOf('-max_hsps', '1', '-sorthits', '1')).toEqual({});
+    expect(await limitsOf('-max_hsps', '1')).toEqual({});
+    expect(await limitsOf('-sorthits', '3')).toEqual({ sorted: true });
     expect(await limitsOf('-num_alignments', '3')).toMatchObject({ maxTargetSeqs: 3, subjectFlag: '-num_alignments', outfmt0: { alignments: 3 } });
     // The FASTA files and the frames of an HSP are of the program that searched too.
     const specs = SPECS.map((spec) => ({ ...spec, frames: [1, 2] as const }));

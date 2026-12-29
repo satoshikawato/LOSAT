@@ -9,19 +9,50 @@ use crate::api::{
     Outcome, Program, Role, Search, StopSignal,
 };
 
-/// Runs `test`, and ends the process with the test's name where it hangs: a stop that leaves a
-/// waiter asleep never returns.
-pub(super) fn watched(name: &'static str, test: impl FnOnce()) {
-    let (done, waits) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        let limit = std::time::Duration::from_secs(120);
-        if waits.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            eprintln!("{name}: still running after {limit:?}");
-            std::process::abort();
+/// How long a test may go without a step (`step`) before `watched` ends the process: far more than
+/// one search takes in a debug build on a machine that is busy with other work.
+const STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+thread_local! {
+    /// Where the test of this thread reports its steps to its watchdog.
+    static STEPS: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Tells the watchdog of this thread's test that a search has ended.
+pub(super) fn step() {
+    STEPS.with_borrow(|steps| {
+        if let Some(steps) = steps {
+            let _ = steps.send(());
         }
     });
+}
+
+/// Runs `test`, and ends the process with the test's name where a search of it hangs: a stop that
+/// leaves a waiter asleep never returns. The limit is for one step, not for the test, so that a
+/// slow machine does not end a test that goes on.
+pub(super) fn watched(name: &'static str, test: impl FnOnce()) {
+    /// Takes the sender away also where the test panics.
+    struct Watch;
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            STEPS.set(None);
+        }
+    }
+    let (steps, seen) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || loop {
+        match seen.recv_timeout(STEP_LIMIT) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!("{name}: no search has ended for {STEP_LIMIT:?}");
+                std::process::abort();
+            }
+        }
+    });
+    STEPS.set(Some(steps));
+    let _watch = Watch;
     test();
-    drop(done);
 }
 
 fn records(program: Program, role: Role, sequences: &[&[u8]]) -> Vec<FastaRecord> {
@@ -123,7 +154,9 @@ pub(super) fn search(program: Program, options: &[&str], threads: usize) -> Sear
 pub(super) const FORMATS: [&str; 4] = ["0", "5", "6", "11"];
 
 pub(super) fn collect(search: &Search, case: &Case) -> Outcome {
-    run_collect(search, case.inputs(), case.formats).expect("search")
+    let outcome = run_collect(search, case.inputs(), case.formats).expect("search");
+    step();
+    outcome
 }
 
 /// Some of the looks of a whole run, from the first to the last, with the first two inside each of
@@ -154,6 +187,7 @@ pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&
     for at in at {
         let signal = StopSignal::at_look(at);
         let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+        step();
         // The number of looks may differ between two runs of several threads.
         if signal.is_stopped() {
             assert_eq!(result, Err(Error::Stopped), "{name}: look {at}");
@@ -177,6 +211,7 @@ pub(super) fn stop_in_the_second_batch(search: &Search, case: &Case, threads: us
     let mut whole = Vec::new();
     for batch in run_batches(search, case.inputs().stop(&counting)).expect("start") {
         whole.push(batch.expect("batch"));
+        step();
         ends.push(counting.looks());
     }
     assert_eq!(whole.len(), count, "batches");
@@ -185,6 +220,7 @@ pub(super) fn stop_in_the_second_batch(search: &Search, case: &Case, threads: us
         let signal = StopSignal::at_look(at);
         let mut batches = run_batches(search, case.inputs().stop(&signal)).expect("start");
         let first = batches.next().expect("a batch");
+        step();
         if threads == 1 {
             assert_eq!(first.as_ref(), Ok(&whole[0]));
         }
@@ -217,6 +253,7 @@ pub(super) fn stop_while_written(
                 &mut [(outfmt, &mut report)],
                 &mut diagnostics,
             );
+            step();
             assert!(!diagnostics.windows(11).any(|text| text == b"interrupted"));
             (result, report)
         };

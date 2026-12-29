@@ -1772,6 +1772,9 @@ impl AddedHandles {
                 }
             }
         }
+        if handles.is_empty() {
+            return None;
+        }
         // NCBI's walk of its set of these handles ([`weak_match_choice_of`]): a handle that may
         // match (`sure` false) is walked where the set holds it, and the choice is left open
         // where what the set holds decides it (review rv_b57 LOW-2 of line RG-KB item b5-2).

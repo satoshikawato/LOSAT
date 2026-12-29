@@ -802,11 +802,11 @@ impl RecordPlaces {
 /// puts each Bioseq, once added, into a vector (`entry` bytes each), which doubles when it is full:
 /// Bioseq `n / 2 + 1` makes the list of `n` entries, Bioseq `n + 1` outgrows it, and what the
 /// Bioseq after that makes can take its memory (also the first Bioseq of the other kind, but the
-/// records of queries and of subjects are never walked together). glibc gives a list of 64 bytes to the next
-/// block of that size, as a record is; one of 2048 bytes or more, which its thread cache does not
-/// keep, to all that fits, for a few Bioseqs (each takes 2560 bytes or more), and joins it to free
-/// memory before it; one of 128 KiB or more goes back to the system. A list of 128 to 1024 bytes
-/// stays in glibc's thread cache, and the records after it lie in the order made: so it is in
+/// records of queries and of subjects are never walked together). glibc gives a list of 64 bytes to
+/// the next block of that size, as a record is; one of 2048 bytes or more, which its thread cache
+/// does not keep, to all that fits, for a few Bioseqs (each takes 2560 bytes or more), and joins it
+/// to free memory before it; one of 128 KiB or more goes back to the system. A list of 128 to 1024
+/// bytes stays in glibc's thread cache, and the records after it lie in the order made: so it is in
 /// NCBI's official build by default, not where `GLIBC_TUNABLES` turns that cache off or down. LOSAT
 /// does not follow the allocator: it gives such a record every place from the list's to its own
 /// ([`RecordPlace`]; decision D135-1 of line RG-F3).

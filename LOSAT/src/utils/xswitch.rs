@@ -212,6 +212,11 @@ use std::ops::RangeInclusive;
 /// on the eight letters on each side of its word, fails without the walk, and the walk of the
 /// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_BNFLANKS` (the serial scan of those tables unpacks the eight letters on each side of a
+/// subject word once for all its query offsets, and tries that bound with the largest X-drop and
+/// the smallest cutoff of the batch before it looks up a seed's context,
+/// `blastn/blast_engine/na_scan.rs`) joined the set in the pull request that added it, after it was
+/// verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -339,6 +344,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNDECODE",
     "LOSAT_X_BNEXTFIRST",
     "LOSAT_X_BNFEWSUBJ",
+    "LOSAT_X_BNFLANKS",
     "LOSAT_X_BNHITGROUP",
     "LOSAT_X_BNHLGROW",
     "LOSAT_X_BNMAPPED",

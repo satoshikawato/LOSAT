@@ -828,10 +828,37 @@ pub(super) fn nucleotide_problem(rng: &mut Rng, scale: i32, len: usize) -> Probl
     Problem { q, s, n, m }
 }
 
+// No NCBI counterpart: a kernel's result against that of the scalar loops (`reference`): offsets,
+// score, fence flag, edit script and, where no fence ended the call, cell count.
+pub(super) fn assert_scalar(
+    tag: &str,
+    r: &XdropResult,
+    ops: &[(u8, u32)],
+    want: &(usize, usize, i32, bool, Vec<(u8, u32)>, u64),
+) {
+    assert_eq!(
+        (r.a_offset, r.b_offset, r.score, r.fence_hit),
+        (want.0, want.1, want.2, want.3),
+        "{tag}: against the scalar loops"
+    );
+    assert_eq!(ops, want.4, "{tag}: traceback");
+    if !r.fence_hit {
+        assert_eq!(r.cells, want.5, "{tag}: cells");
+    }
+}
+
+// No NCBI counterpart: whether 8-bit lanes hold the values of a problem but not the row gap of a
+// block of 16 (gap_extend 9..=63): the calls `fits_8bit` refuses for its row-gap test alone.
+pub(super) fn only_row_gap_too_wide(p: &Problem, go: i32, ge: i32, x: i32) -> bool {
+    let goe = go + ge;
+    let max_m = p.m.iter().copied().max().unwrap_or(0).max(0);
+    x.max(goe) + goe + 2 * max_m < 127 && 15 * ge - go > 128
+}
+
 // No NCBI counterpart: the row letters of a problem in one of the forms the callers pass
 // (`RowSeq`): 0 bytes forward, 1 bytes reversed, 2 NCBI2NA packed forward, 3 packed reversed
 // (letters 0..3), with `get(a) == q[a - 1]` (`row_seq`).
-fn row_data(q: &[u8], form: usize) -> Vec<u8> {
+pub(super) fn row_data(q: &[u8], form: usize) -> Vec<u8> {
     match form {
         0 => q.to_vec(),
         1 => q.iter().rev().copied().collect(),
@@ -853,7 +880,7 @@ fn row_data(q: &[u8], form: usize) -> Vec<u8> {
     }
 }
 
-fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
+pub(super) fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
     match form {
         0 => RowSeq::Bytes {
             data,
@@ -875,7 +902,7 @@ fn row_seq(data: &[u8], form: usize, len1: usize) -> RowSeq<'_> {
 
 // No NCBI counterpart: the column letters forward or reversed (`ColSeq`), with
 // `get(k) == p.s(k, len2, sentinel)`.
-fn col_seq(data: &[u8], rev: bool, zero_from: usize) -> ColSeq<'_> {
+pub(super) fn col_seq(data: &[u8], rev: bool, zero_from: usize) -> ColSeq<'_> {
     if rev {
         ColSeq {
             data,

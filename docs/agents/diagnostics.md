@@ -510,6 +510,7 @@ export LOSAT_X_QPREPPAR=1
 export LOSAT_X_QSTREAM=1
 export LOSAT_X_REDOCONTAINIDX=1
 export LOSAT_X_RPSPAIR=1
+export LOSAT_X_RPSSEGONCE=1
 export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
@@ -541,6 +542,7 @@ export LOSAT_X_TBXBOARD=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
 export LOSAT_X_TBXFEWGROUPS=1
+export LOSAT_X_TBXFRAMEPAR=1
 export LOSAT_X_TBXHITBF=1
 export LOSAT_X_TBXHITSTEP=1
 export LOSAT_X_TBXKMERGE=1
@@ -790,15 +792,15 @@ keep the batch order, so no value changes. Timings are in its entry below.
 
 What runs per target:
 
-- x86_64: the vector X-drop DP (SSE4.1 or AVX 128-bit; the 256-bit kernels with AVX2;
-  the `DPW128` kernels; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
+- x86_64: the vector X-drop DP (the 128-bit `DPW128` kernels, SSE4.1 or AVX; the 256-bit
+  kernels with AVX2; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
   the delayed megablast lookup fill (`MBDELAY`) with the prefetch instruction.
-- wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels replace the first kernel),
+- wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the batched megablast lookup fill (`MBBATCH`) instead of `MBDELAY`, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
   without AVX2.
-- aarch64: the NEON X-drop DP (the `DPW128` kernels where the 128-bit kernel would run; no
-  256-bit AVX2 kernel), the batched lookup fill (`MBBATCH`) instead of `MBDELAY`; the Dekker product is
+- aarch64: the NEON X-drop DP (the two-register `DPNEON2` kernels, the `DPW128` kernels where
+  they decline; no 256-bit AVX2 kernel), the batched lookup fill (`MBBATCH`) instead of `MBDELAY`; the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), and the Newton lanes stay four wide; otherwise as
@@ -814,9 +816,9 @@ What runs per target:
 Same values, faster computation:
 
 - DPFAST (graduated 2026-10-22; no variable, no `LOSAT_X_DPSHADOW`; always on) X-drop gapped DP
-  (score-only and traceback) in 128-bit vectors (16 x i8 or 8 x i16 lanes; AVX2/SSE on x86_64,
+  (score-only and traceback) in vectors (8-bit or 16-bit lanes; AVX2/SSE on x86_64,
   simd128 on Wasm, NEON on aarch64), blastn task blastn and the protein programs
-  (`utils/xdrop_simd.rs`). The scalar ports of `Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl` and
+  (`utils/xdrop_simd.rs`; the 128-bit kernels are in `utils/x_xdrop_w128.rs`). The scalar ports of `Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl` and
   `ALIGN_EX` stay for the calls that do not fit 8/16 bits and for a target without a vector kernel
   (`KERNEL_COMPILED`); the side-by-side comparison at the call sites went with `LOSAT_X_DPSHADOW`.
   The random unit test `simd_kernels_match_scalar_loops_on_random_problems` still compares the
@@ -884,8 +886,10 @@ Same values, faster computation:
   PajaWSV), blastn x0.89-0.91 (AP027202 x LC738875), blastn traceback x0.97; store-forward blocks
   0.5-1.0 -> 0.03-0.12 per row, 7-9 fewer instructions per row. The 8-bit kernel also takes the
   traceback calls whose scores fit 8 bits (blastn; protein traceback with an unscaled matrix, for
-  example `-comp_based_stats 0`). The 16-bit kernel (the traceback of the composition-based
-  redo, whose matrix is scaled) is unchanged: the same change there measured x0.98-1.01.
+  example `-comp_based_stats 0`). The 16-bit kernel (`align16`) has the same row end since 2026-12-29,
+  without a switch: on the wide bands of a scaled matrix (the traceback of the composition-based redo)
+  it measures the same (x0.98-1.01); on bands of one block per row (for example `blastn -task blastn
+  -gapopen 10 -gapextend 10`) x0.90-0.93 (a laptop, made-up problems, wall time per call).
   The rows of the vector kernels (`XdropScratch`: H and E on 16- and 8-bit lanes and the column letters `sb`; the
   traceback rows stay a `Vec`) start on 64-byte boundaries (`Rows` in `utils/xdrop_simd.rs`, no switch: placement
   only, the same values and lengths; perf/dc-fold-lean). The 256-bit kernels store 32 bytes at `PAD + first` plus
@@ -917,9 +921,10 @@ Same values, faster computation:
   same. The fuzz tests against the scalar NCBI loops run each kernel with rows of 128 and 320 lanes to start with
   and with rows that hold every column (`x_test_rows`), and every family and lane width moves rows there
   (20,000 cases); `band_window_keeps_every_result` compares rows of 128 lanes to start with against every
-  column on long problems. All eight kernels move their rows: the six kernels of these three
-  families and the two NEON2 kernels (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default on
-  aarch64; their fuzz and window tests run in the platform checks). Memory on the workstation
+  column on long problems. All six 8-bit and 16-bit kernels of
+  `xdrop_align` move their rows: AVX2, DPW128 and NEON2 (`x_xdrop_neon2.rs`, `LOSAT_X_DPNEON2`, on by default
+  on aarch64; its fuzz and window tests run in the platform checks). Until 2026-12-29 the two older
+  ones of `xdrop_simd.rs`, now deleted, did too. Memory on the workstation
   (dev cd8e0f89 / this switch / `=0`, max RSS MiB, `v4-B/results/b16c/mem1/`, same output): Sakai x
   EDL933 `-subject` blastn 16 threads 592-597 / 526-550 / 575-622, dc-megablast 16 threads 689-736 /
   614-630 / 651-684, 4 threads 289-292 / 268-272 / 296-303 (blastn 4 threads and 1 thread, the D.
@@ -963,8 +968,8 @@ Same values, faster computation:
   the size (x86 `pmaddubsw` + `packuswb`, wasm32 a shift, an or and a byte shuffle, aarch64 `usra` +
   `xtn` / `uzp1`), and the walk (`kernel::finish`) follows the codes with the same state machine and
   pushes each operation's NCBI value. A code comes from the same comparisons as the byte, so every script,
-  edit operation, score and offset is the same. All eight kernels (256-bit AVX2, 128-bit DPW128 and base,
-  NEON2); the fuzz tests against the scalar NCBI loops run every family in both layouts (20,000 cases),
+  edit operation, score and offset is the same. All the kernels on 8-bit and 16-bit lanes (256-bit AVX2,
+  128-bit DPW128, NEON2) and the 32-bit lanes; the fuzz tests against the scalar NCBI loops run every family in both layouts (20,000 cases),
   and `nibble_trace_keeps_every_result` compares long problems in both. The rule (conditional): a
   search's scratch takes the codes when it is made on a thread of a Rayon pool, that is in a search on
   two threads or more; a one-thread search
@@ -1020,27 +1025,30 @@ Same values, faster computation:
   survivor kept while the row runs,
   row gap as a prefix maximum with a two-operation carry, the first lane's missing diagonal as a
   lane mask, column residues copied 16 at a time, row tables of `Rows28` / `Flat` matrices built
-  with vector instructions, byte shifts in the form V8 compiles to `palignr`): the same values,
-  lane width, blocks and result as the 128-bit kernels; a call it does not take (8-bit lanes with
-  `16 * gap_extend - (gap_open + gap_extend) > 128`) runs on the 128-bit kernel
-  (`utils/x_xdrop_w128.rs`). The rule: where the 128-bit kernel would run (`x_xdrop_w128::available()`:
-  SSE4.1 on x86_64 after the 256-bit kernels, which keep priority on an AVX2 machine; always on
-  wasm32 simd128 and aarch64). On wasm32 it replaces the simd128 128-bit kernel (the only DP kernel there).
+  with vector instructions, byte shifts in the form V8 compiles to `palignr`)
+  (`utils/x_xdrop_w128.rs`). Since 2026-12-29 they are the only 128-bit kernels of `xdrop_align` on
+  8-bit and 16-bit lanes (the two older ones of `utils/xdrop_simd.rs` were deleted; no result
+  changed): they run every such call on wasm32 simd128 and on an x86_64 CPU without AVX2 (SSE4.1),
+  and on an AVX2 machine or aarch64 the calls the 256-bit or NEON2 kernels, which keep priority,
+  decline. blastn's score-only calls that DPNTSO takes do not come here. A call
+  whose row gap does not fit the 8-bit lanes (`127 - (gap_open + gap_extend) + 16 * gap_extend > 255`)
+  counts as not fitting 8 bits (`fits_8bit`) and runs on 16-bit lanes; a call no kernel takes runs
+  the scalar port.
 - DPNEON (graduated 2026-10-22; no variable; class platform, the name stays in `GRADUATED`; in the
-  strict set from 2026-10-15) the vector X-drop kernels on aarch64: the 128-bit kernels and the DPW128
+  strict set from 2026-10-15) the vector X-drop kernels on aarch64: the DPW128
   kernels built over a NEON `arch` / `ext` layer (`mod arch` in `utils/xdrop_simd.rs`, `mod ext` in
   `utils/x_xdrop_w128.rs`; the kernel bodies are the ones x86_64 and wasm32 run). They always run
   on aarch64; there is no switch back to the scalar port, which stays for the calls the kernels
   decline. Platform checks no longer have the mode `noneon`; they hash the default (NEON) and, on
-  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the 128-bit NEON kernels).
+  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels).
 - `LOSAT_X_DPNEON2=1` (aarch64 only, speed; in the strict set since 2026-10-24: on unless
-  `LOSAT_X_DPNEON2=0`, which runs the DPW128 / 128-bit NEON kernels)
+  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels)
   the X-drop DP kernels of the 256-bit AVX2 kernels on NEON, each
   256-bit vector in two registers (32 x i8 or 16 x i16 lanes per block, the same band steps, the
   row gap in the form of the DPW128 kernels): the same values and result as the 128-bit kernels; a
   call they do not take (8-bit lanes with `32 * gap_extend - (gap_open + gap_extend) > 128`, 16-bit
-  lanes with `16 * gap_extend - (gap_open + gap_extend) > 32768`) runs on the DPW128 /
-  128-bit kernels (`utils/x_xdrop_neon2.rs`). It takes the place the 256-bit AVX2 kernels have on
+  lanes with `16 * gap_extend - (gap_open + gap_extend) > 32768`) runs on the DPW128
+  kernels (`utils/x_xdrop_neon2.rs`). It takes the place the 256-bit AVX2 kernels have on
   x86_64 (first in the dispatch). They move their DP rows with the band like the other
   kernels (`XdropScratch::x_room`; `LOSAT_X_DPWINDOW` until its fold on 2026-11-03). Evidence: #208, bench run 38590719673 on ubuntu-24.04-arm, 1 thread
   x0.867-0.974 on the cases with X-drop DP, x0.994-1.004 without, 4 threads x0.902-0.979, equal
@@ -3293,11 +3301,13 @@ Rebuilding less:
   subject has not yet put its units on the board; a chain's thread does the same with its groups and sorts,
   with `rayon::spawn` helper jobs that take one group of any set each and are spawned one after the other
   (at most one queued per board). An
-  item makes no pool call and waits for nothing, so a thread that waits for the items others took blocks
-  outside the pool, and no subject's chain runs nested inside an item (the caller of a batch's subject
-  loop still waits for its broadcast in the pool, as before): before, the chain of a batch that was not
-  the last one (`LOSAT_X_TBXPIPE`'s pipe chains, which link without the pool) linked its groups one after
-  the other on one thread, and on AP027131+AP027132+AP027133 x AP027133+AP027078+AP027131 at 16 threads
+  item makes no pool call and waits for nothing (the windows of a subject's frames, `LOSAT_X_TBXFRAMEPAR`, which
+  go on the board too, take only the two short locks that hand them out, always in the same order), so a thread
+  that waits for the items others took blocks outside the pool, and no subject's chain runs nested inside an
+  item (the caller of a batch's subject loop still waits for its broadcast in the pool, as before):
+  before, the chain of a batch that was not the last one (`LOSAT_X_TBXPIPE`'s pipe chains, which link
+  without the pool) linked its groups one after the other on one thread, and on
+  AP027131+AP027132+AP027133 x AP027133+AP027078+AP027131 at 16 threads
   the search ended with batch 0's self pair (AP027131 x AP027131: groups of 165,637, 161,243, 131,690 and
   122,349 HSPs) linking on one thread after every unit had run. Its units run the same function on the
   same unit and are kept by unit index, groups are disjoint slices whose kernels read their group only, a
@@ -4161,6 +4171,57 @@ Rebuilding less:
   sequences, N runs) 11.59 -> 9.75 s (NCBI `-db` 10.05 s), max RSS 257 -> 107 MiB (NCBI 162 MiB); the same
   with the genome FASTA as `-subject` 12.96 -> 11.39 s, 328 -> 217 MiB; 10 transcripts x the zebrafish cDNA
   database 62.74 -> 61.62 s, 46 -> 45 MiB.
+- `LOSAT_X_TBXFRAMEPAR=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-12-26
+  (perf/spd-wasm-w4tbx); `=0` makes the frames in the one pass before it) makes a subject's six frames in windows on
+  the threads of the run (`tblastx/translation.rs` `x_subject_frames`, `x_frames_on_pool`; the preliminary frames and
+  the letters' frames of `tblastx/subjects.rs`). Cause removed: one thread translated the whole subject before the
+  subject's units went to the pool, while the other threads waited (in the Web engine, a 493 nt cDNA against the
+  4.6 Mb MG1655 genome: 16.2 % of the run at one thread and 28.6-36.2 % at 8 threads).
+  Windows: a window holds 196,608 codon starts and reads the two letters after them; the residues of its codon starts
+  have indices of their own in each frame, so the windows run in any order on any thread and give the frames of the
+  one pass. A thread takes the next window's residues from what is left of the six frames, so the split allocates
+  nothing for a record.
+  Threads (`x_each_on_pool`): in a native search with threads the windows go to the search's board
+  (`LOSAT_X_TBXBOARD`), before any unit, because a thread of the subject loop that has no subject left takes items
+  from the board only; without a board (LOSAT Web, `LOSAT_X_TBXBOARD=0`) they are jobs of the pool; a search of one
+  thread makes them one after another, and an only window stays on its thread.
+  Codons: the two residues of a codon (forward and reverse complement) are read with one table read per letter
+  (`x_codon_words`) in place of two. On wasm32 the codons of one residue class in a window are a call of their own
+  (`x_translate_codons`), as are the loops over a record's letters and draws, so that V8's optimized code is used from
+  an early call on (the reason is at `LOSAT_X_BNPACKPAR`).
+  Ambiguous letters of a record that keeps its letters draw from one `CRandom` in letter order, as NCBI does
+  (blast_objmgr_tools.cpp:427-474). The letters that draw are counted per window on the same threads, in the one walk
+  that also tells whether the record has a letter other than A, C, G and T. The windows are taken in order, and each
+  starts with the generator's state at its first letter: the state that the window before hands on when its letters
+  are resolved, or, when it is still at work, that window's own start advanced by the number of its letters that draw
+  (`XResolvedWindows`). So a thread that makes every window takes no draw twice but those of the two letters past a
+  window's end, and no draw is stored.
+  Memory beyond the frames: one window of letters (192 KiB) per thread, allocated once and kept to the end of the
+  run (the pool's threads end with it: the command's one search, or all the searches of a library or Web call; the
+  calling thread frees its own at the end of its search), and one number per window of a record of two or more windows
+  that keeps its letters.
+  The form holds for every subject at every thread count (no rule). The windows help one long subject, several
+  subjects while a thread of the loop has no subject of its own, and LOSAT Web. They do not help at one thread, for
+  subjects of one window (up to 196,610 bases), while every thread searches a subject of its own, or where the search
+  of a long query takes most of the run.
+  `LOSAT_TIMING`'s translate phase measures the same span; with `LOSAT_X_STATS=1` a `[X_STATS] TBXFRAMEPAR
+  board_sets= pool_sets= caller_sets= one_pass_sets=` line gives the sets of frames made in windows on the board (a set
+  of one window, which stays on its thread, counts there too), in
+  windows as jobs of the pool, in windows by a search of one thread, and in the one pass.
+  Tests: the lib tests of `tblastx::translation` (`frames_on_the_pool_are_the_frames_of_the_one_pass`: lengths 0 to 10
+  and around the window borders, every IUPAC code, three genetic codes; `codon_words_give_the_residues_of_every_byte`;
+  `windows_run_on_the_pool_threads`; `windows_of_the_subjects_of_a_loop_run_on_its_threads`) and of
+  `tblastx::subjects` (`record_frames_on_the_pool_are_those_of_the_one_pass`,
+  `windows_resolve_the_same_bases_in_every_order`, `letters_are_counted_as_they_draw`, `skipped_draws_are_draws`,
+  `fills_give_the_pool_form_the_frames_of_the_one_pass`), and `LOSAT/tests/tblastx_frame_par.rs` (a frozen NCBI
+  BLAST+ report of a subject of two windows; two such subjects, with and without the board; a subject with N blocks
+  and IUPAC codes read by `-subject`, `-db`, `-lcase_masking`, `-outfmt 11` and `LOSAT_X_TBXSTORE=0`; the default and
+  `=0` at one and four threads, with the counters).
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation); against dev on the
+  workstation, a short query x the EDL933 genome (`-subject`, `-db`, `-lcase_masking`, `-outfmt 11`) runs 17-20 %
+  fewer instructions at one thread, 14-17 % at 4 and 13-15 % at 8, a query set x MG1655 at 4 threads 1.6 % fewer, a
+  database of short records the same, the peak RSS of all within the spread of two equal builds; the wall and peak
+  RSS at 1, 8 and 16 threads are in the pull request's tables.
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;
   `=0` turns it off) the preliminary frames of a `-subject` (or `run_local`) record with a letter other than A,
   C, G and T (`Subjects::x_preliminary_frames`) read the base of each letter of one
@@ -4190,7 +4251,7 @@ Rebuilding less:
   more threads a second thread packs while the reader reads, natively), the records keep their deflines and no
   letters, and the search reads the stores as it reads a database's sequences (`Subjects::Stored`): the
   preliminary frames from the packed bases (NCBI's compressed subject: an ambiguous base resolved by
-  `CRandom(length)`, the bases `x_resolved_record_frames` gives a record), the letter frames and the report rows
+  `CRandom(length)`, the bases `x_record_frames` gives a record), the letter frames and the report rows
   from the stored letters (`report::SubjectLetters::Stored`, ordinals `0..n`); the numbers of the subject set, the
   warnings of records without letters and the outfmt 0 prolog read the stores' lengths. Before, the letters of
   the whole set (one byte per base) were held for the whole run. Conditional: `run_local` (LOSAT Web, the
@@ -6739,6 +6800,21 @@ Scheduling (each value computed by one thread with the original function; order 
   and of `=0` equal, the counter above zero by default). Evidence (#2361; instructions against dev, release builds, one
   thread, the first 40 queries of the long inputs): rpsblast x0.936 to x0.957, rpstblastn x0.925 to x0.995, `=0`
   x1.0000 on every row.
+- `LOSAT_X_RPSSEGONCE=1` rpstblastn (speed; in the strict set from the pull request that added it, 2026-12-29; `=0`
+  turns it off) the composition-based redo (X-drop and `-use_sw_tback`) runs SEG once for each frame of a query, over
+  all profiles and database volumes (`pssm_search/redo1/x_frame_seg.rs` `FrameSeg`, kept by the query batch), and a
+  window copies only the letters the redo reads (`window_range`). `=0` runs `frame_range` for each window: a zeroed
+  buffer of the length of all translated frames (six; three with `-strand plus|minus`), the whole frame's letters
+  and SEG on them, as NCBI does. The near-identical test still decides whether a window is masked. Class `always`
+  (no `x_reach!`); with `LOSAT_X_STATS` the line `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M` at exit
+  counts the frames SEG ran on and the copies made for windows (one more each time the near-identical test changes
+  between a window's alignments; no line with `=0`).
+  Tests: unit `a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads`, `seg_finds_the_same_with_o_and_j_as_x`,
+  `a_frames_intervals_are_the_union_of_segs`; `tests/rps_seg_once.rs` (default against `=0`, SEG runs of one and of
+  three volumes). Evidence (#2488; wall time on CDD, default against `=0` of one release build, the same reports):
+  a 1 Mb query at 16 threads 249.8 -> 88.4 s (one run each), a 300 kb query at 16 threads 42.1 -> 29.6 s (two runs
+  each), a 5 kb query at one thread 3.45 -> 3.47 s (no change); peak memory 356,084 -> 338,684 KiB for the 1 Mb query,
+  the same for the others.
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the
@@ -8122,6 +8198,9 @@ Scheduling (each value computed by one thread with the original function; order 
   instructions x0.911), max RSS the same (25,976 -> 25,968 KiB); the other TBLASTX cases x0.990 to
   x1.002 in cycles; blastp and BLASTX, which run the moved walks, the same instructions (cycles
   x0.983 to x1.005). Numbers: `tool-speed-20261115/results/dt19/ab4`.
+  Since BP-C10T (2026-12-29) the left walk is taken up one letter before the word with the word loop's
+  sums, as in `LOSAT_X_BPUNGAPSENT` (one function, `x_key_walk::word_and_left_walk`):
+  only a word whose scores fall by the X-drop is read again.
 - `LOSAT_X_TBXHITBF=1` (TBLASTX, speed; in the strict set from the pull request that added it,
   2026-10-19; `=0` turns it off) the hit loop of the unit scan of the unit path (`scan_unit`, the
   batched scan of `LOSAT_X_TBXEXTBATCH`, and, from the next pull request (2026-10-19), the scan in slices
@@ -9547,10 +9626,10 @@ X-drop DP capture and replay (diagnostics, not part of the strict set):
   (default 25). The search output does not change.
 - `LOSAT_X_DPREPLAY=<dir>` input of the ignored test `replay_captured_problems`
   (`cargo test --release replay_captured_problems -- --ignored --nocapture`): every captured
-  problem through the scalar loops, the 128-bit, the DPW128 and the 256-bit kernels and
-  the dispatch, compared with the recorded result, then the three kernels timed (median ns per cell
+  problem through the scalar loops, the DPW128 and the 256-bit kernels and
+  the dispatch, compared with the recorded result, then the two kernels timed (median ns per cell
   and per call, traceback and score-only, 8- and 16-bit lanes). `LOSAT_X_DPREPLAY_REPS` (default 7),
   `LOSAT_X_DPREPLAY_OUT=<file>` (append the table to a file). The ignored test
-  `w128_replay_captured_problems` does the same for the 128-bit and the DPW128 kernels
+  `w128_replay_captured_problems` does the same for the DPW128 kernels
   only and also runs in the wasm32-wasip1 test build (the libtest `.wasm` under a WASI host such
   as Node's `wasi` module with a root preopen), which times the simd128 kernels.

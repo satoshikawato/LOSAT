@@ -26,6 +26,8 @@ Issues = "https://github.com/satoshikawato/LOSAT/issues"
 
 [tool.maturin]
 module-name = "pylosat._pylosat"
+# The wheel holds no table of function names (macOS; zig leaves it out on Linux, and Windows has none).
+strip = true
 # Notes for coding agents are not part of the package.
 exclude = [{ path = "AGENTS.md", format = "sdist" }]
 # pip builds the sdist from its top folder, where Cargo looks for its configuration: the file goes

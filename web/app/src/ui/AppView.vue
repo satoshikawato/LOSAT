@@ -22,7 +22,9 @@ import type { Candidates } from '../application/candidates';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { CountsLoader } from '../application/counts';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
@@ -64,6 +66,7 @@ const props = defineProps<{
   examples: ExampleLoader;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownloads: Store<EngineDownloads>;
   results: ResultsBrowser;
   sequenceFiles: SequenceFiles;
   candidates: Candidates;
@@ -94,7 +97,7 @@ const TOOL_TABS = [
 /**
  * A panel whose code loads apart from the page's first code: once, on its first use or, a tab's, after the page's first
  * paint (warmUp below). A panel opened while its code still loads says so in its place once it has waited 0.4 s, as
- * "Loading the engine…" does (SearchPanel). A tab's panel that could not be loaded is said once on the page, as "The <tab>
+ * "Loading the engine…" does (useEngineWait). A tab's panel that could not be loaded is said once on the page, as "The <tab>
  * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line. One
  * that a button opens (`foldOut`) is said in its place, as nothing else on the page needs it.
  */
@@ -580,8 +583,10 @@ onUnmounted(() => {
         :examples="examples"
         :counts="counts"
         :subject-database="subjectDatabase"
+        :engine-downloads="engineDownloads"
         :attention="attention"
         :attention-state="attentionState"
+        :shown="tab === 'search'"
         @submitted="openResults"
         @make-counts="showMakeCounts"
       />
@@ -640,6 +645,7 @@ onUnmounted(() => {
           :coordinator="coordinator"
           :counts="counts"
           :shown="tab === 'windowmasker'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <MaskingPanel
@@ -649,6 +655,8 @@ onUnmounted(() => {
           role="tabpanel"
           :aria-labelledby="TOOL_TABS[1].id"
           :draft="maskingDraft"
+          :shown="tab === 'masking'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <MakeblastdbPanel
@@ -660,6 +668,8 @@ onUnmounted(() => {
           :aria-labelledby="TOOL_TABS[2].id"
           :draft="makeblastdbDraft"
           :coordinator="coordinator"
+          :shown="tab === 'makeblastdb'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <FormatArchivePanel
@@ -670,6 +680,8 @@ onUnmounted(() => {
           :aria-labelledby="TOOL_TABS[3].id"
           :draft="blastFormatterDraft"
           :coordinator="coordinator"
+          :shown="tab === 'blast_formatter'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
       </div>

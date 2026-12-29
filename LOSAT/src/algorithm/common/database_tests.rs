@@ -439,6 +439,60 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     assert!(table.runs_at(None, usize::MAX) && seq_annot.runs_at(Some(i32::MAX), usize::MAX));
 }
 
+// Line DBID hlb-mix5-scope: a call of several formats walks the loads of the first that reads the
+// subjects, and asks the stop of the first that prefetches where the call's first does not (at the
+// limit `INT_MAX` outfmt 8 after an archive).
+#[test]
+fn a_calls_loads_and_later_stop_are_of_its_formats() {
+    let of = |outfmts: &[i32]| -> Vec<PrefetchFormat> {
+        outfmts
+            .iter()
+            .map(|&outfmt| PrefetchFormat::of(outfmt, false))
+            .collect()
+    };
+    for (outfmts, loads, later, unlimited) in [
+        (&[8, 6, 0][..], 1, Some(6), None),
+        (&[11, 8, 5], 2, Some(5), Some(8)),
+        (&[11, 8], 0, None, Some(8)),
+        (&[6, 8], 0, None, None),
+        (&[6], 0, None, None),
+        (&[], 0, None, None),
+    ] {
+        assert_eq!(
+            FormatBatches::loads_index(of(outfmts)),
+            loads,
+            "{outfmts:?}"
+        );
+        for (limit, expected) in [(None, later), (Some(1), later), (Some(i32::MAX), unlimited)] {
+            let found = FormatBatches::later_prefetch(of(outfmts), limit);
+            assert_eq!(
+                found.map(PrefetchFormat::outfmt),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
+    // Outfmt 5 keeps one scope for the run; beside it a format that reads or prefetches the
+    // subjects reads them in another (outfmt 8 at the limit `INT_MAX` alone, the archive never).
+    for (outfmts, apart, unlimited) in [
+        (&[5, 6][..], true, true),
+        (&[17, 8, 5], true, true),
+        (&[5, 8], false, true),
+        (&[5, 11], false, false),
+        (&[5, 5], false, false),
+        (&[0, 6], false, false),
+        (&[5], false, false),
+    ] {
+        for (limit, expected) in [(None, apart), (Some(1), apart), (Some(i32::MAX), unlimited)] {
+            assert_eq!(
+                FormatBatches::scopes_apart(of(outfmts), limit),
+                expected,
+                "{outfmts:?} {limit:?}"
+            );
+        }
+    }
+}
+
 // Line WQA D35, item E2: NCBI BLAST+ 2.17.0 looks `taxdb.bti` up where its run loads a subject
 // (traced or read from the source: which cells the open traces that a row names cover is in the
 // decision record of #2478).
@@ -2079,6 +2133,7 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
             utf8: None,
             title_reads,
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     };
     // The reads of the batch's Seq-aligns before the first read of the failed one, then it.
@@ -2221,6 +2276,7 @@ fn a_prefetch_stop_posts_its_seq_align_reads_and_refuses_a_posting_load_before_i
             utf8: None,
             title_reads,
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     };
     // OID 1's title tag cannot be read: its header record posts nothing (`title_posts_at`).
@@ -3464,6 +3520,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         prefetched: true,
         titles: TitleReads::Reports,
         holder_tables: HolderTables::default(),
+        scopes_apart: false,
     };
     assert!(Never.shown(shown).is_none());
     let seq_aligns = SeqAligns.shown(shown).unwrap();

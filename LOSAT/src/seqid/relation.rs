@@ -1426,7 +1426,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
-/// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
+/// The handles of the ids of Bioseqs added one by one (a request's query or `-subject` Bioseqs), by which
 /// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `keys`); where none does, of the handles that the id
@@ -2075,8 +2075,8 @@ fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
     }
 }
 
-/// The 64-bit hash of a `mask_handle_key` byte slice for [`MapperHandleHashes`].
-fn hash_handle_bytes(bytes: &[u8]) -> u64 {
+/// The 64-bit hash of a `mask_handle_key` byte slice.
+pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = FxHasher::default();
     hasher.write(bytes);
     hasher.finish()

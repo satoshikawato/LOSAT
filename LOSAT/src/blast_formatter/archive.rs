@@ -26,7 +26,6 @@ use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
-use super::subject_scope::ids_meet;
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
@@ -78,7 +77,8 @@ use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
 use crate::seqid::defline_set::{compare, Sic};
-use crate::seqid::relation::AddedHandles;
+use crate::seqid::mask_handle::with_handle_key;
+use crate::seqid::relation::{hash_handle_bytes, AddedHandles};
 use crate::seqid::ParsedSeqId;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
@@ -1903,9 +1903,9 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
 /// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two unequal ones share an id, [`ids_meet`], and for a best id without a handle
-/// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
-/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
+/// itself where no two share an id, [`handles_repeat`], and for a best id without a handle here, a `giim`
+/// id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5: unknown`). A Bioseq
+/// of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
 /// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
 /// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
 /// has the one formatter of its first object, and sets up no subject of the objects after it.
@@ -1945,7 +1945,7 @@ fn setup_subjects(
     };
     let bioseqs = subject.bioseqs();
     let ids_of = |at: usize| bioseqs[at].ids();
-    let added = ids_meet(&bioseqs).then(|| {
+    let added = handles_repeat(&bioseqs).then(|| {
         let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
         AddedHandles::new(ids, ids_of)
     });
@@ -1996,6 +1996,20 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
+}
+
+/// Whether two ids of the `-subject` Bioseqs `bioseqs` have one handle (or two whose hashes are
+/// equal): elsewhere each id has one holder.
+fn handles_repeat(bioseqs: &[Bioseq<'_>]) -> bool {
+    if bioseqs.len() < 2 {
+        return false;
+    }
+    let mut keys = Vec::with_capacity(bioseqs.len());
+    for id in bioseqs.iter().flat_map(|bioseq| bioseq.ids()) {
+        with_handle_key(id, |handle| keys.push(hash_handle_bytes(handle)));
+    }
+    keys.sort_unstable();
+    keys.windows(2).any(|two| two[0] == two[1])
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

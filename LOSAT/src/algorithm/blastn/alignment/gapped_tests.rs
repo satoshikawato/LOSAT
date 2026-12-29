@@ -2633,21 +2633,27 @@ fn x_drops_near_2_31_keep_ncbis_values_until_a_sum_leaves_int4() {
 // cell), and long related pairs whose band crosses the rows' first size (the rows move down,
 // `NtSoRows::room`). In a debug build each block also asserts that it loads inside its buffers.
 // One set of rows serves every call and must be all zero after each.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn ntso_kernel_gives_the_scalar_ports_results() {
     use crate::utils::x_xdrop_ntso::{align, NtSoRows};
-    let mut levels = Vec::new();
-    if is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1") {
-        levels.push(1u8);
-        if is_x86_feature_detected!("avx2")
-            && is_x86_feature_detected!("bmi1")
-            && is_x86_feature_detected!("lzcnt")
-            && is_x86_feature_detected!("popcnt")
-        {
-            levels.push(2u8);
+    #[cfg(target_arch = "aarch64")]
+    let levels = [2u8];
+    #[cfg(target_arch = "x86_64")]
+    let levels = {
+        let mut levels = Vec::new();
+        if is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1") {
+            levels.push(1u8);
+            if is_x86_feature_detected!("avx2")
+                && is_x86_feature_detected!("bmi1")
+                && is_x86_feature_detected!("lzcnt")
+                && is_x86_feature_detected!("popcnt")
+            {
+                levels.push(2u8);
+            }
         }
-    }
+        levels
+    };
     let mut state = 0x2545_F491u32;
     let mut next = move |n: u32| {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);

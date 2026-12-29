@@ -3500,7 +3500,7 @@ mod x_w128;
 // vector in two registers. A child module like `x_avx2`.
 #[cfg(target_arch = "aarch64")]
 #[path = "x_xdrop_neon2.rs"]
-mod x_neon2;
+pub(in crate::utils) mod x_neon2;
 // EXPERIMENT (LOSAT_X_DPCAPTURE, LOSAT_X_DPCAPTURE_EVERY): diagnostic capture of DP problems.
 #[path = "x_xdrop_capture.rs"]
 mod x_capture;

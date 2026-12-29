@@ -13967,6 +13967,15 @@ fn a_held_report_loads_the_sequence_of_its_dropped_querys_id_before_its_hits() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+#[test]
+fn a_held_report_without_hits_loads_the_sequence_of_its_dropped_querys_id() {
+    let subjects = [sequence(vec![gb("VVV00001", 1)], 2)];
+    let served = HeldQuery::Served(std::sync::Arc::new(subjects[0].clone()));
+    let (_, made) = held_report_of(served, &subjects, &[]);
+    assert!(made.query.is_some() && !made.query_other && made.joined.is_empty());
+}
+
 #[test]
 fn a_joined_subject_that_the_scope_finds_as_a_query_registers_no_ids() {
     let subjects = [

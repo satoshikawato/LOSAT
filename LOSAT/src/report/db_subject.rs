@@ -12583,6 +12583,14 @@ pub struct HeldCarry {
     pub made_first: bool,
 }
 
+impl HeldCarry {
+    /// Whether the making of the report asks this walk's database for a sequence: a `Hit`'s, or
+    /// that of the query's Seq-id.
+    pub fn loads(&self) -> bool {
+        !self.hits.is_empty() || self.query.asks_loaders()
+    }
+}
+
 /// Where the `Hit` of a held report comes from in a call's walk: the key of its first subject in
 /// the call's reports, or its place among the `Hit`s that the calls before handed on
 /// ([`CallReads::held_in`]).
@@ -12658,6 +12666,11 @@ pub enum HeldQuery {
 }
 
 impl HeldQuery {
+    /// Whether the report's scope asks this walk's database for the query's Seq-id.
+    fn asks_loaders(&self) -> bool {
+        matches!(self, HeldQuery::Served(_) | HeldQuery::Unserved(_))
+    }
+
     /// Whether the report's HSPs find a Bioseq for the query: where they find none, each throws
     /// before it asks for its subject's.
     fn has_bioseq(&self) -> bool {
@@ -13770,8 +13783,10 @@ impl HitLoads {
         // The stopping prefetch's loads: NCBI writes no report of its batch, and the run's record
         // keeps the loads before the stop alone.
         walk.take_held();
-        // The makings' loads of the call's found subjects (`HitLoads::made_reads`).
-        loads.made_reads.retain(|key| found_keys.contains(key));
+        // The makings' loads of the call's found subjects (`HitLoads::made_reads`), whether their
+        // batches' prefetches asked for them or not.
+        let found = &loads.found;
+        (loads.made_reads).retain(|&key| found.has_in(0..reports.len(), key));
         // A load read the subject, or threw: also one refused where the formats end apart after
         // its throw (`mixed`), which the walk passes as it passes a joined subject whose throw its
         // HSPs catch (`HitLoads::load_joined`), so that it is not one that no report loads.
@@ -14070,8 +14085,9 @@ impl HitLoads {
         let Some(first_subject) = parsed(first) else {
             return (Vec::new(), Vec::new());
         };
-        // Each record's first subject, its `Bioseq` (copies share it), and what its load gave.
-        let mut units: Vec<(usize, &ParsedSubject, Unit)> = Vec::new();
+        // Each record's first subject, its `Bioseq` (copies share it), what its load gave, and
+        // the other sequence that it gave instead, if any.
+        let mut units: Vec<(usize, &ParsedSubject, Unit, Option<ShownInstead>)> = Vec::new();
         let mut covered = Vec::new();
         let mut caught = Vec::new();
         let mut note = |key: usize, unit: Unit| match unit {
@@ -14088,10 +14104,15 @@ impl HitLoads {
             }
             let unit = units
                 .iter()
-                .find(|&&(unit, earlier, _)| unit == key || one_bioseq(earlier, subject));
-            if let Some(&(record, _, unit)) = unit {
+                .find(|&&(unit, earlier, ..)| unit == key || one_bioseq(earlier, subject));
+            if let Some(&(record, _, unit, shown)) = unit {
                 // A copy's HSPs look its record's Bioseq up where its rows read it: they throw
-                // as its first's do.
+                // as its first's do, and find another sequence where its first's do.
+                let other = shown.filter(|shown| shown.holder() != subject.database_sequence());
+                if let Some(shown) = other.filter(|_| record != key && reads(key)) {
+                    self.show(key, shown);
+                    self.note_shown(key, shown, loaded);
+                }
                 match unit {
                     Unit::Caught if reads(key) => {
                         if let Some(exception) = self.throws.get(&record).cloned() {
@@ -14111,7 +14132,7 @@ impl HitLoads {
                     && (other == key || parsed(other).is_some_and(|o| one_bioseq(subject, o)))
             });
             if !read {
-                units.push((key, subject, Unit::Unread));
+                units.push((key, subject, Unit::Unread, None));
                 continue;
             }
             let answer = load(subject);
@@ -14145,7 +14166,11 @@ impl HitLoads {
                 (answer, None) if own => self.note_own(key, answer, subject),
                 (answer, None) => self.note_unwritten(key, answer, subject),
             }
-            units.push((key, subject, unit));
+            let shown = match answer {
+                HitLoad::Shown(shown) => Some(shown),
+                _ => None,
+            };
+            units.push((key, subject, unit, shown));
             note(key, unit);
         }
         (covered, caught)
@@ -14281,8 +14306,8 @@ impl HitLoads {
         // The reports held since the making before are of this scope (`CallScopes::made`).
         self.scoped.made(at);
         let query_other = run.is_some() && walk.load_query(query);
-        // A held report without `Hit`s loads nothing more.
-        if pending.is_empty() {
+        // A held report without `Hit`s loads its query's sequence alone.
+        if pending.is_empty() && !(run.is_some() && query.asks_loaders()) {
             return;
         }
         let mut thrown = None;

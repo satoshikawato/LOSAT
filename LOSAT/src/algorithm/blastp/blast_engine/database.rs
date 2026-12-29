@@ -8144,6 +8144,16 @@ impl ListedTitles<'_> {
                         // Not where a held report's making loads the subject: that load asks the
                         // database's loader (`ScopeLoads::load_seen`).
                         let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
+                        // A subject that the batches' scopes find and a making loads has its
+                        // holder from that load, in a scope that has no query of the batches.
+                        let queries = match finds.every && !seen_by_scope {
+                            true => Default::default(),
+                            false => seen,
+                        };
+                        let finds = crate::report::query_bioseq::ScopeFinds {
+                            every: seen_by_scope,
+                            ..finds
+                        };
                         let shown = match &holders {
                             _ if domain_record.is_some() => domain_record.cloned(),
                             _ if refused_before.is_some() => None,
@@ -8151,7 +8161,7 @@ impl ListedTitles<'_> {
                                 holders,
                                 scope_loads,
                                 (rank, subject),
-                                (holder_tables, finds),
+                                (holder_tables, finds, queries),
                             )?,
                             None => None,
                         };
@@ -8303,9 +8313,9 @@ impl ListedTitles<'_> {
 
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
     /// record `subject`) where its loads give one (`shared::ShownHolders::shown`; `flags`: a
-    /// table's light `slen`, the queries' scopes that find the subject): the holder's record of
-    /// this call, by its rank. The reports read its letters and length too
-    /// (`report_prep::HeldLetters`).
+    /// table's light `slen`, the queries' scopes that find the subject, and the queries that may be
+    /// found for the holder): the holder's record of this call, by its rank. The reports read its
+    /// letters and length too (`report_prep::HeldLetters`).
     fn shown_record(
         &self,
         holders: &shared::ShownHolders<'_>,
@@ -8314,10 +8324,12 @@ impl ListedTitles<'_> {
         flags: (
             shared::HolderTables,
             crate::report::query_bioseq::ScopeFinds,
+            crate::report::query_bioseq::FoundFrom<'_>,
         ),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
-        holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
+        let (tables, finds, queries) = flags;
+        holders.shown(loads, rank, (ordinal, subject), (tables, finds), queries)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at

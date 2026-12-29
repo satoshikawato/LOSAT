@@ -4370,7 +4370,7 @@ fn write_round_epilogs(
     // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
     let make_held = || -> Result<_> {
         let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
-            Some(side) if !ends.domain_held.hits.is_empty() => {
+            Some(side) if ends.domain_held.loads() => {
                 let held = ends.domain_held;
                 let none = (None, Default::default());
                 epilog_held_loads(side.database(), held, none, in_scope, args.program_name())?.2
@@ -4379,7 +4379,7 @@ fn write_round_epilogs(
         };
         Ok(match subject_source.database() {
             _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
-            Some(database) if !ends.held.hits.is_empty() => {
+            Some(database) if ends.held.loads() => {
                 let (call, loads, failure, records) =
                     epilog_made_loads(args, database, (ends.held, in_scope))?;
                 let made = loads.made().first().cloned();

@@ -13298,16 +13298,37 @@ fn run_call(
 /// `search_call`'s value of the same name, owned, so that the round driver can hold the calls of
 /// a deltablast batch between their phases (`psi_round`'s `search_delta_batch`). The titles of
 /// a database's reported subjects and their reads' record are held without their borrows
-/// (`database::HeldTitles`, `database::CallTitles::into_held`).
+/// (`database::HeldTitles`, `database::CallTitles::into_held`). What is the search's, equal for
+/// every result of it, is held once (`CallShared`); the result's own is its hit lists and the
+/// state of its subjects' titles and reads.
 struct SearchedCall<'a> {
+    shared: Arc<CallShared<'a>>,
+    /// The result's subject in the shared subject set and titles (deltablast's round 1 of a
+    /// `-subject` set, `psi_round::subject_results`: the subject's index there, and 0 in the hit
+    /// lists); `None` for a call of the whole set.
+    subject: Option<usize>,
+    x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
+    phi_call: Option<phi_hooks::PhiCall>,
+    hit_lists: Vec<Option<BlastpHitList>>,
+    listed_subjects: Option<database::ListedSubjects>,
+    titles: Option<database::HeldTitles>,
+    utf8: crate::algorithm::common::database::CallUtf8,
+    /// The `-subject` finds of a result of a set that has some (`psi_round::subject_results`),
+    /// which are its record's alone; `None`: those of `shared.args`.
+    own_finds: Option<Arc<crate::blastinput::query_batch::SubjectFinds>>,
+}
+
+/// What every result of one search (`search_call`) has the same: `SearchedCall`'s fields of the
+/// same name. Shared, not copied, by the results that deltablast's round 1 splits a `-subject`
+/// set's search into (`psi_round::subject_results`), one for each query and subject.
+struct CallShared<'a> {
     args: ResolvedBlastpArgs,
     requested_formats: Vec<BlastpReport>,
     query_ids: Vec<Arc<[u8]>>,
     query_titles: Vec<Arc<[u8]>>,
     query_lengths: Vec<usize>,
     query_frames: std::borrow::Cow<'a, [Vec<QueryFrame>]>,
-    subject_set: std::borrow::Cow<'a, [EncodedProtein]>,
-    x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
+    subject_set: SubjectSet<'a>,
     subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
     gapped_params: KarlinParams,
     gapped_gumbel: Option<BlastGumbelBlk>,
@@ -13322,11 +13343,6 @@ struct SearchedCall<'a> {
     rps_gapped_k: Option<Vec<f64>>,
     rps_multi_volume: bool,
     rps_unlisted: Vec<usize>,
-    phi_call: Option<phi_hooks::PhiCall>,
-    hit_lists: Vec<Option<BlastpHitList>>,
-    listed_subjects: Option<database::ListedSubjects>,
-    titles: Option<database::HeldTitles>,
-    utf8: crate::algorithm::common::database::CallUtf8,
     timing: Option<Arc<BlastpTiming>>,
     timing_enabled: bool,
     kappa_range_counters_enabled: bool,
@@ -13334,6 +13350,68 @@ struct SearchedCall<'a> {
     t_search: Option<Instant>,
     final_traceback_start: Option<Instant>,
 }
+
+impl<'a> std::ops::Deref for SearchedCall<'a> {
+    type Target = CallShared<'a>;
+
+    fn deref(&self) -> &CallShared<'a> {
+        &self.shared
+    }
+}
+
+impl CallShared<'_> {
+    /// The subjects of a call of this search: the set, or the result's one (`subject`).
+    fn subjects_of(&self, subject: Option<usize>) -> &[EncodedProtein] {
+        match subject {
+            Some(at) => &self.subject_set[at..at + 1],
+            None => &self.subject_set,
+        }
+    }
+
+    /// The subjects' titles of a call of this search, as `subjects_of` (none past the titles that
+    /// the call holds).
+    fn titles_of(&self, subject: Option<usize>) -> &[Arc<[u8]>] {
+        let titles: &[Arc<[u8]>] = &self.subject_titles;
+        match subject {
+            Some(at) => titles.get(at..at + 1).unwrap_or(&[]),
+            None => titles,
+        }
+    }
+}
+
+impl SearchedCall<'_> {
+    /// The `-subject` finds of the call (`ResolvedBlastpArgs::subject_finds`, or its result's own).
+    fn subject_finds(&self) -> Option<&crate::blastinput::query_batch::SubjectFinds> {
+        self.own_finds
+            .as_deref()
+            .or(self.shared.args.subject_finds.as_deref())
+    }
+}
+
+/// The encoded subjects of a call's FASTA subject set: borrowed (the block search's, encoded once
+/// for all blocks), or held by the call and the other results of its search (deltablast's batch
+/// encodes a set once for its queries' calls, `SubjectEncoding`).
+enum SubjectSet<'a> {
+    Borrowed(&'a [EncodedProtein]),
+    Shared(Arc<[EncodedProtein]>),
+}
+
+impl std::ops::Deref for SubjectSet<'_> {
+    type Target = [EncodedProtein];
+
+    fn deref(&self) -> &[EncodedProtein] {
+        match self {
+            Self::Borrowed(set) => set,
+            Self::Shared(set) => set,
+        }
+    }
+}
+
+/// The encoding of a deltablast batch's `-subject` set, made by the first query's search and read
+/// by the later queries' (`BlastpReports::subject_encoding`): the encoded subjects are a function
+/// of the records only.
+#[derive(Default)]
+struct SubjectEncoding(std::sync::OnceLock<Arc<[EncodedProtein]>>);
 
 /// What the formats of one record set of a call after its first read where the first set's
 /// formats read the call's own (line RG item X7-2h, lead answer L14, design 2.4;
@@ -14485,39 +14563,43 @@ fn search_call<'a>(
     // The search-space closure borrows the call's values, which the held call takes.
     drop(option_space_of);
     Ok(Some(SearchedCall {
-        requested_formats,
-        query_ids,
-        query_titles,
-        query_lengths,
-        query_frames: query_frames_held,
-        subject_set: subject_set_held,
+        shared: Arc::new(CallShared {
+            args,
+            requested_formats,
+            query_ids,
+            query_titles,
+            query_lengths,
+            query_frames: query_frames_held,
+            subject_set: subject_set_held,
+            subject_titles,
+            gapped_params,
+            gapped_gumbel,
+            contexts,
+            query_batches,
+            query_valid,
+            query_batch_skipped,
+            total_db_len,
+            rps_units,
+            search_spaces,
+            exact_search_spaces,
+            rps_gapped_k,
+            rps_multi_volume,
+            rps_unlisted,
+            timing,
+            timing_enabled,
+            kappa_range_counters_enabled,
+            t_total,
+            t_search,
+            final_traceback_start,
+        }),
+        subject: None,
         x_meta,
-        subject_titles,
-        gapped_params,
-        gapped_gumbel,
-        contexts,
-        query_batches,
-        query_valid,
-        query_batch_skipped,
-        total_db_len,
-        rps_units,
-        search_spaces,
-        exact_search_spaces,
-        rps_gapped_k,
-        rps_multi_volume,
-        rps_unlisted,
         phi_call,
         hit_lists,
         listed_subjects,
         titles,
         utf8,
-        timing,
-        timing_enabled,
-        kappa_range_counters_enabled,
-        t_total,
-        t_search,
-        final_traceback_start,
-        args,
+        own_finds: None,
     }))
 }
 
@@ -14724,43 +14806,33 @@ fn prefetch_call<'a>(
         ..*ranges
     };
     let SearchedCall {
-        args,
-        requested_formats,
-        query_ids,
-        query_titles,
-        query_lengths,
-        query_frames,
-        subject_set,
+        shared,
+        subject,
         x_meta,
-        subject_titles: call_titles,
-        gapped_params,
-        gapped_gumbel,
-        contexts,
-        query_batches,
-        query_valid,
-        query_batch_skipped,
-        total_db_len,
-        rps_units,
-        search_spaces,
-        exact_search_spaces,
-        rps_gapped_k,
-        rps_multi_volume,
-        rps_unlisted,
         mut phi_call,
         mut hit_lists,
         listed_subjects,
         titles,
         utf8,
-        timing,
-        timing_enabled,
-        kappa_range_counters_enabled,
-        t_total,
-        t_search,
-        final_traceback_start,
+        own_finds,
     } = searched;
+    let CallShared {
+        args,
+        requested_formats,
+        gapped_params,
+        contexts,
+        query_batches,
+        query_batch_skipped,
+        total_db_len,
+        rps_unlisted,
+        ..
+    } = &*shared;
+    let subject_finds = own_finds.as_deref().or(args.subject_finds.as_deref());
+    let call_titles = shared.titles_of(subject);
+    let (gapped_params, total_db_len) = (*gapped_params, *total_db_len);
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => shared.subjects_of(subject),
     };
     let mut listed_titles = match (titles, listed_subjects.as_ref(), database) {
         (Some(held), Some(listed), Some(database)) => Some(held.listed(listed, database)),
@@ -15060,7 +15132,7 @@ fn prefetch_call<'a>(
         });
         lines.collect::<Result<_>>().map(Some)
     };
-    let subject_seen = match args.subject_finds.as_deref() {
+    let subject_seen = match subject_finds {
         Some(finds) => check_subject_finds(
             finds,
             &records_parsed,
@@ -15605,39 +15677,15 @@ fn prefetch_call<'a>(
         std::borrow::Cow::Borrowed(_) => None,
     };
     let searched = SearchedCall {
-        args,
-        requested_formats,
-        query_ids,
-        query_titles,
-        query_lengths,
-        query_frames,
-        subject_set,
+        shared,
+        subject,
         x_meta,
-        subject_titles: call_titles,
-        gapped_params,
-        gapped_gumbel,
-        contexts,
-        query_batches,
-        query_valid,
-        query_batch_skipped,
-        total_db_len,
-        rps_units,
-        search_spaces,
-        exact_search_spaces,
-        rps_gapped_k,
-        rps_multi_volume,
-        rps_unlisted,
         phi_call,
         hit_lists,
         listed_subjects,
         titles,
         utf8,
-        timing,
-        timing_enabled,
-        kappa_range_counters_enabled,
-        t_total,
-        t_search,
-        final_traceback_start,
+        own_finds,
     };
     let prefetched = CallPrefetch {
         record_titles,
@@ -15774,16 +15822,24 @@ fn report_call(
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
     let SearchedCall {
+        shared,
+        subject,
+        phi_call,
+        hit_lists,
+        listed_subjects,
+        titles,
+        utf8,
+        ..
+    } = searched;
+    let CallShared {
         args,
         requested_formats,
         query_ids,
         query_titles,
         query_lengths,
         query_frames,
-        subject_set,
-        subject_titles,
+        subject_titles: _,
         gapped_params,
-        gapped_gumbel,
         contexts,
         query_batches,
         query_valid,
@@ -15793,16 +15849,18 @@ fn report_call(
         exact_search_spaces,
         rps_gapped_k,
         rps_multi_volume,
-        phi_call,
-        hit_lists,
-        listed_subjects,
-        titles,
-        utf8,
         timing,
         kappa_range_counters_enabled,
         t_total,
         ..
-    } = searched;
+    } = &*shared;
+    let subject_titles = shared.titles_of(subject);
+    let (gapped_params, rps_multi_volume, kappa_range_counters_enabled, t_total) = (
+        *gapped_params,
+        *rps_multi_volume,
+        *kappa_range_counters_enabled,
+        *t_total,
+    );
     let CallPrefetch {
         record_titles,
         report_contexts,
@@ -15838,10 +15896,10 @@ fn report_call(
         subject_kept: &subject_kept,
         ..*ranges
     };
-    let query_frames: &[Vec<QueryFrame>] = &query_frames;
+    let query_frames: &[Vec<QueryFrame>] = query_frames;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => shared.subjects_of(subject),
     };
     // The listed titles of each record set after the first (`SetWrites`): the call's, with the
     // set's places.

@@ -261,7 +261,7 @@ pub(super) fn query_frames_of<'a>(
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
-    pub(super) subjects: Cow<'a, [EncodedProtein]>,
+    pub(super) subjects: super::SubjectSet<'a>,
     pub(super) x_meta: Option<&'a XSubjectMeta>,
     pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
@@ -284,17 +284,21 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         blastp_num_threads,
+        reports,
         ..
     } = *setup;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search encodes the subjects once
     // (`x_query_blocks::XBlockSubjects`), and so does the search of all queries whose preliminary
     // stage runs in blocks (`PrelimOnly::Block`); the same values.
-    let subjects: Cow<'a, [EncodedProtein]> = if let Some(encoded) = x_block_inputs
+    let subjects: super::SubjectSet<'a> = if let Some(encoded) = x_block_inputs
         .map(|(subjects, _, _)| subjects)
         .or_else(|| x_query_blocks::x_block_subjects(blastp_parallel_pool, subject_records))
     {
-        Cow::Borrowed(encoded)
+        super::SubjectSet::Borrowed(encoded)
+    } else if let Some(shared) = reports.subject_encoding.and_then(|held| held.0.get()) {
+        // The encoding that an earlier query's call of the batch made (`SubjectEncoding`).
+        super::SubjectSet::Shared(shared.clone())
     } else {
         #[cfg(all(
             feature = "parallel",
@@ -312,12 +316,15 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
         ))]
         let prepared_subjects =
             prepare_blastp_subjects_preserving_order(subject_records, args.num_threads)?;
-        Cow::Owned(
-            prepared_subjects
-                .into_iter()
-                .map(|prepared_subject| prepared_subject.encoded)
-                .collect(),
-        )
+        let encoded: Arc<[EncodedProtein]> = prepared_subjects
+            .into_iter()
+            .map(|prepared_subject| prepared_subject.encoded)
+            .collect();
+        match reports.subject_encoding {
+            // The first of the batch's calls: the later ones take this encoding.
+            Some(held) => super::SubjectSet::Shared(held.0.get_or_init(|| encoded).clone()),
+            None => super::SubjectSet::Shared(encoded),
+        }
     };
     // The subjects' titles by subject index, as the reports write them. EXPERIMENT
     // (LOSAT_X_BPQBLOCK): the block search's titles and tabular IDs, made once for all blocks

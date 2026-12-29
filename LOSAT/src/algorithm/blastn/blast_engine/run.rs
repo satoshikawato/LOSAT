@@ -10166,6 +10166,7 @@ fn check_batch_found_queries(
         letters: &other_letters,
         load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
+        reloads: &|_, _| true,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,

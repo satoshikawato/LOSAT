@@ -230,6 +230,7 @@ use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
+use crate::utils::stop::Stop;
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use crate::utils::x_regions::XRegions;
 use std::sync::OnceLock;
@@ -1539,6 +1540,27 @@ impl XGroup {
                 scan_range,
             )
         }
+    }
+
+    /// `scan`, or no hits and `scan_range` as it was once the caller of the search asked to stop:
+    /// a scan call gives at most a few thousand pairs, so one look comes before each. A function
+    /// of its own: what a scan call needs then takes no register from the caller's loop over its
+    /// hits (inlined, the look cost that loop two instructions for each candidate).
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn scan_unless(
+        &self,
+        stop: Stop<'_>,
+        subject: &[u8],
+        seq_ranges: &[(i32, i32)],
+        offset_pairs: &mut [OffsetPair],
+        array_size: i32,
+        scan_range: &mut [i32; 3],
+    ) -> i32 {
+        if stop.asked() {
+            return 0;
+        }
+        self.scan(subject, seq_ranges, offset_pairs, array_size, scan_range)
     }
 
     /// The entries of cell `index` (none for a cell without its presence bit).

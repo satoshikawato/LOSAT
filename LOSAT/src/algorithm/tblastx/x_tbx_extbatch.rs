@@ -683,12 +683,9 @@ impl<M: TbxScore> XPairPar<M> {
             }
             let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
             while scan_range[1] <= scan_range[2] {
-                // A scan call gives at most a few thousand pairs: one look before each.
-                if stop.asked() {
-                    break;
-                }
                 let prev_scan_left = scan_range[1];
-                let hits = group.scan(
+                let hits = group.scan_unless(
+                    stop,
                     subject,
                     &seq_ranges,
                     &mut scratch.offset_pairs[..],

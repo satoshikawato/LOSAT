@@ -637,6 +637,11 @@ impl<'f> AccessionForm<'f> {
             && (held.version.is_none() || held.version == self.version)
     }
 
+    /// Whether the id has a name or a release.
+    pub(crate) fn is_named(&self) -> bool {
+        self.named
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
     /// The compact form of this id without its name and release, which `x_GetSynonyms` adds to the
     /// synonyms of an id with a version; `None` for an id that has neither or no version.

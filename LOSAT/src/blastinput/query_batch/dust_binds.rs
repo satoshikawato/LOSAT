@@ -143,7 +143,7 @@ type EarlierQueries<'r> =
 pub(crate) struct EarlierQuery {
     pub(crate) ids: Arc<BelievedIds>,
     pub(crate) masked: bool,
-    /// `is_untitled`.
+    /// `BelievedIds::is_untitled`.
     pub(crate) untitled: bool,
 }
 
@@ -153,18 +153,10 @@ impl EarlierQuery {
         let ids = record.believed_shared()?;
         Some(Self {
             masked: masked(record.seq()),
-            untitled: is_untitled(record, &ids),
+            untitled: ids.is_untitled(&record.title),
             ids,
         })
     }
-}
-
-/// Whether NCBI makes the title of the record `record` with the ids `ids` of its source, where a
-/// report writes it: it asks the scope for the synonyms of the record then
-/// (`ScopeLog::title`).
-pub(super) fn is_untitled(record: &FastaRecord, ids: &BelievedIds) -> bool {
-    use crate::report::defline::{bioseq_facts, bioseq_title_from_source};
-    bioseq_title_from_source(&record.title, || bioseq_facts(&ids.ids))
 }
 
 /// A record of the batch that the log follows.
@@ -455,7 +447,7 @@ impl QueryScopes {
                 let record = &asks.subjects.records[index as usize];
                 if let Some(ids) = record.believed_shared() {
                     let taken = Taken::Record(index);
-                    log.add(taken, &ids, is_untitled(record, &ids));
+                    log.add(taken, &ids, ids.is_untitled(&record.title));
                     log.note_letters(taken, asks.subjects.letters(index as usize));
                 }
             }
@@ -872,7 +864,7 @@ impl QueryScopes {
                 let ids = records[*place].believed_shared()?;
                 Some(Peer {
                     place: *place,
-                    untitled: is_untitled(&records[*place], &ids),
+                    untitled: ids.is_untitled(&records[*place].title),
                     ids,
                     of_several: accessions.iter().any(|of| several.contains(of)),
                 })

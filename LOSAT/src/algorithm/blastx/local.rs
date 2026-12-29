@@ -459,6 +459,10 @@ fn scan_xml_titles(
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
+            .with_untitled_queries(
+                resolved.iter().map(|options| options.outfmt.to_string()),
+                (subject_set, false),
+            )
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
             .with_batch_starts(batch_starts)
@@ -873,6 +877,10 @@ fn write_run(
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
+            .with_untitled_queries(
+                resolved.iter().map(|options| options.outfmt.to_string()),
+                (database.is_none(), false),
+            )
             .with_strand(strand)
             .with_batch_starts(batch_starts)
             .with_batch_keys(batch_keys)

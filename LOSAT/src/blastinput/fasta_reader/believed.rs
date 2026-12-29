@@ -79,6 +79,10 @@ pub struct BelievedIds {
     /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
     /// `written_ids`.
     pub hist: bool,
+    /// Whether NCBI makes the title of the record that the reader read with these ids from the source
+    /// of its Bioseq ([`BelievedIds::is_untitled`]), as it does where the defline has none. Fits in
+    /// the trailing padding, as `written_ids`.
+    pub untitled: bool,
 }
 
 impl BelievedIds {
@@ -141,7 +145,17 @@ impl BelievedIds {
             named_molecule: None,
             written_ids: false,
             hist: false,
+            untitled: false,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3205
+    /// Whether NCBI makes the title of the record with these ids and the title `title` from the source
+    /// of its Bioseq, where a report writes it: it then asks the scope for the synonyms of the record
+    /// (`seqid::scope_log::ScopeLog::title`).
+    pub(crate) fn is_untitled(&self, title: &[u8]) -> bool {
+        use crate::report::defline::{bioseq_facts, bioseq_title_from_source};
+        bioseq_title_from_source(title, || bioseq_facts(&self.ids))
     }
 
     /// `CAlignFormatUtil::GetSeqIdString` of `ids` with `true`: the id of `Query=` and of the XML query.

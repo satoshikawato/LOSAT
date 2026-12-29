@@ -515,13 +515,17 @@ impl BatchCount {
             return own;
         };
         self.handles.make(&believed.ids);
-        let (meets, by_key) = self.scope.meetings(
-            earlier,
-            believed,
-            &self.handles,
-            self.program,
-            &mut self.keys,
-        );
+        let mut meetings = |handles: &crate::seqid::relation::RecordHandles| {
+            (self.scope).meetings(earlier, believed, handles, self.program, &mut self.keys)
+        };
+        let (mut meets, mut by_key) = meetings(&self.handles);
+        if by_key != meets
+            && !matches!(meets, Meets::Repeat { first: Some(_) })
+            && (self.scope).reads_by_own_keys(earlier, believed, &self.handles)
+        {
+            self.handles.read_by_own_keys();
+            (meets, by_key) = meetings(&self.handles);
+        }
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             self.met |= meets != Meets::New;
@@ -1089,6 +1093,87 @@ pub(crate) struct QueryScope {
     /// (`QueryScopes::keep_finds`) and by BLASTN's DUST (`QueryScopes::bind_dusted`), which a
     /// count's part asks of `earlier`; `None` in a run without either, and in every other scope.
     log: Option<Box<crate::seqid::scope_log::ScopeLog>>,
+    /// Of the run's scope of a program that tells `log` none of its reports: the queries that these
+    /// title (`QueryScopes::with_untitled_queries`); `None` in every other scope.
+    untitled: Option<Box<UntitledQueries>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3205
+/// The queries without a title of a run whose reports write one of them (`BelievedIds::is_untitled`):
+/// NCBI asks the scope for the synonyms of such a query there, which binds `gb|X.1|` to
+/// `gb|X.1|KCNA` before a later batch brings it. A program that tells its reports to the scope's log
+/// (BLASTN, TBLASTX: `scope_feed`) reads such a later query by that log; every other program reads it
+/// by the own keys of its ids alone (`QueryScope::reads_by_own_keys`), which do not tell a name beside
+/// an accession: as a repeat of the first query with them.
+#[derive(Clone, Debug, Default)]
+struct UntitledQueries {
+    /// Whether the reports write the title of each query, and whether a later batch's result has to
+    /// come before they do (`report::lookup_order::Lookups::titles_queries`); whether they write that
+    /// of each hit.
+    of_queries: Option<bool>,
+    of_hits: bool,
+    /// By the number of the query in the scope, a bit: whether its title is written by the batch that
+    /// is read next.
+    titled: Vec<u64>,
+    /// The queries of the batch added last whose title waits for the next batch's results.
+    held: Vec<usize>,
+}
+
+impl UntitledQueries {
+    /// Of reports that ask the scope in the orders `orders`; `None` where these write no title.
+    fn of(orders: &[crate::report::lookup_order::Lookups]) -> Option<Self> {
+        let of_queries = (orders.iter())
+            .filter_map(|order| order.titles_queries())
+            .reduce(|one, other| one && other);
+        let of_hits = orders.iter().any(|order| order.titles_hits());
+        (of_queries.is_some() || of_hits).then(|| Self {
+            of_queries,
+            of_hits,
+            ..Self::default()
+        })
+    }
+
+    fn mark(&mut self, query: usize) {
+        let word = query / 64;
+        if self.titled.len() <= word {
+            self.titled.resize(word + 1, 0);
+        }
+        self.titled[word] |= 1 << (query % 64);
+    }
+
+    fn is_titled(&self, query: usize) -> bool {
+        let word = self.titled.get(query / 64);
+        word.is_some_and(|word| word >> (query % 64) & 1 != 0)
+    }
+
+    /// Notes the batch of the records `records` (`QueryScopes::add_batch_records`), of which its
+    /// count read `reads` and whose first is numbered `first`. A hit is such a query where a
+    /// `-subject` record is the same one (`BelievedIds::shared`).
+    fn note_batch<'r>(
+        &mut self,
+        records: impl Iterator<Item = (Option<&'r BelievedIds>, usize, bool)>,
+        first: usize,
+        reads: &[(usize, RecordRead)],
+    ) {
+        for query in std::mem::take(&mut self.held) {
+            self.mark(query);
+        }
+        for (place, (believed, _, is_searched)) in records.enumerate() {
+            let Some(ids) = believed.filter(|ids| ids.untitled && is_searched) else {
+                continue;
+            };
+            let repeats = (reads.binary_search_by_key(&place, |&(at, _)| at))
+                .is_ok_and(|at| matches!(reads[at].1.meets, Meets::Repeat { .. }));
+            if repeats {
+                continue;
+            }
+            if self.of_queries == Some(false) || self.of_hits && ids.shared.is_some() {
+                self.mark(first + place);
+            } else if self.of_queries.is_some() {
+                self.held.push(first + place);
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -1560,6 +1645,40 @@ impl QueryScope {
             return (Meets::New, by_key);
         }
         (meeting(known, new || best_alone, other, first), by_key)
+    }
+
+    /// Whether the reader reads a query with the ids `believed`, whose handles are `handles`, by the own
+    /// keys of its ids alone: its Seq-loc id, which no query of the scope holds itself, is a synonym of
+    /// the first query with its own key, whose title a report of a batch before writes
+    /// (`UntitledQueries`). One with a name is so where a `-subject` record made its handle before.
+    #[cold]
+    #[inline(never)]
+    fn reads_by_own_keys(
+        &self,
+        earlier: Earlier<'_>,
+        believed: &BelievedIds,
+        handles: &crate::seqid::relation::RecordHandles,
+    ) -> bool {
+        use crate::seqid::mask_handle::AccessionForm;
+        let Some((earlier, untitled)) =
+            earlier.and_then(|earlier| Some((earlier, earlier.untitled.as_deref()?)))
+        else {
+            return false;
+        };
+        let best = believed.ids.iter().position(|id| *id == believed.best);
+        let Some(own) = best.and_then(|at| AccessionForm::of(handles.get(at)?)) else {
+            return false;
+        };
+        let is_of =
+            |held: &[u8]| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&own));
+        (!own.is_named() || believed.shared.is_some())
+            && (crate::seqid::relation::OwnKeys::of(&believed.best)
+                .keys()
+                .iter())
+            .filter_map(|&key| earlier_holder(Some(earlier), self.first, key))
+            .any(|first| {
+                untitled.is_titled(first) && earlier.handles.first_holds_like(first, is_of)
+            })
     }
 
     /// The first of `meetings`.
@@ -2889,8 +3008,6 @@ pub(crate) struct QueryScopes {
     /// Whether the program reads a later batch as the finds of the reports before it have it
     /// (`with_finds_kept`).
     finds_kept: bool,
-    /// `with_own_titles`.
-    title_orders: Vec<crate::report::lookup_order::Lookups>,
     /// Whether the program reads a later batch as the finds of the `-subject` records reported
     /// before it have it (`with_record_finds`).
     record_finds: bool,
@@ -4178,7 +4295,6 @@ impl QueryScopes {
             whole_run: None,
             whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             finds_kept: false,
-            title_orders: Vec::new(),
             record_finds: false,
             display_finds: false,
             writes_found_queries: false,
@@ -4540,21 +4656,24 @@ impl QueryScopes {
         self
     }
 
-    /// With the run's `-outfmt` values `outfmts` of the shape `call`, of a program that reads all its
-    /// batches before the search: where a format writes the title of each query (outfmt 5 and 13 to
-    /// 16), the reading of the batches follows the synonyms that NCBI's scope is asked for where a
-    /// query has no title (`own_titles`), as BLASTN's and TBLASTX's loops do with every report.
-    pub(crate) fn with_own_titles<O: AsRef<[u8]>>(
+    /// Of a program that does not tell the scope's log its reports (every one but BLASTN and TBLASTX),
+    /// with the run's `-outfmt` values `outfmts` of a search of the shape `call`: a query that NCBI's
+    /// scope then has as an untitled one of a batch before is read by the own keys of its ids
+    /// (`UntitledQueries`).
+    pub(crate) fn with_untitled_queries<O: AsRef<[u8]>>(
         mut self,
         outfmts: impl IntoIterator<Item = O>,
-        call: crate::report::lookup_order::CallShape,
+        (subject, iterative): (bool, bool),
     ) -> Self {
         if self.span == QueryScopeSpan::Run {
+            let call = crate::report::lookup_order::CallShape {
+                subject,
+                iterative,
+                archive_after_prefetch: false,
+                sorted: false,
+            };
             let orders = crate::report::lookup_order::Lookups::of_call(outfmts, call);
-            let titles = |order: &crate::report::lookup_order::Lookups| order.titles_queries();
-            if orders.iter().any(|order| titles(order).is_some()) {
-                self.title_orders = orders;
-            }
+            self.adding.untitled = UntitledQueries::of(&orders).map(Box::new);
         }
         self
     }
@@ -5090,6 +5209,9 @@ impl QueryScopes {
                 let before = self.adding.records;
                 if let Some(part) = counted.scope.take() {
                     self.adding.absorb(part);
+                }
+                if let Some(untitled) = self.adding.untitled.as_deref_mut() {
+                    untitled.note_batch(batch_records.clone(), before, &counted.reads);
                 }
                 before
             }
@@ -7040,42 +7162,6 @@ fn read_batches(
     batches
 }
 
-/// What the scopes of a program that reads all its batches before the search ask of it for the titles
-/// that the reports write of its queries (`QueryScopes::with_own_titles`).
-struct OwnTitles<'r> {
-    orders: Vec<crate::report::lookup_order::Lookups>,
-    earlier: Box<dyn Fn(&[usize], &dyn Fn(&[u8]) -> bool) -> Vec<Option<EarlierQuery>> + 'r>,
-}
-
-impl<'r> OwnTitles<'r> {
-    /// Of the run's scopes `scopes` and its input records `records`; `None` where no report titles
-    /// a query.
-    fn of(scopes: Option<&QueryScopes>, records: &'r [FastaRecord]) -> Option<Self> {
-        let orders = &scopes?.title_orders;
-        (!orders.is_empty()).then(|| Self {
-            orders: orders.clone(),
-            earlier: Box::new(|numbers, masked| {
-                let query = |&number: &usize| EarlierQuery::of(&records[number], masked);
-                numbers.iter().map(query).collect()
-            }),
-        })
-    }
-
-    fn asks(&self) -> DustAsks<'_> {
-        DustAsks {
-            masks: None,
-            masks_wait: false,
-            requested: false,
-            archive: false,
-            earlier: &*self.earlier,
-            subjects: ScopeSubjects::of(&[]),
-            id_scope: None,
-            orders: &self.orders,
-            loaded: &none_loaded,
-        }
-    }
-}
-
 /// `read_batches` before the end of its reading.
 #[allow(clippy::too_many_arguments)]
 fn read_batch_records(
@@ -7095,7 +7181,6 @@ fn read_batch_records(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut count = BatchCount::of(query_scopes.as_ref());
-    let own_titles = OwnTitles::of(query_scopes.as_ref(), input_records);
     // The refusals that the run's XML failure may take (`QueryBatches::xml_refusals`).
     let mut xml_refusals = Vec::new();
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
@@ -7104,29 +7189,17 @@ fn read_batch_records(
     while input_start < input.input_lengths.len()
         || (reading.reads_past_records() && !reading_ended)
     {
-        let titles = own_titles.as_ref().map(OwnTitles::asks);
-        let (input_end, reached_size) = BatchCount::next_dusted_batch(
-            query_scopes.as_mut(),
+        let (input_end, reached_size) = BatchCount::next_batch(
             count.as_mut(),
             &|record| input_records[record].believed_shared(),
-            (&input.input_lengths, &input.skipped),
+            &input.input_lengths,
+            &input.skipped,
             input_start,
             batch_size,
-            titles.as_ref(),
+            query_scopes.as_ref(),
         );
         // What the count read of the batch's records, for the scopes (read once).
         let mut counted = count.as_mut().map(BatchCount::take_counted);
-        if let (Some(scopes), Some(counted), Some(titles)) =
-            (query_scopes.as_mut(), counted.as_mut(), titles.as_ref())
-        {
-            let batch = input_start..input_end;
-            scopes.bind_dusted(
-                counted,
-                &input_records[batch.clone()],
-                &input.skipped[batch],
-                titles,
-            );
-        }
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
             input_end == input.input_lengths.len() && !reached_size && reading.reads_past_records();
@@ -7218,9 +7291,6 @@ fn read_batch_records(
                     };
                 }
             }
-        }
-        if let (Some(scopes), Some(titles)) = (query_scopes.as_mut(), titles.as_ref()) {
-            scopes.tell_titles(titles, start..end);
         }
         // NCBI made the batch's query factory before this set-up (`stop_batch`).
         let repeats = QueryScopes::repeats_in(query_scopes.as_ref(), start..end);

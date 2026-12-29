@@ -143,6 +143,14 @@ impl Lookups {
         }
     }
 
+    /// Whether the reports write the title of a hit that they show.
+    pub(crate) fn titles_hits(self) -> bool {
+        match self.order {
+            Order::Pairwise { .. } | Order::Structured { .. } | Order::Organism => true,
+            Order::Table | Order::Sam | Order::Records | Order::SeqAligns => false,
+        }
+    }
+
     /// Whether the reports look every `-subject` record up, hit or not.
     pub(crate) fn asks_every_record(self) -> bool {
         self.order == Order::Records

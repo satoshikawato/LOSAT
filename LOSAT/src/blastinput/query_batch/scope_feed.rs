@@ -276,7 +276,7 @@ impl QueryScopes {
         let records = || {
             (asks.subjects.records.iter()).filter_map(|record| {
                 let ids = record.believed()?;
-                Some((&ids.ids[..], !super::dust_binds::is_untitled(record, ids)))
+                Some((&ids.ids[..], !ids.is_untitled(&record.title)))
             })
         };
         let of_records = (asks.id_scope)
@@ -747,24 +747,6 @@ impl QueryScopes {
         }
         self.adding.log = Some(log);
         warnings
-    }
-
-    /// `tell_reports` of the batch of the searched queries `queries`, added last, of a program that
-    /// has no hit of it yet: the titles of the queries themselves.
-    pub(super) fn tell_titles(&mut self, asks: &DustAsks<'_>, queries: std::ops::Range<usize>) {
-        if !self.follows_reports() {
-            return;
-        }
-        let results = queries.map(|query| ToldQuery {
-            query,
-            ..ToldQuery::default()
-        });
-        let told = ToldResults {
-            results: results.collect(),
-            ids: FxHashMap::default(),
-            prefetch: (None, 0),
-        };
-        self.tell_reports(asks, &[told]);
     }
 
     /// The run ends: its formatter writes the held reports (`Reports::make_held`). The warnings of

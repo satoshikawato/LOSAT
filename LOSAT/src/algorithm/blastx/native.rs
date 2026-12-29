@@ -478,6 +478,7 @@ fn run_inner(
                 .named(program.refusal)
                 .with_subject_types(types, subjects.iter().map(FastaRecord::believed))
                 .with_query_range(query_range)
+                .with_untitled_queries([options.outfmt.to_string()], (database.is_none(), false))
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))

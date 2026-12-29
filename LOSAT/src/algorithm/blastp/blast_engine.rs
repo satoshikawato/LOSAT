@@ -8074,14 +8074,12 @@ fn blastp_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
-            .with_own_titles(
+            .with_untitled_queries(
                 outfmts(),
-                crate::report::lookup_order::CallShape {
-                    subject: database.is_none(),
-                    iterative: matches!(args.program_name(), "PSIBLAST" | "DELTABLAST"),
-                    archive_after_prefetch: false,
-                    sorted: false,
-                },
+                (
+                    database.is_none(),
+                    matches!(args.program_name(), "PSIBLAST" | "DELTABLAST"),
+                ),
             )
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())

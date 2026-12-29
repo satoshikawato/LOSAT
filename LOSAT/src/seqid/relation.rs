@@ -1405,6 +1405,12 @@ impl RecordHandles {
     pub(crate) fn each(&self) -> impl Iterator<Item = Option<&[u8]>> + '_ {
         (0..self.spans.len()).map(|at| self.get(at))
     }
+
+    /// Takes each id for one whose own key is its handle: the reader then tells no two handles of one
+    /// own key apart.
+    pub(crate) fn read_by_own_keys(&mut self) {
+        self.spans.fill(None);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1845-1890, 1893-1909, 2038-2058
@@ -3201,6 +3207,12 @@ impl QueryHandles {
     /// Whether the record `first`, the first of an own key, holds the handle whose form is
     /// `form`: one of its entries in `first_records` is that form.
     fn first_holds(&self, first: usize, form: &[u8]) -> bool {
+        self.first_holds_like(first, |held| held == form)
+    }
+
+    /// Whether the record `first`, the first of an own key, holds a handle in `first_records` whose
+    /// form `is_like` tells.
+    pub(crate) fn first_holds_like(&self, first: usize, is_like: impl Fn(&[u8]) -> bool) -> bool {
         let Ok(first) = u32::try_from(first) else {
             return false;
         };
@@ -3214,7 +3226,7 @@ impl QueryHandles {
                 break;
             }
             let (held, next) = self.first_forms.read(place);
-            if held == form {
+            if is_like(held) {
                 return true;
             }
             place = next;

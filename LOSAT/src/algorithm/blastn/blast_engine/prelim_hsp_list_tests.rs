@@ -388,7 +388,13 @@ fn chunk_list(
         gapped_start_time: None,
     };
     cut.set(at);
-    let list = gapped_hsp_list(gapped, &drive, &mut hits.to_vec(), scratch.state(gapped));
+    let list = gapped_hsp_list(
+        gapped,
+        &drive,
+        &mut hits.to_vec(),
+        scratch.state(gapped),
+        &mut DiagHashTable::new(gapped.batch.window_size as i32),
+    );
     let calls = timing.gapped_calls.load(Ordering::Relaxed) - before;
     (list.iter().map(|hit| format!("{hit:?}")).collect(), calls)
 }

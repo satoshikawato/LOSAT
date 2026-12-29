@@ -1781,7 +1781,7 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
                 end,
                 pool,
                 threads > 1,
-                &|| (),
+                &|_| (),
                 &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some(ordinal),
                 &mut |ordinal, _: u32| merged.push(ordinal),
             ))

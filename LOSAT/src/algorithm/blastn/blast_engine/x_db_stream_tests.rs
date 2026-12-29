@@ -147,7 +147,7 @@ fn the_end_of_a_block_is_merged_once_after_its_last_sequence() {
     };
     for block_bytes in [1u64, 40, 100, 1 << 20] {
         let mut want: Vec<(u32, Waited)> = Vec::new();
-        for range in blocks_of(db, 0, block_bytes, usize::MAX) {
+        for range in blocks_of(db, 0, BlockCut::all(block_bytes), usize::MAX) {
             let mut waits = Vec::new();
             for ordinal in range.first_ordinal..range.end_ordinal() {
                 waits.push(ordinal);

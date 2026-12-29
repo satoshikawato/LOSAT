@@ -7,8 +7,8 @@
 //! default it runs with: the report is NCBI's with no variable, with `LOSAT_X_BPGAP=0`, with
 //! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set), with `LOSAT_X_BPGAPBAND=0`
 //! (the rows' arrays sized for the subject letters instead of the band, also in the set) and with
-//! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly and of
-//! x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
+//! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly, of
+//! aarch64 and of x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3777-3786,3955-3957
 //! The blastp fixtures of `ci_fast_regressions.py` and `check_losat.py` never reach this path
@@ -322,23 +322,20 @@ fn run(
 }
 
 /// The CPU runs the vector restricted alignment (`x_restricted_gap.rs`: the AVX2 rows with AVX2,
-/// BMI1 and LZCNT, else the 128-bit rows of `LOSAT_X_BPGAP128` with SSSE3 and SSE4.1).
+/// BMI1 and LZCNT, else the 128-bit rows of `LOSAT_X_BPGAP128`).
 fn vector_kernel_runs() -> bool {
     #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("bmi1")
+        && is_x86_feature_detected!("lzcnt")
     {
-        (is_x86_feature_detected!("avx2")
-            && is_x86_feature_detected!("bmi1")
-            && is_x86_feature_detected!("lzcnt"))
-            || w128_cpu()
+        return true;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    w128_cpu()
 }
 
-/// The CPU runs the 128-bit rows (`LOSAT_X_BPGAP128=2` takes them on any such CPU): SSSE3 and
-/// SSE4.1.
+/// The CPU runs the 128-bit rows (`LOSAT_X_BPGAP128=2` takes them on any such CPU): x86-64 with
+/// SSSE3 and SSE4.1, every aarch64 CPU.
 fn w128_cpu() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -346,7 +343,7 @@ fn w128_cpu() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(target_arch = "aarch64")
     }
 }
 
@@ -383,9 +380,9 @@ fn the_vector_kernel_computes_the_restricted_alignments_of_the_fixture() {
     }
 }
 
-/// `LOSAT_X_BPGAP128=2`: the 128-bit rows (the rows of the WebAssembly build, here in their x86-64
-/// SSSE3 / SSE4.1 build, taken in place of the AVX2 rows) compute every restricted alignment of the
-/// fixture where the CPU has SSSE3 and SSE4.1, and the report is NCBI's at one and four threads.
+/// `LOSAT_X_BPGAP128=2`: the 128-bit rows (the rows of the WebAssembly and aarch64 builds; on x86-64
+/// in their SSSE3 / SSE4.1 build, taken in place of the AVX2 rows) compute every restricted alignment
+/// of the fixture where the CPU runs them (`w128_cpu`), and the report is NCBI's at one and four threads.
 #[test]
 fn the_128_bit_rows_compute_the_restricted_alignments_of_the_fixture() {
     for threads in [1, 4] {

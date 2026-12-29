@@ -943,7 +943,10 @@ pub fn run_database(
     databases: &mut RunDatabases,
     outputs: &mut ReportOutputs<'_>,
 ) -> anyhow::Result<()> {
-    crate::api::search_database(command, query, query_end, settings, databases, outputs)
+    // The host's records hold their letters.
+    crate::api::search_database(
+        command, query, None, query_end, settings, databases, outputs,
+    )
 }
 
 // A search of records takes the start's settings for the file of an unknown `-matrix`

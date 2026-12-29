@@ -28,13 +28,14 @@ use std::path::{Path, PathBuf};
 use super::damaged_files_tests::{cases, copy_fixtures, name, Rng};
 use super::exercise_tests::{
     file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_taxdb, read_tx, string_keys,
-    taxsqlite_dir, IsamQueries, Trace, ID_LIST_FILES,
+    taxsqlite_dir, IsamQueries, ID_LIST_FILES,
 };
 use super::isam::{NegativeOids, SiOid, StringIsam};
 use super::lmdb_read::Env;
 use super::tax_files;
 use super::tax_sqlite::TaxonomySqlite;
 use super::{SeqDb, SeqType};
+use crate::read_trace_tests::Trace;
 use crate::utils::test_dir::TempDir;
 
 fn lmdb_dir() -> PathBuf {

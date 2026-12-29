@@ -1061,7 +1061,8 @@ fn x_scan_two_hit_hitbf<K: XCell, F>(
 
 /// EXPERIMENT (LOSAT_X_BXDIAG): [`x_scan_two_hit`] with the cell test `mode` (blastx's choice,
 /// [`x_cell_test`], not LOSAT_X_BPDIAG's); returns the cells tested in batches, their hits, the
-/// hits passed to `candidate` (zeros for [`XDiagMode::PerHit`]) and the windows of eight staged
+/// hits passed to `candidate` (zeros for [`XDiagMode::PerHit`]; only the cells of eight hits or more
+/// for [`XDiagMode::W128`]) and the windows of eight staged
 /// hits with a repeated entry of LOSAT_X_BXCROSS's batches (in parts) and LOSAT_X_BXCROSS128's
 /// (hit by hit; zero for the other cell tests). Nothing is
 /// added to the totals of the `[TIMING] x_bpdiag` line. Branch-free scan (LOSAT_X_BXSCANBF, graduated 2026-10-26 for blastx):

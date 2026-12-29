@@ -749,7 +749,7 @@ the eight, off unless set, and joined the set on 2026-10-17 after a second run o
 all nine on: every output equal to the run with the eight (so to NCBI's `-db` output or the known
 difference), the max RSS below NCBI's on every job, and the sum of the job times 0.457 of NCBI's
 (0.597 with the eight; NCBI's times from an earlier run of the same jobs). It changes no value and
-no order of computation; without AVX2 it keeps the per-hit loop. Its diagnostic
+no order of computation; without AVX2 it takes `LOSAT_X_BPCELL128`'s batches or keeps the per-hit loop. Its diagnostic
 `LOSAT_X_BPDIAG_SIMD=0` (the scalar batch) stays outside the set.
 
 `LOSAT_X_SEEDCOMPACT` was added after the default changed, as a switch that was off unless set, and
@@ -2993,7 +2993,7 @@ Rebuilding less:
   both BLASTP builders by `x_lut_direct` test `every_cell_lists_a_query_offset_once`, and per batch by a
   `debug_assert`), so a batch's hits fall on distinct entries, and a candidate's entry is stored back unchanged
   before its call. The 31-bit truncation and the i32 wrapping are those of the per-hit test. Without AVX2 and POPCNT
-  (another architecture, or an x86-64 CPU without them) the switch keeps the per-hit loop, because the scalar
+  the switch takes `LOSAT_X_BPCELL128`'s 128-bit batches where they run (below) and else keeps the per-hit loop, because the scalar
   batch was slower than the per-hit loop on both machines (workstation 12.56 s against 11.59 s, local about
   7.3 s against 6.8 s); `LOSAT_X_BPDIAG_SIMD=0` forces the scalar batch (diagnostic; the tests use it). The
   AVX2 batch does not use the AVX2 gather: on the workstation (Xeon 6338, Gather Data Sampling microcode
@@ -3053,7 +3053,7 @@ Rebuilding less:
   one more batch ends at the cell's last hit and overlaps it, and the candidates of these two are called after
   both. With `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=w128`; its `cells=`, `batched_hits=` and
   `candidates=` cover the cells of eight hits or more only, the ones tested in batches (the hits of the smaller
-  cells and their candidates are not counted: that costs time on sparse tables), where every other batch mode
+  cells and their candidates are not counted: counting them costs time on sparse tables), where every other batch mode
   counts every cell with hits. The form before this one took only the tables with at
   least 2.5 hits per used cell and tested the fewer than eight hits after a cell's last batch one after the
   other. That form was measured 2026-11-18 on the local machine (WSL2, no hardware counters; v4-W W2
@@ -3117,7 +3117,7 @@ Rebuilding less:
   every run, arm order reversed every other round, one warm-up round + 4 rounds, medians of the per-round
   ratios against dev 23b4ef09, the binary before the switch; other lines' gates ran on node 0 meanwhile, load
   12-27, so the cycle and instruction counts are the firmer measure; every report identical between the
-  arms). With `LOSAT_X_BPDIAG=0` (the per-hit loop on every subject, as without AVX2): 30 yeast proteins x the
+  arms). With `LOSAT_X_BPDIAG=0` (the per-hit loop on every subject, as on aarch64): 30 yeast proteins x the
   fly proteome (`-db`, `-evalue 1e-5`) x0.824 (5.40 -> 4.45 s; cycles x0.823, instructions x0.988,
   mispredicted branches x0.546); WSSV x PajaWSV (`-subject`) x0.966 (cycles x0.965, instructions x0.993,
   mispredicted branches x0.768). At 8 threads (node 1, CPUs 32-39, their HT siblings idle, the same form, 4

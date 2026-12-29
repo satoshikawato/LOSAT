@@ -1748,10 +1748,11 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     }
 }
 
-/// Only an accession with and without its version, in any case, or a PDB molecule with and
+/// Of the ids with an accession, only one with and without its version, in any case, or a PDB molecule with and
 /// without its chain may be an earlier id of the scope in another form
-/// (`QueryScope::add_version_form`): two chains of one molecule, two versions or two accessions
-/// never are, nor ids of a scope that has none of the other form. The add after a refusal
+/// (`QueryScope::add_other_form`): two chains of one molecule, two versions or two accessions
+/// never are, nor ids of a scope that has none of the other form; and a name without an accession of
+/// another type or release (`relation::name_alone_form`). The add after a refusal
 /// (`add_after_refusal`) tells another form as `add` does.
 #[test]
 fn only_another_form_of_a_scope_s_id_may_match_it() {
@@ -1766,6 +1767,18 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
         others,
         [false, false, true, false, false, true, false, false]
     );
+    // A name without an accession, in two handles.
+    let names = parsed_records(
+        b">gb||NMX a\nMKV\n>gb||NMY b\nMKV\n>emb||NMY c\nMKV\n>emb||NMZ d\nMKV\n>sp||NMZ e\nMKV\n>tr||NMZ f\nMKV\n>gb||NMA g\nMKV\n",
+    );
+    let mut scope = super::QueryScope::default();
+    let others: Vec<bool> = (names.iter().enumerate())
+        .map(|(n, name)| {
+            let ids = &name.believed().unwrap().ids;
+            scope.add(ids, (n, 3), "BLASTP", "BLASTP").unwrap()
+        })
+        .collect();
+    assert_eq!(others, [false, false, true, false, true, true, false]);
     let mut first = super::QueryScope::default();
     assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();

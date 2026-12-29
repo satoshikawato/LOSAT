@@ -528,7 +528,7 @@ pub(crate) struct QueryScope {
     /// `seqid::defline_set::scope_keys` as its own keys, and `id_scope::kind_keys` (with the own
     /// kinds of `id_scope::name_other_kind_keys` and `id_scope::version_keys`, which
     /// `believed::duplicate_id`,
-    /// `meets` and `add_version_form` ask) as its weak keys. Filled as
+    /// `meets` and `add_other_form` ask) as its weak keys. Filled as
     /// `QueryScopes::add_batch_records` (or `BatchCount::count`) adds the records; where
     /// `QueryScopes::whole_run` answers what the scope finds, the reader's questions still ask this.
     index: crate::seqid::relation::QueryIndex,
@@ -543,12 +543,16 @@ pub(crate) struct QueryScope {
     /// The records of the batches added to the scope before the one being added.
     records: usize,
     /// The forms of the scope's ids (`id_scope::match_form`), by which an earlier id may be one of
-    /// a record's in another form (`add_version_form`).
+    /// a record's in another form (`add_other_form`).
     forms: u8,
     /// The 2-bit name-kind presence mask (`id_scope::name_kind_bit`) of the scope's ids, by which
     /// `ScopeAdder::has_other_name_kind` skips hashing when no record of the opposite accession
     /// presence exists.
     name_kinds: u8,
+    /// The handles of the scope's names without an accession, but for the name
+    /// (`relation::name_alone_form`): of the first, and whether another has one unlike it
+    /// (`add_other_form`).
+    names_alone: Option<(u64, bool)>,
 }
 
 /// A query scope's key store as `believed::duplicate_id` adds the ids of the record `record` (its
@@ -624,7 +628,7 @@ impl QueryScope {
     /// Adds the ids `ids` of a query record (`record`: its number in the scope and its letters) to
     /// `index` (`believed::duplicate_id`), or LOSAT's refusal of a record whose id another record
     /// of the scope has. Whether an earlier id of the scope may be one of `ids` in another form
-    /// (`add_version_form`). `program` and `name` as `duplicate_id` reads them.
+    /// (`add_other_form`). `program` and `name` as `duplicate_id` reads them.
     fn add(
         &mut self,
         ids: &[crate::seqid::ParsedSeqId],
@@ -645,7 +649,7 @@ impl QueryScope {
         // `duplicate_id` keeps the version's kind of two BLASTN queries only.
         let mut other_form = false;
         for id in ids {
-            other_form |= self.add_version_form(id);
+            other_form |= self.add_other_form(record.0, id);
         }
         self.note_letters(record);
         Ok(other_form)
@@ -661,7 +665,7 @@ impl QueryScope {
     ) -> bool {
         self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
         self.index.add_keys(record.0, keys, id);
-        let other_form = self.add_version_form(id);
+        let other_form = self.add_other_form(record.0, id);
         self.note_letters(record);
         other_form
     }
@@ -753,7 +757,7 @@ impl QueryScope {
 
     /// Adds the ids `ids` of a record (its number in the scope and its letters) whatever the scope
     /// holds (a record after LOSAT's refusal in its batch, `QueryScopes::add_batch_records`).
-    /// Whether an earlier id of the scope may be one of `ids` in another form (`add_version_form`).
+    /// Whether an earlier id of the scope may be one of `ids` in another form (`add_other_form`).
     fn add_after_refusal(
         &mut self,
         ids: &[crate::seqid::ParsedSeqId],
@@ -763,19 +767,25 @@ impl QueryScope {
         for id in ids {
             self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
             self.index.add(record.0, id);
-            other_form |= self.add_version_form(id);
+            other_form |= self.add_other_form(record.0, id);
         }
         self.note_letters(record);
         other_form
     }
 
-    /// Notes the form of the Seq-id `id` (`forms`), which `index` holds. Whether an earlier id of
-    /// the scope may be `id` in another form, which `CSeq_id::Match` can take for it though
-    /// `scope_keys` tells them apart (`id_scope::match_form`): its accession with the other kind of
-    /// `version_keys`, asked only where the scope has ids of that form; for a PDB Seq-id, any of
-    /// another form. A scope keeps nothing more per id for it.
-    fn add_version_form(&mut self, id: &crate::seqid::ParsedSeqId) -> bool {
+    /// Notes the form of the Seq-id `id` (`forms`, `names_alone`) of the record `record`, which `index`
+    /// holds. Whether an earlier id of the scope may be `id` in another form, which `CSeq_id::Match` can
+    /// take for it though `scope_keys` tells them apart (`id_scope::match_form`): its accession with the
+    /// other kind of `version_keys`, asked only where the scope has ids of that form; for a PDB Seq-id, any
+    /// of another form; for a name without an accession, the name of another handle (`emb||N` and
+    /// `gb||N`), asked only where the scope has two such. A scope keeps nothing more per id for it.
+    fn add_other_form(&mut self, record: usize, id: &crate::seqid::ParsedSeqId) -> bool {
         use crate::seqid::id_scope::{version_key, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB};
+        if let Some(form) = crate::seqid::relation::name_alone_form(id) {
+            let (first, unlike) = self.names_alone.get_or_insert((form, false));
+            *unlike |= *first != form;
+            return *unlike && self.index.holds_name_alone_before(id, record);
+        }
         let form = crate::seqid::id_scope::match_form(id);
         if form & MATCH_FORMS_ACCESSION == 0 {
             // A PDB Seq-id, or one without an accession: no `version_keys`.
@@ -2788,7 +2798,7 @@ impl RepeatQuery {
 ///
 /// Only the queries that match an earlier one are listed: a run whose Seq-ids all differ keeps
 /// nothing per query, and compares a query's Seq-id with another only where the scope allows a
-/// match (`Meets`, or another form of an earlier id, `QueryScope::add_version_form`; a query of a
+/// match (`Meets`, or another form of an earlier id, `QueryScope::add_other_form`; a query of a
 /// batch with the lead of an earlier batch while the held report is that batch's). The run's, not
 /// a batch's.
 #[derive(Debug, Default)]
@@ -2826,7 +2836,7 @@ type BatchLead<'r> = Option<(usize, Option<&'r crate::seqid::ParsedSeqId>)>;
 impl HeldIds {
     /// Notes the searched query `query` with the Seq-id `id` (`None`: no ids of its own), which
     /// an earlier searched query of its batch may match where `candidate` (its ids meet the scope
-    /// other than `Meets::New`, or `QueryScope::add_version_form`); `earlier` gives the Seq-ids of
+    /// other than `Meets::New`, or `QueryScope::add_other_form`); `earlier` gives the Seq-ids of
     /// the searched queries of its batch before it, in order, the first being the run's query
     /// `batch_start`. Whether it is the run's first.
     fn note<'r>(
@@ -4116,7 +4126,7 @@ impl QueryScopes {
     /// failure takes it (`ScopeRefusal::xml_takes`, `HeldIds::reaches`), and the searched queries'
     /// Seq-ids are noted for the XML family formats (`HeldIds`; `records` is walked again from the
     /// batch's start only for a query whose ids may match an earlier one: `Meets` other than
-    /// `Meets::New`, or another form of an earlier id, `QueryScope::add_version_form`).
+    /// `Meets::New`, or another form of an earlier id, `QueryScope::add_other_form`).
     pub(crate) fn add_batch_records<'r>(
         &mut self,
         records: impl IntoIterator<

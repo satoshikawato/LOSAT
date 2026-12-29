@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
+import { type BlobSource, EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, InputSource, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -1844,6 +1844,111 @@ describe('DataService checkInput: the run input read from its sources, a window 
     end('c');
     await expect(c).resolves.toMatchObject({ ok: true });
     expect(log).toEqual(['a read', 'a ends', 'c read', 'c ends']);
+  });
+
+  /** A checker whose checks end only by their `stop`, or by `fail`, as one that reads in a worker: nothing is read here. */
+  function endless() {
+    const asked: Array<{ readonly source: BlobSource; readonly stop: AbortSignal; readonly fail: (error: Error) => void }> = [];
+    const checker: DataServiceDeps['checker'] = {
+      check: (_, source, stop) =>
+        new Promise((_resolve, reject) => {
+          asked.push({ source, stop: stop!, fail: reject });
+          stop!.addEventListener('abort', () => reject(stop!.reason), { once: true });
+        }),
+    };
+    const until = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count));
+    return { asked, checker, until };
+  }
+
+  it('ends the running checks of a dropped source, of one input or of several, with the words of one that waits, and reads nothing more', async () => {
+    const { asked, checker, until } = endless();
+    const { add, data, reads } = checking({ checker }, {});
+    const revisions: DatasetRevision[] = [];
+    for (const text of ['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n']) revisions.push(await add([text]));
+    const [a, b, c] = revisions.map(({ revisionId }) => revisionId) as [string, string, string];
+    const ofA = data.checkInput(NUCLEOTIDE, [a]);
+    const ofB = data.checkInput(NUCLEOTIDE, [b]);
+    const ofBoth = data.checkInput(NUCLEOTIDE, [c, b]);
+    await until(3);
+    reads.length = 0;
+    const ended = [ofB, ofBoth].map((check) => expect(check).rejects.toThrow(`unknown dataset revision ${b}`));
+    await data.dropSource(revisions[1]!.sourceId);
+    await Promise.all(ended);
+    expect(reads).toEqual([]);
+    // The check of another source goes on.
+    expect(asked.map(({ stop }) => stop.aborted)).toEqual([false, true, true]);
+    const failure = new Error('the check of a failed');
+    asked[0]!.fail(failure);
+    await expect(ofA).rejects.toBe(failure);
+    // A drop after the end of a check finds none to end.
+    await data.dropSource(revisions[0]!.sourceId);
+    expect(asked[0]!.stop.aborted).toBe(false);
+  });
+
+  it('lets the next large check begin when the one before is ended by the drop of its source', async () => {
+    const { asked, checker, until } = endless();
+    const { add, data } = checking({ checker });
+    const [a, b] = [await add(['>a\nACGT\n']), await add(['>b\nACGT\n'])];
+    const first = expect(data.checkInput(NUCLEOTIDE, [a.revisionId])).rejects.toThrow(`unknown dataset revision ${a.revisionId}`);
+    const second = data.checkInput(NUCLEOTIDE, [b.revisionId]);
+    await until(1);
+    await data.dropSource(a.sourceId);
+    await first;
+    await until(2);
+    const failure = new Error('the check of b failed');
+    asked[1]!.fail(failure);
+    await expect(second).rejects.toBe(failure);
+  });
+
+  it('reads no more of a failed check once its source is dropped', async () => {
+    const { asked, checker, until } = endless();
+    const { addFile, data, reads } = checking({ checker });
+    /** Called before each read of the file. */
+    let onRead = (): void => undefined;
+    class Watched extends File {
+      override slice(...range: Parameters<File['slice']>): Blob {
+        onRead();
+        return super.slice(...range);
+      }
+    }
+    const { revisionId, sourceId } = await addFile(new Watched([THREE], 'x.fa'));
+    const check = expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toThrow(`unknown dataset revision ${revisionId}`);
+    await until(1);
+    reads.length = 0;
+    onRead = () => void (reads.length === 1 && data.dropSource(sourceId));
+    asked[0]!.fail(new Error('the check failed'));
+    await check;
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8]]);
+  });
+
+  it("reads on from where a check in a worker says that its reads ended, and gives the page's words for memory only to a read that failed", async () => {
+    const gone = new DOMException(GONE, 'NotReadableError');
+    const unheld = new RangeError('Array buffer allocation failed');
+    for (const readFailed of [true, false]) {
+      const { asked, checker, until } = endless();
+      const { addFile, data, reads } = checking({ checker });
+      const source = changing([THREE]);
+      const { revisionId } = await addFile(source.file);
+      const failed = async (error: Error) => {
+        const check = data.checkInput(NUCLEOTIDE, [revisionId]);
+        check.catch(() => undefined);
+        await until(asked.length + 1);
+        reads.length = 0;
+        const { source: told, fail } = asked.at(-1)!;
+        told.unread = 2 * PIECE;
+        told.failed = readFailed;
+        fail(error);
+        return check;
+      };
+      const checked = failed(unheld);
+      if (readFailed) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
+      else await expect(checked).rejects.toBe(unheld);
+      expect(reads[0]!.slice(1)).toEqual([2 * PIECE, 3 * PIECE]);
+      expect(reads.at(-1)![2]).toBe(THREE.length);
+      // The page's own read says what the file's words are.
+      source.fail(1, gone);
+      await expect(failed(new Error('other words'))).rejects.toBe(gone);
+    }
   });
 
   it('keeps no answer of a large check: the records of a large input do not stay for the session', async () => {

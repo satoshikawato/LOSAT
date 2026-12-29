@@ -4,9 +4,9 @@
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
 // serial reactor, separate from the Engine worker's, for the engine's describe/start/validate
 // (web/packages/losat/src/infra/reactor/control.ts), its name rule of compressed files and its reader of the letters of
-// records (letters.ts there); each index scan (scanner.ts), each check of an input (checker.ts) and each inflation of a
-// compressed source or a downloaded Example set (inflater.ts) runs on an instance of its own, dropped at its end. This
-// module is the worker's composition root.
+// records (letters.ts there); each index scan (scanner.ts) and each inflation of a compressed source or a downloaded Example
+// set (inflater.ts) runs on an instance of its own, dropped at its end, and each check of an input in a worker of its own
+// (worker-checker.ts). This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
@@ -14,16 +14,17 @@ import {
   loadReactor,
   reactorControl,
   ReactorInflater,
-  ReactorInputChecker,
   ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
+  WorkerInputChecker,
   type EngineControl,
   type ReactorAbi,
+  type SourceChecker,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
+import type { FileInflater, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
@@ -39,7 +40,7 @@ const locks = 'locks' in navigator ? (navigator.locks as unknown as SessionLocks
 let scanner: RecordScanner;
 let inflater: FileInflater;
 let whole: WholeFileInflater;
-let checker: InputChecker;
+let checker: SourceChecker;
 let letters: RecordLetterReader;
 let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
@@ -74,16 +75,17 @@ if (ENGINE_ASSETS === null) {
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the control calls, the name rule and the reader of letters. An inflation, a scan and the check of an input take
+  // The shared instance serves the control calls, the name rule and the reader of letters. An inflation and a scan take
   // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
-  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it.
+  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it. The check of an input takes one in
+  // a worker, as its one call of the engine can last a minute, in which its thread answers nothing.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
   scanner = new ReactorScanner(instantiate);
   const reactorInflater = new ReactorInflater(reactor, instantiate);
   inflater = reactorInflater;
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
-  checker = new ReactorInputChecker(instantiate);
+  checker = new WorkerInputChecker(module);
   letters = new ReactorLetterReader(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);

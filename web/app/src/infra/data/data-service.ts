@@ -8,7 +8,7 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, type BlobRange, type BlobReader } from 'losat';
+import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, type BlobRange, type BlobReader, type SourceChecker } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
@@ -30,8 +30,6 @@ import {
   SUBJECT_SCORES_STREAM,
   type FileInflater,
   type HspRecord,
-  type InputChecker,
-  type InputSource,
   type OutputStream,
   type RecordLetterReader,
   type RecordScanner,
@@ -106,7 +104,7 @@ export interface DataServiceDeps {
   /** The engine's inflation of a file named `.gz`, `.bz2` or `.zst`, for addSource. */
   readonly inflater: FileInflater;
   /** The engine's reading of an input (`register`), for checkInput. */
-  readonly checker: InputChecker;
+  readonly checker: SourceChecker;
   /** The engine's reading of the letters of records, for openResidues. */
   readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
@@ -116,7 +114,7 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
-  /** The synchronous read of a source for a check, which the engine makes; FileReaderSync's by default. */
+  /** The synchronous read of a source by a `checker` that reads on this thread; FileReaderSync's by default. */
   readonly readBlob?: BlobReader;
   /** Largest range of a source that a check reads at once and holds; BLOB_WINDOW_BYTES by default. */
   readonly checkPieceBytes?: number;
@@ -259,6 +257,8 @@ export class DataService implements DataGateway {
    * answer: the records of a large input are not kept for the session.
    */
   private largeCheck: Promise<void> = Promise.resolve();
+  /** The checks that run, with the revisions that each reads: `dropSource` ends those of its source. */
+  private readonly checks = new Set<{ readonly revisions: readonly DatasetRevision[]; readonly stop: AbortController }>();
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
   private session: SessionStorage | undefined;
@@ -452,38 +452,42 @@ export class DataService implements DataGateway {
 
   /**
    * The engine's check of the run input of the revisions: it reads the bytes from the sources itself while it registers them, a
-   * window at a time and more than once (BlobSource), so that neither the page nor the engine holds them whole. A check that
-   * fails reads what it had not read, one window at a time, and ends with the first error of those reads, else with its own:
-   * the words of a file that cannot be read any more are then those of the page's other reads (FileReaderSync's differ).
+   * window at a time and more than once (BlobSource), so that neither the page nor the engine holds them whole. It runs in a
+   * worker of its own (WorkerInputChecker), so this service answers its other calls meanwhile. What a check that fails had not
+   * read is read here, one window at a time, and it ends with the first error of those reads, else with its own: the words of
+   * a file that cannot be read any more are then those of the page's other reads (FileReaderSync's differ).
    *
    * Inputs larger than one window (`checkPieceBytes`) are checked one after another: the engine's memory of a check is about its
    * input, and two large inputs given together would fill both at the same time (line WPUB-BIGFA, 2026-12-26). A smaller input,
    * such as a query typed meanwhile, waits for none. What the sizes refuse is refused at once; a source dropped while its check
-   * waits is let go, and never read.
+   * waits is let go, and never read, and one dropped during its check ends the check.
    */
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict> {
     return withinMemory(async () => {
       const check = async () => {
         // The list of the ranges to read is the page's too: an entry for each run of included records.
-        const { ranges } = await pageMemory(() => this.assembleRunInput(revisionIds));
+        const { ranges, parts } = await pageMemory(() => this.assembleRunInput(revisionIds));
+        const revisions = parts.map(({ revision }) => revision);
+        // A source may have been dropped while the line ends between the inputs were read.
+        for (const { revisionId } of revisions) this.revision(revisionId);
+        const running = { revisions, stop: new AbortController() };
+        const { signal } = running.stop;
         const source = new BlobSource(ranges, this.deps.readBlob);
-        const input: InputSource = {
-          size: source.size,
-          read: (offset, into) => {
-            try {
-              source.read(offset, into);
-            } catch (error) {
-              throw pageError(error);
-            }
-          },
-        };
+        this.checks.add(running);
         try {
-          const checked = await this.deps.checker.check(reader, input);
+          const checked = await this.deps.checker.check(reader, source, signal);
+          signal.throwIfAborted();
           // The IDs and lengths that the engine read end here: the page keeps the verdict of each selection, and reads their number.
           return checked.ok ? { ...checked, records: checked.records.count } : checked;
         } catch (error) {
-          for await (const piece of readPieces(ranges, source.unread)) void piece;
-          throw error;
+          signal.throwIfAborted();
+          for await (const piece of readPieces(ranges, source.unread)) {
+            void piece;
+            signal.throwIfAborted();
+          }
+          throw source.failed ? pageError(error) : error;
+        } finally {
+          this.checks.delete(running);
         }
       };
       const bytes = await pageMemory(() => this.checkRunInputBytes(revisionIds));
@@ -582,6 +586,10 @@ export class DataService implements DataGateway {
       if (revision.sourceId === sourceId) {
         this.revisions.delete(revisionId);
       }
+    }
+    for (const { revisions, stop } of this.checks) {
+      const dropped = revisions.find((revision) => revision.sourceId === sourceId);
+      if (dropped !== undefined) stop.abort(unknownRevision(dropped.revisionId));
     }
   }
 
@@ -1329,9 +1337,13 @@ export class DataService implements DataGateway {
 
   private revision(revisionId: string): DatasetRevision {
     const revision = this.revisions.get(revisionId);
-    if (revision === undefined) throw new Error(`unknown dataset revision ${revisionId}`);
+    if (revision === undefined) throw unknownRevision(revisionId);
     return revision;
   }
+}
+
+function unknownRevision(revisionId: string): Error {
+  return new Error(`unknown dataset revision ${revisionId}`);
 }
 
 function runPrefix(token: string): string {

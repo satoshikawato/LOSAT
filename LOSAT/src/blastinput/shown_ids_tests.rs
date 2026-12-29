@@ -391,9 +391,8 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
             "{first:?} {second:?}"
         );
         let kept = shown.noted().named.first.len();
-        let both = [first, second];
-        let of_queries = both.iter().filter(|(of, _)| *of == 'q');
-        let named = of_queries.filter(|(_, id)| id.contains("KCNA")).count();
+        let named = |(of, id): (char, &str)| usize::from(of == 'q' && id.contains("KCNA"));
+        let named = named(first) + named(second);
         assert!(kept <= 2 - named, "{first:?} {second:?}: {kept}");
     }
 }

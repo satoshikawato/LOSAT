@@ -2073,7 +2073,8 @@ fn the_stage_reads_irregular_and_empty_blocks_whole() {
 
 /// The pieces of a decode from the file (`x_packed_pieces`) on random ranges: disjoint, ascending
 /// and of at most `piece` bytes, they hold every byte of the ranges, start and end at a byte that
-/// a range needs, and are at most one more than the pieces of the whole.
+/// a range needs, come with the ranges that have bases in them, and are at most one more than the
+/// pieces of the whole.
 #[test]
 fn packed_pieces_cover_the_ranges_once() {
     let mut rng = Rng(0x5EED_0F3A_11CE_0B0B);
@@ -2094,12 +2095,15 @@ fn packed_pieces_cover_the_ranges_once() {
         }
         let mut last = 0;
         let mut count = 0;
-        for (from, to) in super::x_packed_pieces(&ranges, piece) {
+        for (from, to, held) in super::x_packed_pieces(&ranges, piece) {
             let what = format!("case {case}: {from}..{to} of {ranges:?}, piece {piece}");
             assert!(last <= from && from < to && to <= stored, "{what}");
             assert!(to - from <= piece, "{what}");
             assert!(needed[from] && needed[to - 1], "{what}");
             assert!(!needed[last..from].contains(&true), "{what}");
+            let mut inside = ranges.clone();
+            inside.retain(|range| range.0 < to * 4 && range.1 > from * 4);
+            assert_eq!(held, inside, "{what}");
             last = to;
             count += 1;
         }

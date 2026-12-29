@@ -3249,26 +3249,23 @@ impl XListedLetters<'_> {
 }
 
 /// The packed bytes `[from, to)` that a decode of the bases of `ranges` (sorted, disjoint,
-/// non-empty) reads from the file, in pieces of at most `piece` bytes: each starts at the first
-/// byte still needed and ends at the last one needed within `piece` of it. The pieces are
-/// disjoint, and two starts are `piece` bytes or more apart.
+/// non-empty) reads from the file, in pieces of at most `piece` bytes, each with the ranges that
+/// have bases in it: a piece starts at the first byte still needed and ends at the last one needed
+/// within `piece` of it. The pieces are disjoint, and two starts are `piece` bytes or more apart.
 fn x_packed_pieces(
-    ranges: &[(usize, usize)],
+    mut ranges: &[(usize, usize)],
     piece: usize,
-) -> impl Iterator<Item = (usize, usize)> + '_ {
-    let (mut read, mut at) = (0usize, 0usize);
+) -> impl Iterator<Item = (usize, usize, &[(usize, usize)])> {
+    let mut read = 0usize;
     std::iter::from_fn(move || {
-        while ranges.get(at)?.1.div_ceil(4) <= read {
-            at += 1;
-        }
-        let from = read.max(ranges[at].0 / 4);
+        let from = read.max(ranges.first()?.0 / 4);
         let limit = from + piece;
-        read = ranges[at..]
-            .iter()
-            .take_while(|range| range.0 / 4 < limit)
-            .last()
-            .map_or(limit, |range| range.1.div_ceil(4).min(limit));
-        Some((from, read))
+        // At least the first range; all of them but the last end within `piece`.
+        let held = &ranges[..ranges.partition_point(|range| range.0 / 4 < limit)];
+        let end = held[held.len() - 1].1.div_ceil(4);
+        read = end.min(limit);
+        ranges = &ranges[held.len() - usize::from(end > limit)..];
+        Some((from, read, held))
     })
 }
 
@@ -3654,21 +3651,19 @@ fn x_blastna_from_file(
     seq: &mut [u8],
     slices: bool,
 ) -> Result<(), SeqDbError> {
-    let mut at = 0;
-    for (from, to) in x_packed_pieces(ranges, X_PIECE) {
+    // On the stack: a heap buffer of this size makes glibc merge all its small free blocks.
+    let mut buffer = [0u8; X_PIECE];
+    for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);
+        let bytes = &mut buffer[..to - from];
+        packed
+            .file
+            .read_exact_at(bytes, packed.start + from as u64)?;
         let (first, end) = (from * 4, to * 4);
-        at += ranges[at..].partition_point(|range| range.1 <= first);
-        packed.file.with_range(
-            packed.start + from as u64,
-            packed.start + to as u64,
-            |bytes| {
-                for range in ranges[at..].iter().take_while(|range| range.0 < end) {
-                    let (from, to) = (range.0.max(first) - first, range.1.min(end) - first);
-                    x_blastna_bases(bytes, from, to, &mut seq[first..]);
-                }
-            },
-        )?;
+        for range in held {
+            let (from, to) = (range.0.max(first) - first, range.1.min(end) - first);
+            x_blastna_bases(bytes, from, to, &mut seq[first..]);
+        }
     }
     x_overlay_runs_in_ranges(runs, ranges, seq, 0, &NCBINA8_TO_BLASTNA8, slices);
     Ok(())

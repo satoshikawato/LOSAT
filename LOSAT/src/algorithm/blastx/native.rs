@@ -379,7 +379,10 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    options.take_database(database.as_ref(), &settings.matrix_search);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+    options.filtered_empty = database
+        .as_ref()
+        .is_some_and(|database| database.filtered_empty());
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search
@@ -626,6 +629,7 @@ fn run_inner(
     // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     if let Some(database) = &database {
         database.read_at_formatter()?;
+        options.take_scoring(database, &settings.matrix_search);
     }
     // A `-db` search in which a later batch can still refuse the taxonomy database or a subject
     // with parsed Seq-ids (outfmt 5 looks the batch's subjects up in its prefetch,

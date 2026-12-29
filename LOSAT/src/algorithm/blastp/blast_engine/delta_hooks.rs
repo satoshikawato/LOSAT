@@ -628,6 +628,7 @@ impl DeltaRun {
         // variable came before.
         database.open_names_without_formatter(resolved.db_mask.is_some())?;
         database.read_at_formatter()?;
+        super::rps_hooks::take_scoring(&mut resolved, &database);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
             return Err(crate::algorithm::psiblast::pssm::blast_options_error(

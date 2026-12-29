@@ -151,35 +151,36 @@ pub(super) fn note_handle_sets(
 /// (`BlastpDatabase::read_at_formatter`; line WQA-LOG item D35-RPSOID0). Their refusals come
 /// where NCBI meets them: the setup's counts in `run_call` where a query of the run is valid
 /// (`call_setup::setup_fails`), the concatenated lengths at each unit's search (`rps_search`,
-/// `RpsUnit::check_engine_length`).
+/// `RpsUnit::check_engine_length`). The search looks for the file of a matrix that NCBI's tables
+/// do not have with `settings`.
 #[cold]
 #[inline(never)]
 pub(super) fn with_units(
-    args: &ResolvedBlastpArgs,
+    args: &mut ResolvedBlastpArgs,
     database: database::BlastpDatabase,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> database::BlastpDatabase {
+    if let Some(rps) = args.rps_search.as_mut() {
+        std::sync::Arc::make_mut(rps).matrix_search = settings.matrix_search.clone();
+    }
     database.with_rps_search(args.searchsp.unwrap_or(0), args.dbsize)
 }
 
 /// The scoring of the database's `.aux` (`RpsScoring`) in place of the run's defaults, as NCBI's
-/// set-up of each batch writes it into the options: read once where the database opens, before
-/// the queries are set up. A database whose `.aux` names no scoring that LOSAT searches keeps the
-/// defaults: the volume's set-up meets its error. The formatter, made before the first batch,
-/// keeps BLOSUM62 (`ResolvedBlastpArgs::shown_matrix`).
+/// set-up of each batch writes it into the options: read once at the formatter, after the check of
+/// the XInclude formats (a run that ends there opens no RPS file, `DbUse::ending_at_xinclude`) and
+/// before the queries are set up. A database whose `.aux` names no scoring that LOSAT searches
+/// keeps the defaults: the volume's set-up meets its error. The formatter, made before the first
+/// batch, keeps BLOSUM62 (`ResolvedBlastpArgs::shown_matrix`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
 /// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:162-186
 #[cold]
 #[inline(never)]
-pub(super) fn take_scoring(
-    args: &mut ResolvedBlastpArgs,
-    database: &database::BlastpDatabase,
-    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
-) {
-    let Some(rps) = args.rps_search.as_mut() else {
+pub(super) fn take_scoring(args: &mut ResolvedBlastpArgs, database: &database::BlastpDatabase) {
+    let Some(rps) = args.rps_search.as_deref() else {
         return;
     };
-    std::sync::Arc::make_mut(rps).matrix_search = settings.matrix_search.clone();
     if let Some(scoring) = RpsScoring::of_database(database.seqdb(), rps.program()) {
         args.matrix_name = scoring.name;
         args.scoring = scoring.spec;

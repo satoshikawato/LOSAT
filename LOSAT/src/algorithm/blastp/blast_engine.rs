@@ -5589,8 +5589,7 @@ fn open_search_database(
             // rpsblast: its search units read the statistics where the formatter reads the
             // database (`rps_hooks::with_units`, `make_formatter`).
             let database = if rps {
-                rps_hooks::take_scoring(resolved, &database, settings);
-                rps_hooks::with_units(resolved, database)
+                rps_hooks::with_units(resolved, database, settings)
             } else {
                 database
             };
@@ -8096,6 +8095,7 @@ fn make_formatter(
     // item D35-RPSOID0).
     if let Some(database) = database {
         database.read_at_formatter()?;
+        rps_hooks::take_scoring(args, database);
         // rpsblast: what the application and each batch's RPS set-up set in the options handle,
         // which the requests of the archive and of the search strategy hold (written batch by
         // batch, after this point): the database's length is its search units'.

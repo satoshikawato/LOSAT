@@ -289,9 +289,9 @@ impl BlastxArgs {
 pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
     /// Puts the scoring of the `.aux` of `database` in place of the defaults of `options`, as
-    /// rpsblast's `rps_hooks::take_scoring`, once per run where the database opens. Returns the
-    /// search with `matrix_search`, where NCBI looks for the file of a matrix that its tables do
-    /// not have.
+    /// rpsblast's `rps_hooks::take_scoring`, once per run after the check of the XInclude
+    /// formats. Returns the search with `matrix_search`, where NCBI looks for the file of a matrix
+    /// that its tables do not have.
     fn take_scoring(
         &self,
         options: &mut ResolvedOptions,
@@ -695,16 +695,14 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
-    /// What the run's opened `database` gives the options: whether a list kept no sequence of it
-    /// and, for RPSTBLASTN, the scoring of its `.aux` (`RpsTblastnSearch::take_scoring`).
-    pub(crate) fn take_database(
+    /// What the `database` gives an RPSTBLASTN run's options where NCBI has made its formatter:
+    /// the scoring of its `.aux` (`RpsTblastnSearch::take_scoring`).
+    pub(crate) fn take_scoring(
         &mut self,
-        database: Option<&super::database::BlastxDatabase>,
+        database: &super::database::BlastxDatabase,
         matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-        self.filtered_empty = database.is_some_and(|database| database.filtered_empty());
-        if let (Some(search), Some(database)) = (self.rpstblastn.clone(), database) {
+        if let Some(search) = self.rpstblastn.clone() {
             self.rpstblastn = Some(search.take_scoring(self, database, matrix_search));
         }
     }

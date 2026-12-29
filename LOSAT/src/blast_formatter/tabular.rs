@@ -2926,29 +2926,28 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             (self.subjects.iter().copied())
                 .chain(self.queries.iter().filter_map(|query| query.bioseq()))
         };
-        let (mut forms, mut types) = (0, 0u32);
-        // Whether every Bioseq has one accession with a version and nothing else.
-        let mut versions = true;
+        let mut forms = 0;
         if (indexes.iter()).any(|index| index.holds_name_alone())
             || bioseqs().any(|bioseq| {
                 let mut ids = bioseq.ids();
-                if let Some(id) = ids.next() {
-                    forms |= match_form(id);
-                    types |= 1 << id.alternative();
-                    versions &= is_acc_ver(id)
-                        && (id.textseq())
-                            .is_some_and(|text| text.name.is_none() && text.release.is_none());
-                }
+                forms |= ids.next().map_or(0, match_form);
                 ids.next().is_some()
             })
         {
             return true;
         }
-        if (indexes.iter()).any(|index| index.shares_key())
-            && !(versions
-                && types.is_power_of_two()
-                && (bioseqs().filter_map(|bioseq| bioseq.ids().next()))
-                    .all(|id| !indexes.iter().any(|index| index.shares_own_key(id))))
+        let subject_ids = || {
+            self.subjects
+                .iter()
+                .filter_map(|bioseq| bioseq.ids().next())
+        };
+        let query_ids = || {
+            (self.queries.iter().filter_map(|query| query.bioseq()))
+                .filter_map(|bioseq| bioseq.ids().next())
+        };
+        if self.location_ids.shares_key()
+            || shares_beyond_versions(&self.subject_ids, subject_ids())
+            || shares_beyond_versions(&self.query_ids, query_ids())
         {
             return true;
         }
@@ -7725,6 +7724,28 @@ pub(crate) fn bioseq_titles(
 ) -> std::result::Result<BioseqTitles, &'static str> {
     crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids)
         .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
+}
+
+/// Whether two Bioseqs of `index`, which hold the Seq-ids `ids` (one each), share a key otherwise
+/// than as versions of accessions of one type, with nothing but the version beside the accession.
+fn shares_beyond_versions<'i>(
+    index: &ScopeIndex,
+    ids: impl Iterator<Item = &'i ParsedSeqId>,
+) -> bool {
+    if !index.shares_key() {
+        return false;
+    }
+    let mut types = 0u32;
+    let mut shared = ids.filter(|id| index.shares_key_of(id));
+    shared.any(|id| {
+        types |= 1 << id.alternative();
+        let plain =
+            |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
+        !(types.is_power_of_two()
+            && is_acc_ver(id)
+            && id.textseq().is_some_and(plain)
+            && !index.shares_own_key(id))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928

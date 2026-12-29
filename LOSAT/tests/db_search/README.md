@@ -4717,8 +4717,8 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   record as the masked query (row `db.x72g.bn.dust_ver.sub.f11.reject`), with `-dust no` as the better version (`.nodust.f11`).
 - `sp_read_after.faa`, `sp_after_read.faa`, `qpp_read_after.faa` (the same day): the record `gnl|DB|g2`, which two queries have and none
   reports, before or after `gb|KCW91005.1|`, by whose type NCBI writes the query `emb|KCW91002.1|` in the archive.
-- `sp_bx_later.faa`, `qnp_bx_later.fna` (the same day): `gb|KCW91004|` and five queries of blastx, of which two of the second batch
-  (`BATCH_SIZE=450`) have the record's own id and the last two are `gb|ZZZ10010.1|KCNA` and `gb|ZZZ10010.1|`.
+- `sp_bx_later.faa`, `qnp_bx_later.fna` (the same day): `gb|KCW91004|` and five queries of blastx (`BATCH_SIZE=450`): a first
+  batch without the id, two queries of the record's own id, then `gb|ZZZ10010.1|KCNA` and `gb|ZZZ10010.1|`, a batch each; no query hits.
 ## `qlo/`: located queries whose own or weak ids a reported sequence has (line RG-XT item qloc-ownid)
 
 Queries for the rows `db.qlo.*` (`../db_search_manifest/<program>.qlo.tsv`), with `-parse_deflines` and `-query_loc`,

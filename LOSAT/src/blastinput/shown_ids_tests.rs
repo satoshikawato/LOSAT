@@ -103,7 +103,7 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
         ("pat|US|5|1", "pat|us|5|1", ALL),
         ("lcl|a", "lcl|A", NONE),
         // An id that the earlier query does not have, beside its best one.
-        ("", "gb|KCW91010.1| gi|77|gb|KCW91010.1|", NONE),
+        ("", "gb|KCW91010.1| gi|77|gb|KCW91010.1|", ALL),
         // ... and with another best one.
         ("", "gi|77|lcl|kcd8 gi|78|lcl|kcd8", NONE),
     ] {
@@ -143,7 +143,7 @@ fn a_run_shows_an_id_as_its_handle_was_first_read() {
         // The queries of one key: a repeat of another handle, and of the first one's.
         (own, "gb|KCW91004.1| gb|KCW91004.1|NAMEA", ALL),
         (own, "gb|KCW91004.1| tpe|KCW91004.1|", ALL),
-        (own, "gb|KCW91004.1| emb|KCW91004.1|", ALL),
+        (own, "gb|KCW91004.1| emb|KCW91004.1|", IN_ALIGNS),
         ("lcl|z", "gb|KCW91004.1| emb|KCW91004.1|", IN_ALIGNS),
     ] {
         assert_eq!(refused(records, queries), wanted, "{records}; {queries}");

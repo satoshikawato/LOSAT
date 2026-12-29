@@ -1609,7 +1609,7 @@ fn open_new_database(
     // 255), after the files of the build were written.
     let last_updated = match &located.date {
         Ok(date) => iso8601_date_time_exception(date),
-        Err(error) => Err((*error.exception).clone()),
+        Err(exception) => Err(exception.clone()),
     }
     .map_err(|exception| MakedbError::Build(WriteDbError::Exception(exception)))?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1660-1667

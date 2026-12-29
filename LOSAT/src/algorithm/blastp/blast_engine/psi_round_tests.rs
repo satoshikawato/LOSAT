@@ -1,36 +1,5 @@
 use super::*;
 
-fn id(text: &str) -> SetKey {
-    use crate::seqid::accguide::parse_flags::{ANY_LOCAL, PARTIAL_OK, RAW_TEXT};
-    let ids = crate::seqid::parse::parse_ids(
-        text.as_bytes(),
-        PARTIAL_OK | ANY_LOCAL | RAW_TEXT,
-        &mut |_| {},
-    )
-    .unwrap();
-    SetKey::Id(ids.into_iter().next().unwrap().unwrap())
-}
-
-// Review 1 of line DBID pssmrows, M1: only a shown subject that a previous key can be one
-// handle with is refused (blast_format.cpp:541-553, cited at `refuse_unsure_shown`).
-#[test]
-fn only_a_shown_unsure_subject_is_refused() {
-    let found = FoundBefore {
-        found: vec![true, false, false],
-        unsure: [(2, (id("gb|ABC12.1|"), id("emb|ABC12.1|")))]
-            .into_iter()
-            .collect(),
-    };
-    found
-        .refuse_unsure_shown([0, 1], BlastpApp::Psiblast)
-        .unwrap();
-    let error = found
-        .refuse_unsure_shown([0, 2], BlastpApp::Psiblast)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("gb|ABC12.1| and emb|ABC12.1|"), "{error}");
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:512-545 (cited at
 // `seqalign_pssm_evalue`).
 #[test]
@@ -533,6 +502,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
     let keys = SubjectKeys {
         listed_ordinals: None,
         parsed: &[],
+        records: &[],
         reads: &reads,
         held: None,
         found: FoundReads::Keys,
@@ -579,6 +549,7 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     let keys = |found| SubjectKeys {
         listed_ordinals: None,
         parsed: &[],
+        records: &[],
         reads: &reads,
         held: None,
         found,
@@ -615,6 +586,36 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:310-320 (cited at
+// `pssm::input_msa`): a `-subject` record's key is the id of its Seq-loc, which `-parse_deflines`
+// read, so records of one accession with and without its version share a PSSM row.
+#[test]
+fn a_subject_records_key_is_its_seq_align_id() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
+    let fasta = b">sp|P00042| a\nKLMNPQ\n>sp|P00042.1| b\nKLMNPQ\n>no_bar c\nKLMNPQ\n";
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    let records: Vec<FastaRecord> = (0..3)
+        .map(|_| source.next_sequence(&mut |_| Ok(())).expect("a record"))
+        .collect();
+    let reads = super::super::database::PssmReads::default();
+    let keys = |records| SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        records,
+        reads: &reads,
+        held: None,
+        found: FoundReads::Keys,
+    };
+    let by_id = keys(&records);
+    assert_ne!(by_id.key(0), by_id.key(1));
+    assert!(by_id.key(0).matches(&by_id.key(1)));
+    assert!(!by_id.key(1).matches(&by_id.key(2)));
+    let by_index = keys(&[]);
+    assert_eq!(by_index.key(1), SetKey::Index(1));
+    assert!(!by_index.key(0).matches(&by_index.key(1)));
+}
+
 // Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,
 // `db.x7d.dl.sb.short.it3.f6`, `db.x7d.ps.sb.gen.short.it2.f6`): a `-subject` record that NCBI's
 // scope finds as a query whose letters end before the Seq-align's range is not read, and NCBI
@@ -627,6 +628,7 @@ fn an_unread_subject_record_is_named_by_its_seq_align_id() {
     let keys = SubjectKeys {
         listed_ordinals: None,
         parsed: &[],
+        records: &[],
         reads: &reads,
         held: None,
         found: FoundReads::Keys,
@@ -1111,6 +1113,7 @@ fn pssm_archive_keys(
     let keys = SubjectKeys {
         listed_ordinals: Some((&ordinals, crate::seqdb::OidMap::unrestricted())),
         parsed: &parsed,
+        records: &[],
         reads: &reads,
         held,
         found: FoundReads::Keys,

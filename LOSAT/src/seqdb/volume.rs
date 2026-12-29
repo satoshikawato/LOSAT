@@ -329,6 +329,13 @@ impl Volume {
         &self.index
     }
 
+    /// Whether the volume has an index of Seq-ids (`SeqDb::has_seqid_index`).
+    pub(super) fn has_seqid_index(&self) -> bool {
+        ["og", "os", "si", "ni"]
+            .iter()
+            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
     // NCBI gives the volume the OIDs `[start, start + GetNumOIDs())`: none for a negative count
     // (a stored count of 2^31 or more), whose loops `0..GetNumOIDs()` run zero times and whose

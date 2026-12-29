@@ -26,7 +26,7 @@ use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, scope_keys_with, tabular_id, TabularId};
 use crate::seqid::id_scope::{
-    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
+    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, weak_keys, SharedRecord,
 };
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
@@ -316,6 +316,35 @@ pub(crate) trait SeenIds {
     /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
     /// the caller made.
     fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
+
+    /// Notes that an id of a subject record is of one weak family with one read before.
+    fn note_weak_pair(&mut self) {}
+}
+
+/// The weak families: Seq-ids that `scope_keys` tells apart and NCBI's scope may take for one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WeakFamily {
+    /// A name with and without an accession.
+    Name,
+    /// An accession with and without a version.
+    Version,
+}
+
+/// The family by which `id` is weakly one with an id that `seen` holds.
+fn weak_family(id: &ParsedSeqId, seen: &impl SeenIds) -> Option<WeakFamily> {
+    if seen.has_other_name_kind(id) {
+        return Some(WeakFamily::Name);
+    }
+    version_keys(id)
+        .is_some_and(|(_, other)| seen.holds(other))
+        .then_some(WeakFamily::Version)
+}
+
+/// `id` as LOSAT's refusals write it.
+fn fasta(id: &ParsedSeqId) -> String {
+    let mut out = Vec::new();
+    label::fasta(id, &mut out);
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The subject reader's `SeenIds` set: an `FxHashSet<u64>` with a 2-bit name-kind presence mask
@@ -324,6 +353,23 @@ pub(crate) trait SeenIds {
 pub(crate) struct SeenIdSet {
     keys: rustc_hash::FxHashSet<u64>,
     name_kinds: u8,
+    weak_pair: bool,
+}
+
+impl SeenIdSet {
+    /// Whether two subject records read so far are of one weak family (`duplicate_id`).
+    pub(crate) fn weak_pair(&self) -> bool {
+        self.weak_pair
+    }
+
+    fn add_record(&mut self, ids: &[ParsedSeqId]) {
+        let mut keys = Vec::new();
+        for id in ids {
+            keys.clear();
+            scope_keys(id, &mut keys);
+            self.add_id(id, &keys);
+        }
+    }
 }
 
 impl SeenIds for SeenIdSet {
@@ -343,6 +389,10 @@ impl SeenIds for SeenIdSet {
         self.keys.extend(scope_keys.iter().copied());
         self.name_kinds |= name_kind_bit(id);
         kind_keys(id, &mut self.keys);
+    }
+
+    fn note_weak_pair(&mut self) {
+        self.weak_pair = true;
     }
 }
 
@@ -367,33 +417,29 @@ impl SeenIds for HashSet<u64> {
 /// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. A name with and without an accession count as one id
 /// for two records, and so do an accession with a version and the same accession without one for
-/// two subjects and in BLASTN two queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12):
-/// these two weak families are refused, but in a run that writes the archive (`archive`). Adds the
-/// ids to `seen`, each after its checks (its own keys answer none of them). A record of the other
-/// role is `crate::seqid::id_scope::IdScope::add_record`'s.
-/// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
-/// the name in the refusal (`program`'s, or the running application's where it runs another
-/// program's strategy). `archive`: the subjects of a run that writes the archive (`-outfmt 11`),
-/// whose list answers both weak families (the record that the scope finds weakly among those read
-/// before, `report::db_subject::archive_listed`; probes of line DBID item s7wk-a11,
-/// `blastdb-ids-20261021/R/ad70/a11/i2/probe/` s_v2 to s_v4, n_v4 of BLASTN, which writes no
-/// warning there, and `R/ad72/a11/fix1/probe/` nd to n2, a name with and without an accession in
-/// either order): they are not refused here. The library's reader, which reads before it knows
-/// the formats, reads them so too, and its search checks the records again with `archive` false
-/// where it writes another format (`api::input::check_subject_id_families`).
+/// two BLASTN queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12): those weak families are
+/// refused for queries. Two subjects of one weak family are read and noted
+/// (`SeenIds::note_weak_pair`; the search refuses the pairs with an untitled record,
+/// `SubjectPairs`): every report of NCBI BLAST+
+/// 2.17.0 shows each as its scope reads it, which LOSAT's reports model (line DBID items s7wk-a11
+/// and s7v: the archive lists the record that the scope finds weakly among those read before,
+/// `report::db_subject::archive_listed`; the tables show each record as itself, the pairwise
+/// and XML reports group the records' hits by NCBI's Match of their ids,
+/// `report::db_subject::rank_joins_in_hit`, and the prefetch off is refused at the report,
+/// `report::db_subject::refuse_weak_batches`; NCBI-frozen rows `db.x7.s7.v.*`: `.bp.f6` the
+/// tables, `.bp.f0` and `.bp.f5` one hit, `.bp.f8` one Seq-align per record, `.bp.t2.cov` the
+/// group of the hit's first id). Adds the ids to `seen`, each after its checks (its own keys
+/// answer none of them). A record of the other role is
+/// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
+/// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
+/// the running application's where it runs another program's strategy).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
-    archive: bool,
 ) -> Option<anyhow::Error> {
-    let fasta = |id: &ParsedSeqId| {
-        let mut out = Vec::new();
-        label::fasta(id, &mut out);
-        String::from_utf8_lossy(&out).into_owned()
-    };
     // Where two queries are in one scope (`query_batch::QueryScopeSpan`): psiblast's batches
     // hold one query, after each of which NCBI's formatter empties the scope against a database
     // (`CBlastFormat::ResetScopeHistory`), so only `-subject` and outfmt 5 keep two, where NCBI
@@ -429,12 +475,16 @@ pub(crate) fn duplicate_id(
             ));
         }
         // The two weak families below (a name with and without an accession, an accession with
-        // and without a version): the archive's list answers them for subjects (`archive`).
-        if role == "subject" && archive {
+        // and without a version): the reports answer them for subjects.
+        let family = weak_family(id, &*seen);
+        if role != "query" {
+            if family.is_some() {
+                seen.note_weak_pair();
+            }
             seen.add_id(id, &keys);
             continue;
         }
-        if seen.has_other_name_kind(id) {
+        if family == Some(WeakFamily::Name) {
             return Some(anyhow::anyhow!(
                 "two {role} records have the name of {} with and without an accession under \
                  -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
@@ -442,26 +492,104 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        if program == "BLASTN" || role == "subject" {
-            if let Some((_, other)) = version_keys(id) {
-                if seen.holds(other) {
-                    let why = if role == "query" {
-                        "NCBI BLAST+'s BLASTN writes a warning of its scope"
-                    } else {
-                        "NCBI BLAST+ shows them as one sequence"
-                    };
-                    return Some(anyhow::anyhow!(
-                        "two {role} records have the accession of {} with and without a version \
-                         under -parse_deflines{scope} ({why}); this is not supported by LOSAT's \
-                         {name}",
-                        fasta(id)
-                    ));
-                }
-            }
+        if program == "BLASTN" && family == Some(WeakFamily::Version) {
+            return Some(anyhow::anyhow!(
+                "two {role} records have the accession of {} with and without a version under \
+                 -parse_deflines{scope} (NCBI BLAST+'s BLASTN writes a warning of its scope); \
+                 this is not supported by LOSAT's {name}",
+                fasta(id)
+            ));
         }
         seen.add_id(id, &keys);
     }
     None
+}
+
+/// The `-subject` records of one weak family (`duplicate_id`), where a report that makes a title
+/// for a record without one (`report::query_bioseq::FoundWriter::makes_titles`) may show one in
+/// the other's place: what LOSAT refuses of them (`query_batch::SubjectFinds::resolve`).
+#[derive(Debug, Default)]
+pub(crate) struct SubjectPairs {
+    /// The id of the first record that completes a pair with an untitled record.
+    untitled: Option<(ParsedSeqId, WeakFamily)>,
+    /// The ids of the records of the pairs, and the keys of the ids that they find weakly.
+    paired: SeenIdSet,
+    found: rustc_hash::FxHashSet<u64>,
+}
+
+impl SubjectPairs {
+    /// The pairs among `subjects`: the ids of each record and whether it has a title.
+    pub(crate) fn of<'a>(
+        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
+    ) -> Self {
+        let mut pairs = Self::default();
+        let (mut all, mut untitled) = (SeenIdSet::default(), SeenIdSet::default());
+        for (ids, titled) in subjects.clone() {
+            let others = if titled { &untitled } else { &all };
+            pairs.untitled = ids
+                .iter()
+                .find_map(|id| Some((id.clone(), weak_family(id, others)?)));
+            if pairs.untitled.is_some() {
+                return pairs;
+            }
+            all.add_record(ids);
+            if !titled {
+                untitled.add_record(ids);
+            }
+        }
+        let mut keys = Vec::new();
+        for (ids, _) in subjects {
+            if ids.iter().any(|id| weak_family(id, &all).is_some()) {
+                pairs.paired.add_record(ids);
+                ids.iter().for_each(|id| weak_keys(id, &mut keys));
+                pairs.found.extend(keys.drain(..));
+            }
+        }
+        pairs
+    }
+
+    /// LOSAT's refusal of a pair with an untitled record, in `program`'s words.
+    pub(crate) fn untitled_refusal(&self, program: &str) -> Option<anyhow::Error> {
+        let (id, family) = self.untitled.as_ref()?;
+        let (what, id) = match family {
+            WeakFamily::Name => ("an accession", format!("the name of {}", fasta(id))),
+            WeakFamily::Version => ("a version", format!("the accession of {}", fasta(id))),
+        };
+        Some(anyhow::anyhow!(
+            "two subject records have {id} with and without {what} under -parse_deflines, one of \
+             them without a title (NCBI BLAST+'s reports make one and may then show one record in \
+             the other's place); this is not supported by LOSAT's {program}"
+        ))
+    }
+
+    /// LOSAT's refusal of the untitled query of the ids `ids`, where one is weakly or exactly one
+    /// with an id of a record of a pair.
+    pub(crate) fn query_refusal(
+        &self,
+        ids: &[ParsedSeqId],
+        program: &str,
+    ) -> Option<anyhow::Error> {
+        let mut keys = Vec::new();
+        let id = ids.iter().find(|&id| {
+            keys.clear();
+            scope_keys(id, &mut keys);
+            if keys.iter().any(|&key| self.paired.holds(key))
+                || weak_family(id, &self.paired).is_some()
+            {
+                return true;
+            }
+            keys.clear();
+            kind_keys(id, &mut keys);
+            keys.iter().any(|key| self.found.contains(key))
+        })?;
+        Some(anyhow::anyhow!(
+            "the query {} has no title and is one sequence to NCBI BLAST+ with one of two subject \
+             records that differ in a version or an accession under -parse_deflines (NCBI BLAST+'s \
+             reports make a title and may then show one record in the other's place); this is not \
+             supported by LOSAT's {program}",
+            fasta(id)
+        ))
+    }
 }
 
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a

@@ -2039,3 +2039,36 @@ fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_tre
         Some(Finds::One(0))
     );
 }
+
+// Line DBID item s7v, review 18 B1 (row db.x7.s7.v.bn.lcn.f2; probes `R/ad158/s7v/rv18/p` and
+// `s7v/f15/c/r20` of line DBID): whose masks NCBI's map of the subjects' masks gives a row.
+#[test]
+fn a_rows_masks_are_those_of_its_own_id() {
+    let is = |row: &str, subject: &str| {
+        let (row, subject) = (id(row), id(subject));
+        mask_id_is(SeqId::Db(&row), SeqId::Db(&subject))
+    };
+    for (row, subject) in [
+        ("gb|AAA00001.1|", "gb|AAA00001.1|LOCN"),
+        ("gb|AAA00001.1|", "gb|aaa00001.1|"),
+        ("gb|AAA00001.1|", "emb|AAA00001.1|"),
+        ("sp|P01001.1|NAME", "sp|P01001.1|"),
+        ("gb||LOCN", "gb||locn"),
+        ("lcl|abc", "lcl|ABC"),
+        ("gnl|db|a", "gnl|DB|A"),
+    ] {
+        assert!(is(row, subject), "{row} {subject}");
+    }
+    for (row, subject) in [
+        ("gb|AAA00001.1|", "gb|AAA00001|"),
+        ("gb|AAA00001.1|", "tpg|AAA00001.1|"),
+        ("gb|AAA00001.1|", "emb|AAA00001.1|LOCN"),
+        ("emb|XYZ.1|", "gb|XYZ.1|"),
+        ("pdb|1ABC|A", "pdb|1abc|A"),
+        ("gb||LOCN", "emb||LOCN"),
+        ("gb||LOCN", "gb|AAA00001.1|LOCN"),
+        ("ref|NM_000001.1|", "ref|NM_000001|"),
+    ] {
+        assert!(!is(row, subject), "{row} {subject}");
+    }
+}

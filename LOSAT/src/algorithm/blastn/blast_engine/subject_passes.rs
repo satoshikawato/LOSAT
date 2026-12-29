@@ -18,7 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::calculate_blastn_context_statistics;
-use super::prelim_subject::{self, PrelimBatch, ScanBatch};
+use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -33,6 +33,7 @@ use super::{
     SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
+use crate::algorithm::common::database::ScanEnd;
 use anyhow::Result;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1298
@@ -65,7 +66,8 @@ pub(super) struct SpecialStatistics<'a> {
     /// The traceback's own option spaces (`-searchsp`, which the memento gives it back).
     pub(super) traceback_option_spaces: &'a [i64],
     pub(super) subject_statistics: &'a SubjectStatisticsFn<'a>,
-    /// The first overflow of a subject's search space, which the batch returns after its passes.
+    /// The first overflow of a subject's search space by the subjects' order, which the batch returns
+    /// after its passes.
     pub(super) subject_space_overflow: &'a crate::stats::setup::SubjectSpaceOverflow,
 }
 
@@ -253,7 +255,7 @@ impl SubjectPasses<'_> {
             Ok(statistics) => statistics,
             Err(error) => {
                 if let Ok(overflow) = error.downcast::<crate::stats::setup::SearchSpaceOverflow>() {
-                    special.subject_space_overflow.note(overflow);
+                    special.subject_space_overflow.note(s_idx, overflow);
                 }
                 return (None, Vec::new());
             }
@@ -747,34 +749,54 @@ impl SubjectPasses<'_> {
                 // sequence from there on is reported (`IndexSeeds::failure`).
                 let searched = match self.prelim_batch.mb_index {
                     Some(index) if searched.is_err() && index.failure().is_some() => {
-                        database::first_read_error(database, index.end()).map_or(Ok(()), Err)
+                        match database::first_read_error(database, index.end()) {
+                            Some(error) => Err(error),
+                            None => Ok(ScanEnd::default()),
+                        }
                     }
                     _ => searched,
+                };
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+                // Where a negative length stopped the scan, only LOSAT's threads searched the
+                // sequences from `end` on (`ScanEnd`): nothing that their search noted counts, not
+                // a hit (`ScanEnd::counted`), a refusal, an error or a read.
+                let scanned = searched?;
+                let end = scanned.stopped_at;
+                self.prelim_batch
+                    .good_init_extends
+                    .fetch_add(scanned.counted, std::sync::atomic::Ordering::Relaxed);
+                if let Some(end) = end {
+                    drop_errors_from(self.prelim_batch.db_mask_error, end);
+                    if let Some(index) = self.prelim_batch.mb_index {
+                        index.stopped_at(end);
+                    }
+                    if let Some(special) = self.special {
+                        special.subject_space_overflow.drop_from(end);
+                    }
+                }
+                let Some(stage) = ungapped else {
+                    return Ok(());
                 };
                 // The re-evaluation's fetches read every sequence with HSPs, in the order of
                 // the subject loop: the first that took a UTF8String for a VisibleString
                 // (`FetchExcluded::excludes`) is the batch's first read of one.
-                if let Some(at) = ungapped
+                if let Some(at) = stage
+                    .excluded
                     .as_ref()
-                    .and_then(|stage| stage.excluded.as_ref())
-                    .and_then(crate::algorithm::common::database::FetchExcluded::take_utf8)
+                    .and_then(|excluded| excluded.take_utf8(end))
                 {
                     self.fetched_utf8.note(0, at);
                 }
                 // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
-                searched.and_then(|()| {
-                    match ungapped.as_ref().and_then(|stage| {
-                        stage
-                            .error
-                            .lock()
-                            .expect("the error cell is not poisoned")
-                            .take()
-                    }) {
-                        Some((_, error)) => Err(error),
-                        None => Ok(()),
-                    }
-                })
+                let first = stage
+                    .error
+                    .into_inner()
+                    .expect("the error cell is not poisoned");
+                match first {
+                    Some((ordinal, error)) if end.is_none_or(|end| ordinal < end) => Err(error),
+                    _ => Ok(()),
+                }
             }
         }
     }

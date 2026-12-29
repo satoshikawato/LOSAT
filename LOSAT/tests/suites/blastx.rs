@@ -20,6 +20,8 @@ mod blastx_fast;
 mod blastx_fast_flat;
 #[path = "../blastx_flow.rs"]
 mod blastx_flow;
+#[path = "../blastx_gap_keep.rs"]
+mod blastx_gap_keep;
 #[path = "../blastx_hitbf.rs"]
 mod blastx_hitbf;
 #[path = "../blastx_range.rs"]

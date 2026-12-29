@@ -33,6 +33,7 @@ use crate::algorithm::blastp::hsp::{
 };
 use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimTag, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::common::database::ScanEnd;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
 };
@@ -117,8 +118,8 @@ pub(super) struct PhiCall {
     /// The pattern hits of the scanned subjects (NCBI's `Int8` `lookup_hits`; the traceback reads
     /// them as an `Int4`, `num_patterns_db`).
     lookup_hits: AtomicI64,
-    /// LOSAT's refusal of a subject's scan (`phi_search::scan`), the first one met.
-    refusal: Mutex<Option<String>>,
+    /// LOSAT's refusal of a subject's scan (`phi_search::scan`), the first by the subjects' order.
+    refusal: Mutex<Option<(usize, String)>>,
     /// NCBI's message where its table has no Karlin block for the matrix and gap costs
     /// (`phi_karlin`): no query is searched (every `searches` entry is `None`), and each batch's
     /// report is the message, no hits and the footer of -1 values (`s_PHIScoreBlkFill` leaves the
@@ -1007,7 +1008,7 @@ pub(super) fn phi_prelim(
     if phi.searches.iter().all(Option::is_none) {
         return Ok(());
     }
-    let process_subject = |_: &mut BlastpSubjectScratch,
+    let process_subject = |scratch: &mut BlastpSubjectScratch,
                            s_idx: usize,
                            subject: BlastpSubjectRef<'_>,
                            subject_result: &mut BlastpSubjectResult| {
@@ -1018,20 +1019,21 @@ pub(super) fn phi_prelim(
             let Some(search) = search else {
                 continue;
             };
-            let found = PHI_SCRATCH.with(|scratch| {
-                subject_prelim(search, letters, subject.aa_len, &mut scratch.borrow_mut())
-            });
+            let found = PHI_SCRATCH
+                .with(|own| subject_prelim(search, letters, subject.aa_len, &mut own.borrow_mut()));
             let (hsps, hits) = match found {
                 Ok(found) => found,
                 Err(PhiError::Refusal(message)) | Err(PhiError::Ncbi(message)) => {
                     let mut refusal = phi.refusal.lock().unwrap_or_else(|e| e.into_inner());
-                    refusal.get_or_insert(message);
+                    if refusal.as_ref().is_none_or(|(noted, _)| s_idx < *noted) {
+                        *refusal = Some((s_idx, message));
+                    }
                     return;
                 }
             };
             // The hits are the subject's, whatever the query: counted once per subject.
             if !counted {
-                phi.lookup_hits.fetch_add(hits as i64, Ordering::Relaxed);
+                scratch.counted += hits as u64;
                 counted = true;
             }
             if hsps.is_empty() {
@@ -1096,12 +1098,22 @@ pub(super) fn phi_prelim(
                         .update(list);
                 }
             }
-            Ok(())
+            Ok(ScanEnd {
+                stopped_at: None,
+                counted: scratch.counted,
+            })
         }
     };
-    searched?;
-    if let Some(message) = phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        anyhow::bail!("{message}");
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // The hits and a refusal of a sequence that NCBI's scan never read do not count (`ScanEnd`).
+    let end = searched?;
+    phi.lookup_hits
+        .fetch_add(end.counted as i64, Ordering::Relaxed);
+    match phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        Some((s_idx, message)) if end.stopped_at.is_none_or(|end| s_idx < end as usize) => {
+            anyhow::bail!("{message}");
+        }
+        _ => {}
     }
     Ok(())
 }

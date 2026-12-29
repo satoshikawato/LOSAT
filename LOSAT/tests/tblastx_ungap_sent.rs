@@ -5,8 +5,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155
 //! The switch is in the strict set (on unless it is `0`). The path gives the reference
 //! extension's result (the module's argument), so the property under test is that the report does
-//! not depend on it: in the unit path at 1 and 4 threads (`LOSAT_X_PAIRPARGATE=0`: the gate would
-//! send these short batches to the reference frame loop) and in the reference frame loop
+//! not depend on it: in the unit path at 1 and 4 threads and in the reference frame loop
 //! (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`). With `LOSAT_TBLASTX_TEST_CHUNK_SIZE` (debug builds) every
 //! subject frame is searched in chunks, which stay off the path. That reports equal NCBI's is the
 //! business of the TBLASTX fixtures. `LOSAT_X_REACH` shows which side each run took.
@@ -83,8 +82,7 @@ impl Drop for Inputs {
 /// The binary with `env` as its only `LOSAT_*` variables that choose a code path.
 /// `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built with the
 /// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing. `LOSAT_X_PAIRPARGATE=0`
-/// comes first (as in `tblastx_kmerge.rs`).
+/// soon as a search has more than one thread, and it selects nothing.
 fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -101,7 +99,6 @@ fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
     let log = TempPath::keep_on_failure(temp_path("worker.log"));
     command
         .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .env("LOSAT_X_PAIRPARGATE", "0")
         .envs(env.iter().copied());
     (command, log)
 }

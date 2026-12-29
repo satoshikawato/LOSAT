@@ -1081,7 +1081,7 @@ impl<'a> ReportOutputs<'a> {
                             inner: &mut **writer,
                             mark,
                         }),
-                        Some((side.counting(given.clone()), given)),
+                        Some((side.counting(given.clone(), Default::default()), given)),
                     )
                 }
                 OutputSink::File(path) => SharedSink::File(path),

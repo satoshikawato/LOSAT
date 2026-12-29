@@ -147,6 +147,11 @@ impl<'a> XPrelimSubject<'a> {
         }
     }
 
+    /// The subject's packed letters.
+    pub(crate) fn packed_full(&self) -> &'a [u8] {
+        self.packed_full
+    }
+
     /// The copy from base `chunk_offset` (a multiple of 4) to the end of the subject: the bases
     /// of `packed_full[chunk_offset / 4..]`. `None` when the copy is off.
     fn chunk(&self, chunk_offset: usize) -> Option<&[u8]> {

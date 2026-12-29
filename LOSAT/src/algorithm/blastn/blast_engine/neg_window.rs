@@ -550,7 +550,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         s_len as i32,
     );
     let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &subject.s_seq_packed_full[packed_offset..];
+    let s_seq_packed = &subject.x_prelim_subject.packed_full()[packed_offset..];
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,109-157
     // The table: the array of the query block's length plus the window (a power of 2, which
@@ -629,7 +629,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        batch.good_init_extends,
+        true,
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     if let Some(table) = subject_scratch.neg.as_mut() {

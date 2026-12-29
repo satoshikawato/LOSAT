@@ -6,7 +6,7 @@
 //!
 //! - `XNoProbe` records nothing. Every call on it is an empty inline function, so the scan of a
 //!   run without the two variables is the scan without probes.
-//! - `XTimeProbe` (LOSAT_TIMING) splits the units' time into the seed stage (the table's reset,
+//! - `XTimeProbe` (LOSAT_TIMING) splits the units' time into the seed stage (the table's set-up,
 //!   the scan, the two-hit test, the saving of init HSPs) and the two-hit extensions (the calls
 //!   of `extend_hit_two_hit_fitting`), and counts the hits and extensions:
 //!
@@ -35,7 +35,7 @@
 //!
 //! No NCBI counterpart: timers and counters; they compute no value NCBI computes and none the
 //! search reads. The scan's statements, its order and its saved init HSPs are the same with every
-//! probe.
+//! probe; with LOSAT_X_STATS every unit starts on a cleared table (`XScratch::table`).
 
 use super::{XHit, XScratch};
 use crate::algorithm::tblastx::extension::x_two_hit_cells;

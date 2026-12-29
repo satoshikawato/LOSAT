@@ -3,15 +3,14 @@ use super::{
     args::ResolvedOptions,
     kappa::RedoneHsp,
     parameters::ContextParameters,
-    preliminary::{purge_endpoints, sort_by_score, PreliminaryHsp},
+    preliminary::{purge_endpoints, sort_by_score, PreliminaryHsp, XGapped},
     query_setup::PreparedQueryBatch,
 };
 use crate::{
     algorithm::{
-        blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp},
+        blastn::interval_tree::{IndexMethod, TreeHsp, X_MAX_CELLS},
         blastp::gapalign::{
             adjust_subject_range, blast_gapped_alignment_with_traceback_with_scratch,
-            GapAlignScratch,
         },
     },
     config::{ProteinScoringSpec, ScoringMatrix},
@@ -42,6 +41,7 @@ pub(crate) fn ordinary_traceback_observed(
     _parameters: &[ContextParameters],
     options: &ResolvedOptions,
     subject: &[u8],
+    kept: &mut Option<Box<XGapped>>,
     observe: &mut dyn FnMut(&PreliminaryHsp, bool),
 ) -> Result<Vec<RedoneHsp>> {
     ensure!(
@@ -55,13 +55,12 @@ pub(crate) fn ordinary_traceback_observed(
     });
     // blast_parameters.c:454-463: the final X-drop (`parameters::gapped_x_drops`).
     let xdrop = super::parameters::gapped_x_drops(options, &ka).1;
-    let mut tree = BlastIntervalTree::new(
-        0,
+    let mut fresh = None;
+    let (tree, scratch) = XGapped::of(kept, &mut fresh).start(
         batch.sequence_start.len() as i32,
-        0,
         subject.len() as i32 + 1,
+        X_MAX_CELLS,
     );
-    let mut scratch = GapAlignScratch::new();
     let mut output = Vec::new();
     for original in input {
         let mut h = original.clone();
@@ -101,7 +100,7 @@ pub(crate) fn ordinary_traceback_observed(
             options.gap_open,
             options.gap_extend,
             xdrop,
-            &mut scratch,
+            scratch,
             None,
         ) else {
             continue;

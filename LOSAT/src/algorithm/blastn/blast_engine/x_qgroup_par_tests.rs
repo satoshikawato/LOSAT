@@ -24,7 +24,7 @@ fn census_of(counts: &[u32]) -> Census {
 #[test]
 fn the_plan_hands_out_the_largest_queries_first() {
     let mut census = census_of(&[3, 0, 3, 3, 1, 2]);
-    let order = plan(&mut census, Stage::Prelim).expect("no query above a quarter");
+    let order = plan(&mut census, Stage::Prelim, true).expect("no query above a quarter");
     let queries: Vec<u32> = order.iter().map(|&group| census.query(group)).collect();
     assert_eq!(queries, vec![0, 2, 3, 5, 4]);
     // Laid out in query order: group `g` is the g-th query with HSPs.
@@ -34,11 +34,11 @@ fn the_plan_hands_out_the_largest_queries_first() {
 
 #[test]
 fn the_owner_loop_stays_for_one_query_or_a_dominant_one() {
-    assert!(plan(&mut census_of(&[0, 7, 0]), Stage::Traceback).is_none());
-    assert!(plan(&mut census_of(&[]), Stage::Traceback).is_none());
+    assert!(plan(&mut census_of(&[0, 7, 0]), Stage::Traceback, true).is_none());
+    assert!(plan(&mut census_of(&[]), Stage::Traceback, true).is_none());
     // 5 of 16 is above a quarter, 4 of 16 is not.
-    assert!(plan(&mut census_of(&[5, 4, 4, 3]), Stage::Traceback).is_none());
-    assert!(plan(&mut census_of(&[4, 4, 4, 4]), Stage::Traceback).is_some());
+    assert!(plan(&mut census_of(&[5, 4, 4, 3]), Stage::Traceback, true).is_none());
+    assert!(plan(&mut census_of(&[4, 4, 4, 4]), Stage::Traceback, true).is_some());
 }
 
 #[test]
@@ -90,11 +90,28 @@ fn a_census_of_runs_reads_slices() {
 
 #[test]
 fn the_rule_names_empty_stages_and_dominant_queries() {
-    assert_eq!(choose(&census_of(&[0, 0, 0])), Choice::Empty);
-    assert_eq!(choose(&census_of(&[])), Choice::Empty);
-    assert_eq!(choose(&census_of(&[0, 7, 0])), Choice::Owner);
-    assert_eq!(choose(&census_of(&[5, 4, 4, 3])), Choice::Owner);
-    assert_eq!(choose(&census_of(&[4, 4, 4, 4])), Choice::Queries);
+    assert_eq!(choose(&census_of(&[0, 0, 0]), true), Choice::Empty);
+    assert_eq!(choose(&census_of(&[]), true), Choice::Empty);
+    assert_eq!(choose(&census_of(&[0, 7, 0]), true), Choice::Owner);
+    assert_eq!(choose(&census_of(&[5, 4, 4, 3]), true), Choice::Owner);
+    assert_eq!(choose(&census_of(&[4, 4, 4, 4]), true), Choice::Queries);
+    // Without look-ahead helpers a dominant query does not keep the owner loop; one query does.
+    assert_eq!(choose(&census_of(&[5, 4, 4, 3]), false), Choice::Queries);
+    assert_eq!(choose(&census_of(&[9, 1]), false), Choice::Queries);
+    assert_eq!(choose(&census_of(&[0, 7, 0]), false), Choice::Owner);
+    assert_eq!(choose(&census_of(&[0, 0, 0]), false), Choice::Empty);
+    // No list of fewer queries than `least_queries` runs per query, and one of that many can.
+    for ahead_possible in [true, false] {
+        let least = least_queries(ahead_possible);
+        assert_eq!(
+            choose(&census_of(&vec![3; least]), ahead_possible),
+            Choice::Queries
+        );
+        assert_eq!(
+            choose(&census_of(&vec![3; least - 1]), ahead_possible),
+            Choice::Owner
+        );
+    }
 }
 
 /// No NCBI counterpart (test oracle): the form before `Census`, one entry per query of the batch
@@ -231,10 +248,10 @@ fn the_census_gives_the_dense_forms_groups_results_and_order() {
                 Census::of(items.iter().map(query_of), *num_queries),
                 "case {case}: the scratch is zero again after a census"
             );
-            assert_eq!(choose(&census), dense::choose(&counts), "case {case}");
+            assert_eq!(choose(&census, true), dense::choose(&counts), "case {case}");
             assert_eq!(census.total(), items.len() as u64, "case {case}");
             let want = dense::plan(&counts);
-            let order = plan(&mut census, Stage::Prelim);
+            let order = plan(&mut census, Stage::Prelim, true);
             assert_eq!(
                 order.as_ref().map(|order| order
                     .iter()
@@ -388,12 +405,12 @@ fn run_gives_every_query_its_own_result() {
     assert_eq!(serial, vec![None, Some(10), Some(20), None, Some(40), None]);
 }
 
-/// A job of `run` makes its state when it takes its first query: at most one per job
+/// A thread of `run` makes its state when it takes its first query: at most one per thread
 /// (`min(threads, order.len())`), at least one for a non-empty order, none for an empty one, at
 /// pools of 1, 2, 4 and 16 threads.
 #[cfg(feature = "parallel")]
 #[test]
-fn run_makes_a_state_only_in_a_job_that_takes_a_query() {
+fn run_makes_a_state_only_on_a_thread_that_takes_a_query() {
     use std::sync::atomic::AtomicUsize;
     for threads in [1usize, 2, 4, 16] {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
@@ -509,19 +526,84 @@ fn a_run_nested_in_a_parallel_iterator_gives_the_serial_results() {
     }
 }
 
+/// The thread of a listed sequence that waits for the sequence's queries (`run` inside a
+/// `par_iter` item) starts no other sequence on its stack, so a thread holds one sequence's letters
+/// at a time: the depth of items per thread stays 1. (A `run` that waits in the pool takes other
+/// items there.)
+#[cfg(feature = "parallel")]
+#[test]
+fn a_run_starts_no_other_item_of_the_parallel_iterator() {
+    use std::sync::atomic::AtomicUsize;
+    thread_local! {
+        static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let deepest = AtomicUsize::new(0);
+    crate::utils::threading::with_search_pool(4, "blastn", |pool| {
+        pool.install(|| {
+            (0..64u32).into_par_iter().for_each(|item| {
+                DEPTH.with(|depth| {
+                    depth.set(depth.get() + 1);
+                    deepest.fetch_max(depth.get(), Ordering::SeqCst);
+                });
+                run(
+                    pool,
+                    Stage::Traceback,
+                    &[0, 1, 2, 3],
+                    4,
+                    || (),
+                    |_, query| {
+                        let micros = 200 * u64::from((item + query) % 4);
+                        std::thread::sleep(std::time::Duration::from_micros(micros));
+                    },
+                );
+                DEPTH.with(|depth| depth.set(depth.get() - 1));
+            });
+        });
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(deepest.load(Ordering::SeqCst), 1);
+}
+
+/// A panic of a query's task, on whichever thread, is raised by `run`'s caller with its own
+/// payload, and the pool runs the next stage.
+#[cfg(feature = "parallel")]
+#[test]
+fn a_panicking_query_is_raised_by_the_caller() {
+    crate::utils::threading::with_search_pool(4, "blastn", |pool| {
+        let order: Vec<u32> = (0..40).collect();
+        for panicking in [0u32, 1, 2, 3, 39] {
+            let task = |_: &mut (), query: u32| {
+                assert_ne!(query, panicking, "the panicking query");
+                busy(u64::from(query) * 100)
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(pool, Stage::Traceback, &order, 40, || (), task)
+            }));
+            let panic = result.expect_err("a query panicked");
+            let message = panic.downcast_ref::<String>().expect("a message");
+            assert!(message.contains("the panicking query"), "{message}");
+        }
+        let found = run(pool, Stage::Traceback, &order, 40, || (), |_, query| query);
+        assert!(found.into_iter().eq(order.iter().map(|&query| Some(query))));
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// No NCBI counterpart (test input): one item of `runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang`,
 /// in one of three forms that the BLASTN stages take under LOSAT_X_BNQGANY: (0) the per-query
 /// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
-/// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
-/// parallel iterator over listed sequences with per-query jobs nested in its tasks, then an owner
-/// loop with helpers. Returns the same value as `serial_item`.
+/// helpers (`xahead::with_blocking_helpers`, the loop only takes values), then the per-query jobs;
+/// (2) the parallel iterator over listed sequences with per-query jobs nested in its tasks, then
+/// such an owner loop. Returns the same value as `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
-    use crate::utils::xahead::{with_helpers, Ahead};
+    use crate::utils::xahead::{with_blocking_helpers, Ahead};
     let compute = |index: usize, _: &mut ()| busy(works[index]);
     let owner_loop = || {
         let ahead: Ahead<u64> = Ahead::new(4);
-        with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+        let body = || {
             let values: Vec<u64> = (0..works.len())
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
@@ -531,7 +613,8 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 })
                 .collect();
             fold_in_order(values)
-        })
+        };
+        with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, body)
     };
     let per_query = |works: &[u64]| {
         let order: Vec<u32> = (0..works.len() as u32).rev().collect();
@@ -542,7 +625,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
             works.len(),
             || (),
             |_, query| {
-                with_helpers(None::<&Ahead<u64>>, std::iter::empty(), &compute, || {
+                with_blocking_helpers(None::<&Ahead<u64>>, 0, &|| (), &compute, || {
                     busy(works[query as usize])
                 })
             },
@@ -630,5 +713,278 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             panic!("the passes did not end within 600 s: a nested job waits for its own stack")
         }
+    }
+}
+
+/// Whole searches whose preliminary loops are all stopped at a chosen hit
+/// (`x_ask::cut_at::CutAt`), against one thread's report.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+mod whole_searches {
+    use super::super::super::{
+        run_local, run_local_database,
+        x_ask::cut_at::{CutAt, BEFORE_SORT},
+        HeldBlastn,
+    };
+    use super::super::CUT;
+    use super::draw;
+    use crate::api::local_blast::{OutputSink, ReportOutputs};
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use std::sync::atomic::Ordering;
+
+    fn random_letters(seed: &mut u64, count: usize) -> Vec<u8> {
+        (0..count)
+            .map(|_| b"ACGT"[draw(seed, 4) as usize])
+            .collect()
+    }
+
+    /// `letters` with one letter inserted or left out every 90 to 189 letters, so that one gapped
+    /// alignment covers several initial hits on different diagonals.
+    fn with_gaps(seed: &mut u64, letters: &[u8]) -> Vec<u8> {
+        let mut copy = Vec::with_capacity(letters.len() + 16);
+        let mut left = 90 + draw(seed, 100);
+        for &letter in letters {
+            if left > 0 {
+                left -= 1;
+                copy.push(letter);
+                continue;
+            }
+            left = 90 + draw(seed, 100);
+            if draw(seed, 2) == 0 {
+                copy.extend([letter, b"ACGT"[draw(seed, 4) as usize]]);
+            }
+        }
+        copy
+    }
+
+    /// Six copies `with_gaps` of each query, the queries in turn, every second round on the other
+    /// strand: no query has more than about an eighth of the initial hits.
+    fn copies(seed: &mut u64, queries: &[Vec<u8>]) -> Vec<u8> {
+        let mut letters = Vec::new();
+        for round in 0..6 {
+            for query in queries {
+                let mut copy = with_gaps(seed, query);
+                if round % 2 == 1 {
+                    copy.reverse();
+                    for letter in &mut copy {
+                        *letter = match *letter {
+                            b'A' => b'T',
+                            b'C' => b'G',
+                            b'G' => b'C',
+                            _ => b'A',
+                        };
+                    }
+                }
+                letters.extend(copy);
+                letters.extend(random_letters(seed, 50));
+            }
+        }
+        letters
+    }
+
+    fn fasta(name: &str, records: &[Vec<u8>]) -> String {
+        records
+            .iter()
+            .enumerate()
+            .map(|(k, letters)| format!(">{name}{k}\n{}\n", String::from_utf8_lossy(letters)))
+            .collect()
+    }
+
+    fn records(text: &str, config: ReaderConfig) -> Vec<FastaRecord> {
+        read_all(
+            &mut FastaInputSource::from_bytes(text.as_bytes(), config),
+            &mut |_| Ok(()),
+        )
+        .unwrap()
+    }
+
+    enum Target {
+        Subjects(Vec<FastaRecord>),
+        Database(String),
+    }
+
+    fn report(queries: &[FastaRecord], target: &Target, task: &str, threads: &str) -> String {
+        let (option, name) = match target {
+            Target::Subjects(_) => ("-subject", "memory-subject"),
+            Target::Database(name) => ("-db", name.as_str()),
+        };
+        let argv = [
+            "losat",
+            "blastn",
+            "-query",
+            "memory-query",
+            option,
+            name,
+            "-task",
+            task,
+            "-outfmt",
+            "6",
+            "-num_threads",
+            threads,
+        ];
+        let args = crate::cli::try_parse_from(argv).unwrap().blastn();
+        let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+        let end = crate::api::QueryEnd::Input;
+        {
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut output), &mut diagnostics);
+            match target {
+                Target::Subjects(subjects) => {
+                    run_local(args, queries, &end, subjects, &mut outputs)
+                }
+                Target::Database(_) => {
+                    let settings = ApplicationSettings::default();
+                    run_local_database(
+                        args,
+                        queries,
+                        &end,
+                        settings,
+                        &mut HeldBlastn::default(),
+                        &mut outputs,
+                    )
+                }
+            }
+            .unwrap();
+        }
+        String::from_utf8(output).unwrap()
+    }
+
+    /// At 4 threads, with every preliminary loop stopped at each hit of `cuts` (`BEFORE_SORT`: every
+    /// stage run per query without a loop), the report is one thread's, and stages were cut.
+    fn same_report_at_every_cut(
+        queries: &[Vec<u8>],
+        target: &Target,
+        tasks: &[&str],
+        cuts: &[usize],
+    ) {
+        let queries = records(
+            &fasta("q", queries),
+            ReaderConfig::query("BLASTN", false, false),
+        );
+        for &task in tasks {
+            let expected = report(&queries, target, task, "1");
+            assert!(
+                expected.lines().count() > 40,
+                "{task}: a report of many HSPs"
+            );
+            let cut = CutAt::hold();
+            for &at in cuts {
+                cut.set(at);
+                let before = CUT.load(Ordering::Relaxed);
+                let found = report(&queries, target, task, "4");
+                assert!(
+                    CUT.load(Ordering::Relaxed) > before,
+                    "{task}: no stage was cut at hit {at}"
+                );
+                assert!(
+                    found == expected,
+                    "{task}: the report of the stages cut at hit {at} differs from one thread's"
+                );
+            }
+        }
+    }
+
+    /// Eight queries of 1,200 letters and four subjects of near-equal length with their copies.
+    fn queries_and_subjects() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let mut seed = 0xD1B4_2078_0000_0B25u64;
+        let queries: Vec<Vec<u8>> = (0..8).map(|_| random_letters(&mut seed, 1_200)).collect();
+        let subjects = (0..4).map(|_| copies(&mut seed, &queries)).collect();
+        (queries, subjects)
+    }
+
+    const CUTS: [usize; 8] = [BEFORE_SORT, 0, 1, 2, 7, 31, 32, 33];
+
+    /// `-subject` with four records that the pool searches in parallel (near-equal lengths, so not
+    /// one at a time under LOSAT_X_BNFEWSUBJ, whose stages are never cut).
+    #[test]
+    fn subjects_searched_in_parallel_cut_at_any_hit_give_one_threads_report() {
+        let (queries, subjects) = queries_and_subjects();
+        let subjects = records(
+            &fasta("s", &subjects),
+            ReaderConfig::subject("BLASTN", false, false),
+        );
+        same_report_at_every_cut(
+            &queries,
+            &Target::Subjects(subjects),
+            &["megablast", "blastn"],
+            &CUTS,
+        );
+    }
+
+    /// A nucleotide database of `subjects` in the directory `dir`: its `-db` name.
+    fn database(dir: &std::path::Path, subjects: &[Vec<u8>]) -> Target {
+        let name = dir.join("subjects");
+        let args = crate::writedb::makeblastdb::MakedbArgs {
+            input: std::ffi::OsString::from("-"),
+            input_type: "fasta".to_string(),
+            dbtype: "nucl".to_string(),
+            title: Some(std::ffi::OsString::from("subjects")),
+            out: Some(name.as_os_str().to_os_string()),
+            blastdb_version: 5,
+            max_file_sz: std::ffi::OsString::from("1GB"),
+            metadata_output_prefix: None,
+            oid_masks: None,
+            logfile: None,
+            parse_seqids: false,
+            hash_index: false,
+            taxid: None,
+            taxid_map: None,
+            mask_data: None,
+            mask_id: None,
+            mask_desc: None,
+            gi_mask: false,
+            gi_mask_name: None,
+            randomize: false,
+        };
+        let now = crate::writedb::time::LocalTime {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 12,
+            minute: 0,
+            second: 0,
+            unix_seconds: 1_798_254_000,
+        };
+        let text = fasta("s", subjects);
+        let (mut log, mut messages) = (Vec::new(), Vec::new());
+        let status = crate::writedb::makeblastdb::run_with(
+            &args,
+            &ApplicationSettings::default(),
+            Some(&now),
+            crate::writedb::Platform::host(),
+            &mut text.as_bytes(),
+            &mut log,
+            &mut messages,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+        Target::Database(name.to_str().expect("a UTF-8 path").to_string())
+    }
+
+    /// `-db` with the same four records.
+    #[test]
+    fn a_database_search_cut_at_any_hit_gives_one_threads_report() {
+        let (queries, subjects) = queries_and_subjects();
+        let dir = crate::utils::test_dir::TempDir::unique("blastn-qgroup-cut");
+        let target = database(&dir, &subjects);
+        same_report_at_every_cut(&queries, &target, &["megablast", "blastn"], &CUTS);
+    }
+
+    /// A database of one subject longer than a chunk (`MAX_DBSEQ_LEN`, 5,000,000 letters), whose
+    /// two chunks are tasks of the pool: copies of the queries at the start of the first chunk and
+    /// in the second.
+    #[test]
+    fn a_long_subject_in_chunks_cut_at_any_hit_gives_one_threads_report() {
+        let mut seed = 0xD1B4_2078_0000_0B26u64;
+        let queries: Vec<Vec<u8>> = (0..8).map(|_| random_letters(&mut seed, 1_200)).collect();
+        let mut subject = copies(&mut seed, &queries);
+        let random = 5_000_500 - subject.len();
+        subject.extend(random_letters(&mut seed, random));
+        subject.extend(copies(&mut seed, &queries));
+        let dir = crate::utils::test_dir::TempDir::unique("blastn-qgroup-cut-long");
+        let target = database(&dir, &[subject]);
+        same_report_at_every_cut(&queries, &target, &["megablast"], &[BEFORE_SORT, 0, 7, 33]);
     }
 }

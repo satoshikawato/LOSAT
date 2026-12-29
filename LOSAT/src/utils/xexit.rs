@@ -81,6 +81,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::blast_engine::x_tb_range_print_summary();
     crate::algorithm::blastn::blast_engine::x_lut_drop_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_drop_print_summary();
+    crate::algorithm::blastx::preliminary::x_gapped_print_summary();
     crate::algorithm::blastp::x_bp_hit_bf_print_summary();
     crate::algorithm::blastp::x_bp_flat_print_summary();
     crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bplkpflat_print_summary();

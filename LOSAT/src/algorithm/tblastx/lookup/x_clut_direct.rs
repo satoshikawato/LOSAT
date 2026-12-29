@@ -3593,24 +3593,6 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
     debug_assert!(kept.is_ok());
 }
 
-// No NCBI counterpart: main-thread buffer sizing for two-phase build-ahead (`x_lookup_ahead.rs`)
-// so `hits` growth below `X_MAPPED_BYTES` stays on the main thread's heap rather than trapping
-// freed buffers in Rayon worker glibc arenas. Room only, as `x_room_on` (RG-X 3a R5, F3): the
-// build sizes the hits it fills, so no page is faulted here. Where the allocator refuses the room
-// (item X-wasmcell of line RG-X), the table keeps none and the build asks for it again: its own
-// refusal ends it out of memory (`x_room_on`, `x_finish_block_waves`).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: usize) {
-    if next_hits == 0 || table.hits.capacity() >= next_hits {
-        return;
-    }
-    table.hits = Vec::new();
-    table.hits = x_try_with_capacity(next_hits.saturating_add(next_hits / 4)).unwrap_or_default();
-}
-
 // No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.
 /// `vector`'s buffer taken for the pool (`vector` left empty), unless glibc maps a block of its
 /// capacity whatever its dynamic mmap threshold (more than its largest one,

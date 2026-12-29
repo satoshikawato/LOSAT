@@ -8427,6 +8427,242 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
     assert!(seen.is_empty());
 }
 
+// Line DBID item s7v: the `-subject` records of one weak id family where a report makes titles
+// (`FoundWriter::makes_titles`).
+mod pairs_with_an_untitled_record {
+    use super::*;
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{index_of_shown_records, SubjectFinds};
+    use crate::seqid::id_scope::IdScope;
+
+    const TITLED_PAIR: &str = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n";
+    const NAMED_PAIR: &str = ">gb|AB000001.1|LOCN a\nMKV\n>gb||LOCN b\nMKW\n";
+
+    /// BLASTP's resolution of the records `subjects` and the one batch `queries`: the refused
+    /// query, the refusal and whether it is of a made title.
+    fn refusal(
+        subjects: &str,
+        queries: &str,
+        writers: Vec<FoundWriter<'static>>,
+        finds: WrittenFinds,
+    ) -> Option<(Option<usize>, String, bool)> {
+        let scope = std::sync::Arc::new(IdScope::new());
+        let read = |config: ReaderConfig, fasta: &str| {
+            let config = config.with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+            source.set_id_scope(Some(scope.clone()));
+            read_all(&mut source, &mut |_| Ok(())).unwrap()
+        };
+        let subjects = read(ReaderConfig::subject("BLASTP", true, false), subjects);
+        let queries = read(ReaderConfig::query("BLASTP", true, false), queries);
+        let subjects: Vec<_> = subjects
+            .iter()
+            .map(|record| ParsedSubject::of_record(record.believed().unwrap(), &record.title))
+            .collect();
+        SubjectFinds::resolve(
+            &scope,
+            crate::seqid::relation::QueryFinds::Index(&index_of_shown_records(&queries)),
+            (queries.len()..queries.len(), &|_, _| true),
+            (0..).zip(&subjects),
+            &|item| queries.get(item).map(QueryRecordRef::of),
+            &FoundWriters {
+                program: Program::Blastp,
+                writers,
+                search_reads: SearchReads::None,
+                finds,
+                alone: false,
+                split: false,
+            },
+            "BLASTP",
+        )
+        .err()
+        .map(|refused| {
+            (
+                refused.query,
+                refused.error.to_string(),
+                makes_title(&refused),
+            )
+        })
+    }
+
+    /// Whether the refusal is of the formats that make titles alone.
+    fn makes_title(refused: &crate::blastinput::query_batch::RefusedFind) -> bool {
+        refused.formats == crate::blastinput::query_batch::RefusedFormats::MakingTitles
+    }
+
+    fn pairwise(subjects: &str, queries: &str) -> Option<(Option<usize>, String, bool)> {
+        let writers = vec![FoundWriter::Pairwise];
+        refusal(subjects, queries, writers, WrittenFinds::All)
+    }
+
+    #[test]
+    fn a_pair_is_refused_by_the_id_of_its_later_record() {
+        let rest =
+            "under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make \
+                    one and may then show one record in the other's place); this is not supported \
+                    by LOSAT's BLASTP";
+        for (subjects, what) in [
+            // An accession with and without a version.
+            (
+                ">gb|LOCUSV|\nMKV\n>gb|LOCUSV.1| b\nMKW\n",
+                Some("the accession of gb|LOCUSV.1| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n",
+                Some("the accession of gb|LOCUSV.1| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV|\nMKW\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV|\nMKW\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            // A name with and without an accession.
+            (
+                ">gb|AB000001.1|LOCN\nMKV\n>gb||LOCN b\nMKW\n",
+                Some("the name of gb||LOCN with and without an accession"),
+            ),
+            (
+                ">gb||LOCN a\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
+                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
+            ),
+            (
+                ">gb||LOCN\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
+                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
+            ),
+            // Three records: the untitled one with either of the others.
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>gb|LOCUSV.2|\nMKL\n",
+                Some("the accession of gb|LOCUSV.2| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2|\nMKW\n>gb|LOCUSV| c\nMKL\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            // Titled, `.` too; an untitled record outside the pair; two versions.
+            (TITLED_PAIR, None),
+            (NAMED_PAIR, None),
+            (">gb|LOCUSV| .\nMKV\n>gb|LOCUSV.1| b\nMKW\n", None),
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>lcl|s3\nMKL\n",
+                None,
+            ),
+            (">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV.2|\nMKW\n", None),
+        ] {
+            assert_eq!(
+                pairwise(subjects, ">q1\nMKV\n"),
+                what.map(|what| (
+                    None,
+                    format!("two subject records have {what} {rest}"),
+                    true
+                )),
+                "{subjects}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_untitled_query_of_a_pair_is_refused_at_the_query() {
+        let refused = |id: &str| {
+            format!(
+                "the query {id} has no title and is one sequence to NCBI BLAST+ with one of two \
+                 subject records that differ in a version or an accession under -parse_deflines \
+                 (NCBI BLAST+'s reports make a title and may then show one record in the other's \
+                 place); this is not supported by LOSAT's BLASTP"
+            )
+        };
+        for (subjects, queries, want) in [
+            (TITLED_PAIR, ">gb|LOCUSV|\nMKL\n", Some((0, "gb|LOCUSV|"))),
+            (
+                TITLED_PAIR,
+                ">gb|LOCUSV.1|\nMKL\n",
+                Some((0, "gb|LOCUSV.1|")),
+            ),
+            // Weakly: another version; the name of the pair with another accession.
+            (
+                TITLED_PAIR,
+                ">gb|LOCUSV.2|\nMKL\n",
+                Some((0, "gb|LOCUSV.2|")),
+            ),
+            (
+                NAMED_PAIR,
+                ">gb|AB000009.1|LOCN\nMKL\n",
+                Some((0, "gb|AB000009.1|LOCN")),
+            ),
+            // The earliest of them.
+            (
+                TITLED_PAIR,
+                ">q1\nMKL\n>gb|LOCUSV.1| t\nMKL\n>gb|LOCUSV|\nMKL\n>gb|LOCUSV.2|\nMKL\n",
+                Some((2, "gb|LOCUSV|")),
+            ),
+            (TITLED_PAIR, ">gb|LOCUSV| t\nMKL\n", None),
+            (TITLED_PAIR, ">gb|LOCUSW|\nMKL\n", None),
+            // No pair: one record; two versions.
+            (">gb|LOCUSV.1| a\nMKV\n", ">gb|LOCUSV|\nMKL\n", None),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2| b\nMKW\n",
+                ">gb|LOCUSV|\nMKL\n",
+                None,
+            ),
+        ] {
+            assert_eq!(
+                pairwise(subjects, queries),
+                want.map(|(query, id)| (Some(query), refused(id), true)),
+                "{subjects}{queries}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_earlier_query_is_refused_beside_a_refused_find() {
+        let subjects = format!("{NAMED_PAIR}>lcl|kco1 c\nMKL\n");
+        let query = |queries: &str| {
+            refusal(
+                &subjects,
+                queries,
+                vec![FoundWriter::Pairwise],
+                WrittenFinds::Refused,
+            )
+            .map(|(query, _, titles)| (query, titles))
+        };
+        // The pair's records do not find the query `gb|AB000001|`.
+        let untitled_first = query(">gb|AB000001|\nMKI\n>lcl|kco1 t\nMKI\n");
+        assert_eq!(untitled_first, Some((Some(0), true)));
+        let found_first = query(">lcl|kco1 t\nMKI\n>gb|AB000001|\nMKI\n");
+        assert_eq!(found_first, Some((Some(0), false)));
+    }
+
+    #[test]
+    fn only_the_reports_that_make_titles_refuse() {
+        let untitled = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n";
+        let refuses = |writers: Vec<FoundWriter<'static>>| {
+            refusal(untitled, ">q1\nMKV\n", writers, WrittenFinds::All).is_some()
+        };
+        let tables = [
+            FoundWriter::Table(None),
+            FoundWriter::Annots,
+            FoundWriter::SubjectArchive,
+            FoundWriter::Sam {
+                target_letters: true,
+            },
+        ];
+        assert!(!refuses(tables.to_vec()));
+        for writer in [
+            FoundWriter::Pairwise,
+            FoundWriter::Anchored,
+            FoundWriter::Xml,
+            FoundWriter::Structured,
+            FoundWriter::TaxReport,
+        ] {
+            assert!(refuses(vec![writer]), "{writer:?}");
+            assert!(refuses([&tables[..], &[writer]].concat()), "{writer:?}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 // A `-subject` record that the run's scope finds weakly as several queries, one skipped by

@@ -20,6 +20,7 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::common::database::ScanEnd;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
@@ -450,7 +451,7 @@ pub(super) fn pssm_prelim(
                 ) {
                     Ok(lengths) => lengths,
                     Err(overflow) => {
-                        subject_space_overflow.note(overflow);
+                        subject_space_overflow.note(s_idx, overflow);
                         return;
                     }
                 };
@@ -559,12 +560,17 @@ pub(super) fn pssm_prelim(
                         .update(list);
                 }
             }
-            Ok(())
+            Ok(ScanEnd::default())
         }
     };
-    searched?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A refusal of a sequence that NCBI's scan never read does not count (`ScanEnd`).
+    let end = searched?.stopped_at;
+    if let Some(end) = end {
+        subject_space_overflow.drop_from(end);
+    }
     subject_space_overflow.check()?;
-    window_past.check(args.program_name())
+    window_past.check(end, args.program_name())
 }
 
 /// The traceback of a PSSM search: mode 0's (`pssm_search::traceback0`), or the position-based

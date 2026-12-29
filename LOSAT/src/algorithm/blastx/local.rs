@@ -1027,7 +1027,7 @@ fn write_run(
                 search_subjects,
                 results,
                 search_options.gapped,
-                asks,
+                batch_scopes.at_loads(asks, queries, &query_scopes.borrow(), queries_before),
                 (&mut *diagnostics, archive, &mut |read, diagnostics| {
                     let refused = refusals.iter().map(|refusal| refusal.refused());
                     let formats = written_formats(resolved, refused);

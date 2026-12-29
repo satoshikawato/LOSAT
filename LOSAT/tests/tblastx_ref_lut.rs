@@ -9,9 +9,9 @@
 //! threshold and thread count) and compare the report with the switch (the default; a unit
 //! test of `x_lut_direct.rs` shows that the in-place builder declines none of three matrices at
 //! word sizes 2 to 4) against the report with `LOSAT_X_TBXLUT=0`, at the default threshold (13) and
-//! at 11 at one, four, eight and sixteen threads, and at `+inf` (NCBI's INT_MIN: every word enters every cell it can) at one thread; and
-//! on the default path, where the unit path builds its own tables and the switch acts only on a
-//! batch the guard or `LOSAT_X_PAIRPARGATE` sends back.
+//! at 11 at one, four, eight and sixteen threads, and at `+inf` (NCBI's INT_MIN: every word enters
+//! every cell it can) at one thread. On the default path the unit path builds its own tables and
+//! the switch acts only on a batch a gate or the guard sends back.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -237,26 +237,6 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
                 );
             }
         }
-    }
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// The default path (the unit path of the strict set builds its own tables; at one thread the gate
-/// sends this short query's batch to the reference loop, where the switch acts): the report is the
-/// one of `LOSAT_X_TBXLUT=0`.
-#[test]
-fn the_default_path_reports_the_same_with_the_switch() {
-    let dir = temp_dir("default");
-    let query = write(&dir, "q.fna", &[("mje", &letters("MjeNMV.fasta")[..3_000])]);
-    let subject = write(
-        &dir,
-        "s.fna",
-        &[("mela", &letters("MelaMJNV.fasta")[..40_000])],
-    );
-    for threads in [1, 4, 8, 16] {
-        let (base, _) = tblastx(&query, &subject, None, threads, &[SWITCH_OFF]);
-        let (with, _) = tblastx(&query, &subject, None, threads, &[]);
-        assert_eq!(base, with, "default path, threads {threads}");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

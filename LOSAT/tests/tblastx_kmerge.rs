@@ -36,9 +36,7 @@ const THREADS: [u32; 5] = [1, 2, 4, 8, 16];
 /// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
 /// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
 /// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing. `LOSAT_X_PAIRPARGATE=0` comes first (a test's own
-/// variables may set it again): the fixtures' query batches are short, so the gate, in the strict
-/// set, would send them to the reference frame loop, and these tests are about the unit path.
+/// one thread, and it selects nothing.
 fn losat(switches: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -46,7 +44,6 @@ fn losat(switches: &[(&str, &str)]) -> Command {
             command.env_remove(name);
         }
     }
-    command.env("LOSAT_X_PAIRPARGATE", "0");
     command.envs(switches.iter().copied());
     command
 }

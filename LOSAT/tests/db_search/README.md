@@ -4430,6 +4430,12 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   forms (the queries with one on the minus strand), `v_map_bq.fa` the queries of BLASTX, `v_map_tsp.fa` TBLASTN's
   records back-translated on the plus strand and `v_map_tq.fa` its queries. Probes in
   `blastdb-ids-20261021/R/ad158/s7v/f15/`.
+- `v_unt_q.fa` (rows `db.x7.s7.v.bp.unt.reject` and `.bx.unt.f5.reject`, line DBID item s7v, #2247, review 11): `qry`
+  (`v_q.fa`'s letters) and the untitled `gb|AAA00001|` with the same letters, searched with `BATCH_SIZE=1` against the
+  titled pair of `v_sn3.fa`. The second query is one sequence with a record of the pair, so LOSAT refuses it by name
+  after the first query's report. `v_unt_bq.fa` is BLASTX's form: `v_nq_bt.fa`'s letters, the second query only the 450
+  of part A (with all of them NCBI's own XML ends at that query with `CAnnotMapperException::eBadAlignment`). Probes in
+  `blastdb-ids-20261021/R/ad167/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

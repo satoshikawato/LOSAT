@@ -1232,7 +1232,7 @@ fn a_call_of_outfmt_13_and_a_table_refuses_a_joined_subject_whose_throw_ends_the
     let test =
         "a_call_of_outfmt_13_and_a_table_refuses_a_joined_subject_whose_throw_ends_the_tables_run";
     let vars = [("PRE_FETCH_SEQS_LIMIT", "0")];
-    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
     let directory = temp_path("d63pj_13_pident");

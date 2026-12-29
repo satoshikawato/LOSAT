@@ -1199,7 +1199,7 @@ fn test_blastp_fence_signed_caller_matches_pinned_ncbi() {
     }
 }
 
-/// A query context's block (`QueryContext::aa_seq`, what `build_query_workspace` borrows): the
+/// A query context's block (`QueryContext::aa_seq`, what `build_query_workspace` shares): the
 /// letters between two sentinel bytes.
 fn query_block(letters: &[u8]) -> SharedLetters {
     [&[0u8][..], letters, &[0u8][..]].concat().into()
@@ -1208,7 +1208,7 @@ fn query_block(letters: &[u8]) -> SharedLetters {
 /// The workspace points at the context's letters (NCBI's `s_GetQueryInfo`) and reads as the
 /// sequence data that a copy of the letters makes.
 #[test]
-fn test_query_workspace_borrows_the_context_letters() {
+fn test_query_workspace_shares_the_context_letters() {
     let letters = [1u8, 24, 21, 3, 12];
     let block = query_block(&letters);
     let workspace = build_query_workspace(&block, 5, 0, 100000.0, own_context(5, 0, 100000.0));

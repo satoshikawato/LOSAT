@@ -309,18 +309,21 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
-                    // whose Bioseq the scope finds as a query read that query's letters
-                    // (`XmlSubjects::found`), asked for each list of the `Hit`: a later list can
-                    // be another subject's (`hit_ranges`).
-                    let found_and_hsps = lists[range].iter().flat_map(|hsp_list| {
-                        let found = hsp_list
-                            .hsps
-                            .first()
-                            .and_then(|hsp| xml.subjects.found(q_idx, hsp.s_idx as usize));
-                        hsp_list.hsps.iter().map(move |hsp| (found, hsp))
+                    // Each HSP's `try` gets the Bioseq handle of its own Seq-align's subject: each
+                    // list of the `Hit` (one subject's HSPs, `hit_ranges`) starts with
+                    // `HspSink::subject` of that subject, and the rows of a sequence whose Bioseq
+                    // the scope finds as a query read that query's letters (`XmlSubjects::found`).
+                    let hsps_of_lists = lists[range].iter().flat_map(|hsp_list| {
+                        let own = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize);
+                        let found = own.and_then(|own| xml.subjects.found(q_idx, own));
+                        (hsp_list.hsps.iter().enumerate())
+                            .map(move |(place, hsp)| (place, found, hsp))
                     });
-                    for (found, hsp) in found_and_hsps {
+                    for (place, found, hsp) in hsps_of_lists {
+                        if place == 0 {
+                            let own = hsp.s_idx as usize;
+                            hsps.subject(xml.subjects.hsps_caught(Some(q_idx), s_idx, own));
+                        }
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,

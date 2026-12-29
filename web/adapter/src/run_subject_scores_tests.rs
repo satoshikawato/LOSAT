@@ -507,9 +507,8 @@ fn a_subject_whose_row_is_refused_has_nulls() {
 /// each has that row's values, those of NCBI BLAST+ 2.17.0 (`joined.blastn` of
 /// LOSAT/tests/fixtures/db_search/joined_rows.ncbi.txt), also where format 0 has a search of its
 /// own: `-num_descriptions` and `-num_alignments` give it a hit list size other than the tabular
-/// formats' (`search_groups`). The run writes its tabular streams. A run whose own format is 0
-/// writes the names and the letters of the two and is refused, as outfmt 5 is (manifest row
-/// db.id.blastn.joined.5.reject's `expect:`).
+/// formats' (`search_groups`). The run writes its tabular streams, and a run whose own format is 0
+/// its report.
 #[test]
 fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
     let query = "tests/seqid/fasta/qnucl.fa";
@@ -544,13 +543,9 @@ fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
             assert_eq!(hits, records, "{sizes:?}: stream {tabular}");
         }
         assert!(!streams[&STREAM_ARCHIVE].is_empty(), "{sizes:?}");
-        let error = database_run(&[&words("0")[..], sizes].concat(), query)
+        database_run(&[&words("0")[..], sizes].concat(), query)
             .0
-            .unwrap_err();
-        assert!(
-            error.contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
-            "{error}"
-        );
+            .unwrap();
     }
 }
 

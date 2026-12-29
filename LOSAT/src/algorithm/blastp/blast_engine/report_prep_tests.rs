@@ -431,6 +431,7 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
         )),
         ordinal: 0,
         written: None,
+        joined: Vec::new(),
     };
     let blk = crate::core::psi::KarlinBlk {
         lambda: 0.3,
@@ -491,12 +492,23 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
     ] {
         assert_eq!(kept_finds(&call, 1, None, no_batch), nothing, "{call:?}");
     }
+    // A joined subject of a carried `Hit` is asked by its own id (`CallReads::joined_found`).
+    let joined = [
+        carried("AB600001"),
+        HeldHit {
+            joined: vec![carried("XX000002"), carried("AB600001")],
+            ..carried("XX000001")
+        },
+    ];
+    let found = epilog_joined_finds(Some(&psi), &joined);
+    assert_eq!(found, std::collections::HashSet::from([(1, 1)]));
+    assert!(epilog_joined_finds(None, &joined).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTP's model joins two `-subject` records whose
 // Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
-// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+// the writer do: the ids alone decide (`db_subject::search_joins`), whether copies or not.
 #[test]
 fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
@@ -535,7 +547,6 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     hit_list.update(list(1, 1e-9));
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,

@@ -703,6 +703,8 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
                 masks: self.masks,
                 scratch: &mut *self.scratch,
                 hsps: 0,
+                hit_unloaded: hit.unloaded,
+                query_unloaded: self.query_unloaded,
                 unloaded: hit.unloaded || self.query_unloaded,
             };
             hsps(&mut HspSink::new(&mut writer))?;
@@ -747,15 +749,25 @@ struct Xml2Hsps<'a, E> {
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hsps: i32,
-    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
-    /// (`Xml2Hits::query_unloaded`): each `Hsp` is the `catch`'s
-    /// (`blast_xml::writer::write_caught_hsp`).
+    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`): each `Hsp` of that
+    /// subject is the `catch`'s (`blast_xml::writer::write_caught_hsp`).
+    hit_unloaded: bool,
+    /// The scope gets no Bioseq for the query (`Xml2Hits::query_unloaded`): every `Hsp` is the
+    /// `catch`'s, whatever its subject.
+    query_unloaded: bool,
+    /// The `Hsp`s that come next are the `catch`'s: those of the `Hit`'s subject where
+    /// `hit_unloaded`, those of another subject of the `Hit` as `HspSink::subject` says, and
+    /// every one where `query_unloaded`.
     unloaded: bool,
 }
 
 impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
     fn reads_alignment(&self) -> bool {
         !self.unloaded
+    }
+
+    fn subject(&mut self, caught: Option<bool>) {
+        self.unloaded = caught.unwrap_or(self.hit_unloaded) || self.query_unloaded;
     }
 
     fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {

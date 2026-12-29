@@ -1463,6 +1463,9 @@ impl Document {
                     }
                     let hit = XmlHit::of(names, slen);
                     sink.hit(&hit, |hsp_sink| {
+                        // The HSPs of a Seq-align of another `-subject` Bioseq than the first
+                        // read its own (`own`); every other HSP keeps the `Hit`'s state (no
+                        // `HspSink::subject`).
                         maker.write_group_hsps(
                             hsp_sink,
                             aligns,
@@ -2011,6 +2014,8 @@ fn write_held(
                 hit.unloaded = true;
             }
             sink.hit(&hit, |hsp_sink| {
+                // Each held HSP says itself whether it is written as caught (its `caught`
+                // flag); the writer keeps the `Hit`'s state (no `HspSink::subject`).
                 for owned in &data.hsps[h.hsps.clone()] {
                     if owned.caught {
                         hsp_sink.caught_hsp(&owned.as_xml_hsp(&data))?;

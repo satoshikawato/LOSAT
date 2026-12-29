@@ -826,9 +826,10 @@ impl XmlSubjects<'_> {
     }
 
     /// Whether the HSPs of subject `s_idx`, which follows the `Hit` of subject `first` in a hit
-    /// list, are shown in that `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
-    /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
-    /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
+    /// list (`hit_ranges`), are shown in that `Hit` (`db_subject::joins_in_hit`): `-subject` records
+    /// whose Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`)
+    /// match (`db_subject::joined_in_reports`), or database sequences whose Seq-align ids match,
+    /// copies of one record or not. NCBI's scope holds
     /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
     /// letters and the hit the names and length of the first record (probes of line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by
@@ -851,6 +852,22 @@ impl XmlSubjects<'_> {
             }
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+    /// Whether the HSPs of subject `own`, in the `Hit` of subject `shown` of the call's query
+    /// `q_idx` (`None` where the report finds no query, as `SubjectNameCache::hit`), are the
+    /// `catch`'s, for `HspSink::subject`: `db_subject::hsps_caught_in_hit` of the database's
+    /// subjects (`Some(false)` where the scope of `q_idx` finds a query for `own`, `found`: its
+    /// HSPs read that query's Bioseq, as its `Hit` does); `None` for a subject set's records,
+    /// each loaded, whose HSPs keep the `Hit`'s state.
+    pub fn hsps_caught(&self, q_idx: Option<usize>, shown: usize, own: usize) -> Option<bool> {
+        let XmlSubjects::Database { parsed, loads, .. } = self else {
+            return None;
+        };
+        let caught = crate::report::db_subject::hsps_caught_in_hit(parsed, loads, shown, own)?;
+        Some(caught && q_idx.is_none_or(|q_idx| self.found(q_idx, own).is_none()))
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487
@@ -859,8 +876,10 @@ impl XmlSubjects<'_> {
 /// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
 /// whose hits it shows (`joins(first, subject)`, `XmlSubjects::joins`; a list of the first subject
 /// goes on its `Hit`, as an id matches itself). NCBI compares each Seq-align's id with that of the
-/// `Hit`'s first one (`current_id`), not with the one before it, as outfmt 0 to 4 do: ids that
-/// match one id need not match each other (`gb|X|` matches `gb|X.1|` and `gb|X.2|`). `subject_of`
+/// `Hit`'s first one (`current_id`), not with the one before it, as outfmt 0 to 4 and the cut to
+/// `-max_target_seqs` do (`x_pairwise_par::hit_continues`, `common::database::pruned_kept`): ids that
+/// match one id need not match each other (`gb|X|` matches `gb|X.1|` and `gb|X.2|`). The tabular
+/// coverage counts the same ranges. `subject_of`
 /// gives the subject of a list, `None` for a list without HSPs, which shows nothing (it can lie
 /// inside a range).
 pub fn hit_ranges<T>(

@@ -133,7 +133,7 @@ pub(crate) struct TableReport<'a> {
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
     /// The subjects with parsed Seq-ids by subject index: which subjects one row shows, those whose
-    /// Seq-align ids match (`db_subject::read_joins`).
+    /// Seq-align ids match (`db_subject::rank_search_joins`).
     pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
 }
 
@@ -210,17 +210,12 @@ fn push_table(
     report: &TableReport<'_>,
     query_length: &impl Fn(usize) -> usize,
 ) {
-    // NCBI's join asks the two Seq-align ids alone, and a row's values read none of the subjects'
-    // records: matching ids are one row here also where outfmt 0 refuses the two
-    // (`common::database::check_joined_hits`), whose names and letters it would have to write.
-    let (joins, rejoins) = super::db_subject::read_joins(|s_idx: u32| {
-        report.parsed.get(s_idx as usize).and_then(Option::as_deref)
-    });
+    let joins = super::db_subject::rank_search_joins(report.parsed);
     let indexed: Vec<_> = query.iter().enumerate().collect();
     let Some(group) = QueryGroup::sorted(
         &indexed,
         &[],
-        (joins, rejoins),
+        joins,
         report.sort,
         (
             report.tblastx,

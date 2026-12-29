@@ -656,7 +656,6 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let sort = ReportSort { hits, hsps: None };
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 500,
@@ -713,7 +712,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
             count,
             q_idx,
             &hits,
-            (joins, joins),
+            joins,
         )
     };
     let none: fn(u32, u32) -> bool = |_, _| false;
@@ -751,7 +750,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
 
 // Review r4 of line WQA D63-sh1, L2: under a sort, a description line is titled by the subject of
 // its hit's first HSP (`QueryGroup::description_subject`; showdefline.cpp:1096-1127), which may be
-// another subject that the hit shows (one whose ids match, `QuerySections::joins` and `rejoins`),
+// another subject that the hit shows (one whose ids match, `QuerySections::joins`),
 // not the hit's subject. The refusals decided before a report ask that one model for every
 // program, TBLASTX's with its own sort (`tblastx::anchored::refuse_pairwise_reports`).
 #[test]
@@ -781,7 +780,7 @@ fn a_sorted_hit_s_described_subject_is_that_of_its_first_hsp_for_every_program()
                 500,
                 0,
                 &rows,
-                (joined, joined),
+                joined,
             )
         };
         // Unsorted, the hit's first HSP is its own subject's.
@@ -814,7 +813,6 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         let matching = |a: u32, b: u32| matches!((a, b), (0, 1 | 2) | (1 | 2, 0));
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions,
                 alignments,
@@ -923,7 +921,6 @@ fn the_model_of_the_reads_is_the_writers_group() {
                     for tblastx in [false, true] {
                         let reading = crate::report::pairwise::PairwiseReading {
                             sort: super::super::hit_sort::ReportSort { hits, hsps },
-                            joining_sorts: [None; 2],
                             shown: crate::report::db_subject::Shown {
                                 descriptions,
                                 alignments,
@@ -932,14 +929,13 @@ fn the_model_of_the_reads_is_the_writers_group() {
                         let model = QueryGroup::read_order(
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
-                            (joins, joins),
+                            joins,
                             SortReread::BY_SUBJECTS,
                             reading,
                             tblastx,
                             found_before,
                         );
-                        let writer =
-                            writer_reads(&rows, (joins, joins), reading, tblastx, found_before);
+                        let writer = writer_reads(&rows, joins, reading, tblastx, found_before);
                         assert_eq!(model, writer, "{reading:?} {found_before:?} {tblastx}");
                         // The subjects that the reads load are those the writer shows: a line that
                         // of its first HSP alone (NCBI's line loads the id of its first Seq-align,
@@ -1024,7 +1020,6 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
         let rows: Vec<PairwiseHit> = subjects.iter().map(|&own| hit(0, own, 100)).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort::default(),
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 0,
@@ -1575,7 +1570,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         QueryGroup::sorted(
             &query_hits,
             &[],
-            (joins, joins),
+            joins,
             sort,
             (
                 false,
@@ -1603,7 +1598,6 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments,
@@ -1615,7 +1609,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         QueryGroup::read_order(
             rows,
             scores,
-            (none, none),
+            none,
             SortReread::Read(ids),
             reading,
             false,
@@ -1646,16 +1640,16 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
     let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);
     assert_eq!(group_of(&other, joins_0_2).subject_order, vec![0, 2, 1]);
-    // No ids (a search): the subjects' `rejoins` decide.
+    // No ids (a search): the subjects' `joins` decide.
     assert_eq!(group_of(&[], |_, _| false).subject_order, vec![0, 2, 1]);
     assert_eq!(group_of(&[], joins_0_2).subject_order, vec![0, 1]);
-    // Subjects that the grouping before the sort does not join (two database sequences that are
-    // not copies of one record, whose Seq-align ids match: line WQA D63-sh1, DBID pv6) join in
-    // the reread after it.
+    // Subjects that do not follow each other before the sort (such as two database sequences
+    // that are not copies of one record, whose Seq-align ids match: DBID pv6) join in the reread
+    // after it.
     let rejoined = QueryGroup::sorted(
         &query_hits,
         &[],
-        (|_, _| false, joins_0_2),
+        joins_0_2,
         sort,
         (
             false,
@@ -1668,7 +1662,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let unsorted = QueryGroup::sorted(
         &query_hits,
         &[],
-        (joins_0_2, joins_0_2),
+        joins_0_2,
         Default::default(),
         (
             false,
@@ -1719,7 +1713,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     let group = QueryGroup::sorted(
         &query_hits,
         &[],
-        (none, none),
+        none,
         sort,
         (
             false,
@@ -1748,7 +1742,6 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!(groups, vec![vec![0], vec![2, 1]]);
     let reading = crate::report::pairwise::PairwiseReading {
         sort,
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 1,
@@ -1761,7 +1754,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         QueryGroup::read_order(
             rows,
             scores,
-            (none, none),
+            none,
             SortReread::Read(ids),
             reading,
             false,
@@ -1776,7 +1769,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     let search = QueryGroup::sorted(
         &query_hits,
         &[],
-        (none, none),
+        none,
         sort,
         (
             false,

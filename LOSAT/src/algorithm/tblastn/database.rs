@@ -498,7 +498,7 @@ impl TblastnDatabase {
         rows: SubjectFetch,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (joins_copies, ends_on_throw): (bool, bool),
+        (joins_matching_hits, ends_on_throw): (bool, bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         let lists = hitlists
             .iter()
@@ -519,7 +519,7 @@ impl TblastnDatabase {
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
                 reported.loads.merged(),
-                joins_copies,
+                joins_matching_hits,
                 ends_on_throw,
             ),
         };
@@ -1771,16 +1771,6 @@ fn parsed_shown(
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: formats.iter().any(|format| {
-                super::stage_e_report::is_structured_xml(format.outfmt)
-                    || super::tabular::tabular_spec(format.outfmt).is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Tblastn)
-                    })
-            }),
-        },
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -2012,7 +2002,7 @@ pub(super) fn after_throw(
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
 /// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
 /// a key, which joins the hit before as NCBI joins it before the sort and in the reread
-/// after it, `db_subject::read_joins`): the one model of those reads, for the loads of a
+/// after it, `db_subject::search_joins`): the one model of those reads, for the loads of a
 /// database's subjects and the reads of the `-subject` records
 /// (`tblastn_app::refuse_parsed_records`).
 pub(super) fn pairwise_read_order<'l, 'p>(
@@ -2025,7 +2015,7 @@ pub(super) fn pairwise_read_order<'l, 'p>(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         pairwise_hits(lists, length)?,
         |scores| *scores,
-        crate::report::db_subject::read_joins(&parsed),
+        crate::report::db_subject::search_joins(&parsed),
         crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
@@ -2071,8 +2061,8 @@ fn pairwise_hits<'l>(
 /// outfmt 0, the XML family and the tabular rows read them, the other reports the lengths alone).
 /// A reported sequence whose stored title LOSAT does not report as
 /// NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports `reading` do
-/// not write as NCBI (what they show, `parsed_shown`: `check_parsed`, and where they join hits
-/// `check_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
+/// not write as NCBI (what they show, `parsed_shown`: `check_parsed`; where only the prefetch
+/// reads a subject, a batch of `batches`, the query
 /// ranges of the batches of `hitlists`, whose prefetch is on reports it; what the reports load,
 /// the one model of `report_loads`, with `has_nullb`, after the loads of the calls before, whose
 /// loads nothing here records, `TaxdbRun::calls_before`). The packed subjects are read from the
@@ -2380,41 +2370,6 @@ pub(super) fn reported_subjects(
     } else {
         Vec::new()
     };
-    if shown.joined.any() && !parsed.is_empty() {
-        for (query, hitlist) in hitlists.iter().enumerate() {
-            let lists = || {
-                hitlist
-                    .lists()
-                    .iter()
-                    .filter(|list| !list.hsps.hsps.is_empty())
-            };
-            shared::check_joined_hits(
-                query,
-                (&loads, query, shown.joined),
-                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
-                |rank| {
-                    let ordinal = *ordinals.get(rank)?;
-                    let Some(ReportedHeader::Parsed(own)) = titles.get(&ordinal) else {
-                        return None;
-                    };
-                    Some(shared::ListedRecord {
-                        ordinal,
-                        own,
-                        written: parsed[rank].as_deref()?,
-                    })
-                },
-                (reading.pairwise, |reading| {
-                    pairwise_read_order(
-                        lists(),
-                        |rank| Ok(lengths[rank]),
-                        |rank| parsed.get(rank).and_then(Option::as_deref),
-                        reading,
-                    )
-                }),
-                (database.db.oid_map(), PROGRAM),
-            )?;
-        }
-    }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
     Ok(ReportedSubjects {
         ordinals,

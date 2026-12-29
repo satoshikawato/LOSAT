@@ -38,8 +38,8 @@ use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
-    filter, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp, XmlQuery,
-    XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
+    filter, hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit,
+    XmlHsp, XmlQuery, XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
 use crate::report::query_warnings::{messages_of, QueryRead, QueryWarnings};
@@ -429,19 +429,16 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             .as_deref()
             .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
         let written = document.query(&xml_run, &xml_query, &mut buf, |sink| {
-            let mut first = 0usize;
-            while first < query_hits.len() {
+            // The HSPs of each `Hit`: a subject's and those of the subjects that follow it whose
+            // Seq-align ids match its own (`hit_ranges`, the one owner of the first-id grouping;
+            // `XmlSubjects::joins`).
+            let ranges = hit_ranges(
+                query_hits,
+                |hsp| Some(hsp.hit.s_idx as usize),
+                |first, later| subjects.joins(first, later),
+            );
+            for std::ops::Range { start: first, end } in ranges {
                 let s_idx = query_hits[first].hit.s_idx;
-                // The subject's HSPs and those of the copies of one record that follow it
-                // (`XmlSubjects::joins` with the `Hit`'s first subject, as `hit_ranges`).
-                let mut end = first + 1;
-                while end < query_hits.len() {
-                    let next = query_hits[end].hit.s_idx;
-                    if s_idx != next && !subjects.joins(s_idx as usize, next as usize) {
-                        break;
-                    }
-                    end += 1;
-                }
                 let (subject, subject_record_length) =
                     cache.hit(Some(q_idx), s_idx as usize, program)?;
                 let hit = XmlHit::of(subject, subject_record_length);
@@ -456,18 +453,22 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                 })?;
                 sink.hit(&hit, |hsps| {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
-                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
-                    // whose Bioseq the scope finds as a query read that query's letters
-                    // (`XmlSubjects::found`), asked again where the `Hit` goes on with another
-                    // subject's HSPs (`XmlSubjects::joins`).
-                    let mut own = s_idx;
-                    let mut found = subjects.found(q_idx, own as usize);
+                    // The subject whose HSPs come next (`HspSink::subject`), and the query's Bioseq
+                    // that the scope finds for it (`XmlSubjects::found`), whose letters its rows
+                    // read.
+                    let mut own = None;
+                    let mut found = None;
                     for (index, hsp) in (first..end).zip(&query_hits[first..end]) {
-                        if hsp.hit.s_idx != own {
-                            own = hsp.hit.s_idx;
-                            found = subjects.found(q_idx, own as usize);
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                        // Each HSP's `try` gets the Bioseq handle of its own Seq-align's subject:
+                        // each run of one subject's HSPs in the `Hit` starts with
+                        // `HspSink::subject` of that subject.
+                        if own != Some(hsp.hit.s_idx) {
+                            own = Some(hsp.hit.s_idx);
+                            let own = hsp.hit.s_idx as usize;
+                            found = subjects.found(q_idx, own);
+                            hsps.subject(subjects.hsps_caught(Some(q_idx), s_idx as usize, own));
                         }
                         let identities = read_num_ident(
                             identities.map_or(hsp.hit.num_ident as i64, |identities| {
@@ -560,7 +561,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     Ok(())
                 })?;
-                first = end;
             }
             Ok(())
         });

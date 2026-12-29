@@ -1470,6 +1470,216 @@ fn hit_descriptions_follow_the_database_and_subject_rules() {
     assert!(json.contains("\"accession\": \"3\",\n                  \"title\": \"t\",\n                  \"taxid\": 9606"), "{json}");
 }
 
+/// The outfmt 15 document of a query of 220 letters (`run`'s, BLOSUM62's positives) with the one
+/// `Hit` `hit`, whose HSPs `hsps` writes, by the run's parameters `params`.
+fn joined_hit_15(
+    hit: &XmlHit<'_>,
+    params: Xml2Run,
+    hsps: impl FnOnce(&mut crate::report::blast_xml::writer::HspSink<'_>) -> anyhow::Result<()>,
+) -> String {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(Some(&matrix), "db/sprot");
+    let mut writer = Xml2Writer::new(Xml2Kind::Single15, params);
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"pdq",
+        len: 220,
+        stats: XmlStats::NONE,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let mut out = Vec::new();
+    writer
+        .query(&run, &query, &mut out, |sink| sink.hit(hit, hsps))
+        .unwrap();
+    writer.finish(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+// Line WQA D63-presort-join (probe p15, NCBI BLAST+ 2.17.0, `fix-d63/pj/p12probe`, rows a and b
+// of outfmt 15; blastxml2_format.cpp:131-153): each HSP's `try` reads the Bioseq of its own
+// Seq-align's subject, so in a `Hit` that shows two Bioseqs (`pdb|1AB1|A` and the blank chain
+// `pdb|1AB1|`) the HSPs of each are the `catch`'s by that subject's reads (`HspSink::subject`):
+// row a, the `Hit` of the subject whose Bioseq the scope does not get (its `HitDescr` of the id
+// alone, its length) with the caught HSP of that subject and the whole HSP of the joined subject
+// that loads; row b, the `Hit` of the subject that loads with its whole HSP and the caught HSP of
+// the joined subject whose load throws. `None` keeps the `Hit`'s state; a query that the scope
+// does not get (`Xml2Run::query_dropped`) keeps every HSP the `catch`'s.
+#[test]
+fn a_joined_subjects_hsps_are_the_catch_s_by_its_own_reads_in_15() {
+    use crate::report::blast_xml::records::UNNAMED;
+    use crate::report::blast_xml::HitTaxonomy;
+    use crate::report::db_subject::HitDescription;
+    let six_letters = crate::report::blast_xml::tests::six_letters;
+    let unknown = [HitDescription {
+        id: b"pdb|1AB1|A".to_vec(),
+        accession: Vec::new(),
+        title: None,
+        taxid: 0,
+        taxonomy: HitTaxonomy::Unnamed,
+    }];
+    let unloaded = XmlHit {
+        id: b"pdb|1AB1|A",
+        title: b"Unknown",
+        accession: b"Unknown",
+        len: 220,
+        taxid: 0,
+        taxonomy: UNNAMED,
+        descriptions: &unknown,
+        defline_thrown: true,
+        unloaded: true,
+        lookup_throws: None,
+    };
+    let row_a = joined_hit_15(&unloaded, params(Xml2Target::Database), |hsps| {
+        hsps.subject(None);
+        assert!(!hsps.reads_alignment());
+        hsps.hsp(&XmlHsp::unaligned(1190, 462.996, 3.87997e-173, 219))?;
+        hsps.subject(Some(false));
+        assert!(hsps.reads_alignment());
+        hsps.hsp(&six_letters(1130, 439.884, 4.9088e-164))
+    });
+    let expected_a = concat!(
+        "          \"hits\": [\n",
+        "            {\n",
+        "              \"num\": 1,\n",
+        "              \"description\": [\n",
+        "                {\n",
+        "                  \"id\": \"pdb|1AB1|A\"\n",
+        "                }\n",
+        "              ],\n",
+        "              \"len\": 220,\n",
+        "              \"hsps\": [\n",
+        "                {\n",
+        "                  \"num\": 1,\n",
+        "                  \"bit_score\": 462.996,\n",
+        "                  \"score\": 1190,\n",
+        "                  \"evalue\": 3.87997e-173,\n",
+        "                  \"identity\": 219,\n",
+        "                  \"query_from\": 0,\n",
+        "                  \"query_to\": 0,\n",
+        "                  \"hit_from\": 0,\n",
+        "                  \"hit_to\": 0,\n",
+        "                  \"qseq\": \"\",\n",
+        "                  \"hseq\": \"\"\n",
+        "                },\n",
+        "                {\n",
+        "                  \"num\": 2,\n",
+        "                  \"bit_score\": 439.884,\n",
+        "                  \"score\": 1130,\n",
+        "                  \"evalue\": 4.9088e-164,\n",
+        "                  \"identity\": 4,\n",
+        "                  \"positive\": 4,\n",
+        "                  \"query_from\": 1,\n",
+        "                  \"query_to\": 6,\n",
+        "                  \"hit_from\": 1,\n",
+        "                  \"hit_to\": 6,\n",
+        "                  \"align_len\": 6,\n",
+        "                  \"gaps\": 0,\n",
+        "                  \"qseq\": \"WCNYFW\",\n",
+        "                  \"hseq\": \"WENYCW\",\n",
+        "                  \"midline\": \"W NY W\"\n",
+        "                }\n",
+        "              ]\n",
+        "            }\n",
+        "          ]",
+    );
+    assert!(row_a.contains(expected_a), "{row_a}");
+    // Row b: the `Hit` of the subject that loads; the joined subject's HSP is caught by its own
+    // load, and the next subject's HSPs start from the `Hit`'s state again.
+    let blank = [HitDescription {
+        id: b"pdb|1AB1| ".to_vec(),
+        accession: b"1AB1".to_vec(),
+        title: Some(b"blank".to_vec()),
+        taxid: 0,
+        taxonomy: HitTaxonomy::Unnamed,
+    }];
+    let loaded = XmlHit {
+        id: b"pdb|1AB1| ",
+        title: b"blank",
+        accession: b"1AB1",
+        descriptions: &blank,
+        defline_thrown: false,
+        unloaded: false,
+        ..unloaded
+    };
+    let row_b = joined_hit_15(&loaded, params(Xml2Target::Database), |hsps| {
+        hsps.subject(None);
+        assert!(hsps.reads_alignment());
+        hsps.hsp(&six_letters(1190, 462.996, 3.87997e-173))?;
+        hsps.subject(Some(true));
+        assert!(!hsps.reads_alignment());
+        hsps.hsp(&XmlHsp::unaligned(1130, 439.884, 4.9088e-164, 212))?;
+        hsps.subject(None);
+        assert!(hsps.reads_alignment());
+        Ok(())
+    });
+    let expected_b = concat!(
+        "          \"hits\": [\n",
+        "            {\n",
+        "              \"num\": 1,\n",
+        "              \"description\": [\n",
+        "                {\n",
+        "                  \"id\": \"pdb|1AB1| \",\n",
+        "                  \"accession\": \"1AB1\",\n",
+        "                  \"title\": \"blank\"\n",
+        "                }\n",
+        "              ],\n",
+        "              \"len\": 220,\n",
+        "              \"hsps\": [\n",
+        "                {\n",
+        "                  \"num\": 1,\n",
+        "                  \"bit_score\": 462.996,\n",
+        "                  \"score\": 1190,\n",
+        "                  \"evalue\": 3.87997e-173,\n",
+        "                  \"identity\": 4,\n",
+        "                  \"positive\": 4,\n",
+        "                  \"query_from\": 1,\n",
+        "                  \"query_to\": 6,\n",
+        "                  \"hit_from\": 1,\n",
+        "                  \"hit_to\": 6,\n",
+        "                  \"align_len\": 6,\n",
+        "                  \"gaps\": 0,\n",
+        "                  \"qseq\": \"WCNYFW\",\n",
+        "                  \"hseq\": \"WENYCW\",\n",
+        "                  \"midline\": \"W NY W\"\n",
+        "                },\n",
+        "                {\n",
+        "                  \"num\": 2,\n",
+        "                  \"bit_score\": 439.884,\n",
+        "                  \"score\": 1130,\n",
+        "                  \"evalue\": 4.9088e-164,\n",
+        "                  \"identity\": 212,\n",
+        "                  \"query_from\": 0,\n",
+        "                  \"query_to\": 0,\n",
+        "                  \"hit_from\": 0,\n",
+        "                  \"hit_to\": 0,\n",
+        "                  \"qseq\": \"\",\n",
+        "                  \"hseq\": \"\"\n",
+        "                }\n",
+        "              ]\n",
+        "            }\n",
+        "          ]",
+    );
+    assert!(row_b.contains(expected_b), "{row_b}");
+    // A query that the scope does not get: the HSPs of every subject of the `Hit` are the
+    // `catch`'s, whatever their subject's reads.
+    let dropped = Xml2Run {
+        query_dropped: true,
+        ..params(Xml2Target::Database)
+    };
+    joined_hit_15(&loaded, dropped, |hsps| {
+        assert!(!hsps.reads_alignment());
+        hsps.subject(Some(false));
+        assert!(!hsps.reads_alignment());
+        hsps.subject(None);
+        assert!(!hsps.reads_alignment());
+        Ok(())
+    });
+}
+
 #[test]
 fn query_masking_lists_the_plus_regions_and_a_nucleotide_row_is_masked_in_lower_case() {
     let out = one_hsp(b"t", Xml2Target::Database, 0, Xml2Kind::Single16);

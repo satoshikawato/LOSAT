@@ -1119,13 +1119,19 @@ fn the_formats_say_what_loads_after_a_throw() {
             first_row_ends: false,
             keeps_scope: false,
             bioseq_mixed: false,
+            xml_hits: false,
+            joined_mixed: false,
         })
     );
     assert_eq!(of("6 qseqid evalue bitscore"), FormatThrow::Unread);
+    // Outfmt 13 ends the run at a `Hit` whose subject throws, as a table of the subject block
+    // does, but it is a BLAST JSON report: its `Hit` holds the joined subjects and its HSP loop
+    // catches each one's own throw (`xml_hits`), as 15's does.
     assert_eq!(
         of("13"),
         FormatThrow::Writes(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
@@ -1142,6 +1148,25 @@ fn the_formats_say_what_loads_after_a_throw() {
         assert_eq!(
             of(outfmt).run().map(|run| run.keeps_scope),
             Some(keeps),
+            "{outfmt}"
+        );
+    }
+    // The BLAST XML reports (outfmt 5, 13 to 16) group a `Hit`'s joined subjects and catch each
+    // one's throw at its HSPs (`RunThrow::xml_hits`); outfmt 13 and 14 too, though their run
+    // ends at a `Hit`'s throw as a table's does (`AfterThrow::EndsRun`).
+    for (outfmt, xml) in [
+        ("5", true),
+        ("13", true),
+        ("14", true),
+        ("15", true),
+        ("16", true),
+        ("6 qseqid slen", false),
+        ("6", false),
+        ("0", false),
+    ] {
+        assert_eq!(
+            of(outfmt).run().map(|run| run.xml_hits),
+            Some(xml),
             "{outfmt}"
         );
     }
@@ -1204,7 +1229,8 @@ fn the_formats_say_what_loads_after_a_throw() {
     }
     // Outfmt 5 loads after a throw what a table's rows load but its thrown `Hit`'s copies, which a
     // row of such a copy looks up itself; more than outfmt 13 to 16, which end there.
-    // The call takes outfmt 5's scope, kept for the run, for both.
+    // The call takes outfmt 5's scope, kept for the run, for both, and its `Hit`s, which hold the
+    // joined subjects (`xml_hits`).
     let sacc_rows = RunThrow {
         first_row_ends: true,
         ..RunThrow::every_row(AfterThrow::WritesRow)
@@ -1213,6 +1239,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["5", "6"]),
         Some(RunThrow {
             keeps_scope: true,
+            xml_hits: true,
             ..sacc_rows
         })
     );
@@ -1287,11 +1314,16 @@ fn the_formats_say_what_loads_after_a_throw() {
             "{mixed:?}"
         );
     }
-    // Runs that stop at the same place: two that end at the same rows, two whose runs go on.
+    // Runs that stop at the same place: two that end at the same rows, two whose runs go on;
+    // outfmt 13's HSPs catch the throw of a subject that joins an earlier subject's `Hit` and go
+    // on, where the table's row of it ends the run (`joined_mixed`, line WQA D63-presort-join
+    // checkpoint p22, Left 2).
     assert_eq!(
         after(&["13", "6 qseqid slen"]),
         Some(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
+            joined_mixed: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
@@ -1305,12 +1337,15 @@ fn the_formats_say_what_loads_after_a_throw() {
             first_row_ends: false,
             keeps_scope: false,
             bioseq_mixed: false,
+            xml_hits: false,
+            joined_mixed: false,
         })
     );
     assert_eq!(
         after(&["18", "5", "8"]),
         Some(RunThrow {
             keeps_scope: true,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );
@@ -1391,6 +1426,290 @@ fn each_hit_of_blast_xml_looks_its_own_subject_up() {
     assert!(parsed[1].fetched(false, HitLoad::Unread).is_ok());
 }
 
+// Line WQA D63-presort-join (checkpoint p5, open point (b); review r1 L2; probe p15, fix M1): a
+// database sequence that joins the `Hit` of an earlier one whose Seq-align id matches its own, no
+// copy of its record (`pdb|1ABC|` then `pdb|1ABC|A`), is looked up by its own id at its HSPs
+// (NCBI blastxml_format.cpp:142-165, blastxml2_format.cpp:131-153, `HitLoads::load_joined`): in
+// an XML report a lookup that throws there is caught by the HSP's own `catch` (its load throws,
+// `HitLoad::Throws`, no refusal) and the report goes on; a copy of its record in the `Hit` looks
+// the same Bioseq up and throws as it does. A table's row looks it up alone, as any other row,
+// only where the row reads the subject (`SubjectFetch`), whether or not a row of the first's
+// record reads that one: a table that reads the subject after its subject block (`nident`,
+// `AfterThrow::EndsRun`) ends the run at the throw of that row's lookup, as NCBI's does
+// (`RunThrow::xml_hits`).
+#[test]
+fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml_and_ends_a_tables_run() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = || {
+        Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ))
+    };
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws()),
+        sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![pdb(Some("A"))], 3).found_instead(throws()),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    assert!(!joins_as_copy(&parsed[0], &parsed[1]));
+    assert!(joins_as_copy(&parsed[1], &parsed[3]) && !joins_as_copy(&parsed[0], &parsed[3]));
+    let subject = |key: usize| parsed.get(key);
+    let xml = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1)]), (true, vec![Some(2)])],
+        subject,
+        |_, _| 0,
+    );
+    assert!(xml.loaded(0));
+    assert_eq!(xml.load(1), HitLoad::Throws);
+    assert!(xml.thrown(1).is_some() && !xml.stops_report(1) && !xml.loaded(1));
+    assert!(xml.loaded(2) && xml.reaches(1) && !xml.run_ended());
+    // Its HSPs are the `catch`'s by its own load (`hsps_caught_in_hit`, NCBI's row b of probe
+    // p15); those of the `Hit`'s first keep the `Hit`'s state.
+    let arcs: Vec<Option<std::sync::Arc<ParsedSubject>>> = parsed
+        .iter()
+        .map(|subject| Some(std::sync::Arc::new(subject.clone())))
+        .collect();
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml, 0, 1), Some(true));
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml, 0, 0), None);
+    // A joined subject whose Bioseq NCBI's scope does not get: its HSPs are the `catch`'s too.
+    let mut unserved = arcs.clone();
+    unserved.push(Some(std::sync::Arc::new(ParsedSubject::no_bioseq(pdb(
+        Some("B"),
+    )))));
+    assert_eq!(hsps_caught_in_hit(&unserved, &xml, 0, 4), Some(true));
+    // NCBI's row a of probe p15: the `Hit` of the subject whose lookup throws, and the HSPs of a
+    // joined subject that loads, written whole.
+    let thrown_first = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(1), Some(0)])],
+        subject,
+        |_, _| 0,
+    );
+    assert_eq!(hsps_caught_in_hit(&arcs, &thrown_first, 1, 0), Some(false));
+    assert_eq!(hsps_caught_in_hit(&arcs, &thrown_first, 1, 1), None);
+    // A copy of the joined subject's record after it in the `Hit`: no lookup of its own in the
+    // walk (one Bioseq), and its HSPs throw as the record's first's do.
+    let copies = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1), Some(3)])],
+        subject,
+        |_, _| 0,
+    );
+    assert!(copies.loaded(0));
+    assert_eq!(copies.load(1), HitLoad::Throws);
+    assert_eq!(copies.load(3), HitLoad::Throws);
+    assert!(copies.thrown(3).is_some() && !copies.stops_report(3) && !copies.loaded(3));
+    assert_eq!(hsps_caught_in_hit(&arcs, &copies, 0, 3), Some(true));
+    // The copy's HSPs read the Bioseq of a `Hit` of its record's first: that `Hit`'s state.
+    assert_eq!(hsps_caught_in_hit(&arcs, &copies, 1, 3), None);
+    // A table whose rows with identities alone read the subject (`nident` after its block).
+    let nident = Some(RunThrow {
+        after: AfterThrow::EndsRun,
+        rows: super::super::tabular::SubjectFetch::WithIdentities,
+        bioseq_after: AfterThrow::EndsRun,
+        bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
+        first_row_ends: false,
+        keeps_scope: false,
+        bioseq_mixed: false,
+        xml_hits: false,
+        joined_mixed: false,
+    });
+    let table = |identities: [usize; 2]| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            nident,
+            [(true, vec![Some(0), Some(1)])],
+            subject,
+            move |_, entry| identities[entry],
+        )
+    };
+    // The joined subject's row reads nothing of it: no lookup, nothing thrown.
+    let unread = table([5, 0]);
+    assert!(unread.loaded(0));
+    assert_eq!(unread.load(1), HitLoad::Unread);
+    assert!(unread.thrown(1).is_none() && !unread.run_ended());
+    // Its row reads it where the first's reads nothing: its own lookup throws, and the run ends
+    // there (NCBI's exception at that row; no refusal).
+    let read = table([0, 5]);
+    assert_eq!(read.load(1), HitLoad::Throws);
+    assert!(read.thrown(1).is_some() && read.stops_report(1) && read.run_ended());
+}
+
+// Line WQA D63-presort-join (probe p15, fix M1): the twin of the test before for XML2 and JSON
+// (outfmt 15 and 16, `AfterThrow::EndsReport`), where a `Hit`'s own throw ends its report: the HSP
+// of a joined subject catches its own lookup's throw (NCBI blastxml2_format.cpp:131-153), so its
+// load throws (`HitLoad::Throws`, no refusal), the report goes on to its next `Hit` and the run to
+// the next report.
+#[test]
+fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml2_and_the_report_goes_on() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![gb("AAA00004", 1)], 3),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    let subject = |key: usize| parsed.get(key);
+    let xml2 = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        [
+            (true, vec![Some(0), Some(1), Some(2)]),
+            (true, vec![Some(3)]),
+        ],
+        subject,
+        |_, _| 0,
+    );
+    assert!(xml2.loaded(0));
+    assert_eq!(xml2.load(1), HitLoad::Throws);
+    assert!(xml2.thrown(1).is_some() && !xml2.stops_report(1) && !xml2.loaded(1));
+    assert!(xml2.loaded(2) && xml2.loaded(3) && xml2.reaches(1) && !xml2.run_ended());
+    // Its HSPs are the `catch`'s (`hsps_caught_in_hit`); the `Hit`'s first's keep its state.
+    let arcs: Vec<Option<std::sync::Arc<ParsedSubject>>> = parsed
+        .iter()
+        .map(|subject| Some(std::sync::Arc::new(subject.clone())))
+        .collect();
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml2, 0, 1), Some(true));
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml2, 0, 0), None);
+}
+
+// Line WQA D63-presort-join (checkpoint p22 Left 2, p23): BLASTX's formats of one search take one
+// answer (`FormatThrow::of_outfmts`). Outfmt 13 or 14 and a table that reads the subject after
+// its subject block at its every row (`slen`) agree after a `Hit`'s own throw (each run ends
+// there), but end apart after the throw of a subject that joins an earlier subject's `Hit`: the
+// XML2 and JSON HSPs catch it and the report goes on (NCBI blastxml2_format.cpp:131-153), the
+// table's row of it ends the run. The call refuses that subject (`ThrowRefusal::Mixed`,
+// `RunThrow::joined_mixed`), not the `Hit`'s first; the XML formats alone catch it. Where only
+// the joined subject's Bioseq's build throws, the call refuses it where the formats end apart
+// after that throw (`RunThrow::bioseq_mixed`: BLASTX's `pident` reads the Bioseq at its every
+// row, `slen` never does).
+#[test]
+fn a_joined_subjects_throw_is_refused_where_the_formats_end_apart_after_it() {
+    use crate::blastinput::app::Program;
+    let formats = |outfmts: &[&str]| {
+        FormatThrow::of_outfmts(
+            outfmts.iter().copied(),
+            Program::Blastx,
+            RequestKind::Blastx,
+            false,
+        )
+    };
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    assert!(!joins_as_copy(&parsed[0], &parsed[1]));
+    let subject = |key: usize| parsed.get(key);
+    let walk = |run: FormatThrow| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            run,
+            [(true, vec![Some(0), Some(1), Some(2)])],
+            subject,
+            |_, _| 1,
+        )
+    };
+    for outfmts in [
+        &["13", "6 qseqid slen"][..],
+        &["6 qseqid slen", "14"],
+        &["13", "14", "6 qseqid slen"],
+    ] {
+        let run = formats(outfmts);
+        assert!(
+            matches!(run, FormatThrow::Writes(_)),
+            "{outfmts:?}: {run:?}"
+        );
+        let loads = walk(run);
+        assert!(loads.loaded(0), "{outfmts:?}");
+        assert_eq!(
+            loads.load(1),
+            HitLoad::Refused(ThrowRefusal::Mixed),
+            "{outfmts:?}"
+        );
+        let error = parsed[1].fetched(false, loads.load(1)).unwrap_err();
+        assert!(error.contains(ThrowRefusal::Mixed.words()), "{error}");
+        assert!(loads.thrown(1).is_none(), "{outfmts:?}");
+    }
+    for outfmts in [&["13", "14"][..], &["13"]] {
+        let loads = walk(formats(outfmts));
+        assert!(loads.loaded(0), "{outfmts:?}");
+        assert_eq!(loads.load(1), HitLoad::Throws, "{outfmts:?}");
+        assert!(
+            loads.thrown(1).is_some() && !loads.run_ended(),
+            "{outfmts:?}"
+        );
+    }
+    // The joined subject's Bioseq's build alone throws (pdbblankb's dual record after the blank
+    // record `pdb|1AB1|`).
+    let dual: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb_id("1AB1", None, None)], 0),
+        sequence(
+            vec![
+                pdb_id("1AB1", Some(321), None),
+                pdb_id("1AB1", Some(65), None),
+            ],
+            1,
+        ),
+    ];
+    assert!(joins_in_hit(&dual[0], &dual[1]) && !joins_as_copy(&dual[0], &dual[1]));
+    assert!(dual[1].bioseq_load_throws() && !dual[0].bioseq_load_throws());
+    let bioseq = |outfmts: &[&str]| {
+        let run = formats(outfmts);
+        assert!(
+            matches!(run, FormatThrow::Writes(_)),
+            "{outfmts:?}: {run:?}"
+        );
+        HitLoads::of(
+            LoadsBefore::none(),
+            run,
+            [(true, vec![Some(0), Some(1)])],
+            |key: usize| dual.get(key),
+            |_, _| 1,
+        )
+        .load(1)
+    };
+    assert!(matches!(
+        formats(&["13", "6 qseqid pident"]),
+        FormatThrow::Writes(RunThrow {
+            bioseq_mixed: true,
+            ..
+        })
+    ));
+    assert_eq!(
+        bioseq(&["13", "6 qseqid pident"]),
+        HitLoad::Refused(ThrowRefusal::Mixed)
+    );
+    assert_eq!(bioseq(&["13", "6 qseqid slen"]), HitLoad::Throws);
+    assert_eq!(bioseq(&["13"]), HitLoad::Throws);
+}
+
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`
 // alone reads the subject (`SubjectFetch::WithIdentities`), a throwing subject whose rows have
 // no identities reads nothing (its rows print the 0 of `x_ResetFields` and the run goes on);
@@ -1422,6 +1741,8 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
         first_row_ends: false,
         keeps_scope: false,
         bioseq_mixed: false,
+        xml_hits: false,
+        joined_mixed: false,
     });
     // The identities of each report's entries: 1's rows have none, 3's have some.
     let identities = |report: usize, entry: usize| [[5, 0, 7], [2, 4, 0]][report][entry];
@@ -1786,6 +2107,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
         subject: Some(std::sync::Arc::new(parsed[key].clone())),
         ordinal: key as u32,
         written: None,
+        joined: Vec::new(),
     };
     let next = CallReads {
         held: true,
@@ -2104,6 +2426,7 @@ fn handed_on(subject: &ParsedSubject, ordinal: u32) -> crate::report::db_subject
         subject: Some(std::sync::Arc::new(subject.clone())),
         ordinal,
         written: None,
+        joined: Vec::new(),
     }
 }
 
@@ -2142,6 +2465,190 @@ fn held_call_loads(
             NO_HOLDER_LINES,
         ),
     )
+}
+
+// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast2.*.msa.*`): a `Hit` of a held report
+// that a call hands on keeps its joined subjects that are Bioseqs of their own (not a copy of the
+// joined one's record, 3), and the call that makes the report loads each after the `Hit`'s first,
+// by its own Seq-align id: a lookup that throws there is its own answer, which leaves the `Hit`'s
+// and the report as they are; where the first's throw fails the report, none loads.
+#[test]
+fn a_hit_handed_on_loads_its_joined_subjects_where_its_report_is_made() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = || {
+        Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ))
+    };
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws()),
+        sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![pdb(Some("A"))], 3).found_instead(throws()),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    assert_eq!(own_bioseqs((0, &[0, 1, 3, 2]), &subject), [1, 2]);
+    assert!(own_bioseqs((1, &[1, 3]), &subject).is_empty());
+    let later = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        [(
+            ReportRead {
+                one_by_one: true,
+                batch: Some(0),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(0), Some(1), Some(3), Some(2)]),
+        )],
+        subject,
+        |_, _| 0,
+        (
+            &CallReads {
+                held: true,
+                later: true,
+                ..CallReads::default()
+            },
+            NO_HOLDER_LINES,
+        ),
+    );
+    assert_eq!(later.held_out(), [HeldKey::Key(0), HeldKey::Key(2)]);
+    assert_eq!(later.held_out_joined(0), [1]);
+    assert!(later.held_out_joined(1).is_empty());
+    assert_eq!(later.load(1), HitLoad::Throws);
+    // The call that makes the report.
+    let handed = |first: usize, joined: usize| HeldHit {
+        joined: vec![handed_on(&parsed[joined], joined as u32)],
+        ..handed_on(&parsed[first], first as u32)
+    };
+    let made = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(0, 1)]));
+    assert_eq!(made.carried(0), HitLoad::Loaded);
+    assert_eq!(made.carried_joined(0), [HitLoad::Throws]);
+    assert!(made.held_failure().is_none());
+    let failed = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(1, 0)]));
+    assert_eq!(failed.carried(0), HitLoad::Throws);
+    assert!(failed.held_failure().is_some() && failed.carried_joined(0).is_empty());
+}
+
+// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast.qjoin.*`): the HSPs of a held `Hit`
+// look each joined subject up by its own Seq-align id. Where the scope finds the `Hit`'s first (0)
+// as a query and not the joined one (1, whose lookup throws), the joined one loads and throws;
+// where the scope finds the joined one, nothing of it loads and nothing throws, whatever the first
+// does. For a call's own `Hit` at the epilog, handed on in the batch's scope and handed on after
+// the batch's drop, and for a carried `Hit` where its report is made or handed on.
+#[test]
+fn a_held_hits_joined_subject_loads_unless_the_scope_finds_it_itself() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+    ];
+    let walk = |keys: &[usize], call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(0),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(keys.iter().copied().map(Some).collect()),
+            )],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        ..CallReads::default()
+    };
+    // The call's own `Hit` [0, 1], with the subjects `found` that the making's scope finds.
+    let epilog = |found: &[usize]| CallReads {
+        epilog: true,
+        held_found: found.iter().map(|&key| (1, HeldKey::Key(key))).collect(),
+        ..held.clone()
+    };
+    let kept = |found: &[usize]| CallReads {
+        later: true,
+        found: found.iter().map(|&key| (0, key)).collect(),
+        ..held.clone()
+    };
+    let dropped = |found: &[usize]| CallReads {
+        later: true,
+        dropped: true,
+        later_found: found.iter().map(|&key| HeldKey::Key(key)).collect(),
+        ..held.clone()
+    };
+    let makings: [(&str, &dyn Fn(&[usize]) -> CallReads); 3] =
+        [("epilog", &epilog), ("kept", &kept), ("dropped", &dropped)];
+    for (name, making) in makings {
+        let first = walk(&[0, 1], &making(&[0]));
+        assert_eq!(first.load(1), HitLoad::Throws, "{name}: first found");
+        assert_ne!(first.load(0), HitLoad::Throws, "{name}: first found");
+        for found in [&[1][..], &[0, 1]] {
+            let loads = walk(&[0, 1], &making(found));
+            assert_ne!(loads.load(1), HitLoad::Throws, "{name}: {found:?} found");
+            assert!(loads.thrown(1).is_none(), "{name}: {found:?} found");
+        }
+    }
+    for making in [&epilog as &dyn Fn(&[usize]) -> CallReads, &dropped] {
+        let loads = walk(&[0, 1], &making(&[1]));
+        assert_eq!(loads.load(0), HitLoad::Loaded);
+        assert_eq!(loads.load(1), HitLoad::Unread);
+        assert_eq!(walk(&[0, 1], &making(&[0])).load(0), HitLoad::Unread);
+    }
+    // The carried `Hit` 0 with its joined subject 1: made at the arrival of report 0, or handed on
+    // again where that report joins the held one.
+    let carried = || CallReads {
+        held_in: vec![HeldHit {
+            joined: vec![handed_on(&parsed[1], 1)],
+            ..handed_on(&parsed[0], 0)
+        }],
+        ..held.clone()
+    };
+    let made = CallReads {
+        epilog: true,
+        held_found: [(0, HeldKey::Carried(0))].into(),
+        ..carried()
+    };
+    let handed = CallReads {
+        later: true,
+        joins: vec![true],
+        later_found: [HeldKey::Carried(0)].into(),
+        ..carried()
+    };
+    for call in [made, handed] {
+        let loads = walk(&[2], &call);
+        assert_eq!(loads.carried_joined(0), [HitLoad::Throws], "{call:?}");
+        assert!(loads.held_failure().is_none());
+        let found = CallReads {
+            joined_found: [(0, 0)].into(),
+            ..call
+        };
+        let loads = walk(&[2], &found);
+        assert_eq!(loads.carried_joined(0), [HitLoad::Unread], "{found:?}");
+    }
+    let first_loads = CallReads {
+        epilog: true,
+        joined_found: [(0, 0)].into(),
+        ..carried()
+    };
+    let loads = walk(&[2], &first_loads);
+    assert_eq!(loads.carried(0), HitLoad::Loaded);
+    assert_eq!(loads.carried_joined(0), [HitLoad::Unread]);
 }
 
 // Line PS, PS15b-5 (review r5-2, F2): X (`gb|UU000001.1|`) was a `Hit` of the query before, handed
@@ -2758,6 +3265,7 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         subject: Some(std::sync::Arc::new(x.clone())),
         ordinal: 2,
         written,
+        joined: Vec::new(),
     };
     let at_h = shown_at(0, ShownBy::Holder, 1);
     // The holder whose record the call wrote, by the same line.
@@ -2910,10 +3418,12 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
             ..RunThrow::every_row(AfterThrow::EndsReport)
         })
     );
+    // (The outfmt 13 search's own answer: a BLAST JSON report's, `xml_hits`.)
     assert_eq!(
         search(&["13"], &["6 qseqid slen"]),
         FormatThrow::Writes(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
@@ -3592,11 +4102,12 @@ fn rank_joins_as_copy(
 }
 
 // Line DBID N3: the copies of one record in the databases of an alias (three of r1, two of
-// r3, the b ones with taxid 9606 in pjoin_abt) are joined; r6 (r1's letters under another id)
+// r3, the b ones with taxid 9606 in pjoin_abt) are copies; r6 (r1's letters under another id)
 // and a Seq-align id that matches another one's without being its copy (pfound_v5's
-// gb|DDD00004| and gb|DDD00004.1|, pdb|2XYZ| and pdb|2XYZ|AA) are not.
+// gb|DDD00004| and gb|DDD00004.1|, pdb|2XYZ| and pdb|2XYZ|AA) are not, and the latter join one
+// hit all the same (line WQA D63-presort-join).
 #[test]
-fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
+fn copies_of_one_record_are_copies_and_other_matching_ids_join_as_well() {
     let open = |name: &str| {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/db_search/ids")
@@ -3625,6 +4136,10 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
                 !joins_as_copy(&s[earlier], &s[later]),
                 "{name} {earlier} {later}"
             );
+            assert!(
+                !joins_in_hit(&s[earlier], &s[later]),
+                "{name} {earlier} {later}"
+            );
         }
     }
     let s = open("pfound_v5");
@@ -3639,6 +4154,10 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
             "{prefix}"
         );
         assert!(!joins_as_copy(pair[0], pair[1]), "{prefix}");
+        // No copies, yet one hit, as NCBI shows them (line WQA D63-presort-join): the join is
+        // the Seq-align ids' `Match`, the copy test only tells one Bioseq from two.
+        assert!(joins_in_hit(pair[0], pair[1]), "{prefix}");
+        assert!(joins_in_hit(pair[1], pair[0]), "{prefix}");
     }
     let parsed: Vec<Option<std::sync::Arc<ParsedSubject>>> = open("pjoin_abc")
         .into_iter()
@@ -4262,7 +4781,6 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             parsed.iter().map(ParsedSubject::lookup_throws).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps: None },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 0,
                 alignments,
@@ -4271,7 +4789,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            (|_, _| false, |_, _| false),
+            |_, _| false,
             crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -4284,7 +4802,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
+        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();
@@ -4378,81 +4896,6 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         assert!(!other.is_pairwise());
         assert_eq!(other.alignment_end([0], |_| true, |_| false), None);
     }
-}
-
-// NCBI BLAST+ 2.17.0: the pairwise report whose load ends the run has written its description lines
-// (with `-html`, those before the one that threw) and no alignment.
-#[test]
-fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
-    let throws = Some(FoundInstead::Failed(LookupFailure::ncbi(
-        crate::seqdb::tax_files::NO_ACCESSION_INFO,
-    )));
-    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
-    // 2 throws.
-    let parsed = [
-        plain("AAA00001"),
-        plain("AAA00002"),
-        plain("AAA00003").found_instead(throws),
-        plain("AAA00004"),
-    ];
-    let report = |hits: &[usize], described: &[usize]| {
-        ReportKeys::Pairwise(PairwiseReads {
-            hits: hits.iter().map(|&key| vec![key]).collect(),
-            described: described.iter().map(|&hit| (hit, 0)).collect(),
-            aligned: hits.len(),
-        })
-    };
-    let loads_of = |after, reports: [ReportKeys; 3], several_results| {
-        HitLoads::of_call(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(after)),
-            reports.map(|keys| (true, keys)),
-            |key| parsed.get(key),
-            |_, _| 0,
-            (
-                &CallReads {
-                    several_results,
-                    ..Default::default()
-                },
-                NO_HOLDER_LINES,
-            ),
-        )
-    };
-    let loads = |after, ending, several_results| {
-        let reports = [report(&[0], &[0]), ending, report(&[3], &[0])];
-        loads_of(after, reports, several_results)
-    };
-    let every = usize::MAX;
-    let joining = |loads: &HitLoads| [0, 1, 2].map(|report| loads.joining_hits(report));
-    let pairwise = |html| AfterThrow::SkipsAlignment { html };
-    let anchored = |html| AfterThrow::EndsAtAlignment { html };
-    for (after, hits, described, lines) in [
-        (pairwise(false), &[2, 0, 1][..], &[0, 1, 2][..], 3),
-        (pairwise(false), &[2, 0, 1], &[0], 1),
-        (pairwise(false), &[2, 0, 1], &[], 0),
-        (anchored(false), &[0, 1, 2], &[0, 1], 2),
-        // The line of the second hit throws, then that of the first.
-        (pairwise(true), &[0, 2, 1], &[0, 1, 2], 1),
-        (anchored(true), &[2, 0, 1], &[0, 1, 2], 0),
-        // Without a line that throws, the end is the alignment's.
-        (pairwise(true), &[2, 0, 1], &[], 0),
-        // psiblast's two-part table: the lines are up to the third hit.
-        (anchored(false), &[0, 2, 1, 3], &[2, 0], 3),
-    ] {
-        let ended = loads(after, report(hits, described), false);
-        let what = format!("{after:?} {hits:?} {described:?}");
-        assert_eq!(joining(&ended), [every, lines, 0], "{what}");
-        assert_eq!(joining(&ended.renamed(Some)), [every, lines, 0], "{what}");
-        // Several results of the query: the lines do not tell the hits.
-        let several = loads(after, report(hits, described), true);
-        assert_eq!(joining(&several), [every, every, 0], "{what}");
-    }
-    // A run that goes on, and the end in another writer's report.
-    let goes_on = loads(pairwise(false), report(&[0, 2], &[0, 1]), false);
-    assert_eq!(joining(&goes_on), [every; 3]);
-    let entries = [vec![Some(0)], vec![Some(2), Some(0)], vec![Some(3)]].map(ReportKeys::Entries);
-    let ended = loads_of(AfterThrow::EndsRun, entries, false);
-    assert_eq!(joining(&ended), [every, every, 0]);
 }
 
 // DBID pfoff-3: the description lines load each shown subject in order (one that throws
@@ -7166,6 +7609,7 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
         subject: key.map(|key| std::sync::Arc::new(subjects[key].clone())),
         ordinal: key.map_or(9, |key| key as u32),
         written: None,
+        joined: Vec::new(),
     };
     let held_in = vec![carried(Some(2)), carried(Some(1)), carried(None)];
     let loads = placed_held_walk(&subjects, &[(0, &[])], (held_in, vec![true]));
@@ -9496,7 +9940,7 @@ fn the_display_lookup_of_an_empty_handles_own_record_names_no_other_sequence() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
 // Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
 // the reports that read the Bioseq, whatever they write and however a pairwise report sorts the
-// hits (the check of the query's hits refuses the join, `common::database::check_joined_hits`);
+// hits;
 // another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
 #[test]
 fn an_empty_handle_of_another_sequence_is_no_refusal_of_the_reports_that_read_it() {
@@ -11698,8 +12142,8 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let refused = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1]).unwrap_err();
-    // LOSAT's refusal of the refuse_joined_hits family, which BLASTX's reports pass on as such, not
-    // as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
+    // LOSAT's refusal of a reported subject with parsed Seq-ids (`ParsedRefusal`), which BLASTX's
+    // reports pass on as such, not as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
     assert!(refused.is::<crate::algorithm::common::database::ParsedRefusal>());
     let error = refused.to_string();
     assert!(error.contains("PRE_FETCH_SEQS_LIMIT"), "{error}");
@@ -13870,7 +14314,6 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
     use crate::report::pairwise::PairwiseReading;
     let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
         sort: ReportSort { hits, hsps },
-        joining_sorts: [None; 2],
         shown: Shown {
             descriptions: 500,
             alignments: 250,
@@ -14020,18 +14463,17 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 hits: Some(hits),
                 hsps: None,
             },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 500,
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
+        let model = |joins: &dyn Fn(u32, u32) -> bool| {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    (joins, rejoins),
+                    joins,
                     crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
                     reading,
                     false,
@@ -14042,7 +14484,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             .iter()
             .collect::<Vec<_>>()
         };
-        let reads = model(&in_hit.0, &in_hit.1);
+        let reads = model(&in_hit);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
@@ -14057,7 +14499,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
         assert_eq!(reads, expected, "-sorthits {hits}");
         if hits == 3 {
-            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
+            assert_eq!(model(&as_copy), [1, 2, 0]);
         }
     }
 }

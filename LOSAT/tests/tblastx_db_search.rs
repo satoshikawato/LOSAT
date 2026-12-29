@@ -565,12 +565,15 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         ("nucl_v5", "0", &messages[..], "none", 0),
         ("nucl_v5", "7", &refused[..], "none", 1),
         ("njoined", "6", &batches[..], "none", 0),
-        ("njoined", "0", &batches[..], "none", 1),
+        // Two sequences whose Seq-ids match, next to each other in the hit list: outfmt 0 to 4
+        // join them into one hit as NCBI does (line WQA D63-presort-join; the rows
+        // db.d63pj.tblastx.njoined.q25.f0 and .f2 hold NCBI's bytes of these runs).
+        ("njoined", "0", &batches[..], "none", 0),
         ("nrefuse_v5", "6", &batches[..], "none", 1),
         // Formats 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1).
         ("nucl_v5", "1", &batches[..], "none", 0),
         ("nucl_v4", "4", &batches[..], "none", 0),
-        ("njoined", "2", &batches[..], "none", 1),
+        ("njoined", "2", &batches[..], "none", 0),
         ("nucl_v5", "5", &batches[..], "format", 0),
         (
             "nucl_v5",

@@ -1163,12 +1163,10 @@ fn run_inner(
 pub(super) struct ReportedAsks {
     tabular: bool,
     tabular_reads: bool,
-    /// How the pairwise reports read each query's subjects: the first one's reading, with the
-    /// sort of a later one that reads another (`PairwiseReading::with_later`).
+    /// How the pairwise reports read each query's subjects: the first one's reading.
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,
-    joined: crate::algorithm::common::database::JoinedHits,
     taxonomy: bool,
     /// Whether a report takes every list of a query (the organism report), past the formatter's
     /// cut too (`ResolvedOptions::shown_lists`).
@@ -1273,14 +1271,6 @@ impl ReportedAsks {
             pairwise: options.pairwise_reading(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
-            joined: crate::algorithm::common::database::JoinedHits {
-                by_previous: matches!(options.outfmt, 0..=4),
-                by_first: matches!(options.outfmt, 5 | 13..=16)
-                    || options.tabular.is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Blastx)
-                    }),
-            },
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             every_list: options.outfmt == 18,
@@ -1418,15 +1408,9 @@ impl ReportedAsks {
         Self {
             tabular: self.tabular || other.tabular,
             tabular_reads: self.tabular_reads || other.tabular_reads,
-            pairwise: match (self.pairwise, other.pairwise) {
-                (Some(first), Some(later)) => Some(
-                    crate::report::pairwise::PairwiseReading::with_later(first, later),
-                ),
-                (first, later) => first.or(later),
-            },
+            pairwise: self.pairwise.or(other.pairwise),
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
-            joined: self.joined.or(other.joined),
             taxonomy: self.taxonomy || other.taxonomy,
             every_list: self.every_list || other.every_list,
             words: self.words.or(other.words),
@@ -2075,7 +2059,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         asks.pairwise.is_some(),
         asks.structured,
         asks.taxids,
-        asks.joined,
         asks.taxonomy,
         asks.words,
         asks.prefetched && !loads_prefetch.loads_one_by_one(),
@@ -2263,7 +2246,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer
             // reads them.
             let pairwise = options.pairwise_reading();
-            let joins_copies = first_report.is_some_and(ReportFormat::joins_adjacent_copies);
+            let joins_matching_hits = first_report.is_some_and(ReportFormat::joins_matching_hits);
             let ends_on_throw = throw.ends_on_throw();
             reported.fetch_by_query(
                 database,
@@ -2276,7 +2259,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 (
                     options.shown_lists(),
                     options.outfmt == 18,
-                    joins_copies,
+                    joins_matching_hits,
                     ends_on_throw,
                 ),
             )?;

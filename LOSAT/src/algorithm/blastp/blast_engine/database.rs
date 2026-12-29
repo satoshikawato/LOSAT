@@ -475,47 +475,63 @@ impl BlastpDatabase {
                         )
                     })?;
                     records.push(record);
-                    continue;
                 }
                 // The call's own `Hit`s are checked with its reports
                 // (`ListedTitles::check_parsed_reports`).
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {
                     continue;
                 };
-                let load = loads.carried(place);
+                // The `Hit`'s load, then those of its joined subjects at its HSPs (none where they
+                // load nothing, `HitLoads::carried_joined`), each checked alike, but those that
+                // the scope finds as a query (`HitLoad::Unread`), which load nothing.
                 let hit = &held_in[place];
-                let Some(subject) = hit.subject.as_deref() else {
-                    continue;
-                };
-                let refused = |reason: &str| {
-                    shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
-                };
-                match hit.check_load(load, made.thrown.is_some()) {
-                    HeldHitCheck::Nothing => {}
-                    HeldHitCheck::Texts => shared::check_prefetched_parsed(
-                        &self.db,
-                        subject,
-                        load,
-                        (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
-                        false,
-                        self.program,
-                    )?,
-                    HeldHitCheck::Fetched(load) => subject
-                        .fetched(true, load)
-                        .map_err(|reason| refused(&reason))?,
-                }
-                let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
-                    HeldRecord::Holder(holder, line)
-                });
-                // The checks above refuse every load that gives another record than the one that
-                // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
-                // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None).
-                if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
-                    return Err(refused(
-                        "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
-                         another record than the one that its search wrote",
-                    ));
+                let joined = hit
+                    .joined
+                    .iter()
+                    .zip(loads.carried_joined(place).iter().copied());
+                let unread = crate::report::db_subject::HitLoad::Unread;
+                let loads = std::iter::once((hit, loads.carried(place))).chain(joined);
+                for (hit, load) in loads.filter(|&(_, load)| load != unread) {
+                    let Some(subject) = hit.subject.as_deref() else {
+                        continue;
+                    };
+                    let refused = |reason: &str| {
+                        shared::parsed_refusal(
+                            self.oid_map().oid(hit.ordinal),
+                            reason,
+                            self.program,
+                        )
+                    };
+                    match hit.check_load(load, made.thrown.is_some()) {
+                        HeldHitCheck::Nothing => {}
+                        HeldHitCheck::Texts => shared::check_prefetched_parsed(
+                            &self.db,
+                            subject,
+                            load,
+                            (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
+                            false,
+                            self.program,
+                        )?,
+                        HeldHitCheck::Fetched(load) => subject
+                            .fetched(true, load)
+                            .map_err(|reason| refused(&reason))?,
+                    }
+                    let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
+                        HeldRecord::Holder(holder, line)
+                    });
+                    // The checks above refuse every load that gives another record than the one that
+                    // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
+                    // the subject's own record, comes only where the call wrote that record too
+                    // (`HeldHit::written` None).
+                    if making.is_some()
+                        && made.thrown.is_none()
+                        && HeldRecord::written(load) != kept
+                    {
+                        return Err(refused(
+                            "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
+                             another record than the one that its search wrote",
+                        ));
+                    }
                 }
             }
         }
@@ -7417,8 +7433,7 @@ impl ListedTitles<'_> {
     /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
     /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
     /// `ParsedSubject::fetched`), and a word of a title made from the taxids that a table prints
-    /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
-    /// with the records returned (`check_joined_hits`). `reads`: what the formats that read a
+    /// (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that read a
     /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
     /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
     /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
@@ -7552,94 +7567,6 @@ impl ListedTitles<'_> {
             }
         }
         Ok(shown_records)
-    }
-
-    /// The parsed subject that the reports write for the subject of rank `rank`, by which they
-    /// tell the copies of one record among following hits with matching Seq-align ids
-    /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
-    /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
-    /// its holder or domain sequence that every batch's reports write (`shown`:
-    /// `ShownRecords::call`, ascending by rank, as `check_parsed_reports` keeps them, which
-    /// `show_holders` puts in the subject's place), else its own (`None` for a subject without
-    /// parsed Seq-ids). So two sequences whose holder is one record (NCBI's lookup of the second's
-    /// Seq-align id gives the first) are the copies that the writer shows in one hit. A holder's
-    /// record that only some batches write (`ShownRecords::scoped`) joins no hits: the writers join
-    /// by the subjects' places, where the subject's own record stays. The one reading of the checks
-    /// of the joined hits (`check_joined_hits`).
-    pub(super) fn written_subject<'s>(
-        &'s self,
-        (shown, loads): (&'s ShownRecords, &HitLoads),
-        rank: usize,
-    ) -> Option<&'s ParsedSubject> {
-        if loads.holds_reports() {
-            return self.parsed_subject(rank);
-        }
-        match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
-            Ok(index) => Some(shown.call[index].1.record.as_ref()),
-            Err(_) => self.parsed_subject(rank),
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
-    /// `shared::check_joined_hits` of the hits of each query's report: of its list of `hit_lists`,
-    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result
-    /// per pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
-    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them,
-    /// with the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what
-    /// such a report reads of a query's result (`report_prep::pairwise_read_order`), asked only
-    /// where a subject has an empty handle. Each subject is asked with its own record, whose
-    /// Seq-align id NCBI compares, and with the record that the writer writes for it
-    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
-    /// loads `loads` of its reports): its own again in a call that holds its reports, whose walk
-    /// joins their `Hit`s by it (`db_subject::held_hits`), so a sequence written as the record
-    /// before it is refused there.
-    pub(super) fn check_joined_hits(
-        &self,
-        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
-        (joined, reading): (
-            shared::JoinedHits,
-            Option<crate::report::pairwise::PairwiseReading>,
-        ),
-        reads: impl Fn(
-            usize,
-            &Option<BlastpHitList>,
-            crate::report::pairwise::PairwiseReading,
-        ) -> crate::report::db_subject::PairwiseReads,
-        (shown, loads): (&ShownRecords, &HitLoads),
-    ) -> Result<()> {
-        if self.parsed.is_empty() {
-            return Ok(());
-        }
-        let subject = |rank: usize| {
-            Some(shared::ListedRecord {
-                ordinal: self.listed.ordinals[rank],
-                own: self.parsed_subject(rank)?,
-                written: self.written_subject((shown, loads), rank)?,
-            })
-        };
-        for query in 0..hit_lists.len() {
-            for result in super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query) {
-                let Some(hit_list) = result else {
-                    continue;
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                shared::check_joined_hits(
-                    query,
-                    (loads, query, joined),
-                    // A list without HSPs is no hit.
-                    hit_list.hsplist_array[..count]
-                        .iter()
-                        .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                        .map(|hsp_list| hsp_list.oid as usize),
-                    subject,
-                    (reading, |reading| Ok(reads(query, result, reading))),
-                    (self.oids, self.program),
-                )?;
-            }
-        }
-        Ok(())
     }
 
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
@@ -7826,7 +7753,8 @@ impl ListedTitles<'_> {
     /// The `Hit` of the subject of rank `rank` in a held report that the call hands on
     /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
     /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
-    /// `ListedTitles::check_parsed_reports` takes it).
+    /// `ListedTitles::check_parsed_reports` takes it), without its joined subjects
+    /// (`HeldHit::joined`, which the hand-on adds by `HitLoads::held_out_joined`).
     pub(super) fn held_hit(
         &self,
         rank: usize,
@@ -7836,34 +7764,29 @@ impl ListedTitles<'_> {
             subject: self.parsed.get(rank).cloned().flatten(),
             ordinal: self.listed.ordinals[rank],
             written: loads.written_holder(rank),
+            joined: Vec::new(),
         }
     }
 
     /// The number of HSP lists of each of psiblast's traceback hit lists `hit_lists` (in the
     /// order of the reports) that its cut to `max_target_seqs` subjects keeps for every format,
-    /// as NCBI's formatter counts them (`shared::joined_cut`): a copy of one record that follows
-    /// another counts with it; two other parsed subjects that follow each other with matching
-    /// Seq-align ids where the count reaches them are LOSAT's refusal.
+    /// as NCBI's formatter counts them (`shared::joined_cut`): a subject that follows another
+    /// with a matching Seq-align id counts with it.
     pub(super) fn joined_cut(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         max_target_seqs: usize,
     ) -> Result<Vec<usize>> {
-        lists_kept(hit_lists, max_target_seqs, |query, hsp_lists| {
+        lists_kept(hit_lists, max_target_seqs, |_, hsp_lists| {
             if self.parsed.is_empty() {
                 return Ok(max_target_seqs);
             }
-            shared::joined_cut(
-                query,
+            Ok(shared::joined_cut(
                 max_target_seqs,
-                hsp_lists.iter().map(|hsp_list| {
-                    let rank = hsp_list.oid as usize;
-                    self.parsed_subject(rank)
-                        .map(|subject| (self.listed.ordinals[rank], subject))
-                }),
-                self.oids,
-                self.program,
-            )
+                hsp_lists
+                    .iter()
+                    .map(|hsp_list| self.parsed_subject(hsp_list.oid as usize)),
+            ))
         })
     }
 

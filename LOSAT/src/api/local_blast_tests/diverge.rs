@@ -450,15 +450,14 @@ fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// K3 of one or two throw answers where one format refuses alone the joined hits of two database
-// sequences whose Seq-align ids it counts as one sequence (`common::database::refuse_joined_hits`): database
+// K3 of one or two throw answers where one format counts two database sequences whose Seq-align ids
+// match as one (`report::db_subject::joins_in_hit`): database
 // sequences 1 and 0 of `tests/db_search/ids/njoined` (BLASTN, TBLASTN) and gb|DDD00004| beside
 // gb|DDD00004.1| of `pfound_v5` (BLASTX); outfmt 5 beside outfmt 6 (two answers, both
-// prefetching) and the same columns with and without qcovs (one answer). Each format writes or
-// refuses as its command line alone (the kept tests of a32fa1743a, c8e1c6b55d and 54191c190a,
-// branches -2lk, -2lktn and -2lkbx: a refusal of one format failed the whole call).
+// prefetching) and the same columns with and without qcovs (one answer). Each format writes as its
+// command line alone.
 #[test]
-fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
+fn formats_of_one_or_two_answers_write_joined_hits_as_alone_k3() {
     let columns = ["6 qseqid evalue", "6 qseqid evalue qcovs"];
     let blastn = [
         "losat",
@@ -498,9 +497,9 @@ fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// K3 where every format of the call fails alone in the checks of its answer (database sequences 1
-// and 0 of `tests/db_search/ids/njoined`, whose Seq-align ids TBLASTX's outfmt 5 and outfmt 0 show
-// as one hit): each format holds its alone error and the bytes that its run alone writes before
+// K3 where every format of the call fails alone in the checks of its answer (the formatters do not
+// find the sequence gim|456 of `tests/db_search/ids/psr_gimn`, which TBLASTX's outfmt 5 and outfmt 0
+// read): each format holds its alone error and the bytes that its run alone writes before
 // it, and the call, whose formats all fail alone, succeeds (the kept test of 18f106620a, branch
 // -2lktx).
 #[test]
@@ -509,9 +508,9 @@ fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
         "losat",
         "tblastx",
         "-db",
-        "tests/db_search/ids/njoined",
+        "tests/db_search/ids/psr_gimn",
         "-query",
-        "tests/seqid/fasta/qnucl.fa",
+        "tests/db_search/ids/psr_qm.fna",
         "-max_hsps",
         "1",
     ];

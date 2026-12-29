@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -888,7 +888,7 @@ fn first_pairwise_reading(
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
 /// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
 /// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as NCBI joins
-/// it before the sort and in the reread after it, `db_subject::read_joins`; psiblast's
+/// it before the sort and in the reread after it, `db_subject::search_joins`; psiblast's
 /// later round's two-part table, `found_before`): one result but PHI-BLAST's, whose report shows
 /// the description lines of each pattern occurrence's result in turn, then the alignments of each
 /// in turn (`PhiCall::lookup_results`, `report::phi_round`), each result's lines and alignments
@@ -908,7 +908,7 @@ pub(super) fn pairwise_read_order(
         crate::report::x_pairwise_par::QueryGroup::read_order(
             pairwise_hits(std::slice::from_ref(result), query, engine_counts),
             pairwise_scores,
-            crate::report::db_subject::read_joins(|at: u32| {
+            crate::report::db_subject::search_joins(|at: u32| {
                 parsed.get(at as usize).and_then(Option::as_deref)
             }),
             crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
@@ -1632,7 +1632,6 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
-        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; a call whose run's calls
@@ -1657,6 +1656,8 @@ pub(super) fn prefetch_reported_subjects(
         // the batch's scope (`kept_finds`).
         held_found: Default::default(),
         later_found: Default::default(),
+        // Set from the same scopes (`joined_finds`).
+        joined_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
@@ -1676,6 +1677,7 @@ pub(super) fn prefetch_reported_subjects(
     call_reads.held_found = arrival.keys().copied().collect();
     call_reads.later_found =
         later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    call_reads.joined_found = joined_finds(prep, &call_reads, reported_lists.len());
     // The reads and the reports of the answers whose batches prefetch by the other answer, up to
     // their batch whose prefetch stops (`other_call_reads`), whose formats fail as their runs
     // alone (`check_call_reports`).
@@ -1749,23 +1751,7 @@ pub(super) fn prefetch_reported_subjects(
             made.hits.iter().filter_map(held_hit).collect();
         held_arrivals.push(database.held_arrival(made, &hits, &call_reads.held_found)?);
         if reports.psi_round.is_some() && !epilog {
-            let loaded = made
-                .thrown
-                .map_or(hits.len(), |thrown| thrown.min(hits.len()));
-            // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
-            // nothing (`CallReads::held_found`); one whose load throws (`HitLoad::Throws`, a `Hit`
-            // that the `catch` writes) loads nothing either, as the one that fails the report.
-            arrived.extend(
-                hits.into_iter()
-                    .take(loaded)
-                    .enumerate()
-                    .filter(|&(place, _)| {
-                        !call_reads.finds_held(made, place)
-                            && made.answers.get(place)
-                                != Some(&crate::report::db_subject::HitLoad::Throws)
-                    })
-                    .map(|(_, hit)| hit),
-            );
+            arrived.extend(arrival_loads(made, hits, (&call_reads, hit_loads)));
         }
         Ok(())
     };
@@ -1775,7 +1761,20 @@ pub(super) fn prefetch_reported_subjects(
     // deltablast's next result of round 1 or its later rounds) or to the rounds' epilog
     // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
     if let Some(carries) = held_carry {
-        let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
+        let hits = hit_loads
+            .held_out()
+            .iter()
+            .enumerate()
+            .filter_map(|(place, key)| {
+                let mut hit = held_hit(key)?;
+                hit.joined.extend(
+                    hit_loads.held_out_joined(place).iter().filter_map(|&rank| {
+                        held_hit(&crate::report::db_subject::HeldKey::Key(rank))
+                    }),
+                );
+                Some(hit)
+            })
+            .collect();
         carries.put_held_hits(
             held_of,
             crate::report::db_subject::HeldCarry {
@@ -1904,7 +1903,7 @@ pub(super) fn prefetch_reported_subjects(
             |rank| titles.parsed_subject(rank),
             // In the scope of the query's batch.
             walk.in_report(query),
-            report.is_some_and(crate::blastinput::app::ReportFormat::joins_adjacent_copies),
+            report.is_some_and(crate::blastinput::app::ReportFormat::joins_matching_hits),
             throw.ends_on_throw(),
         );
         let pairwise = report.is_some_and(|format| {
@@ -3628,6 +3627,110 @@ fn epilog_found(
     scope.found(subject.reported_keys())
 }
 
+/// The database sequences that the making `made` of a held report at an arrival loads, of its
+/// `Hit`s `hits` in order, for the run's record of loads (`BlastpDatabase::note_call_loads`): up
+/// to the `Hit` whose load throws and fails the report. A `Hit` that the arrival's scope finds as
+/// a query, carried or the call's own, loads nothing (`CallReads::held_found`); one whose load
+/// throws (`HitLoad::Throws`, a `Hit` that the `catch` writes) loads nothing either, as the one
+/// that fails the report. The joined subjects that a carried `Hit`'s HSPs loaded follow it
+/// (`HitLoads::carried_joined`; `HitLoad::Unread` where the scope finds one as a query); a call's
+/// own `Hit`'s are among the call's subjects.
+fn arrival_loads(
+    made: &crate::report::db_subject::HeldMade,
+    hits: Vec<crate::report::db_subject::HeldHit>,
+    (call_reads, hit_loads): (
+        &crate::report::db_subject::CallReads,
+        &crate::report::db_subject::HitLoads,
+    ),
+) -> Vec<crate::report::db_subject::HeldHit> {
+    use crate::report::db_subject::{HeldKey, HitLoad};
+    let mut loads = Vec::new();
+    let loaded = made
+        .thrown
+        .map_or(hits.len(), |thrown| thrown.min(hits.len()));
+    for (place, mut hit) in hits.into_iter().take(loaded).enumerate() {
+        let joined = std::mem::take(&mut hit.joined);
+        if !call_reads.finds_held(made, place) && made.answers.get(place) != Some(&HitLoad::Throws)
+        {
+            loads.push(hit);
+        }
+        if let Some(&HeldKey::Carried(carried)) = made.hits.get(place) {
+            let answers = hit_loads.carried_joined(carried);
+            loads.extend(
+                joined
+                    .into_iter()
+                    .zip(answers)
+                    .filter(|&(_, answer)| !matches!(answer, HitLoad::Throws | HitLoad::Unread))
+                    .map(|(joined, _)| joined),
+            );
+        }
+    }
+    loads
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285
+/// The joined subjects of the `Hit`s that the calls before handed on (`CallReads::joined_found`:
+/// `Hit`'s place in `held_in`, place in `HeldHit::joined`) whose own Seq-align id the scope where
+/// their report is made finds as a query: that of the first arrival that makes it
+/// (`arrival_finds`) in a call of `reports` reports, else, where the call hands it on, the kept
+/// scope (`kept_finds`) or the later batch's (`later_finds`). No lookup where no such `Hit` has a
+/// joined subject.
+fn joined_finds(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    reports: usize,
+) -> std::collections::HashSet<(usize, usize)> {
+    let held_in = &call_reads.held_in;
+    if prep.database.is_none() || held_in.iter().all(|hit| hit.joined.is_empty()) {
+        return Default::default();
+    }
+    let scopes = prep.batch_scopes();
+    let scope = if call_reads.makes_carried(reports) {
+        let arrival = call_reads.held_arrivals(reports).next();
+        arrival.map(|at| scopes.arrival_scope(at))
+    } else if !call_reads.held || !call_reads.later {
+        None
+    } else if call_reads.dropped {
+        scopes.later_scope()
+    } else if prep.in_pssm().is_some() {
+        return epilog_joined_finds(prep.in_pssm(), held_in);
+    } else {
+        Some(scopes.arrival_scope(0))
+    };
+    scope.map_or_else(Default::default, |scope| {
+        joined_found(held_in, |subject| scope.lookup(subject).is_some())
+    })
+}
+
+/// The joined subjects of `held_in` that `finds` finds, as `CallReads::joined_found`.
+fn joined_found(
+    held_in: &[crate::report::db_subject::HeldHit],
+    finds: impl Fn(&crate::report::db_subject::ParsedSubject) -> bool,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut found = std::collections::HashSet::new();
+    for (place, hit) in held_in.iter().enumerate() {
+        for (index, joined) in hit.joined.iter().enumerate() {
+            if joined.subject.as_deref().is_some_and(&finds) {
+                found.insert((place, index));
+            }
+        }
+    }
+    found
+}
+
+/// `joined_finds` at the rounds' epilog, by its one lookup (`epilog_found`), of the PSSM's query
+/// `psi`; none for FASTA input.
+pub(super) fn epilog_joined_finds(
+    psi: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    held_in: &[crate::report::db_subject::HeldHit],
+) -> std::collections::HashSet<(usize, usize)> {
+    let Some(psi) = psi.filter(|_| held_in.iter().any(|hit| !hit.joined.is_empty())) else {
+        return Default::default();
+    };
+    let scope = psi.query_scope();
+    joined_found(held_in, |subject| epilog_found(&scope, subject).is_some())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562
 // NCBI makes the held report at `PrintEpilog`, after the last query's `ResetScopeHistory`: the
 // formatter's scope then holds no query of FASTA input, and the PSSM's query of `-in_pssm`, which
@@ -4563,9 +4666,8 @@ fn check_answer_reports(
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
     // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-    // id, which a table of fields that read nothing of the subject does not; outfmt 0 to 5,
-    // 13 to 16 and the tables with qcovs join the hits of matching Seq-align ids, which LOSAT does
-    // for copies of one record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // id, which a table of fields that read nothing of the subject does not; 13 to 16 and the
+    // tables of taxonomy fields write their taxids).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
     // round) reads the letters of each included subject by its Seq-align id, as those formats
@@ -4581,45 +4683,6 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
-    // The hits that the reports join in the search's order, and the empty handles that the sort of
-    // a pairwise report (each format's, `PairwiseReading::with_later`) joins in a hit, of the hits
-    // that NCBI's run writes (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's
-    // result. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
-    let joined = JoinedHits {
-        by_previous: (format_plans.iter())
-            .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
-        by_first: format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec
-                .needs()
-                .joins_subjects(crate::blastinput::app::Program::Blastp),
-            _ => false,
-        }),
-    };
-    if joined.any() {
-        let reading = (format_plans.iter())
-            .filter_map(|&plan| pairwise_reading(args, plan))
-            .reduce(crate::report::pairwise::PairwiseReading::with_later);
-        let found_before = prep
-            .psi_found_before
-            .as_ref()
-            .map(|found| found.found.as_slice());
-        titles.check_joined_hits(
-            (reported_lists, prep.phi),
-            (joined, reading),
-            |query, result, reading| {
-                pairwise_read_order(
-                    &titles.parsed,
-                    std::slice::from_ref(result),
-                    query,
-                    prep.engine_counts,
-                    reading,
-                    found_before,
-                )
-            },
-            (&shown_records, hit_loads),
-        )?;
-    }
     check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
     Ok((shown_records, rank_reads))
@@ -6344,7 +6407,7 @@ pub(super) fn query_rows<'r>(
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
 /// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
-/// `db_subject::joins_in_hit`, and in the reread after a sort `rejoins_in_hit`) and, in
+/// `db_subject::joins_in_hit`, before a sort and in the reread after it) and, in
 /// psiblast's round after the first, the lines of its two-part
 /// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
@@ -6967,7 +7030,7 @@ impl RecordReads {
     /// of the call's formats (the first format's first), each once: a table's rows
     /// (`ListedTitles::fetched_ranks`), a pairwise report's order (`pairwise_read_order`, of the
     /// hits joined as the pairwise writer joins the records `parsed`,
-    /// `db_subject::read_joins`, and psiblast's later round's previous set `found_before`).
+    /// `db_subject::search_joins`, and psiblast's later round's previous set `found_before`).
     pub(super) fn add_report_reads(
         &mut self,
         (hit_lists, phi, engine_counts): (
@@ -7375,9 +7438,9 @@ pub(super) fn report_values<'a>(
     // `max_target_seqs` subjects that have one (the pairwise report shows at most as many, its
     // numbers of descriptions and alignments).
     // NCBI's cut counts the Seq-aligns of subjects whose Seq-align ids match as those of one
-    // subject (`PruneSeqalign`, cited at `joined_cut`): a copy of one record that follows
-    // another is kept with it; where it keeps another subject for others, the run is LOSAT's
-    // refusal before any format is written. `-subject` records read with `-parse_deflines`
+    // subject (`PruneSeqalign`, cited at `joined_cut`): a subject whose Seq-align id matches that
+    // of the one before it is kept with it, a copy of its record or not (such as `pdb|1ABC|A`
+    // after `pdb|1ABC|`). `-subject` records read with `-parse_deflines`
     // (`records_parsed`) are cut so too: a following record whose Seq-align id matches is kept
     // with the one before it (`records_joined_cut`).
     // The archive holds the results as the search made them: no formatter cuts rpsblast's merged

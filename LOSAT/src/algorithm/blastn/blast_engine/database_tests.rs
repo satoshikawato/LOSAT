@@ -425,7 +425,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
                 let reading = crate::report::pairwise::PairwiseReading {
                     sort: crate::report::hit_sort::ReportSort { hits, hsps },
-                    joining_sorts: [None; 2],
                     shown: crate::report::db_subject::Shown {
                         descriptions,
                         alignments,
@@ -435,7 +434,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     pairwise_read_order(&hit_lists, |_| 0, false, reading, |_| None),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        (|_, _| false, |_, _| false),
+                        |_, _| false,
                         reading,
                         false,
                         None
@@ -450,13 +449,12 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
 // Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
-// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+// the writer do: the ids alone decide (`db_subject::search_joins`), whether copies or not.
 #[test]
 fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -610,7 +608,6 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
                 let reading = crate::report::pairwise::PairwiseReading {
                     sort: crate::report::hit_sort::ReportSort { hits, hsps },
-                    joining_sorts: [None; 2],
                     shown: crate::report::db_subject::Shown {
                         descriptions,
                         alignments,
@@ -626,7 +623,7 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
                     ),
                     crate::report::x_pairwise_par::writer_reads(
                         &writer_rows,
-                        (|_, _| false, |_, _| false),
+                        |_, _| false,
                         reading,
                         false,
                         None,

@@ -1,0 +1,61 @@
+name: SPD-ARM kernels
+on:
+  push:
+    branches: ['bench/spd-arm-*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [weak]
+        want: [any]
+        copy: [0]
+        include:
+          - {part: bxl, want: V3, copy: 1}
+          - {part: bxl, want: V3, copy: 2}
+          - {part: bxl, want: V3, copy: 3}
+          - {part: bxl, want: V3, copy: 4}
+          - {part: bxl, want: V3, copy: 5}
+          - {part: bp100, want: V3, copy: 1}
+          - {part: bp100, want: V3, copy: 2}
+          - {part: bp100, want: V3, copy: 3}
+          - {part: bp100, want: V3, copy: 4}
+          - {part: bp100, want: V3, copy: 5}
+          - {part: weak, want: V3, copy: 1}
+          - {part: weak, want: V3, copy: 2}
+          - {part: weak, want: V3, copy: 3}
+          - {part: weak, want: V3, copy: 4}
+          - {part: weak, want: V3, copy: 5}
+    steps:
+      - id: cpu
+        run: |
+          lscpu | grep 'Model name'
+          if [ ${{ matrix.want }} = any ] || lscpu | grep -q ${{ matrix.want }}; then echo go=1 >> "$GITHUB_OUTPUT"; fi
+      - if: steps.cpu.outputs.go
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - if: steps.cpu.outputs.go
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: bin-probe, path: art/bin-probe, run-id: 52541473750, github-token: '${{ github.token }}'}
+      - if: steps.cpu.outputs.go
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: bin-head, path: art/bin-head, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - if: steps.cpu.outputs.go
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - if: steps.cpu.outputs.go
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin-*/losat*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin-*/* | tee res/bin.txt
+          python3 -u bench/arm/kern2.py art/work res ${{ matrix.part }} 9 art/bin-head/losat-head art/bin-probe/losat | tee res/log.txt
+      - if: always() && steps.cpu.outputs.go
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.part }}-${{ matrix.copy }}', path: res/, retention-days: 30}

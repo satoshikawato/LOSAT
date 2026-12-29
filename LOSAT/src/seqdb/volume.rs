@@ -4311,7 +4311,9 @@ impl SequenceBlock {
 
     /// The 2-bit data of nucleotide `i` as stored: four bases per byte from
     /// the high bits down, the last byte holding the remaining bases and,
-    /// in its two low bits, their count.
+    /// in its two low bits, their count. `inline(always)`: a search calls it for every sequence of
+    /// a database, and with the callers it has the compiler left it out of line.
+    #[inline(always)]
     pub fn nucleotide_packed(&self, i: usize) -> &[u8] {
         self.expect(SeqType::Nucleotide);
         self.slice(

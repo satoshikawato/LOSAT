@@ -324,9 +324,11 @@ fn sequence(ids: Vec<ParsedSeqId>, ordinal: u32) -> ParsedSubject {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
 // Line WQA item D63-sh1 (row `sh1_ids_mix_nau`): a load by a registered handle makes the Bioseq of
-// the first line that its Seq-id matches: a line of the name alone before the id's own line, a
-// line with the accession without a version; none where the first comparable id of the only line
-// that has it is another (NCBI's loader throws).
+// the first line that its Seq-id matches: a line of the name alone before the id's own line, none
+// where the first comparable id of the only line that has it is another (NCBI's loader throws). A
+// line with the accession without a version matches too, but the scope does not find the id with
+// its version in that line's Bioseq: an empty handle (`NO_BIOSEQ`; the run of NCBI BLAST+ 2.17.0
+// over `gb|JHU00005.1|`, `gb|JHT00001|`, `gb|JHT00001.2|` writes `JHT00001.2 Unknown`).
 #[test]
 fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     let named = |accession: Option<&str>, version, name: &str| {
@@ -350,7 +352,7 @@ fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     assert_eq!(line(&named(None, None, "NAMEA")), Some(0));
     assert_eq!(line(&named(Some("AAA00005"), Some(1), "NAMEA")), Some(0));
     assert_eq!(line(&gb("AAA00005", 1)), Some(1));
-    assert_eq!(line(&gb("AAA00006", 2)), Some(2));
+    assert_eq!(line(&gb("AAA00006", 2)), Some(NO_BIOSEQ as usize));
     assert_eq!(line(&gb("AAA00007", 1)), Some(4));
     assert_eq!(line(&gb("AAA00007", 2)), None);
     assert!(keys.registers(handle_key(&gb("AAA00007", 2)).unwrap()));
@@ -9491,7 +9493,9 @@ fn an_empty_handle_whose_sequence_another_load_holds_is_shown_as_itself() {
     // The row of an anchored section: B's own, by the line of the load; another sequence's stays
     // a held row, and one that LOSAT does not name none (outfmt 1 to 4).
     let of_shown = |load: HitLoad| match load {
-        HitLoad::Shown(shown) => AnchoredRow::of_shown(shown, &subject),
+        HitLoad::Shown(shown) => {
+            AnchoredRow::of_shown(shown, &subject).expect("a load whose Bioseq holds the id")
+        }
         load => panic!("{load:?}"),
     };
     assert_eq!(

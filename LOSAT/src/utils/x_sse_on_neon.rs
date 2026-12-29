@@ -150,6 +150,7 @@ pub unsafe fn _mm256_extracti128_si256<const N: i32>(v: W) -> X {
 pub unsafe fn _mm256_permute2x128_si256<const N: i32>(a: W, b: W) -> W {
     match N {
         0x21 => __m256i(a.1, b.0),
+        0x11 => __m256i(a.1, a.1),
         0x08 => __m256i(vdupq_n_u8(0), a.0),
         _ => unreachable!(),
     }
@@ -158,4 +159,26 @@ pub unsafe fn _mm256_permute2x128_si256<const N: i32>(a: W, b: W) -> W {
 pub unsafe fn _mm256_permute4x64_epi64<const N: i32>(v: W) -> W {
     assert!(N == 0x4E);
     __m256i(v.1, v.0)
+}
+
+#[inline(always)]
+pub unsafe fn none_set16(v: X) -> bool {
+    vgetq_lane_u64::<0>(vreinterpretq_u64_u32(vpmaxq_u32(
+        vreinterpretq_u32_u8(v),
+        vreinterpretq_u32_u8(v),
+    ))) == 0
+}
+#[inline(always)]
+pub unsafe fn none_set32(v: W) -> bool {
+    none_set16(vorrq_u8(v.0, v.1))
+}
+#[inline(always)]
+pub unsafe fn nibbles16(v: X) -> u64 {
+    vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(
+        v,
+    ))))
+}
+#[inline(always)]
+pub unsafe fn nibbles32(v: W) -> u128 {
+    nibbles16(v.0) as u128 | (nibbles16(v.1) as u128) << 64
 }

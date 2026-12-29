@@ -2639,7 +2639,7 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
     use crate::utils::x_xdrop_ntso::{align, NtSoRows};
     let mut levels = Vec::new();
     #[cfg(target_arch = "aarch64")]
-    levels.extend([1u8, 2u8]);
+    levels.extend([2u8, 3, 4, 5, 6, 9]);
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1") {
         levels.push(1u8);
@@ -2648,7 +2648,7 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
             && is_x86_feature_detected!("lzcnt")
             && is_x86_feature_detected!("popcnt")
         {
-            levels.push(2u8);
+            levels.extend([2u8, 3, 4, 5]);
         }
     }
     let mut state = 0x2545_F491u32;

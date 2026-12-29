@@ -77,6 +77,10 @@ fn stop_in_every_search(name: &str, mut case: Case, database: bool) {
         (&["-use_sw_tback"], "PSSM Smith-Waterman redo", false),
         (&[], "PHI", false),
     ] {
+        // (NCBI's later rounds of `-phi_pattern` stop with an error on `-subject`)
+        if path == "PHI" && !database {
+            continue;
+        }
         case.pattern = (path == "PHI").then(pattern);
         for threads in [1, 2, 4] {
             let name = &format!("{name} {options:?} -num_threads {threads}");

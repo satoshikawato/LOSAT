@@ -4386,9 +4386,10 @@ pub(super) struct Subjects<'db> {
     own_key_reads: FxHashSet<usize>,
     /// Whether the id looked up now did so.
     took_own_key: bool,
-    /// The handles of the ids that did so. NCBI's scope keeps the answer for the handle: another
-    /// text of one of them (`gb|ab000013|locn` after `gb|AB000013|LOCN`) is refused.
-    own_key_handles: FxHashSet<FoundKey>,
+    /// The handles of the ids that did so, and of the further ids of a hit that a loaded Bioseq
+    /// answered (`index_first_in_hit`). NCBI's scope keeps the answer for the handle: another text
+    /// of one of them (`gb|ab000013|locn` after `gb|AB000013|LOCN`) is refused.
+    answered_handles: FxHashSet<FoundKey>,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
     /// equal letters (`end_query`, `record_read`): the index of that `-subject` Bioseq in the request, or of each
     /// that it may be.
@@ -5055,8 +5056,8 @@ impl<'db> Subjects<'db> {
                 index
             }
             None => {
-                if !self.own_key_handles.is_empty()
-                    && FoundKey::of(id).is_some_and(|key| self.own_key_handles.contains(&key))
+                if !self.answered_handles.is_empty()
+                    && FoundKey::of(id).is_some_and(|key| self.answered_handles.contains(&key))
                 {
                     return Err(loaded_match_refusal(inputs.formats()));
                 }
@@ -5185,6 +5186,9 @@ impl<'db> Subjects<'db> {
                 .loaded_subject(scope, self, id)
                 .map_err(|what| refused_in(inputs.formats(), &what))?
         };
+        if loaded.is_some() {
+            self.answered_handles.extend(FoundKey::of(id));
+        }
         let index = match loaded {
             Some(LoadedSubject::Bioseq(at)) => {
                 let source = SubjectSource::Bioseq(at);
@@ -5799,7 +5803,7 @@ impl<'db> Subjects<'db> {
                     if let Some(best) = found.filter(|_| shown == Shown::Subject) {
                         if let Some(held) = self.loaded_by_own_key(scope, &own, id, best) {
                             self.took_own_key = true;
-                            self.own_key_handles.extend(FoundKey::of(id));
+                            self.answered_handles.extend(FoundKey::of(id));
                             found = Some(Finds::One(held));
                         }
                         if let Some(Finds::One(at)) = found {

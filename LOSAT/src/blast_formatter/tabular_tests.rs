@@ -4601,6 +4601,18 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
             let again = |text| found(&[&read[..], &[(text, table)]].concat());
             assert_eq!(again(mixed), Some(vec![0, 0, 1, 0]));
             assert_eq!(again("gb|ab000013|locn"), None);
+            // Review 28, M1: also of a further id of a hit that a loaded Bioseq answered.
+            let mut subjects = Subjects::default();
+            let mut lookups = QueryLookups::new();
+            let (first, other) = (seq_id(bare), seq_id("gb|ab000013|locn"));
+            let hit = subjects.index_when(inputs, scope, &first, table).unwrap();
+            let of_hit = (&first, Some(hit));
+            let further =
+                subjects.index_in_hit(inputs, scope, &seq_id(mixed), of_hit, &mut lookups);
+            assert_eq!(further.unwrap(), hit);
+            let mut read = |id| subjects.index_when(inputs, scope, id, table);
+            assert_ne!(read(&seq_id("lcl|b")).unwrap(), hit);
+            assert!(read(&other).is_err());
         });
     });
 }

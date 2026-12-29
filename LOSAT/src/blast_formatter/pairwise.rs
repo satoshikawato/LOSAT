@@ -1736,8 +1736,7 @@ pub(super) fn print_object(
         return Err(refused("a result set without its query Bioseq"));
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
-    let plan = plan(&scope.subject_ids)?;
-    scope.follow_order(plan.as_ref(), subject_scope, inputs)?;
+    scope.follow_order(plan(&scope.subject_ids)?.as_ref(), subject_scope, inputs)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

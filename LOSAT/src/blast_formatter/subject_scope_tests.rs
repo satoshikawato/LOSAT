@@ -172,9 +172,16 @@ fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
         for &id in &asked {
             let name_alone = id.textseq().is_some_and(|text| text.accession.is_none());
             let met = ids_meet(&subjects, &index, || name_alone).unwrap_or_default();
-            let finds = |held: &ParsedSeqId| {
-                compare(id, held) == Sic::Yes
-                    || weak_match_holds_with(id, held, NameBlockers::Unknown)
+            // NCBI's scope finds a PDB id by its tree's key, where `CSeq_id::Match` takes a `chain`
+            // for any `chain-id`.
+            let finds = |held: &ParsedSeqId| match (id, held) {
+                (ParsedSeqId::Pdb(id), ParsedSeqId::Pdb(held)) => {
+                    pdb_tree_key(id) == pdb_tree_key(held)
+                }
+                _ => {
+                    compare(id, held) == Sic::Yes
+                        || weak_match_holds_with(id, held, NameBlockers::Unknown)
+                }
             };
             let found: Vec<usize> = (0..subjects.len())
                 .filter(|&at| subjects[at].ids().any(finds))

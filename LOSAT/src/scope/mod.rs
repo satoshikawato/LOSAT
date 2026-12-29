@@ -9,6 +9,8 @@ mod loader;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]
+mod micro_tests;
+#[cfg(test)]
 mod replay_tests;
 #[allow(clippy::module_inception)]
 mod scope;

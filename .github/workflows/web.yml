@@ -53,6 +53,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The limit of pull request runs: the slots of ci.yml (the comment above its `jobs`).
 jobs:
   # One always-present gate for the required check: the `on.pull_request` trigger has no `paths:`
   # filter (a required check of a workflow that did not run would block the pull request forever),
@@ -75,7 +76,17 @@ jobs:
       adapter: ${{ steps.filter.outputs.adapter }}
       walk: ${{ steps.filter.outputs.walk }}
       deploy_tools: ${{ steps.filter.outputs.deploy_tools }}
+      slot: ${{ steps.slot.outputs.slot }}
     steps:
+      # The place of this run under the limit (the comment at `jobs` in ci.yml).
+      - id: slot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" != main ]; then
+            slot=$(( GITHUB_RUN_NUMBER % 5 ))
+          else
+            slot="run-$GITHUB_RUN_ID"
+          fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
       - id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -223,6 +234,9 @@ jobs:
     name: app (${{ matrix.project }})
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-app-${{ matrix.project }}-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     # About three times the longest of 224 passing runs of these jobs (7.8 min, 2026-11-12/13),
     # as for the other jobs here: a job that hangs gives its runner back.
@@ -296,6 +310,9 @@ jobs:
   engine-web-api:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-engine-web-api-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -385,6 +402,9 @@ jobs:
   adapter:
     needs: [changes]
     if: needs.changes.outputs.adapter == 'true'
+    concurrency:
+      group: pr-limit-web-adapter-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -414,6 +434,9 @@ jobs:
   reactors:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-reactors-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -451,7 +474,7 @@ jobs:
   # of the engine's source files. Never in a pull_request run: this job alone may write to the repository.
   # A branch that goes into main with an engine that has no archive yet gets it from a run by hand
   # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
-  # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
+  # No `concurrency` group: with the default queue GitHub cancels the older of two waiting runs, whose archive is lost;
   # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of
   # a pull request, where this job never runs, and a failure here makes the run red by itself.
   engine-archive:
@@ -506,6 +529,9 @@ jobs:
   native:
     needs: [changes]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-native-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -536,6 +562,9 @@ jobs:
   v-abi:
     needs: [changes, reactors, native]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-v-abi-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     # 17 min on most runners, 21-25 min on slow ones (dev and 8 branches, 12-04/05).
     timeout-minutes: 40
@@ -617,6 +646,9 @@ jobs:
     name: browser-engine (${{ matrix.project }} ${{ matrix.shard }})
     needs: [changes, reactors, native]
     if: needs.changes.outputs.relevant == 'true'
+    concurrency:
+      group: pr-limit-web-browser-engine-${{ matrix.project }}-${{ matrix.shard }}-${{ needs.changes.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     # About three times the longest of 527 passing runs of the shards (11.6 min, 2026-11-12/13).
     timeout-minutes: 35
@@ -729,11 +761,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -789,12 +816,6 @@ jobs:
         shell: bash
         working-directory: web/app
     steps:
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        working-directory: .
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -191,32 +191,23 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
             );
             let output = run_in(Path::new(BIN), &with_query, &dir, &envs, b"");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            // TBLASTX refuses the first batch where NCBI reads the file, after the prolog (the
-            // prolog of the run without queries), before the batch's reports; BLASTX, which reads
-            // its query as it searches, refuses it there in the frame of the batch's error.
-            if program == "TBLASTX" {
-                assert_eq!(output.status.code(), Some(1), "{program} {at}: {stderr}");
-                assert!(
-                    !output.stdout.is_empty()
-                        && output.stdout.ends_with(b"\n\n")
-                        && without_queries.stdout.starts_with(&output.stdout),
-                    "{program} {at}: the prolog of the run without queries"
-                );
-                // The whole prolog: what the run without queries writes after it is its epilog.
-                let epilog = &without_queries.stdout[output.stdout.len()..];
-                let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
-                assert!(
-                    epilog.starts_with(b"  Database: "),
-                    "{program} {at}: the epilog follows the refused run's bytes: {}",
-                    String::from_utf8_lossy(epilog)
-                );
-            } else {
-                assert_eq!(output.status.code(), Some(3), "{program} {at}: {stderr}");
-                assert!(
-                    stderr.starts_with("LOSAT engine error: -matrix mymat"),
-                    "{program} {at}: {stderr}"
-                );
-            }
+            // The first batch is refused where NCBI reads the file, after the prolog (the prolog of
+            // the run without queries), before the batch's reports.
+            assert_eq!(output.status.code(), Some(1), "{program} {at}: {stderr}");
+            assert!(
+                !output.stdout.is_empty()
+                    && output.stdout.ends_with(b"\n\n")
+                    && without_queries.stdout.starts_with(&output.stdout),
+                "{program} {at}: the prolog of the run without queries"
+            );
+            // The whole prolog: what the run without queries writes after it is its epilog.
+            let epilog = &without_queries.stdout[output.stdout.len()..];
+            let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+            assert!(
+                epilog.starts_with(b"  Database: "),
+                "{program} {at}: the epilog follows the refused run's bytes: {}",
+                String::from_utf8_lossy(epilog)
+            );
             assert!(
                 stderr.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
                     && stderr.contains("MYMAT")
@@ -276,8 +267,8 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
 /// E1w-2): a search of records with a `-matrix` that NCBI's tables do not have runs the
 /// application start and looks the file up with its settings, as the command line does
 /// (`TblastxArgs::find_matrix_file`, `ResolvedOptions::find_matrix_file`). Its error is the
-/// command line's text (the example writes a failure's message, status 1; TBLASTX's refusal
-/// without the command line's `Error: `), and BLASTX's prolog is the same.
+/// command line's text (the example writes a failure's message, status 1; LOSAT's refusal
+/// without the command line's `Error: `), and the prolog is the same.
 fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output, program: &str) {
     let library = run_in(
         &example_binary("library_command_line"),
@@ -287,8 +278,8 @@ fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output,
         b"",
     );
     let stderr = String::from_utf8_lossy(&library.stderr).into_owned();
-    let stderr = match program {
-        "TBLASTX" if cli.status.code() == Some(1) => format!("Error: {stderr}"),
+    let stderr = match cli.status.code() {
+        Some(1) => format!("Error: {stderr}"),
         _ => stderr,
     };
     assert_eq!(

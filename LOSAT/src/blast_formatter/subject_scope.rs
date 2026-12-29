@@ -38,30 +38,34 @@ use crate::writedb::asn_defline::TitleAsks;
 /// equal, `None` where no id can match two: ids of two of them share an accession, a number or a
 /// PDB chain; or one holds a name alone, which an accession matches too; or two share the name of
 /// two accessions, as a UniProt sequence and its isoform do, and the object asks for an id that is
-/// a name alone (`names_asked`). Where a name decides, all of them. Any other lookup finds the one
-/// Bioseq that it can match, whatever was found before. `index` is the report's index of these
-/// Bioseqs, which knows the few that have a key alike.
+/// a name alone (`names_asked`). All of them where one holds a name alone, or where the names' keys
+/// do not tell (`ScopeIndex::names_of_several_releases`). Any other lookup finds the one Bioseq
+/// that it can match, whatever was found before. `index` is the report's index of these Bioseqs,
+/// which knows the few that have a key alike: each with the first that has it, so that two others
+/// of a key are both here by their pairs with that one.
 pub(super) fn ids_meet(
     subjects: &[Bioseq<'_>],
     index: &ScopeIndex,
     names_asked: impl Fn() -> bool,
 ) -> Option<Vec<usize>> {
     let meeting = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
-        let mut met = Vec::new();
-        let mut names = index.names_of_several_releases();
+        let (mut met, mut named) = (Vec::new(), Vec::new());
         for (one, other) in pairs {
             let (at, one, other) = ([one, other], subjects[one], subjects[other]);
             match shared(one, other) {
                 Some(Shared::Id) if one.value().value != other.value().value => met.extend(at),
-                Some(Shared::Name) => names = true,
+                Some(Shared::Name) => named.extend(at),
                 _ => {}
             }
         }
         let all = index.holds_name_alone()
             || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()))
-            || (names && names_asked() && names_repeat(subjects));
+            || (index.names_of_several_releases() && names_asked() && names_repeat(subjects));
         if all {
             return (0..subjects.len()).collect();
+        }
+        if !named.is_empty() && names_asked() {
+            met.extend(named);
         }
         met.sort_unstable();
         met.dedup();

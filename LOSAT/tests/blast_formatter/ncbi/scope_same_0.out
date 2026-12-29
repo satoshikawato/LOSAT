@@ -1,0 +1,95 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 120 total letters
+
+
+
+Query= 
+Length=90
+
+
+>AB000002.1 unnamed protein product
+Length=120
+
+ Score = 167 bits (423),  Expect = 5e-60, Method: Compositional matrix adjust.
+ Identities = 84/90 (93%), Positives = 84/90 (93%), Gaps = 0/90 (0%)
+
+Query  1   MKTAYIYKARQISFVKSHFSRQLEERLGLIEVQAPILSRVGDFTQDNLDGAEKAVQVKVK  60
+           MKTAYI K RQISFVKSHFSRQLEER GLIEVQAPILSRVGD TQD L GAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERPGLIEVQAPILSRVGDGTQDRLSGAEKAVQVKVK  60
+
+Query  61  ALPDAQFEVVHSLAKWKRQTLGQHDFSAGE  90
+           ALPDAQFEVVHSLAKWKRQTLGQHDFSAGE
+Sbjct  61  ALPDAQFEVVHSLAKWKRQTLGQHDFSAGE  90
+
+
+
+Lambda      K        H
+   0.319    0.132    0.371 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 32200
+
+
+Query= AB000002.1
+
+Length=120
+
+
+>AB000002.1 unnamed protein product
+Length=120
+
+ Score = 247 bits (630),  Expect = 5e-91, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    MKTAYIAKQRQISFVKSHFSRQLEERPGLIEVQAPILSRVGDGTQDRLSGAEKAVQVKVK  60
+            MKTAYIAKQRQISFVKSHFSRQLEERPGLIEVQAPILSRVGDGTQDRLSGAEKAVQVKVK
+Sbjct  1    MKTAYIAKQRQISFVKSHFSRQLEERPGLIEVQAPILSRVGDGTQDRLSGAEKAVQVKVK  60
+
+Query  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE  120
+            ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE
+Sbjct  61   ALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWE  120
+
+
+
+Lambda      K        H
+   0.319    0.132    0.371 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 32200
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

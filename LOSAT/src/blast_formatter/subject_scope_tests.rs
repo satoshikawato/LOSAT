@@ -110,6 +110,87 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     );
 }
 
+/// Ids of every kind of key, several of them alike in one part.
+const ANY_IDS: [&str; 27] = [
+    "genbank { accession \"AB000001\" }",
+    GB_1,
+    NAMED,
+    NAME,
+    "embl { accession \"ab000001\", version 2 }",
+    "genbank { name \"NAMEX\", accession \"ABCDE1\" }",
+    "genbank { accession \"ABCDE1\", version 1 }",
+    "swissprot { accession \"ABCDE1\" }",
+    "gpipe { name \"namex\", accession \"ABCDE1\" }",
+    "other { name \"NAMEX\", accession \"AB000001\" }",
+    "other { name \"NAMEY\", accession \"AB000001\", version 2 }",
+    "swissprot { name \"NAMEX\", accession \"P12345\" }",
+    "swissprot { name \"NAMEX\", accession \"P12345-2\" }",
+    "swissprot { name \"NAMEX\", accession \"P12345\", release \"reviewed\" }",
+    "swissprot { name \"NAMEY\", accession \"P12346\", release \"other\" }",
+    "pir { accession \"NAMEX\" }",
+    "local id 5",
+    "local str \"5\"",
+    "gi 3",
+    "general { db \"DB\", tag id 5 }",
+    "general { db \"db\", tag str \"5\" }",
+    "patent { seqid 1, cit { country \"US\", id number \"7\" } }",
+    "patent { seqid 1, cit { country \"US\", id app-number \"7\" } }",
+    CHAIN_A,
+    CHAIN_B,
+    "pdb { mol \"1abc\", chain 65 }",
+    "pdb { mol \"1ABC\", chain-id \"A\" }",
+];
+
+// Line RG-F3 item WKF-L3: whatever keys the index has for the Bioseqs, those that one id can find
+// are all of the scope (the walk over all pairs says the same, `debug_assert` of `ids_meet`).
+#[test]
+fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
+    let asked = bioseq_set(&ANY_IDS);
+    let asked: Vec<&ParsedSeqId> = (bioseqs(&asked).iter()).flat_map(|b| b.ids()).collect();
+    let mut state = 1u32;
+    let mut below = |end: usize| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) as usize % end
+    };
+    for _ in 0..3000 {
+        let ids: Vec<String> = (0..2 + below(4))
+            .map(|_| {
+                let ids: Vec<&str> = (0..1 + below(3))
+                    .map(|_| ANY_IDS[below(ANY_IDS.len())])
+                    .collect();
+                ids.join(", ")
+            })
+            .collect();
+        let set = bioseq_set(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut subjects = bioseqs(&set);
+        if below(4) == 0 {
+            // One equal to the first.
+            subjects.push(subjects[0]);
+        }
+        let value = |at: usize| subjects[at].value().value;
+        let index = scope_index(&subjects);
+        for &id in &asked {
+            let name_alone = id.textseq().is_some_and(|text| text.accession.is_none());
+            let met = ids_meet(&subjects, &index, || name_alone).unwrap_or_default();
+            let finds = |held: &ParsedSeqId| {
+                compare(id, held) == Sic::Yes
+                    || weak_match_holds_with(id, held, NameBlockers::Unknown)
+            };
+            let found: Vec<usize> = (0..subjects.len())
+                .filter(|&at| subjects[at].ids().any(finds))
+                .collect();
+            if found.iter().any(|&at| value(at) != value(found[0])) {
+                for at in found {
+                    assert!(
+                        met.iter().any(|&held| value(held) == value(at)),
+                        "{id:?} finds {at} of {ids:?}, met {met:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
 #[test]
 fn a_date_matters_where_another_bioseq_holds_the_chain() {

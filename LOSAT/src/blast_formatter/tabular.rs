@@ -596,7 +596,7 @@ pub(super) fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
 /// (`QueryEntry::scope_sequence`) and of a subject (`SubjectSource::sequence`), so that a query
 /// location and a subject of one sequence are one.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum ScopeSequence {
+pub(super) enum ScopeSequence {
     /// A Bioseq of the request (a query Bioseq, a `-subject` Bioseq), by its place
     /// (`Bioseq::place`).
     Bioseq(usize),
@@ -891,7 +891,7 @@ impl<'r> QueryEntry<'r> {
     /// `-subject` Bioseq, whatever the location's interval), a database sequence by its ordinal
     /// id and the definition line of its Bioseq, and the Seq-id of a location that no place
     /// holds.
-    fn scope_sequence(&self) -> ScopeSequence {
+    pub(super) fn scope_sequence(&self) -> ScopeSequence {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => ScopeSequence::Bioseq(bioseq.place()),
             QuerySequence::Database(ordinal) => ScopeSequence::Database {
@@ -1914,6 +1914,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (`with_blockers`), whose own keys the caller made for its lookups of `id` in both data
     /// sources (`own`, [`OwnKeys::of`] of `id`: `queries_holding_own` first), with its refusal's
     /// words (`subject_finds`).
+    #[inline]
     fn subjects_holding(
         &self,
         own: &OwnKeys,
@@ -3254,15 +3255,13 @@ impl SubjectSource {
         }
     }
 
-    /// Whether the subject is the sequence of NCBI's scope that `query` is (one Bioseq to
-    /// `CAlnMix`, `x_IdentifyAlnMixSeq`): a query Bioseq among its own subjects, a query
-    /// location's database sequence or `-subject` Bioseq as a subject.
-    pub(super) fn is_sequence_of(
-        &self,
-        scope: &ScopeBioseqs<'_, '_>,
-        query: &QueryEntry<'_>,
-    ) -> bool {
-        self.sequence(scope) == query.scope_sequence()
+    /// Whether the subject is the sequence of NCBI's scope `query`, a query's
+    /// (`QueryEntry::scope_sequence`; one Bioseq to `CAlnMix`, `x_IdentifyAlnMixSeq`): a query
+    /// Bioseq among its own subjects, a query location's database sequence or `-subject` Bioseq
+    /// as a subject.
+    #[inline]
+    pub(super) fn is_sequence(&self, scope: &ScopeBioseqs<'_, '_>, query: &ScopeSequence) -> bool {
+        self.sequence(scope) == *query
     }
 }
 

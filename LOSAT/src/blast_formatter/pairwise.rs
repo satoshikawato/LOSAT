@@ -3057,14 +3057,16 @@ fn identify_row_sequences(
     for pq in planned {
         let block_query = lookups.entry(queries, pq.block);
         let run_of = |query: &QueryEntry<'_>| {
+            let query = query.scope_sequence();
             pq.runs
                 .iter()
-                .position(|&at| subjects.sources[at as usize].is_sequence_of(scope, query))
+                .position(|&at| subjects.sources[at as usize].is_sequence(scope, &query))
         };
+        let block_sequence = block_query.scope_sequence();
         pq.self_runs = pq
             .runs
             .iter()
-            .map(|&at| subjects.sources[at as usize].is_sequence_of(scope, block_query))
+            .map(|&at| subjects.sources[at as usize].is_sequence(scope, &block_sequence))
             .collect();
         pq.hsp_queries = pq
             .rows

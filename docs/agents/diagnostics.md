@@ -3000,8 +3000,8 @@ Rebuilding less:
   mitigation on) the gather was slower than eight scalar loads; locally both were equal. The batches prefetch
   nothing (the prefetch of 16 hits ahead is the per-hit loop's). With `LOSAT_TIMING=1`
   each search of a query set prints `[TIMING] x_bpdiag: mode=<avx2|avx2-defer|w128|scalar|per-hit> cells=<n>
-  batched_hits=<m> candidates=<k>` (the path that ran, cells tested in batches, their hits, the hits passed on; zeros with
-  `per-hit`). Measured 2026-10-14 on the workstation (one pinned core, alternating, the other 8 exact switches
+  batched_hits=<m> candidates=<k>` (the path that ran, the cells tested in batches, their hits, those of them passed on; zeros with
+  `per-hit`; with `w128` the cells of eight hits or more, with the other modes every cell with hits). Measured 2026-10-14 on the workstation (one pinned core, alternating, the other 8 exact switches
   and `LOSAT_X_BPQBLOCK=50000`, x human proteome by `-subject`, rows identical in every arm; `blastp_scan_ungapped`
   (wall) in s): human block 1 per-hit 11.59 (20.61), gather 10.17 (18.90), scalar loads 9.13 (17.86), scalar
   batch 12.56 (21.53); C. elegans block 5 per-hit 32.68 (70.68), gather 28.55 (66.16), scalar loads 26.45
@@ -3044,16 +3044,17 @@ Rebuilding less:
   class platform, on by default; `=0` turns it off, `=2` runs it in place of the AVX2 batches on any x86-64
   CPU with SSSE3, SSE4.1 and POPCNT, as a diagnostic for the tests; acts where `LOSAT_X_BPDIAG` is on and its
   AVX2 batches do not run: the WebAssembly build (simd128) and x86-64 with SSSE3, SSE4.1 and POPCNT but no
-  AVX2; on every standard lookup table) blastp's fused loop tests a lookup cell's hits with the 128-bit
-  test of eight lanes (`blastp/x_seed_fused.rs` `x_cell_w128`; exactness argument in its module header and at
-  the function), in a form chosen by the cell's number of hits only: one or two hits one after the other, with
-  `LOSAT_X_BPHITBF`'s branch-free test (where the per-hit loop takes it) or `x_test_hit`; three to seven in one
-  batch whose missing lanes repeat the first hit; eight or more in batches of eight, the last of which ends at
-  the cell's last hit and overlaps the one before it. Each batch is the test of eight lanes of
-  `LOSAT_X_BXCROSS128`'s kernel (`XCrossW128`, every lane at the cell's subject offset, so the lane formulas
-  are those of `LOSAT_X_BPDEFER=0`'s AVX2 batch); its candidates are called in lane order before the next
-  batch, those of the last full batch after the overlapping one. With
-  `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=w128`. The form before this one took only the tables with at
+  AVX2; on every standard lookup table) blastp's fused loop tests a lookup cell's hits in a form chosen by
+  their number only (`blastp/x_seed_fused.rs` `x_cell_w128`; exactness argument in its module header and at
+  `x_cell_w128_batches`): fewer than eight one after the other, with `LOSAT_X_BPHITBF`'s branch-free test
+  (where the per-hit loop takes it) or `x_test_hit`; eight or more in batches of eight, each the test of eight
+  lanes of `LOSAT_X_BXCROSS128`'s kernel (`XCrossW128`, every lane at the cell's subject offset). A batch's
+  candidates are called in lane order before the next batch; where hits are left after the last full batch,
+  one more batch ends at the cell's last hit and overlaps it, and the candidates of these two are called after
+  both. With `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=w128`; its `cells=`, `batched_hits=` and
+  `candidates=` cover the cells of eight hits or more only, the ones tested in batches (the hits of the smaller
+  cells and their candidates are not counted: that costs time on sparse tables), where every other batch mode
+  counts every cell with hits. The form before this one took only the tables with at
   least 2.5 hits per used cell and tested the fewer than eight hits after a cell's last batch one after the
   other. That form was measured 2026-11-18 on the local machine (WSL2, no hardware counters; v4-W W2
   s4): the serial WASI command under Node 26.8.2 (V8 TurboFan, `--no-liftoff --single-threaded`), the
@@ -3096,7 +3097,7 @@ Rebuilding less:
   `=0` turns it off) the per-hit loop of the fused seed loop (`blastp/x_seed_fused.rs` `x_cell_per_hit`, the
   loop without `LOSAT_X_BPDIAG`'s batches: the default where neither its AVX2 batches nor
   `LOSAT_X_BPCELL128`'s 128-bit ones run, aarch64 and x86-64 without SSSE3, SSE4.1 or POPCNT;
-  `LOSAT_X_BPCELL128` takes the test for a cell of one or two hits; exactness argument in the module header) takes the two outcomes most hits of a flag-0 entry end in, too far
+  `LOSAT_X_BPCELL128` takes the test for a cell of fewer than eight hits; exactness argument in the module header) takes the two outcomes most hits of a flag-0 entry end in, too far
   (`diff >= window`: `last_hit = s + diag_offset`) and overlap (`diff < wordsize`: nothing), without a branch,
   in doubled arithmetic: with the packed entry `raw`, `d2 = 2 (s + diag_offset) - (raw <<
   1)` is twice the reference's `diff` (a cleared entry holds `-window`), a candidate is `(d2 - 2 wordsize) as

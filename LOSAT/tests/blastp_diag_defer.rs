@@ -326,9 +326,10 @@ fn a_short_query_gives_the_report_and_counts_of_the_batches() {
 }
 
 // EXPERIMENT (LOSAT_X_BPCELL128): the 128-bit batches (`=2`, in place of the AVX2 batches on this
-// CPU) give the per-hit loop's reports, and the cells, hits and candidates of the scalar batch
-// (`LOSAT_X_BPDIAG_SIMD=0`), on the generated pair's tables (long cells) and on the short query's
-// (about one hit per used cell).
+// CPU) give the per-hit loop's reports on the generated pair's tables (long cells) and on the short
+// query's (about one hit per used cell). Their line counts the cells of eight hits or more only, the
+// scalar batch's (`LOSAT_X_BPDIAG_SIMD=0`) every cell with hits; the exact counts are the unit test
+// `batched_scans_of_real_lookup_tables_equal_the_per_hit_scan`'s.
 #[test]
 fn the_128_bit_batches_give_the_reports_of_the_reference() {
     if !cell128() {
@@ -359,11 +360,16 @@ fn the_128_bit_batches_give_the_reports_of_the_reference() {
         assert!(rows == reference, "{what} {CELL128:?}: rows differ");
         let c = one_line(&counts, &what);
         assert_eq!(c.mode, "w128", "{what}");
-        assert_eq!(
-            (c.cells, c.hits, c.candidates),
-            (scalar.cells, scalar.hits, scalar.candidates),
-            "{what}: counts"
+        assert!(
+            c.cells < scalar.cells && c.hits < scalar.hits && c.candidates <= scalar.candidates,
+            "{what}: {c:?} of {scalar:?}"
         );
-        assert!(c.cells > 0 && c.candidates > 0, "{what}: {c:?}");
+        assert!(
+            c.hits >= 8 * c.cells && c.candidates <= c.hits,
+            "{what}: {c:?}"
+        );
+        if q == &query {
+            assert!(c.cells > 0 && c.candidates > 0, "{what}: {c:?}");
+        }
     }
 }

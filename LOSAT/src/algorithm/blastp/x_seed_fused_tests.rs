@@ -810,8 +810,8 @@ fn run_cells_bf(
     calls
 }
 
-/// LOSAT_X_BPCELL128's cell test with LOSAT_X_BPHITBF's test for a cell of one or two hits
-/// ([`x_cell_w128`] with `bf`) over `cells`; checks its count of candidates.
+/// LOSAT_X_BPCELL128's cell test with LOSAT_X_BPHITBF's test for the cells of fewer
+/// than eight hits ([`x_cell_w128`] with `bf`) over `cells`; checks its count of candidates.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128")
@@ -899,7 +899,7 @@ fn the_branch_free_per_hit_loop_equals_the_per_hit_loop() {
                     .zip(&reference)
                     .position(|(a, b)| a.raw_bits() != b.raw_bits());
                 assert!(at.is_none(), "{test:?}: entry {at:?}");
-                // LOSAT_X_BPCELL128: the same test for a cell of one or two hits, batches for more.
+                // LOSAT_X_BPCELL128: the same test for a cell of fewer than eight hits, batches for more.
                 #[cfg(any(
                     target_arch = "x86_64",
                     all(target_arch = "wasm32", target_feature = "simd128")
@@ -1106,6 +1106,15 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
     }
     let mask = (size - 1) as i32;
     let mut calls = 0;
+    // The cells with hits: the subject, the subject offset and the number of hits.
+    let mut cells: Vec<(usize, i32, usize)> = Vec::new();
+    for (k, subject) in subjects.iter().enumerate() {
+        let mut buffer = subject.clone();
+        buffer.push(0);
+        x_scan_cells_with::<false, _, _>(&lookup, &buffer, subject.len(), |s, hits| {
+            cells.push((k, s, hits.len()));
+        });
+    }
     // The diagonal offset after the last subject, less the start.
     let span: usize = subjects.iter().map(|s| s.len() + window as usize).sum();
     // The second start keeps every subject below 2^30.
@@ -1162,20 +1171,36 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
                 }
                 if mode == PER_HIT {
                     assert_eq!(counts, (0, 0, 0), "the per-hit loop counts nothing");
-                } else {
-                    assert!(counts.0 > 0 && counts.1 >= counts.0, "{mode:?}: {counts:?}");
-                    assert_eq!(counts.2 as usize, log.len(), "{mode:?}: candidates");
                 }
                 let bits: Vec<u32> = entries.iter().map(|e| e.raw_bits()).collect();
                 results.push(((mode, chunk, branch_free), log, bits, counts));
             }
             let (_, reference_log, reference_bits, _) = &results[0];
-            // Every batch mode counts the same cells, hits and candidates (LOSAT_X_BXCROSS's
-            // as it stages the cells and drains the stage, the others per cell).
-            let batched = results
-                .iter()
-                .find(|(run, ..)| run.0 != PER_HIT)
-                .map(|(.., counts)| *counts);
+            // What a mode that counts the cells of `least` hits or more counts: those cells, their
+            // hits, and the reference's calls for them.
+            let counts_from = |least: usize| {
+                let counted: std::collections::HashMap<(usize, i32), usize> = cells
+                    .iter()
+                    .filter(|&&(.., hits)| hits >= least)
+                    .map(|&(k, s, hits)| ((k, s), hits))
+                    .collect();
+                let candidates = reference_log
+                    .iter()
+                    .filter(|(k, call)| counted.contains_key(&(*k, call.1)))
+                    .count();
+                let hits: usize = counted.values().sum();
+                (counted.len() as u64, hits as u64, candidates as u64)
+            };
+            // Every batch mode counts every cell with hits (LOSAT_X_BXCROSS's as it stages the
+            // cells and drains the stage, the others per cell), but LOSAT_X_BPCELL128's only the
+            // cells it tests in batches ([`XDiagCounts`]).
+            let every_cell = counts_from(1);
+            let batched_cells = counts_from(X_DIAG_LANES);
+            assert_eq!(every_cell.2 as usize, reference_log.len(), "candidates");
+            assert!(
+                0 < batched_cells.0 && batched_cells.0 < every_cell.0 && batched_cells.2 > 0,
+                "{batched_cells:?} of {every_cell:?}"
+            );
             for (mode, log, bits, counts) in &results[1..] {
                 assert!(
                     log == reference_log,
@@ -1186,7 +1211,11 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
                     "{mode:?} start {start} prefetch {prefetch}: tables differ"
                 );
                 if mode.0 != PER_HIT {
-                    assert_eq!(Some(*counts), batched, "{mode:?}: counts");
+                    let expected = match mode.0 {
+                        XCellTest::Diag(m) if m.name() == "w128" => batched_cells,
+                        _ => every_cell,
+                    };
+                    assert_eq!(*counts, expected, "{mode:?}: counts");
                 }
             }
             calls += reference_log.len();
@@ -2421,8 +2450,8 @@ fn the_query_offset_is_recovered_from_the_coordinate() {
     }
 }
 
-/// LOSAT_X_BPCELL128's cell test ([`x_cell_w128`]), with and without the branch-free test for a
-/// cell of one or two hits, against the per-hit test: cells of every size to 40 and longer ones, of
+/// LOSAT_X_BPCELL128's cell test ([`x_cell_w128`]), with and without the branch-free test for the
+/// cells of fewer than eight hits, against the per-hit test: cells of every size to 40 and longer ones, of
 /// `i32` and `u16` hits, entries at every edge, later cells on what earlier cells and their calls
 /// wrote, and calls that end at exactly the cell's word (flag 1, `last_hit = s + diag_offset`): the
 /// same calls in the same order, their count, and the same table bits.

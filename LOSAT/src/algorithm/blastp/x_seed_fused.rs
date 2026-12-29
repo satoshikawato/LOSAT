@@ -54,7 +54,8 @@
 //! strict set). With `LOSAT_TIMING=1` each search of a query set prints
 //! `[TIMING] x_bpdiag: mode=<avx2|avx2-defer|w128|scalar|per-hit> cells=<n>
 //! batched_hits=<m> candidates=<k>` (the path that ran, the cells tested in batches, their hits,
-//! and the hits passed to the closure; zeros with `per-hit`).
+//! and those of them passed to the closure; zeros with `per-hit`; with `w128` the cells of eight
+//! hits or more, with the other modes every cell with hits).
 //!
 //! EXPERIMENT (LOSAT_X_BPDEFER): with the AVX2 batches on, a batch's candidates are not called at
 //! the end of the batch: their query offsets are packed into a buffer (the candidate lanes moved to
@@ -188,26 +189,24 @@
 //! EXPERIMENT (LOSAT_X_BPCELL128): LOSAT_X_BPDIAG's batches of eight in 128-bit vectors, for the
 //! targets without the AVX2 batches: the WebAssembly build (simd128) and x86-64 with SSSE3, SSE4.1
 //! and POPCNT but without AVX2 (`XDiagMode::W128`, `x_scan_cells_w128`, `x_cell_w128`). Every
-//! standard lookup table takes one form, chosen by the cell's number of hits only: one or two hits
+//! standard lookup table takes one form, chosen by the cell's number of hits only: fewer than eight
 //! go one after the other, with LOSAT_X_BPHITBF's branch-free test where the per-hit loop takes it
-//! ([`XHitBf::new`] once per subject, with LOSAT_X_BPHITBF on) and with [`x_test_hit`] elsewhere;
-//! three to seven are one batch whose missing lanes repeat the first hit; eight or more go in
-//! batches of eight, the last of which ends at the cell's last hit and so overlaps the one before
-//! it. A batch is the test of eight lanes of LOSAT_X_BXCROSS128's kernel (`x_batch_lanes` with
-//! `XCrossW128`, every lane at the cell's subject offset, so its lane formulas are
-//! `x_batch_avx2`'s, LOSAT_X_BPDEFER=0's batch). Its candidates are called in lane order
-//! ([`x_call_candidates`]) before the next batch, and those of the last full batch after the
-//! overlapping one. Why the outcome is the per-hit loop's: LOSAT_X_BPDIAG's argument above for the
-//! batches (the hits of one cell lie on distinct entries, a candidate's entry keeps its value in
-//! the test, the calls keep the cell's order); a lane that repeats a hit in its batch reads and
-//! stores what the hit's own lane does; and a hit of the last full batch tested again meets the
-//! entry its first test left, which the second test keeps (`x_cell_w128`), as no call comes between
-//! the two. The repeated lanes' candidate bits are dropped.
+//! ([`XHitBf::fits`] once per subject, with LOSAT_X_BPHITBF on) and with [`x_test_hit`] elsewhere;
+//! eight or more go in batches of eight, and where hits are left after the last full batch one more
+//! batch ends at the cell's last hit and so overlaps it. A batch is the test of eight lanes of
+//! LOSAT_X_BXCROSS128's kernel (`x_batch_lanes` with `XCrossW128`, every lane at the cell's subject
+//! offset). Its candidates are called in lane order ([`x_call_candidates`]) before the next batch,
+//! but those of the last full batch after the overlapping one. Why the outcome is the per-hit
+//! loop's: LOSAT_X_BPDIAG's argument above for the batches (the hits of one cell lie on distinct
+//! entries, a candidate's entry keeps its value in the test, the calls keep the cell's order); a hit
+//! of the last full batch tested again meets the entry its first test left, which the second test
+//! keeps (`x_cell_w128_batches`), as no call comes between the two; and a cell of fewer than eight
+//! hits gets the per-hit loop's own tests (LOSAT_X_BPHITBF's argument below) in the same order.
 //! `LOSAT_X_BPCELL128` is a switch of the strict set (class platform): on unless it is `0`; on,
 //! where LOSAT_X_BPDIAG is on and the AVX2 batches do not run, the 128-bit batches are the cell
 //! test of every standard table; `=2` (a diagnostic) runs them in place of the AVX2 batches on any
 //! x86-64 CPU with SSSE3, SSE4.1 and POPCNT (the tests); `=0` leaves the per-hit loop. The timing
-//! line names `mode=w128`.
+//! line names `mode=w128` and counts only the cells of eight hits or more ([`XDiagCounts`]).
 //!
 //! BXSCANBF (graduated 2026-10-26: blastx always takes it): `x_scan_two_hit_with(.., branch_free: true, ..)`
 //! finds the cells with hits by the candidate loop of tblastn's branch-free scan
@@ -221,7 +220,7 @@
 //! EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop (`x_cell_per_hit`: the fused loop without
 //! LOSAT_X_BPDIAG's batches, the default where neither its AVX2 batches nor LOSAT_X_BPCELL128's
 //! 128-bit ones run, i.e. aarch64 and x86-64 without SSSE3, SSE4.1 or POPCNT; LOSAT_X_BPCELL128
-//! takes the same test for a cell of one or two hits)
+//! takes the same test for a cell of fewer than eight hits)
 //! takes the two outcomes most two-hit tests end in, too far and overlap, without a branch (tblastn's
 //! tblastn's branch-free two-hit loop and TBLASTX's LOSAT_X_TBXHITBF do the same in their loops, on tables whose entries
 //! need no sign extension):
@@ -442,8 +441,8 @@ pub(crate) enum XDiagMode {
     /// candidates of a cell called after its last batch ([`x_cell_avx2_overlap`]).
     #[cfg(target_arch = "x86_64")]
     Avx2Defer,
-    /// LOSAT_X_BPCELL128: batches of eight in two 128-bit vectors of four lanes ([`x_cell_w128`]),
-    /// where the AVX2 batches do not run.
+    /// LOSAT_X_BPCELL128: batches of eight in two 128-bit vectors of four lanes, a cell of fewer
+    /// than eight hits one after the other ([`x_cell_w128`]), where the AVX2 batches do not run.
     #[cfg(any(
         target_arch = "x86_64",
         all(target_arch = "wasm32", target_feature = "simd128")
@@ -744,7 +743,9 @@ static X_DIAG_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static X_DIAG_CANDIDATES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// EXPERIMENT (LOSAT_X_BPDIAG): the counts of one subject's scan (per cell, not per hit), added to
-/// the totals once.
+/// the totals once: the cells, their hits, and those of the hits that are candidates. Every cell
+/// with hits counts, except in [`XDiagMode::W128`]: there only the cells of [`X_DIAG_LANES`] hits or
+/// more, the ones it tests in batches (counting the others costs time on sparse tables).
 #[derive(Default)]
 struct XDiagCounts {
     cells: u64,
@@ -3941,10 +3942,9 @@ where
 }
 
 /// EXPERIMENT (LOSAT_X_BPCELL128): the scan of [`XDiagMode::W128`]: each cell's hits by
-/// [`x_cell_w128`], with LOSAT_X_BPHITBF's branch-free test for a cell of one or two hits where it
-/// is on and [`XHitBf::new`] finds the subject in range (once per
-/// subject, as the per-hit loop does, [`x_hit_bf_for`]). Adds the cells, their hits and the
-/// candidates to `counts`. Out of line, compiled for the 128-bit layer's instructions on x86-64.
+/// [`x_cell_w128`], with LOSAT_X_BPHITBF's branch-free test for the cells of fewer than eight hits
+/// where it is on and [`XHitBf::fits`] the subject (once per subject, as the per-hit loop does,
+/// [`x_hit_bf_for`]). Adds the cells tested in batches, their hits and candidates to `counts`.
 ///
 /// # Safety
 /// On x86-64 the CPU must have SSSE3, SSE4.1 and POPCNT ([`x_cross128_available`]).
@@ -3955,7 +3955,6 @@ where
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
-#[inline(never)]
 unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
     lookup: &BlastAaLookupTable<K>,
     subject: &[u8],
@@ -3967,41 +3966,77 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    let bf = if x_bp_hit_bf() {
-        XHitBf::new(
+    let bf = x_bp_hit_bf()
+        && XHitBf::fits(
             test.diag_offset,
             subject_length,
             test.window,
             test.word_size,
-        )
-    } else {
-        None
-    };
+        );
+    // SAFETY: this function's contract; the subject fits where `BF` is set.
+    unsafe {
+        if bf {
+            x_scan_cells_w128_with::<BRANCH_FREE, true, K, F>(
+                lookup,
+                subject,
+                subject_length,
+                table,
+                test,
+                candidate,
+                counts,
+            )
+        } else {
+            x_scan_cells_w128_with::<BRANCH_FREE, false, K, F>(
+                lookup,
+                subject,
+                subject_length,
+                table,
+                test,
+                candidate,
+                counts,
+            )
+        }
+    }
+}
+
+/// [`x_scan_cells_w128`] for a subject with (`BF`) or without the branch-free test: a scan of its
+/// own each, out of line, so that no cell asks which.
+///
+/// # Safety
+/// As [`x_scan_cells_w128`]; with `BF`, [`XHitBf::fits`] must hold for the subject.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-552 (the scan's cells, cited at
+// `x_scan_two_hit`; the test of each hit, cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
+#[inline(never)]
+unsafe fn x_scan_cells_w128_with<const BRANCH_FREE: bool, const BF: bool, K: XCell, F>(
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    candidate: &mut F,
+    counts: &mut XDiagCounts,
+) where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let bf = BF.then(|| XHitBf::in_range(test.diag_offset, test.window, test.word_size));
     x_scan_cells_with::<BRANCH_FREE, _, _>(lookup, subject, subject_length, |s, hits| {
         // SAFETY: this function's contract; the lookup's query offsets are at most the table's
         // mask (`XDiagTable::new` and the lookup's build).
         let candidates = unsafe { x_cell_w128(hits, s, table, test, bf, candidate) };
-        counts.add_cell(hits.len(), candidates);
+        if hits.len() >= X_DIAG_LANES {
+            counts.add_cell(hits.len(), candidates);
+        }
     });
 }
 
-/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`) by the 128-bit kernel's
-/// test of eight lanes ([`x_batch_lanes`] with [`XCrossW128`], every lane at `s`: the lane formulas
-/// of [`x_batch_avx2`]), in a form chosen by their number only. Returns the number of candidates.
-/// - One or two: one after the other, with `bf` ([`XHitBf::test`], then [`x_test_hit`] for a flag-1
-///   entry or a candidate) or without it ([`x_test_hit`]).
-/// - Three to seven: one batch whose missing lanes repeat the first hit; they read and store what
-///   lane 0 does, and their candidate bits are dropped.
-/// - Eight or more: batches of eight, the last of which ends at the cell's last hit and so overlaps
-///   the one before it. The candidates are called in the cell's order ([`x_call_candidates`]), each
-///   batch's before the next batch, but the last full batch's after the overlapping one.
-///
-/// Why the overlap changes nothing: before the calls a hit tested a second time meets the entry its
-/// first test left. Where that test wrote, the entry holds `s + diag_offset` without the flag, and
-/// the second test keeps it; where it did not, the second test does what the first did. Its
-/// candidate bit is dropped. After a call this fails: an extension to the right that ends at this
-/// word leaves `s + diag_offset` with the flag, which a second test would clear. The hits of a cell
-/// lie on distinct entries, so the calls made before the last two batches touch none of theirs.
+/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`), in a form chosen by
+/// their number only: fewer than eight one after the other ([`x_cell_w128_few`]), eight or more in
+/// batches ([`x_cell_w128_batches`]). Returns the number of candidates.
 ///
 /// # Safety
 /// Inlined into code compiled for the 128-bit layer (on x86-64 SSSE3, SSE4.1 and POPCNT); every
@@ -4026,86 +4061,156 @@ unsafe fn x_cell_w128<H: XHit, F>(
 where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    use crate::utils::xdrop_simd::arch::splat_i32;
-    let n = hits.len();
-    let mut candidates = 0u32;
-    if n <= 2 {
-        match bf {
-            Some(bf) => {
-                let here = bf.here(s);
-                for &hit in hits {
-                    let query_offset = hit.q();
-                    let entry = table.entry_bf(query_offset, s);
-                    if bf.test(entry, here) {
-                        continue;
-                    }
-                    if let Some((last_hit, diff)) =
-                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                    {
-                        candidate(query_offset, s, last_hit, diff, entry);
-                        candidates += 1;
-                    }
-                }
-            }
-            None => {
-                for &hit in hits {
-                    let query_offset = hit.q();
-                    let entry = table.entry(query_offset, s);
-                    if let Some((last_hit, diff)) =
-                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                    {
-                        candidate(query_offset, s, last_hit, diff, entry);
-                        candidates += 1;
-                    }
-                }
-            }
-        }
-        return candidates;
-    }
-    let mask = table.mask;
-    let p = hits.as_ptr();
-    // SAFETY: every call below passes i < n.
-    let coord = |i: usize| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32;
-    let lanes_s = [splat_i32(s), splat_i32(s)];
-    // The candidates not called yet: bit `i` is the hit `base + i`.
-    let mut held = 0u32;
-    let mut base = 0usize;
-    if n >= X_DIAG_LANES {
-        let last = n - X_DIAG_LANES;
-        let mut at = 0usize;
-        while at < last {
-            // SAFETY: base <= at < n.
-            let from_base = unsafe { hits.get_unchecked(base..) };
-            candidates += held.count_ones();
-            x_call_candidates(held, from_base, s, table, test, candidate);
-            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
-            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
-            // SAFETY: this function's contract (the coordinates are masked).
-            held = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-            base = at;
-            at += X_DIAG_LANES;
-        }
-        let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(last + i));
-        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
-        // SAFETY: as above.
-        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        // The lanes below at - last (at most 7) were in the batch before.
-        held |= (lanes & (0xff << (at - last))) << (last - base);
+    if hits.len() < X_DIAG_LANES {
+        x_cell_w128_few(hits, s, table, test, bf, candidate)
     } else {
-        let first = coord(0);
-        let lane_coords: [u32; X_DIAG_LANES] =
-            std::array::from_fn(|i| if i < n { coord(i) } else { first });
-        debug_assert!(x_batch_coords_distinct(
-            &lane_coords.map(|c| c as usize)[..n]
-        ));
-        // SAFETY: as above.
-        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        held = lanes & ((1u32 << n) - 1);
+        // SAFETY: this function's contract; the cell holds eight hits or more.
+        unsafe { x_cell_w128_batches(hits, s, table, test, candidate) }
     }
-    // SAFETY: base < n.
-    let from_base = unsafe { hits.get_unchecked(base..) };
-    x_call_candidates(held, from_base, s, table, test, candidate);
-    candidates + held.count_ones()
+}
+
+/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell one after the other, with `bf`
+/// ([`XHitBf::test`], then [`x_test_hit`] for a flag-1 entry or a candidate, as [`x_hit_bf`]) or
+/// without it ([`x_test_hit`]). Returns the number of candidates.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+fn x_cell_w128_few<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let mut candidates = 0u32;
+    match bf {
+        Some(bf) => {
+            let here = bf.here(s);
+            for &hit in hits {
+                let query_offset = hit.q();
+                let entry = table.entry_bf(query_offset, s);
+                if bf.test(entry, here) {
+                    continue;
+                }
+                if let Some((last_hit, diff)) =
+                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                {
+                    candidate(query_offset, s, last_hit, diff, entry);
+                    candidates += 1;
+                }
+            }
+        }
+        None => {
+            for &hit in hits {
+                let query_offset = hit.q();
+                let entry = table.entry(query_offset, s);
+                if let Some((last_hit, diff)) =
+                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                {
+                    candidate(query_offset, s, last_hit, diff, entry);
+                    candidates += 1;
+                }
+            }
+        }
+    }
+    candidates
+}
+
+/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of a cell of eight or more in batches of eight
+/// ([`x_batch_w128`]), each batch's candidates called ([`x_call_candidates`]) before the next one.
+/// Where hits are left after the last full batch, one more batch ends at the cell's last hit; it
+/// overlaps the last full one, and the candidates of the two are called after both. Returns the
+/// number of candidates.
+///
+/// Why the overlap changes nothing: before the calls a hit tested a second time meets the entry its
+/// first test left. Where that test wrote, the entry holds `s + diag_offset` without the flag, and
+/// the second test keeps it; where it did not, the second test does what the first did. Its
+/// candidate bit is dropped. After a call this fails: an extension to the right that ends at this
+/// word leaves `s + diag_offset` with the flag, which a second test would clear. The hits of a cell
+/// lie on distinct entries, so the calls made before the last two batches touch none of theirs.
+///
+/// # Safety
+/// As [`x_cell_w128`]; `hits` must hold eight hits or more.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+unsafe fn x_cell_w128_batches<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let n = hits.len();
+    let rest = n % X_DIAG_LANES;
+    // The hits of the batches called at once: without the last full one where hits are left.
+    let at_once = if rest == 0 {
+        n
+    } else {
+        n - rest - X_DIAG_LANES
+    };
+    let (full, tail) = hits.split_at(at_once);
+    let mut candidates = 0u32;
+    for batch in full.chunks_exact(X_DIAG_LANES) {
+        // SAFETY: `batch` holds eight hits; this function's contract.
+        let lanes = unsafe { x_batch_w128(batch.as_ptr(), s, table, test) };
+        x_call_candidates(lanes, batch, s, table, test, candidate);
+        candidates += lanes.count_ones();
+    }
+    if rest != 0 {
+        // SAFETY: `tail` holds 8 + rest hits; this function's contract.
+        let (first, second) = unsafe {
+            let first = x_batch_w128(tail.as_ptr(), s, table, test);
+            (first, x_batch_w128(tail.as_ptr().add(rest), s, table, test))
+        };
+        // Lane i of the second batch is hit rest + i; the hits below eight were in the first.
+        let lanes = first | ((second << rest) & !0xff);
+        x_call_candidates(lanes, tail, s, table, test, candidate);
+        candidates += lanes.count_ones();
+    }
+    candidates
+}
+
+/// EXPERIMENT (LOSAT_X_BPCELL128): the test of the eight hits at `p`, all at subject offset `s`, by
+/// the 128-bit kernel ([`x_batch_lanes`] with [`XCrossW128`], LOSAT_X_BXCROSS128's batch): stores
+/// their entries and returns the candidate lanes (bit `i` = hit `i`).
+///
+/// # Safety
+/// As [`x_cell_w128`]; `p` must point to eight hits.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+unsafe fn x_batch_w128<H: XHit>(
+    p: *const H,
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+) -> u32 {
+    use crate::utils::xdrop_simd::arch::splat_i32;
+    let mask = table.mask;
+    // SAFETY: this function's contract (the coordinates are masked).
+    unsafe {
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| ((*p.add(i)).q().wrapping_sub(s) & mask) as u32);
+        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+        x_batch_lanes::<XCrossW128>(lane_coords, [splat_i32(s), splat_i32(s)], table, test)
+    }
 }
 
 // No NCBI counterpart: a test hook; it computes no value NCBI computes.

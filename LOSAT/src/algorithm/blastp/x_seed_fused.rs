@@ -329,130 +329,6 @@ pub(crate) fn x_bp_defer() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPDEFER"))
 }
 
-// No NCBI counterpart: reads LOSAT_X_BPMASKEDMIN once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the fewest hits per used lookup cell, in hundredths, for
-/// which blastp's fused loop takes LOSAT_X_BPCELL128's 128-bit batches (built-in
-/// [`X_BP_MASKED_MIN`]); a table with fewer keeps the per-hit loop, which the batches' cells of one
-/// or two hits only add to (module header). `0` takes the batches for every table; a value that is
-/// not a number takes the built-in one. The AVX2 batches take every standard table.
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-fn x_bp_masked_min() -> u64 {
-    use std::sync::OnceLock;
-    static MIN: OnceLock<u64> = OnceLock::new();
-    *MIN.get_or_init(|| {
-        std::env::var("LOSAT_X_BPMASKEDMIN")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(X_BP_MASKED_MIN)
-    })
-}
-
-/// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the built-in value of [`x_bp_masked_min`].
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-const X_BP_MASKED_MIN: u64 = 250;
-
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-thread_local! {
-    /// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the last lookup table this thread chose a cell test for
-    /// (its address, its backbone's address and its overflow length) and its hits per used cell
-    /// (see [`x_bp_table_ratio`]).
-    static X_BP_CHOICE: std::cell::Cell<(usize, usize, usize, u64)> =
-        const { std::cell::Cell::new((0, 0, 0, 0)) };
-}
-
-// No NCBI counterpart: counters of LOSAT_X_BPMASKEDMIN for its timing line: the (thread, table)
-// choices of the 128-bit batches and of the per-hit loop, and the least and most hits per used
-// cell (hundredths) of the tables.
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-static X_BP_TABLES: [std::sync::atomic::AtomicU64; 2] = [
-    std::sync::atomic::AtomicU64::new(0),
-    std::sync::atomic::AtomicU64::new(0),
-];
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-static X_BP_RATIO_MIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-static X_BP_RATIO_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-// No NCBI counterpart: a property of the lookup table that chooses LOSAT's cell test; it does
-// not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BPMASKEDMIN): `table`'s hits per used backbone cell, in hundredths (0 for
-/// a table without hits; LOSAT_X_BXDIAGMIN's measure, `blastx/x_seed_diag.rs`), worked out once
-/// per table and thread (the table's addresses and overflow length identify it; a later table
-/// that matched all three would reuse the value, which changes only the speed), and whether this
-/// call worked it out.
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
-))]
-fn x_bp_table_ratio<K: XCell>(table: &BlastAaLookupTable<K>) -> (u64, bool) {
-    let key = (
-        table as *const BlastAaLookupTable<K> as usize,
-        table.backbone.as_ptr() as usize,
-        table.overflow.len(),
-    );
-    X_BP_CHOICE.with(|choice| {
-        let (a, b, c, ratio) = choice.get();
-        if (a, b, c) == key {
-            return (ratio, false);
-        }
-        let (hits, used) = K::x_hits_and_used(&table.backbone);
-        let ratio = (hits * 100).checked_div(used).unwrap_or(0);
-        choice.set((key.0, key.1, key.2, ratio));
-        (ratio, true)
-    })
-}
-
-// No NCBI counterpart: chooses LOSAT's cell test; every cell test gives the reference's hits and
-// table.
-/// EXPERIMENT (LOSAT_X_BPMASKEDMIN): the cell test for the subjects of `table`: `mode`, but the
-/// per-hit loop instead of LOSAT_X_BPCELL128's 128-bit batches where the table has fewer hits per
-/// used cell than `x_bp_masked_min`. Counted for the timing line once per table and thread; a table
-/// without hits (that of a call whose searched batches NCBI all splits,
-/// `blast_engine::CallTableWords`) has no cell to test and is not counted.
-fn x_bp_table_mode<K: XCell>(mode: XDiagMode, table: &BlastAaLookupTable<K>) -> XDiagMode {
-    #[cfg(any(
-        target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
-    ))]
-    if mode == XDiagMode::W128 {
-        let (ratio, first) = x_bp_table_ratio(table);
-        let batched = ratio >= x_bp_masked_min();
-        if first && ratio != 0 {
-            use std::sync::atomic::Ordering::Relaxed;
-            X_BP_TABLES[usize::from(!batched)].fetch_add(1, Relaxed);
-            X_BP_RATIO_MIN.fetch_min(ratio, Relaxed);
-            X_BP_RATIO_MAX.fetch_max(ratio, Relaxed);
-        }
-        if !batched {
-            return XDiagMode::PerHit;
-        }
-    }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
-    )))]
-    let _ = table;
-    mode
-}
-
 // No NCBI counterpart: reads the LOSAT_X_BPCELL128 switch once; it does not change any value NCBI
 // computes.
 /// EXPERIMENT (LOSAT_X_BPCELL128): 0 = off, 1 = the 128-bit batches where the AVX2 batches do not
@@ -926,23 +802,6 @@ pub(crate) fn x_bp_diag_print_timing() {
             X_DIAG_HITS.swap(0, Relaxed),
             X_DIAG_CANDIDATES.swap(0, Relaxed)
         );
-        // EXPERIMENT (LOSAT_X_BPMASKEDMIN): the tables that took LOSAT_X_BPCELL128's 128-bit
-        // batches and those the rule gave the per-hit loop, once per thread and table.
-        #[cfg(any(
-            target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
-        ))]
-        if x_diag_mode() == XDiagMode::W128 {
-            let least = X_BP_RATIO_MIN.swap(u64::MAX, Relaxed);
-            crate::report::ostream::diag_line!(
-                "[TIMING] x_bpmasked: min_hits_per_cell={} tables_masked={} tables_deferred={} hits_per_cell={}-{}",
-                x_bp_masked_min(),
-                X_BP_TABLES[0].swap(0, Relaxed),
-                X_BP_TABLES[1].swap(0, Relaxed),
-                if least == u64::MAX { 0 } else { least },
-                X_BP_RATIO_MAX.swap(0, Relaxed)
-            );
-        }
     }
 }
 
@@ -1071,10 +930,7 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
         prefetch: X_PREFETCH_DISTANCE,
     };
     let table = &mut XDiagTable::new(diag_array, diag_mask);
-    // EXPERIMENT (LOSAT_X_BPMASKEDMIN): LOSAT_X_BPCELL128's 128-bit batches only on tables with
-    // enough hits per cell; chosen before the per-hit loop's test, which the tables it gives the
-    // per-hit loop take too.
-    let mode = x_bp_table_mode(x_diag_mode(), lookup).in_range(diag_offset, subject_length);
+    let mode = x_diag_mode().in_range(diag_offset, subject_length);
     // EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop with the branch-free two-hit test, where it
     // gives the reference's outcomes (module header).
     if let Some(bf) = x_hit_bf_for(
@@ -4173,13 +4029,23 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
     });
 }
 
-/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`) in batches of eight,
-/// each the test of eight lanes of the 128-bit kernel ([`x_batch_lanes`] with [`XCrossW128`],
-/// LOSAT_X_BXCROSS128's batch, every lane at `s`: the lane formulas of [`x_batch_avx2`]), its
-/// candidates called in lane order at once ([`x_call_candidates`], as [`x_cell_avx2`] calls them);
-/// the fewer than eight hits after the last batch one after the other, with `bf`
-/// ([`XHitBf::test`], then [`x_test_hit`] for a flag-1 entry or a candidate: LOSAT_X_BPHITBF's
-/// per-hit loop, [`x_hit_bf`]) or without it ([`x_test_hit`]). Returns the number of candidates.
+/// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`) by the 128-bit kernel's
+/// test of eight lanes ([`x_batch_lanes`] with [`XCrossW128`], every lane at `s`: the lane formulas
+/// of [`x_batch_avx2`]), in a form chosen by their number only. Returns the number of candidates.
+/// - One or two: one after the other, with `bf` ([`XHitBf::test`], then [`x_test_hit`] for a flag-1
+///   entry or a candidate) or without it ([`x_test_hit`]).
+/// - Three to seven: one batch whose missing lanes repeat the first hit; they read and store what
+///   lane 0 does, and their candidate bits are dropped.
+/// - Eight or more: batches of eight, the last of which ends at the cell's last hit and so overlaps
+///   the one before it. The candidates are called in the cell's order ([`x_call_candidates`]), each
+///   batch's before the next batch, but the last full batch's after the overlapping one.
+///
+/// Why the overlap changes nothing: before the calls a hit tested a second time meets the entry its
+/// first test left. Where that test wrote, the entry holds `s + diag_offset` without the flag, and
+/// the second test keeps it; where it did not, the second test does what the first did. Its
+/// candidate bit is dropped. After a call this fails: an extension to the right that ends at this
+/// word leaves `s + diag_offset` with the flag, which a second test would clear. The hits of a cell
+/// lie on distinct entries, so the calls made before the last two batches touch none of theirs.
 ///
 /// # Safety
 /// Inlined into code compiled for the 128-bit layer (on x86-64 SSSE3, SSE4.1 and POPCNT); every
@@ -4205,53 +4071,85 @@ where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
     use crate::utils::xdrop_simd::arch::splat_i32;
-    let mask = table.mask;
-    let lanes_s = [splat_i32(s), splat_i32(s)];
-    let mut batches = hits.chunks_exact(X_DIAG_LANES);
+    let n = hits.len();
     let mut candidates = 0u32;
-    for batch in &mut batches {
-        let p = batch.as_ptr();
-        // SAFETY: i < X_DIAG_LANES = batch.len().
-        let lane_coords: [u32; X_DIAG_LANES] =
-            std::array::from_fn(|i| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32);
+    if n <= 2 {
+        match bf {
+            Some(bf) => {
+                let here = bf.here(s);
+                for &hit in hits {
+                    let query_offset = hit.q();
+                    let entry = table.entry_bf(query_offset, s);
+                    if bf.test(entry, here) {
+                        continue;
+                    }
+                    if let Some((last_hit, diff)) =
+                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                    {
+                        candidate(query_offset, s, last_hit, diff, entry);
+                        candidates += 1;
+                    }
+                }
+            }
+            None => {
+                for &hit in hits {
+                    let query_offset = hit.q();
+                    let entry = table.entry(query_offset, s);
+                    if let Some((last_hit, diff)) =
+                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                    {
+                        candidate(query_offset, s, last_hit, diff, entry);
+                        candidates += 1;
+                    }
+                }
+            }
+        }
+        return candidates;
+    }
+    let mask = table.mask;
+    let p = hits.as_ptr();
+    // SAFETY: every call below passes i < n.
+    let coord = |i: usize| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32;
+    let lanes_s = [splat_i32(s), splat_i32(s)];
+    // The candidates not called yet: bit `i` is the hit `base + i`.
+    let mut held = 0u32;
+    let mut base = 0usize;
+    if n >= X_DIAG_LANES {
+        let last = n - X_DIAG_LANES;
+        let mut at = 0usize;
+        while at < last {
+            // SAFETY: base <= at < n.
+            let from_base = unsafe { hits.get_unchecked(base..) };
+            candidates += held.count_ones();
+            x_call_candidates(held, from_base, s, table, test, candidate);
+            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
+            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+            // SAFETY: this function's contract (the coordinates are masked).
+            held = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+            base = at;
+            at += X_DIAG_LANES;
+        }
+        let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(last + i));
         debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
-        // SAFETY: this function's contract (the coordinates are masked).
+        // SAFETY: as above.
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        x_call_candidates(lanes, batch, s, table, test, candidate);
-        candidates += lanes.count_ones();
+        // The lanes below at - last (at most 7) were in the batch before.
+        held |= (lanes & (0xff << (at - last))) << (last - base);
+    } else {
+        let first = coord(0);
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| if i < n { coord(i) } else { first });
+        debug_assert!(x_batch_coords_distinct(
+            &lane_coords.map(|c| c as usize)[..n]
+        ));
+        // SAFETY: as above.
+        let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+        held = lanes & ((1u32 << n) - 1);
     }
-    let rest = batches.remainder();
-    match bf {
-        Some(bf) => {
-            let here = bf.here(s);
-            for &hit in rest {
-                let query_offset = hit.q();
-                let entry = table.entry_bf(query_offset, s);
-                if bf.test(entry, here) {
-                    continue;
-                }
-                if let Some((last_hit, diff)) =
-                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                {
-                    candidate(query_offset, s, last_hit, diff, entry);
-                    candidates += 1;
-                }
-            }
-        }
-        None => {
-            for &hit in rest {
-                let query_offset = hit.q();
-                let entry = table.entry(query_offset, s);
-                if let Some((last_hit, diff)) =
-                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                {
-                    candidate(query_offset, s, last_hit, diff, entry);
-                    candidates += 1;
-                }
-            }
-        }
-    }
-    candidates
+    // SAFETY: base < n.
+    let from_base = unsafe { hits.get_unchecked(base..) };
+    x_call_candidates(held, from_base, s, table, test, candidate);
+    candidates + held.count_ones()
 }
 
 // No NCBI counterpart: a test hook; it computes no value NCBI computes.

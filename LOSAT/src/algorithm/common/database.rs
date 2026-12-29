@@ -6175,11 +6175,10 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// show what is joined in them (`JoiningSort::hits`: all in outfmt 0, those of the description
 /// table in outfmt 1 to 4) and that the run wrote are read. `-sorthsps` alone is asked too: a hit
 /// that shows two copies may then end with the other one's HSP, whose id can match the hit beside
-/// it. `reads` is called only where a check of the sort's hits can answer (`SortAsks`), so that the
-/// other hit lists build no order: a subject of the hit list has an empty handle, or a hit of the
-/// search's order holds a sequence found as a query beside others (`finds`, `FindsInHits` of the
-/// subjects), to which the sort may put a third record (`sorted_apart`). `oids` gives the OIDs, by
-/// which the refusals name the subjects.
+/// it. `reads` is called only where a subject of the hit list has an empty handle
+/// (`ListedRecord::empty_handle_of_other`), the only case in which that join can answer, so that
+/// the other hit lists build no order. `finds` is `FindsInHits` of the subjects; `oids` gives the
+/// OIDs, by which the refusals name the subjects.
 pub(crate) fn check_joined_hits<'a>(
     query: usize,
     (loads, report, joined, finds): (
@@ -6215,8 +6214,7 @@ pub(crate) fn check_joined_hits<'a>(
         shown
     };
     let subjects = keys.into_iter().map(&subject);
-    let asks = refuse_joined_hits(query, subjects, (hits, joined), finds, (oids, program))?;
-    if !asks.empty_handle && !asks.beside_find {
+    if !refuse_joined_hits(query, subjects, (hits, joined), finds, (oids, program))? {
         return Ok(());
     }
     for (reading, joining) in sorts() {
@@ -6247,17 +6245,6 @@ pub(crate) fn check_joined_hits<'a>(
                 program,
             ));
         }
-        if !asks.beside_find {
-            continue;
-        }
-        if let Some((before, ordinal)) = sorted_apart(hits, &subject, finds) {
-            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} follow each other in the hits of query {} as -sorthits and -sorthsps sort them and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit) but are not copies of one record; this is not supported by LOSAT's {program}",
-                oids.oid(before),
-                oids.oid(ordinal),
-                query + 1
-            ))));
-        }
     }
     Ok(())
 }
@@ -6269,23 +6256,8 @@ pub(crate) fn check_joined_hits<'a>(
 /// are asked (`report::db_subject::writes_hit_with_find`).
 pub(crate) type FindsInHits<'f> = Option<&'f dyn Fn(u32) -> bool>;
 
-/// What the hits of the search's order that `refuse_joined_hits` lets through leave to ask of those
-/// of a sort (`check_joined_hits`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct SortAsks {
-    /// A subject that was read has an empty Bioseq handle where the lookup of its Seq-align id
-    /// gives another sequence first (`ListedRecord::empty_handle_of_other`; with `hits` of
-    /// `usize::MAX` every subject is read), which `sorted_empty_handle_join` is asked about.
-    empty_handle: bool,
-    /// The pairwise reports show a hit of the search's order that is written for the sequence found
-    /// as a query in it (`ReadHit`): the sort may put it next to another record, which
-    /// `sorted_apart` is asked about.
-    beside_find: bool,
-}
-
-/// One hit of NCBI's reports as LOSAT's checks of the joined hits read it, a subject at a time: the
-/// one answer to which of those hits LOSAT refuses, for the search's order (`refuse_joined_hits`)
-/// and for a sort's (`sorted_apart`).
+/// One hit of NCBI's reports in the search's order as `refuse_joined_hits` reads it, a subject at a
+/// time: the one answer to which of those hits LOSAT refuses.
 #[derive(Default)]
 struct ReadHit<'s> {
     /// The subjects read so far, where the call marks finds and more than one is read.
@@ -6350,14 +6322,16 @@ impl<'s> ReadHit<'s> {
 ///   `blast_xml::hit_ranges`), in every hit: a subject that matches the first is refused also where
 ///   others of the hit stand between them, and one that matches the one before it alone is not.
 ///
-/// Returns what a sort's hits are still to be asked (`SortAsks`).
+/// Returns whether a subject that was read has an empty Bioseq handle where the lookup of its
+/// Seq-align id gives another sequence first (`ListedRecord::empty_handle_of_other`; with `hits` of
+/// `usize::MAX` every subject is read), which `sorted_empty_handle_join` is asked about.
 fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<ListedRecord<'a>>>,
     (hits, joined): (usize, JoinedHits),
     finds: FindsInHits<'_>,
     (oids, program): (crate::seqdb::OidMap<'_>, &str),
-) -> Result<SortAsks> {
+) -> Result<bool> {
     let ids_match = |a: Option<ListedRecord<'_>>, b: Option<ListedRecord<'_>>| {
         a.zip(b).is_some_and(|(a, b)| {
             crate::report::db_subject::joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
@@ -6368,7 +6342,7 @@ fn refuse_joined_hits<'a>(
     let mut first: Option<ListedRecord<'_>> = None;
     let mut previous: Option<ListedRecord<'_>> = None;
     let mut one = true;
-    let mut asks = SortAsks::default();
+    let mut empty_handle = false;
     // The number of the hit of `previous`, from 1 (0 before the first).
     let mut hit = 0;
     // The hits of the two joins that end at `previous`.
@@ -6379,7 +6353,7 @@ fn refuse_joined_hits<'a>(
         if hit > hits && !joined.by_first {
             break;
         }
-        asks.empty_handle |= subject.is_some_and(ListedRecord::empty_handle_of_other);
+        empty_handle |= subject.is_some_and(ListedRecord::empty_handle_of_other);
         let read = hit <= hits;
         let matches = read && ids_match(previous, subject);
         hit += usize::from(!matches);
@@ -6404,7 +6378,6 @@ fn refuse_joined_hits<'a>(
             .and_then(|(with, subject)| by_previous.add(with, subject, place(with), finds));
         let refused_by_first = (shown_by.zip(subject))
             .and_then(|(with, subject)| by_first.add(with, subject, place(with), coverage_finds));
-        asks.beside_find |= refused.is_none() && by_previous.apart.is_some();
         if let Some(((before, ordinal), place)) = refused.or(refused_by_first) {
             // Only the formats of `by_first` join a subject that matches the hit's first alone, and
             // only those of `by_previous` one that matches its neighbour alone.
@@ -6425,30 +6398,7 @@ fn refuse_joined_hits<'a>(
             first = subject;
         }
     }
-    Ok(asks)
-}
-
-// No NCBI counterpart: LOSAT's refusal of a hit that it does not write as NCBI.
-/// The first two sequences of the hits `hits` of a query (the keys of the subjects that each shows,
-/// as `sorted_empty_handle_join` takes them) for which LOSAT refuses the hits that a sort makes of a
-/// query whose hits in the search's order hold a sequence found as a query beside others
-/// (`SortAsks::beside_find`): two of one hit that are not copies of one record, in a hit that is not
-/// written for such a sequence in it either (`ReadHit`, `finds`). The sort may put a third record
-/// next to such a hit: NCBI compares each Seq-align with the one before it alone, and which Bioseq
-/// each alignment of the three shows is not known to be what LOSAT writes.
-fn sorted_apart<'a>(
-    hits: &[Vec<usize>],
-    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
-    finds: FindsInHits<'_>,
-) -> Option<(u32, u32)> {
-    hits.iter().find_map(|hit| {
-        let subjects: Vec<_> = hit.iter().filter_map(|&key| subject(key)).collect();
-        let mut read = ReadHit::default();
-        let refused = subjects.windows(2).fold(None, |_, pair| {
-            read.add(pair[0], pair[1], (true, true), finds)
-        });
-        refused.map(|(apart, _)| apart)
-    })
+    Ok(empty_handle)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
@@ -6457,10 +6407,10 @@ fn sorted_apart<'a>(
 /// The first pair of subjects that one hit of `hits` shows (one query's hits as its pairwise
 /// report reads them after its `-sorthits` or `-sorthsps` sort, each the keys of the subjects that
 /// it shows, `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
-/// ids match, `report::db_subject::joined_in_reports`, and they are not in one hit before it,
-/// `joins_in_hit` of copies of one record: a sequence found as a query is joined to any other by the
-/// ids, but `refuse_joined_hits` refuses it beside an empty handle there) where one subject's Bioseq handle is empty and the lookup of its Seq-align id
-/// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject's
+/// ids match, `report::db_subject::joined_in_reports`, and they are not copies of one record, which
+/// are in one hit before it; a sequence found as a query is beside no empty handle there, which
+/// `refuse_joined_hits` refuses) where one subject's Bioseq handle is empty and the lookup of its
+/// Seq-align id gives another sequence first (`ListedRecord::empty_handle_of_other`): that subject's
 /// records (by `subject` of its key) and the other's ordinal id. NCBI's sort
 /// of a pairwise report (`SortSeqalignForSortableFormat`) groups the Seq-aligns into hits
 /// (`HspListToHitList`), sorts them with `list::sort` (a merge sort whose `>=` comparators can
@@ -6478,14 +6428,13 @@ fn sorted_empty_handle_join<'a>(
     hits: &[Vec<usize>],
     subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
 ) -> Option<(ListedRecord<'a>, u32)> {
-    use crate::report::db_subject::{copies_of_one_record, joined_in_reports, joins_in_hit};
+    use crate::report::db_subject::{copies_of_one_record, joined_in_reports};
     hits.iter().find_map(|hit| {
         let subjects = || hit.iter().filter_map(|&key| subject(key));
         subjects().enumerate().find_map(|(at, a)| {
             subjects().skip(at + 1).find_map(|b| {
                 if !joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
-                    || (joins_in_hit(a.written, b.written)
-                        && copies_of_one_record(a.written, b.written))
+                    || copies_of_one_record(a.written, b.written)
                 {
                     None
                 } else if a.empty_handle_of_other() {

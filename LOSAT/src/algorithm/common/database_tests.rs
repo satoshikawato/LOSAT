@@ -1152,7 +1152,6 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
             None,
             (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
         )
-        .map(|asks| asks.empty_handle || asks.beside_find)
         .map_err(|error| error.to_string())
     };
     let refused = |subjects: [(u32, &crate::report::db_subject::ParsedSubject); 3], joined| {
@@ -1289,11 +1288,10 @@ fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit()
 
 // The rule of a hit that shows a sequence found as a query (`gb|JHT00001|` here): NCBI's
 // `HspListToHitList` joins each subject to the one before it, so `.1`, the found one and `.2` are
-// one hit in the search's order, but its description table and headings compare neighbours again
-// after `-sorthsps`, where `.2` can follow `.1`, whose id it does not match. LOSAT writes the found
-// sequence beside copies of one record alone in that order, and refuses the rest, also where a sort
-// puts `.2` next to such a hit. Sequences that the sort alone joins are written, each compared with
-// the one before it, as any others (`db_subject::rejoins_in_hit`).
+// one hit in the search's order. LOSAT writes the found sequence beside copies of one record alone
+// in that order, and refuses the rest. Sequences that the sort alone joins, to each other or to
+// such a hit, are written, each compared with the one before it, as any others
+// (`db_subject::rejoins_in_hit`), and no order is built for the check.
 #[test]
 fn a_found_sequence_is_joined_to_copies_of_one_record_alone() {
     let first = genbank_subject("JHT00001", Some(1));
@@ -1347,32 +1345,32 @@ fn a_found_sequence_is_joined_to_copies_of_one_record_alone() {
     let (result, asked) = ordered_refusal(&parted, &order, 0, 3);
     result.unwrap();
     assert!(!asked);
-    // The search's order has the found one and `.1` in one hit, next to which the sort puts `.2`.
+    // The search's order has the found one and `.1` in one hit, next to which the sort puts `.2`,
+    // or a copy of `.1`.
     let third = [(0, &first), (1, &found), (3, &other), (2, &second)];
-    for outfmt in [0, 1] {
-        let (result, asked) = ordered_refusal(&third, &order, outfmt, 3);
-        let error = result.unwrap_err().to_string();
-        assert!(
-            error.contains(
-                "database sequences 0 and 1 follow each other in the hits of query 2 as -sorthits"
-            ),
-            "{outfmt}: {error}"
-        );
-        assert!(asked, "{outfmt}");
-        // Where the sort leaves another hit between them, both are written.
-        ordered_refusal(&third, &[0, 1, 3, 2], outfmt, 3).0.unwrap();
-    }
-    // A copy of the hit's record may join it.
     let copy = [(0, &first), (1, &found), (3, &other), (2, &first)];
-    ordered_refusal(&copy, &order, 0, 3).0.unwrap();
+    for outfmt in [0, 1] {
+        for hits in [&third, &copy] {
+            let (result, asked) = ordered_refusal(hits, &order, outfmt, 3);
+            result.unwrap();
+            assert!(!asked, "{outfmt}");
+        }
+    }
+    // The found one first: `.2` is in no hit of it until `-sorthsps` puts the found one after `.1`.
+    let after = [(0, &found), (1, &first), (2, &second)];
+    for sort in sorts {
+        let (result, asked) = sorted_refusal(&after, sort);
+        result.unwrap();
+        assert!(!asked, "{sort:?}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
 // NCBI loads each alignment's subject by its own Seq-align id, so a sequence whose lookup throws
 // beside one found as a query has the line of a skipped alignment (outfmt 0), or ends the run
-// (outfmt 1): the writers ask the hit's first subject alone, so LOSAT refuses the hit of the
-// search's order. So also a sequence for which NCBI's scope gets no Bioseq. The coverage of a
-// table's hit reads no Bioseq.
+// (outfmt 1). LOSAT refuses such a hit of the search's order and writes that of a sort. It refuses
+// also a sequence for which NCBI's scope gets no Bioseq. The coverage of a table's hit reads no
+// Bioseq.
 #[test]
 fn a_found_sequence_is_not_joined_to_one_whose_load_throws() {
     use crate::ncbi_exception::NcbiException;

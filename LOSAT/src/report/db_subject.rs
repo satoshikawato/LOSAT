@@ -8485,11 +8485,9 @@ pub fn copies_of_one_record(earlier: &ParsedSubject, later: &ParsedSubject) -> b
 /// the order of the hit), which are not all copies of one record, as NCBI does: some are found as a
 /// query ([`ParsedSubject::found_as_query`]), the others are written as copies of one record, whose
 /// reads give a Bioseq (`throws` of the ordinal id is false, and the Bioseq handle is not empty),
-/// and the ids of every two match, of their own records, which NCBI compares, and of the written
-/// ones, by which the writers join them ([`joins_as_copy`]). Of any other, NCBI may part the hit again (a sort can
-/// put two subjects next to each other whose ids match only that of a third), and its alignments
-/// show a Bioseq, or the line of a load that throws, for each subject, which the writers ask of the
-/// hit's first only.
+/// and the ids of every two match (a holder's record is written with the subject's own id,
+/// [`ParsedSubject::shown_by`], so either gives them). Any other such hit of the search's order
+/// is refused.
 pub fn writes_hit_with_find(
     hit: &[(u32, &ParsedSubject, &ParsedSubject)],
     throws: impl Fn(u32) -> bool,
@@ -8502,11 +8500,10 @@ pub fn writes_hit_with_find(
                 && !throws(ordinal)
                 && !written.empty_handle()
         })
-        && hit.iter().enumerate().all(|(at, (_, own, written))| {
-            hit[..at].iter().all(|(_, before, shown)| {
-                joined_in_reports(&before.alignment_id, &own.alignment_id)
-                    && joined_in_reports(&shown.alignment_id, &written.alignment_id)
-            })
+        && hit.iter().enumerate().all(|(at, (_, own, _))| {
+            hit[..at]
+                .iter()
+                .all(|(_, before, _)| joined_in_reports(&before.alignment_id, &own.alignment_id))
         })
 }
 

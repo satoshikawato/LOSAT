@@ -31,5 +31,4 @@
   shows as one (such as `gb|X|` and `gb|X.1|`) are a sequence with the id of a query and another
   sequence of the database (`-outfmt 0` to `4`, and tables with `qcovs`). LOSAT refused such a hit.
   It still does where the hit holds two different sequences besides those with the id of a query, or
-  one whose id cannot be looked up in the database, and where `-sorthits` or `-sorthsps` puts
-  another sequence whose id matches next to it.
+  one whose id cannot be looked up in the database.

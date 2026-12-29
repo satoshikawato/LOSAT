@@ -376,8 +376,7 @@ fn run_inner(
         &settings,
         list.as_ref(),
         (&mut *stderr, archive.as_ref(), strategy.as_ref()),
-        program,
-        &options,
+        options.num_threads,
         &outfmt_bytes,
     )?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
@@ -2724,7 +2723,7 @@ impl<'a> SubjectRecords<'a> {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
                 scopes.of_query(queries_before),
-                scopes.read_items(),
+                (scopes.read_items(), &|a, b| scopes.judged_together(a, b)),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

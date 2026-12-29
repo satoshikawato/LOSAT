@@ -880,7 +880,7 @@ impl<'a, 'i, 'r, O: SeedOut, const PIECE: bool> StripWords<'a, 'i, 'r, O, PIECE>
             out,
             s_range,
             ext_first: ext_first(x.two_stage),
-            hit_ahead: cfg!(target_arch = "x86_64") && super::x_mb_hit_prefetch(),
+            hit_ahead: false,
             ahead: HitAhead::new(),
         }
     }

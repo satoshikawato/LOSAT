@@ -21,6 +21,8 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use rustc_hash::FxHashMap;
+
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
@@ -45,13 +47,15 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::fields;
 use crate::report::archive::options::{ParamValue, RemoteOptions};
 use crate::report::archive::read::options::{archive_request, BuiltOptions, EProgram};
-use crate::report::archive::read::queries::{check_setup_letters, RenderError, SubjectSetup};
+use crate::report::archive::read::queries::{
+    check_bioseq_ids, check_setup_letters, RenderError, SubjectSetup,
+};
 use crate::report::archive::read::request::{Bioseq, ParamSet, Queries, Request, Subject};
 use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::db_subject::Shown;
+use crate::report::db_subject::{handle_key, HandleKey, Shown};
 use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
 use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
@@ -1827,6 +1831,9 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
             if bioseqs.iter().any(|bioseq| bioseq.ids().next().is_none()) {
                 return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into());
             }
+            for &bioseq in &bioseqs {
+                add_bioseq(bioseq, "query Bioseq")?;
+            }
             bioseqs.len()
         }
     };
@@ -1837,6 +1844,21 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
         .into());
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:202-209, 235-240
+// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-904
+/// The request's Bioseq `bioseq` added to NCBI's scope: two ids of one handle in it
+/// (`gb|AB000001.1|` and `emb|AB000001.1|`, `lcl|a` and `lcl|A`) throw, and the run ends before
+/// the object's first byte (NCBI BLAST+ 2.17.0 exit status 255, every output format).
+fn add_bioseq(bioseq: Bioseq<'_>, role: &str) -> anyhow::Result<()> {
+    check_bioseq_ids(bioseq, role).map_err(|error| match error {
+        RenderError::Exception(exception) => NativeError::exception(&exception).into(),
+        RenderError::Unsupported(_) | RenderError::Write(_) => Refusal::UnreadArchive(format!(
+            "a {role} that holds two Seq-ids that NCBI BLAST+ takes as one, on which it stops"
+        ))
+        .into(),
+    })
 }
 
 /// What NCBI dereferences for a query Bioseq without an id.
@@ -1857,6 +1879,7 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
         if bioseq.length().is_none() {
             return Err(invalid_archive());
         }
+        add_bioseq(*bioseq, "-subject Bioseq")?;
     }
     if bioseqs.is_empty() {
         return Err(Refusal::Undecided("the first subject of a request without one").into());
@@ -1874,18 +1897,20 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`BL2SEQ_LEGACY` unset, `s_InitializeSubject`): `MakeSeqSrc` sets up the subjects
 /// (`SetupSubjects_OMF`), which reads each subject Bioseq whole, in order
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
-/// the programs for which that function aborts set up nothing here). A Bioseq of 0 letters is
-/// skipped with the warning `<id> <title>: Subject sequence contains no data` (`GetSeqIdString`
-/// of the id that `FindBestChoice` with `BestRank` picks, the first title; probes `of6_s_empty`,
-/// `of6_e_*` of agent E3, 2026-11-27). The first exception (rethrown at the setup with its
-/// message, `NCBI_RETHROW_SAME`: at line 793 a `CBlastException`, at 797 any other) is the
-/// report of the chain (`ReportAll`) in a `CBlastException` `eSeqSrcInit`, NCBI's engine error
-/// (exit status 3), in every output format, before the object's first byte (probes
-/// `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`, `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a
-/// read that LOSAT does not reproduce is refused (`Err`, before any warning). A Bioseq that
-/// declares 4294967295 letters and reads (a delta whose segments resolve) ends there at its
-/// length (`query_length`), the same way. The warnings of the Bioseqs before NCBI's end, and
-/// that end.
+/// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
+/// and the title are those of the first added Bioseq that holds it ([`found_subject`]). A Bioseq
+/// of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
+/// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
+/// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
+/// has the one formatter of its first object, and sets up no subject of the objects after it.
+/// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
+/// `CBlastException`, at 797 any other) is the report of the chain (`ReportAll`) in a
+/// `CBlastException` `eSeqSrcInit`, NCBI's engine error (exit status 3), in every output format,
+/// before the object's first byte (probes `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`,
+/// `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a read that LOSAT does not reproduce is refused (`Err`,
+/// before any warning). A Bioseq that declares 4294967295 letters and reads (a delta whose segments
+/// resolve) ends there at its length (`query_length`), the same way. The warnings of the Bioseqs
+/// before NCBI's end, and that end.
 fn setup_subjects(
     subject: &Subject,
     program: EProgram,
@@ -1912,8 +1937,15 @@ fn setup_subjects(
             return Ok((warnings, None))
         }
     };
-    for (index, bioseq) in subject.bioseqs().into_iter().enumerate() {
-        let end: anyhow::Error = match check_setup_letters(bioseq, protein) {
+    let bioseqs = subject.bioseqs();
+    let mut added = FxHashMap::default();
+    for (index, &bioseq) in bioseqs.iter().enumerate() {
+        let found = if bioseqs.len() > 1 {
+            found_subject(&mut added, &bioseqs, index)
+        } else {
+            bioseq
+        };
+        let end: anyhow::Error = match check_setup_letters(bioseq, found, protein) {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
             // 4294967295 letters (`kInvalidSeqPos`) throws (`query_length`).
@@ -1929,7 +1961,7 @@ fn setup_subjects(
                     crate::seqid::label::content(id, false, &mut warnings);
                     warnings.push(b' ');
                 }
-                warnings.extend_from_slice(bioseq.title().unwrap_or_default());
+                warnings.extend_from_slice(found.title().unwrap_or_default());
                 warnings.extend_from_slice(b": Subject sequence contains no data\n");
                 continue;
             }
@@ -1956,6 +1988,33 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1389-1431
+/// The Bioseq that NCBI's scope of the `-subject` Bioseqs `bioseqs` finds for the location of the
+/// one at `at` (the id that `FindBestChoice` with `BestRank` picks): the first added that holds
+/// the id's handle, whatever place the id has in it, itself where no earlier one does. `added`
+/// holds the first Bioseq of each handle before `at`; the ones after it are never found, as the
+/// one at `at` holds the id. An id without a handle here (a `giim` id, `handle_key`) names no
+/// Bioseq of `added`: a sequence whose best id it is, is read from itself, where NCBI's scope
+/// finds none and ends the run (`Cannot resolve gim|5: unknown`, exit status 3).
+fn found_subject<'a>(
+    added: &mut FxHashMap<HandleKey, usize>,
+    bioseqs: &[Bioseq<'a>],
+    at: usize,
+) -> Bioseq<'a> {
+    let best = bioseqs[at].best_id();
+    let mut found = at;
+    for id in bioseqs[at].ids() {
+        if let Some(handle) = handle_key(id) {
+            let first = *added.entry(handle).or_insert(at);
+            if best.is_some_and(|best| std::ptr::eq(best, id)) {
+                found = first;
+            }
+        }
+    }
+    bioseqs[found]
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

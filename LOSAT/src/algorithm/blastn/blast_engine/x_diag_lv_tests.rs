@@ -267,8 +267,9 @@ fn check_memo(h: &DiagHashTable, at: &str) {
 // matched, taken over and appended), with offset advances between "subjects" and clears at
 // INT4_MAX / 4, at the template lengths of dc-megablast and `scan_range` 0 and 2, with runs
 // of the reference fold (no memo read or kept: `retrieve_below::<false>`, `insert_plain`)
-// between strips stages (each makes the memo again, `x_lv2_reset`): the memo holds (iv) and
-// (v) in every stage, the table is the table without a memo, a memo answer for the latest
+// between strips stages (the stage after one makes the memo again, `x_lv2_reset`; the others read
+// it as the stages before left it, also over the offset's moves): the memo holds (iv) and (v) in
+// every stage, the table is the table without a memo, a memo answer for the latest
 // insert's diagonal is the walk's cell, every answer makes the decisions of the walk, and the
 // memo answers (also for the latest insert's diagonal) where the bound does not skip.
 #[test]

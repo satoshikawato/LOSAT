@@ -422,6 +422,7 @@ impl Masked<'_> {
                             chunk.length,
                             &seeds,
                             xdrop,
+                            &mut diagonals.x_gapped,
                             x_containment,
                             &mut chunk_containment,
                         )?

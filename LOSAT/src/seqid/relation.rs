@@ -981,6 +981,11 @@ impl ScopeIndex {
         keys.into_boxed_slice()
     }
 
+    /// The first Bioseq (its number) that holds one of the keys `keys`.
+    fn first(&self, keys: &[u64]) -> Option<usize> {
+        keys.iter().filter_map(|&key| self.first_holder(key)).min()
+    }
+
     /// What the keys `keys` find: the one Bioseq that every key that holds one holds, or several
     /// (a key of several, or two keys of two).
     fn found(&self, keys: &[u64]) -> Option<Finds> {
@@ -1312,8 +1317,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
-/// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
-/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
+/// The handles of the ids of Bioseqs added one by one (a request's query or `-subject` Bioseqs), by
+/// which NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `keys`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
@@ -1323,8 +1328,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// last of a set ordered by packed value, `gb|X.1|NAME` after `gb|X.1|` and `tpg|X.2|`).
 /// `Several` where the walk ends at two Bioseqs, as where the order of two handles follows the
 /// addresses of their records (two unpacked handles of one version or of two trees). Made once
-/// for a scope, by the first lookup that needs it, so that an archive whose ids its keys tell
-/// apart makes none.
+/// for a scope, by the first lookup that needs it (blast_formatter's search setup makes its own,
+/// where a handle repeats), so that an archive whose ids its keys tell apart makes none.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
@@ -1530,7 +1535,7 @@ struct WeakHandle<'i> {
 impl AddedHandles {
     /// The handles of the ids `added` (each with its Bioseq, in the order the Bioseqs were added);
     /// `ids_of` gives the ids of a Bioseq.
-    fn new<'i, 'j, I>(
+    pub(crate) fn new<'i, 'j, I>(
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         ids_of: impl Fn(usize) -> I,
     ) -> Self
@@ -1591,6 +1596,22 @@ impl AddedHandles {
                         .any(|held| has_handle(held, handle))
             })
             .map(|(_, item)| item)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+    /// The first added Bioseq that holds the handle of the id `id`, `None` where none does or the
+    /// id has none here (a `giim` id, `mask_handle_key`); `ids_of` gives the ids of a Bioseq.
+    pub(crate) fn first_holder<'j, I>(
+        &self,
+        id: &ParsedSeqId,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        with_handle_key(id, |handle| {
+            self.holder(hash_handle_bytes(handle), handle, &ids_of)
+        })?
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
@@ -1931,8 +1952,8 @@ fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
     }
 }
 
-/// The 64-bit hash of a `mask_handle_key` byte slice for [`MapperHandleHashes`].
-fn hash_handle_bytes(bytes: &[u8]) -> u64 {
+/// The 64-bit hash of a `mask_handle_key` byte slice.
+pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = FxHasher::default();
     hasher.write(bytes);
     hasher.finish()
@@ -2201,6 +2222,17 @@ pub(crate) struct RecordFound {
     pub(crate) own: bool,
 }
 
+/// A weak find that a query with the reported id itself hides ([`QueryFinds::record_hidden`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RecordHidden {
+    /// The hidden find.
+    pub(crate) find: RecordFound,
+    /// The number of the first query found weakly.
+    pub(crate) first: usize,
+    /// The number of the first query that has the id itself.
+    pub(crate) hider: usize,
+}
+
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -2273,6 +2305,51 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+
+    /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
+    /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
+    /// query. `None` of the keys alone, which hold no numbers.
+    pub(crate) fn first_query_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        index.shown.first(match (find.own, find.found.weak()) {
+            (true, false) => &keys.own,
+            (true, true) => &keys.weak,
+            (false, false) => &keys.display,
+            (false, true) => &keys.display_weak,
+        })
+    }
+
+    /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
+    /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
+    /// id, with the first queries of both, where the hidden find is the earlier: a scope that read
+    /// that query alone finds the record as it. `None` without one, and of the keys alone, which
+    /// hold one batch and no numbers.
+    pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        let find = match self.found_weakly(keys) {
+            Some(found) => RecordFound { found, own: true },
+            None => RecordFound {
+                found: self.display_found_weakly(keys)?,
+                own: false,
+            },
+        };
+        let first = self.first_query_of(keys, find)?;
+        // A lookup by the Seq-align id comes before the display id's.
+        let held = index.shown.first(&keys.own);
+        let hider = if find.own {
+            held?
+        } else {
+            held.into_iter()
+                .chain(index.shown.first(&keys.display))
+                .min()?
+        };
+        // (A name alone matches itself weakly: the hiding query is not a hidden one.)
+        (first < hider).then_some(RecordHidden { find, first, hider })
     }
 }
 

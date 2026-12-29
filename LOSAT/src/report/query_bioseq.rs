@@ -1581,7 +1581,7 @@ impl FoundShown {
                     {
                         return None;
                     }
-                    if first.is_none_or(|(first, _)| first >= SKIPPED_HOLDER) {
+                    if (first.as_ref()).is_none_or(|&(first, _)| first >= SKIPPED_HOLDER) {
                         first = Some((holder, None));
                     }
                     continue;
@@ -3568,6 +3568,7 @@ impl FoundWriters<'_> {
             FoundWriter::Table(None) => {
                 let blastn = self.program == crate::blastinput::app::Program::Blastn;
                 HiddenParts {
+                    all_ids: false,
                     length: blastn,
                     letters: blastn,
                     reporter_letters: blastn,
@@ -6039,10 +6040,15 @@ fn check_twin(
 ) -> anyhow::Result<()> {
     let keys = subject.reported_keys();
     let first = seen.first_report(keys, query);
-    let looks_up = |writer: &FoundWriter<'_>| writer.looks_seq_align_id_up();
-    if (run.writers).is_some_and(|writers| writers.writers.iter().any(looks_up))
-        && scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
-    {
+    // The archive looks every record up at the run's first batch, reported there or not.
+    let takes_other = |writer: &FoundWriter<'_>| {
+        let at = match writer {
+            FoundWriter::SubjectArchive => 0,
+            _ => first,
+        };
+        writer.looks_seq_align_id_up() && scopes.taken_at(at, &keys.own, &keys.weak) == Some(true)
+    };
+    if (run.writers).is_some_and(|writers| writers.writers.iter().any(takes_other)) {
         return Err(named.generated_refusal(subject, program, ""));
     }
     check_display_find(

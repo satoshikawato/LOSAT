@@ -274,7 +274,7 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
         |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
     assert_eq!(read_as(LineEnds::Windows), Err(AuxFault::NotText));
     let named = RpsAux {
-        matrix: "BLOSUM62\x1a".to_string(),
+        matrix: b"BLOSUM62\x1a".to_vec(),
         ..linux.clone()
     };
     assert_eq!(read_as(LineEnds::Unix), Ok(named.clone()));

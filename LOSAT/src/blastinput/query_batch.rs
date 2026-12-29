@@ -1579,18 +1579,18 @@ impl SubjectFinds {
     }
 }
 
-/// LOSAT's refusal of a `-subject` record that a batch's scope finds as a query
-/// (`SubjectFinds::resolve`): the refusal of the earliest found query's record, the found query's
-/// number, so that a run that reads its queries before it searches stops at that query's batch
-/// (`QueryBatches::resolve_run_finds`), and the other records found, which the batches before it
-/// write.
+/// What `SubjectFinds::resolve` refuses: the earliest found query's `-subject` record, or a title
+/// that a report makes (`made_title`); with the query's number, so that a run that reads its
+/// queries before it searches stops at that query's batch (`QueryBatches::resolve_run_finds`), and
+/// the other records found, which the batches before it write.
 #[derive(Debug)]
 pub(crate) struct RefusedFind {
-    /// The found query's number in the batch's scope (`Found::Query`: its input record, skipped
-    /// ones too); `None` for a find of several queries or of none numbered, which stops at the
-    /// first batch.
+    /// The found, or the untitled, query's number in the batch's scope (`Found::Query`: its input
+    /// record, skipped ones too); `None` for a find of several queries or of none numbered and for
+    /// a pair of subjects with an untitled record, which stop at the first batch.
     pub(crate) query: Option<usize>,
-    /// LOSAT's refusal (`id_scope::subject_find_refusal`).
+    /// LOSAT's refusal (`id_scope::subject_find_refusal`; of a made title,
+    /// `believed::SubjectPairs::untitled_refusal` and `query_refusal`).
     pub(crate) error: anyhow::Error,
     /// The records found besides the refused ones.
     pub(crate) found: Box<SubjectFinds>,

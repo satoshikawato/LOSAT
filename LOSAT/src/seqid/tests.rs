@@ -2481,17 +2481,57 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
         assert_eq!(found, Collision::Shared(shared), "{id}");
         assert!(!scope.differs(), "{id}");
     }
-    // Two copies: the lookup of `gb|X|` finds the query with that id.
-    let (_, scope) = copy(query, &[]);
-    for role in ["subject", "query"] {
-        scope.add_record(&ids(version), mark(b"MKW"), role);
+    // Each subject is a query too: its lookup finds that query, so no query is found for another
+    // subject, though the subjects share a weak key (one name under two types, a name with and
+    // without an accession). Without one of the queries, that subject finds the other's.
+    for family in [
+        [query, version],
+        ["emb||LOCUSY", "gb||LOCUSY"],
+        ["gb||LOCN", "gb|AAA00001.1|LOCN"],
+    ] {
+        let family = family.map(ids);
+        let read = |queries: &[Vec<ParsedSeqId>]| {
+            let scope = IdScope::new();
+            for (role, records) in [("subject", &family[..]), ("query", queries)] {
+                for id in records {
+                    scope.add_record(id, mark(b"MKV"), role);
+                }
+            }
+            let lookups = scope.weak_lookups(family.iter().map(Vec::as_slice));
+            let found = |id: &Vec<ParsedSeqId>| scope.found_for_another(id, || &lookups);
+            queries.iter().map(found).collect::<Vec<_>>()
+        };
+        assert_eq!(read(&family), [None, None], "{family:?}");
+        let alone = family.each_ref().map(|id| read(std::slice::from_ref(id)));
+        assert!(alone.contains(&vec![Some(0)]), "{family:?}: {alone:?}");
     }
-    for id in [query, version] {
-        assert_eq!(
-            scope.collision(&ids(id), "query"),
-            Collision::Shared(shared)
-        );
-    }
+}
+
+/// The scope of a call whose subjects are not its reading's (`IdScope::for_subjects`): a copy that
+/// judges the pairs of the call's subjects, whatever an earlier call judged.
+#[test]
+fn a_call_with_other_subjects_judges_its_own_pairs() {
+    use super::id_scope::IdScope;
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("the ids")
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let subjects = [ids("gb|LOCUSV|"), ids("gb|LOCUSV.1|")];
+    let refused = |scope: &IdScope, count: usize| {
+        let subjects = subjects[..count].iter().map(|ids| (&ids[..], false));
+        let pairs = scope.subject_pairs(subjects).expect("a noted pair");
+        pairs.untitled_refusal("BLASTP").is_some()
+    };
+    let reading = IdScope::new();
+    assert!(reading.for_subjects(false).is_none());
+    let joined = reading.for_subjects(true).expect("the call's pair");
+    assert!(refused(&joined, 2) && !reading.resolves());
+    // The records of `joined`, less the second.
+    let less = joined.for_subjects(false).expect("a scope of its own");
+    assert!(!refused(&less, 1));
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a

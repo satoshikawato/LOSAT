@@ -1048,9 +1048,12 @@ fn psiblast_args(
 /// query's, then the subject's. Records read without their ids for a search with `-parse_deflines`
 /// are refused (the reports would show the local ids of a search without the option). These are the
 /// call's own refusals, which no run of the command line meets: the call ends with them at once,
-/// without what the run of an imported strategy writes before its inputs. No format refuses a
-/// subject record that was read (NCBI's reader reads the subject records of every search alike,
-/// line DBID item s7v and line RG-XT unit U11).
+/// without what the run of an imported strategy writes before its inputs. So does the reader's
+/// refusal of two subject records of one Seq-id under `-parse_deflines` (`Error::Search`,
+/// `input::subject_pair_scope`), which records of two readings may join; two of one weak family
+/// pass, whatever the formats: the search refuses those of the untitled ones in the formats that
+/// make titles (`query_batch::SubjectFinds::resolve`), in the scope that the call gives
+/// (`CallQueries::pairs`).
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
 /// one that is one record with a subject carries that mark in a call of a query-anchored format
@@ -1091,10 +1094,12 @@ pub(super) fn check_inputs(
     // subject is marked as one reading of both marks it (`left_reading`), in a call of a
     // query-anchored format (outfmt 1 to 4).
     let (mut reading, mut pairs) = (CallReading::default(), None);
-    if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
-    {
-        pairs = super::input::subject_pair_scope(search.program(), inputs.subject)?;
-        reading = left_reading(search, inputs);
+    if parse_deflines && !inputs.database && !inputs.subject.is_empty() {
+        let scope = inputs.id_scope.map(Arc::as_ref);
+        pairs = super::input::subject_pair_scope(search.program(), inputs.subject, scope)?;
+        if scope.is_none() {
+            reading = left_reading(search, inputs);
+        }
     }
     Ok(CallQueries {
         pairs,
@@ -1137,8 +1142,8 @@ pub(super) struct CallQueries {
     /// Copies of the query records (before the refused query) with the mark of one record with a
     /// subject; `None`: the caller's records.
     marked: Option<Vec<FastaRecord>>,
-    /// The scope of the subjects that left their reading, where two are of one weak family
-    /// (`input::subject_pair_scope`).
+    /// The scope that the search takes in place of the inputs', where two subjects of the call are
+    /// of one weak family (`input::subject_pair_scope`).
     pairs: Option<Arc<crate::seqid::id_scope::IdScope>>,
 }
 
@@ -1317,7 +1322,8 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
             }
         }
     }
-    let end = super::input::subject_find_end(&scope, program.reader_name(), inputs.query);
+    let end =
+        super::input::subject_find_end(&scope, program.reader_name(), inputs.query, inputs.subject);
     CallReading { end, shared }
 }
 

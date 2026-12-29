@@ -3840,6 +3840,88 @@ fn the_subjects_of_two_readings_are_judged_as_one() {
     refused(error, "run_batches");
 }
 
+/// The subjects of one reading that another reading's join (`InputRecords::subject`): the search
+/// keeps the ids of the first reading, and the call judges its subjects as those of one reading.
+#[test]
+fn subjects_that_join_a_reading_are_judged_with_it() {
+    const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let read = |query: &str, defline: &str| {
+        read_input_records(
+            &search,
+            query.as_bytes(),
+            format!(">{defline}\n{LETTERS}\n").as_bytes(),
+        )
+        .unwrap()
+    };
+    let query = format!(">q1 a\n{LETTERS}\n");
+    let mut records = read(&query, "gb|AAA00001|");
+    let alone = run_collect(&search, records.inputs(), &["0"]).unwrap();
+    records.subject.extend(read("", "gb|AAA00001.1| y").subject);
+    for formats in [&["0"][..], &["6", "0"]] {
+        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
+        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
+        assert_eq!(
+            error.to_string(),
+            untitled_pair_refusal("gb|AAA00001.1|"),
+            "{formats:?}"
+        );
+    }
+    let table = run_collect(&search, records.inputs(), &["6"]).unwrap();
+    assert_eq!(table.hsps.len(), 2);
+    // The reading's own subjects again: no pair is left.
+    records.subject.truncate(1);
+    let again = run_collect(&search, records.inputs(), &["0"]).unwrap();
+    assert_eq!(again.reports[0].bytes, alone.reports[0].bytes);
+
+    records.subject.extend(read("", "gb|AAA00001| y").subject);
+    for formats in [&["0"][..], &["6"], &["11"]] {
+        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
+        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
+        let error = error.to_string();
+        assert!(
+            error.starts_with("two subject records have the Seq-id gb|AAA00001| "),
+            "{formats:?}: {error}"
+        );
+    }
+}
+
+/// All against all of one file whose subjects share a weak key (`x7s7/s_xy.fa`: one name under two
+/// types; `x7s7/v_sn3.fa`: a name with and without an accession, titled): the records run without
+/// the ids of their reading, of one reading and of two, as with them (the command line's run).
+#[test]
+fn a_file_against_itself_runs_with_the_subjects_of_one_weak_key() {
+    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
+    for file in ["db_search/x7s7/s_xy.fa", "db_search/x7s7/v_sn3.fa"] {
+        let bytes = std::fs::read(engine_tests(file)).unwrap();
+        let together = read_input_records(&search, &bytes, &bytes).unwrap();
+        let (queries, subjects) =
+            read_inputs(&search, &bytes, &bytes).unwrap_or_else(|error| panic!("{file}: {error}"));
+        let (alone, _) = read_inputs(&search, &bytes, b"").unwrap();
+        for format in ["0", "6", "11"] {
+            let run = |inputs: Inputs<'_>| {
+                run_collect(&search, inputs.named("q", "s"), &[format])
+                    .map(|outcome| String::from_utf8_lossy(&outcome.reports[0].bytes).into_owned())
+                    .map_err(|error| error.to_string())
+            };
+            let whole = run(together.inputs());
+            assert_eq!(
+                run(Inputs::new(&queries, &subjects)),
+                whole,
+                "{file} {format}"
+            );
+            assert_eq!(
+                run(Inputs::new(&alone, &subjects)),
+                whole,
+                "{file} {format}: two readings"
+            );
+            if file.ends_with("s_xy.fa") {
+                assert!(whole.is_ok(), "{file} {format}: {whole:?}");
+            }
+        }
+    }
+}
+
 /// A query alignment (line LIB item 1.6): `Inputs::msa` and `Inputs::msa_database`, the command
 /// line's `-in_msa` of psiblast, against records and a database. The PS6 alignments are those
 /// `tests/db_search_manifest/psiblast.tsv` freezes from NCBI 2.17.0; the whole set of them

@@ -252,8 +252,8 @@ pub fn read_inputs(
         refuse_subject_finds(
             scope,
             search.program().reader_name(),
-            &mut records.query,
-            &mut records.query_end,
+            (&mut records.query, &mut records.query_end),
+            &records.subject,
         );
     }
     match records.query_end {
@@ -750,13 +750,15 @@ pub fn read_search_inputs(
 }
 
 // No NCBI counterpart: NCBI's reader reads the records of one file.
-/// The scope of the `-subject` records `subjects`, read under `-parse_deflines`, that left the ids
-/// of their reading, where two are of one weak family, as the reader's (`IdScope::resolves`);
-/// `None` where no two are. The reader's refusal (`believed::duplicate_id`) of two records of one
-/// id, which two readings may join.
+/// The scope that a call of the `-subject` records `subjects`, read under `-parse_deflines`,
+/// searches in place of `reading`, the ids of their reading (`None`: the records left them), where
+/// two subjects are of one weak family, as the reader notes them (`IdScope::resolves`); `None`
+/// where no two are. The reader's refusal (`believed::duplicate_id`) of two records of one id,
+/// which two readings may join (`InputRecords::subject`, `Inputs::new`).
 pub(super) fn subject_pair_scope(
     program: Program,
     subjects: &[FastaRecord],
+    reading: Option<&crate::seqid::id_scope::IdScope>,
 ) -> Result<Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>, Error> {
     use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
     let name = program.reader_name();
@@ -766,13 +768,14 @@ pub(super) fn subject_pair_scope(
             return Err(Error::search(&refusal));
         }
     }
-    let scope = (seen.weak_pair())
-        .then(|| crate::algorithm::pssm_search::scope_of_subjects(true, subjects))
-        .flatten();
-    Ok(scope.map(|scope| {
-        scope.note_subject_pair();
-        std::sync::Arc::new(scope)
-    }))
+    let paired = seen.weak_pair();
+    let scope = match reading {
+        Some(reading) => reading.for_subjects(paired),
+        None if paired => crate::algorithm::pssm_search::scope_of_subjects(true, subjects)
+            .inspect(crate::seqid::id_scope::IdScope::note_subject_pair),
+        None => None,
+    };
+    Ok(scope.map(std::sync::Arc::new))
 }
 
 /// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
@@ -812,10 +815,10 @@ pub fn set_id_scope(
 fn refuse_subject_finds(
     scope: &crate::seqid::id_scope::IdScope,
     program: &str,
-    query: &mut Vec<FastaRecord>,
-    end: &mut QueryEnd,
+    (query, end): (&mut Vec<FastaRecord>, &mut QueryEnd),
+    subjects: &[FastaRecord],
 ) {
-    if let Some((at, refused)) = subject_find_end(scope, program, query) {
+    if let Some((at, refused)) = subject_find_end(scope, program, query, subjects) {
         query.truncate(at);
         *end = refused;
     }
@@ -824,24 +827,31 @@ fn refuse_subject_finds(
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// The first query of `query` that the scope `scope`, of one reading of the queries and the
-/// subjects under `-parse_deflines`, found as a subject record with other contents, and how the
+/// subjects `subjects` under `-parse_deflines`, found as a subject record with other contents, and how the
 /// query records end there: LOSAT's refusal of that query, in today's words
 /// (`id_scope::subject_find_refusal`, `program`'s), as the command line's reader refused it
 /// before line RG-XT item X7-6, which ends the reading at the query as a reader's error on it
 /// ends it (`QueryEnd::Error`), the query's reader messages with it. The one refusal of such a
 /// query of records without the scope of their reading: `read_inputs` returns it
 /// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
-/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query.
+/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query
+/// (`IdScope::found_for_another`).
 #[cold]
 #[inline(never)]
 pub(super) fn subject_find_end(
     scope: &crate::seqid::id_scope::IdScope,
     program: &str,
     query: &[FastaRecord],
+    subjects: &[FastaRecord],
 ) -> Option<(usize, QueryEnd)> {
+    let lookups = std::cell::OnceCell::new();
+    let of_subjects = || {
+        let subjects = subjects.iter().filter_map(FastaRecord::believed);
+        scope.weak_lookups(subjects.map(|believed| believed.ids.as_slice()))
+    };
     let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
         let believed = record.believed()?;
-        let id = scope.collision(&believed.ids, "query").other()?;
+        let id = scope.found_for_another(&believed.ids, || lookups.get_or_init(of_subjects))?;
         Some((at, believed.ids.get(id)?))
     })?;
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));

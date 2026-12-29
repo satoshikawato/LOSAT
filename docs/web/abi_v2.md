@@ -955,7 +955,9 @@ and an empty `-subject` came before `-query_loc 9-1`. No field, stream or call c
 accession, `gb|X.1|N` and `gb||N`), which earlier modules refused in `losat_web2_register_inputs` and in the run, before
 any search, for every argv but one of `-outfmt 11`, are read by every run: each output stream holds the CLI's bytes of
 them, the archive of stream 13 included (§5). Two such records of which one has no title are read
-too, and refused in each output of `-outfmt 0` to `5`, `13` to `16` or `18`. Where the CLI refuses them (docs/manual/src/refusals.md), the run
+too, and refused in each output of `-outfmt 0` to `5`, `13` to `16` or `18` (and in the archive of `psiblast
+-phi_pattern`), also with `-in_pssm` and `-in_msa`; so is a query without a title whose id matches one of two such
+records, titled or not. Where the CLI refuses them (docs/manual/src/refusals.md), the run
 refuses them in that output, as it refuses any output that fails (§5). No field, stream or call changes its form.
 
 2026-12-24 (no ABI version bump): a search strategy file whose import fails (§7; line WPUB, #2155). Where the CLI's run

@@ -3148,6 +3148,7 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     for (program, query, letters) in [
         ("blastn", NUCLEOTIDES, NUCLEOTIDES),
         ("blastp", PROTEIN, PROTEIN),
+        ("psiblast", PROTEIN, PROTEIN),
         ("blastx", NUCLEOTIDES, PROTEIN),
         ("tblastn", PROTEIN, NUCLEOTIDES),
         ("tblastx", NUCLEOTIDES, NUCLEOTIDES),
@@ -3155,12 +3156,7 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let query = format!(">q1 a\n{query}\n");
         let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
         let (query, subject) = (query.as_bytes(), subject.as_bytes());
-        let refusal = format!(
-            "two subject records have the accession of ref|NP_000001.1| with and without a version \
-             under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
-             may then show one record in the other's place); this is not supported by LOSAT's {}",
-            program.to_uppercase()
-        );
+        let refusal = untitled_pair_refusal(program);
         let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let of = |outfmt: &str| {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
@@ -3196,6 +3192,58 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
         let error = try_registered_streams(&words, query, subject).unwrap_err();
         assert!(error.contains(&refusal), "{program}: {error}");
+    }
+}
+
+/// LOSAT's refusal in `program` of the subjects `ref|NP_000001|` and `ref|NP_000001.1|`, one of
+/// them without a title.
+fn untitled_pair_refusal(program: &str) -> String {
+    format!(
+        "two subject records have the accession of ref|NP_000001.1| with and without a version \
+         under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
+         may then show one record in the other's place); this is not supported by LOSAT's {}",
+        program.to_uppercase()
+    )
+}
+
+/// The same pair in a run of a file query, which has the subject handle alone: the untitled one is
+/// refused in the run's outfmt 0 and in an own format that makes titles, and runs in a table; the
+/// titled one runs.
+#[test]
+fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
+    use super::tests::try_registered_streams;
+    let file = |name: &str| {
+        let path = losat_dir().join("tests/fixtures").join(name);
+        path.to_string_lossy().into_owned()
+    };
+    let (pssm, msa) = (file("pssm/q1b_gi.asn"), file("msa/ps6_b_db_0.aln"));
+    let nucleotides = "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTG";
+    let protein = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
+    for (program, option, query, letters) in [
+        ("psiblast", "-in_pssm", &pssm, protein),
+        ("psiblast", "-in_msa", &msa, protein),
+        ("tblastn", "-in_pssm", &pssm, nucleotides),
+    ] {
+        let words = [program, option, query, "-subject", "s", "-parse_deflines"];
+        let run = |outfmt: &str, title: &str| {
+            let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1{title}\n{letters}\n");
+            let own = ["-outfmt", outfmt];
+            let own = if outfmt == "0" { &[][..] } else { &own };
+            try_registered_streams(&[&words[..], own].concat(), b"", subject.as_bytes())
+        };
+        let refusal = untitled_pair_refusal(program);
+        for outfmt in ["0", "5"] {
+            let context = format!("{program} {option} -outfmt {outfmt}");
+            let error = run(outfmt, "").expect_err(&context);
+            assert!(error.contains(&refusal), "{context}: {error}");
+            let streams = run(outfmt, " y").unwrap_or_else(|error| panic!("{context}: {error}"));
+            assert!(!streams[&0].is_empty(), "{context}");
+        }
+        let context = format!("{program} {option} -outfmt 6");
+        let streams = run("6", "").unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert!(streams.get(&0).is_none_or(Vec::is_empty), "{context}");
+        let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+        assert!(messages.contains(&refusal), "{context}: {messages}");
     }
 }
 

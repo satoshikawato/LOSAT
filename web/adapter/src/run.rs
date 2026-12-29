@@ -5840,8 +5840,10 @@ pub(crate) mod tests {
             data_loaders(words).ok(),
             |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
         );
-        crate::store::release(query).unwrap();
-        crate::store::release(subject).unwrap();
+        // 0: a file query (`-in_pssm`, `-in_msa`) has no handle.
+        for handle in [query, subject].into_iter().filter(|&handle| handle != 0) {
+            crate::store::release(handle).unwrap();
+        }
         let mut streams = std::collections::BTreeMap::new();
         crate::emit::EMITTED.with(|emitted| {
             for (stream, bytes) in emitted.borrow().iter() {

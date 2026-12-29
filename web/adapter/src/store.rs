@@ -702,7 +702,8 @@ pub fn release(handle: u32) -> Result<(), String> {
 /// `work` takes the query's end with its records (`Registered::end`), and the ids of the reading
 /// of both handles (`Registered::id_scope`) when they hold the same, from one `register_inputs`:
 /// a run of the handles of two readings of the argv is refused, as a run of one of them with a
-/// handle of `register` is; a run of one handle (`-db`, `-in_pssm`, `-in_msa`) gets none.
+/// handle of `register` is; a run of `-in_pssm` or `-in_msa` gets the ids of its subject handle,
+/// a run of `-db` none.
 ///
 /// A run of `-db` (`run::searches_database`) takes the subject handle 0: the engine reads the
 /// database, and `work` gets no subject records (line WQA D12a, 2026-11-20).
@@ -788,9 +789,12 @@ pub fn with_inputs<R>(
         (Some(query_run), Some(subject_run)) if query_run == words && subject_run == words => true,
         _ => return Err(not_read_together()),
     };
-    // The ids of the one reading of both handles: two readings of the argv hold two.
-    let id_scope = if read_together && !file_query && !database {
-        let scope_of = |handle: u32| store.entries[&handle].id_scope.as_ref();
+    // The ids of the one reading of both handles: two readings of the argv hold two. A file query
+    // has no handle, and its subjects' reading is theirs alone.
+    let scope_of = |handle: u32| store.entries[&handle].id_scope.as_ref();
+    let id_scope = if read_together && file_query {
+        scope_of(subject).map(Arc::clone)
+    } else if read_together && !database {
         match (scope_of(query), scope_of(subject)) {
             (None, None) => None,
             (Some(query_ids), Some(subject_ids)) if Arc::ptr_eq(query_ids, subject_ids) => {

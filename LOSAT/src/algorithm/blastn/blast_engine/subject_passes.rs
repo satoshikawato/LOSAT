@@ -188,17 +188,23 @@ impl SubjectPasses<'_> {
         if let Some(kept) = prelim_source {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1521,1632-1633
             // The traceback of the HSPs that the preliminary stage kept
-            // (`traceback_subject::traceback_subject`).
-            let mut subject_hits: Option<SubjectHits> = None;
-            traceback_subject::traceback_subject::<UNGAPPED>(
-                trace_batch,
-                &subject_ctx,
-                subject,
-                kept,
-                gap_scratch,
-                subject_scratch,
-                &mut subject_hits,
-            );
+            // (`traceback_subject::traceback_subject`), on the subject's letters whole or in the
+            // ranges of the HSPs (`traceback_subject::trace_record`).
+            let trace = |subject: BlastnSubjectRef<'_>| {
+                let mut subject_hits: Option<SubjectHits> = None;
+                traceback_subject::traceback_subject::<UNGAPPED>(
+                    trace_batch,
+                    &subject_ctx,
+                    subject,
+                    kept,
+                    gap_scratch,
+                    subject_scratch,
+                    &mut subject_hits,
+                );
+                subject_hits
+            };
+            let pool = trace_batch.parallel_pool;
+            let subject_hits = traceback_subject::trace_record(subject, kept, pool, trace);
             (subject_hits, Vec::new())
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1469-1470

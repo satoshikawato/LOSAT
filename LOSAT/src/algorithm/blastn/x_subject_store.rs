@@ -7,10 +7,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord};
-use crate::core::blast_encoding::{append_subject_ncbi2na_packed, subject_ncbi2na_packed_len};
+use crate::core::blast_encoding::{
+    append_subject_ncbi2na_packed, encode_iupac_to_blastna_into, subject_ncbi2na_packed_len,
+};
+use crate::seqdb::volume::FENCE_SENTRY;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
+use crate::utils::x_mapped::x_mapped_capacity;
 
 use super::coordination::collect_lowercase_masks;
 
@@ -307,6 +311,94 @@ pub(crate) fn x_blastna_into_pool(
     } else {
         store.blastna_into(out);
     }
+}
+
+// No NCBI counterpart: LOSAT's speed (`x_blastna_ranges`).
+/// The bases that `x_blastna_ranges` decodes as one piece: 128 Ki, those of a piece of
+/// `PackedNucleotide::blastna_into_par`.
+const RANGE_PIECE: usize = 128 * 1024;
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+// NCBI fetches a database's sequence so (`GetAmbigPartialSeq`), and a `-subject` record whole; the
+// letters inside the ranges are the same.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the blastna letters of a subject set's record of `length` bases
+/// in `ranges` only (`[from, to)`, sorted, disjoint and more than one base apart, within the record:
+/// `common::database::x_partial_ranges`), with `FENCE_SENTRY` before and after each range that does
+/// not reach an end of the record, and zero elsewhere: the letters of a database's sequence in the
+/// same traceback (`SequenceBlock::x_nucleotide_blastna_ranges`), without the sentinel bytes. They
+/// come from the packed subject `store`, or from the record's `letters`.
+///
+/// The buffer is zeroed by the allocator; from `x_mapped::X_MAPPED_FROM` on glibc maps it, so its
+/// pages outside the ranges are never written. The ranges are decoded in pieces of `RANGE_PIECE`
+/// bases on the threads of `pool`, or on this thread without a pool or when they hold no more than
+/// one piece (as `PackedNucleotide::blastna_into_par`).
+pub(crate) fn x_blastna_ranges(
+    store: Option<&PackedNucleotide>,
+    letters: Option<&[u8]>,
+    length: usize,
+    ranges: &[(usize, usize)],
+    pool: &SearchPool<'_>,
+) -> Vec<u8> {
+    debug_assert!(ranges.windows(2).all(|pair| pair[0].1 + 1 < pair[1].0));
+    if store.is_some() {
+        BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
+    }
+    let mut out = vec![0u8; x_mapped_capacity(length, 1)];
+    out.truncate(length);
+    let mut pieces: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
+    let (mut rest, mut at) = (out.as_mut_slice(), 0);
+    for &(from, to) in ranges {
+        let (_, after) = std::mem::take(&mut rest).split_at_mut(from - at);
+        let (range, after) = after.split_at_mut(to - from);
+        for (index, piece) in range.chunks_mut(RANGE_PIECE).enumerate() {
+            pieces.push((from + index * RANGE_PIECE, piece));
+        }
+        (rest, at) = (after, to);
+    }
+    let decode = |(from, piece): (usize, &mut [u8])| match (store, letters) {
+        (Some(store), _) => store.blastna_range_into(from, piece),
+        (None, Some(letters)) => {
+            encode_iupac_to_blastna_into(&letters[from..from + piece.len()], piece)
+        }
+        (None, None) => unreachable!("a subject set's record is packed or has its letters"),
+    };
+    decode_pieces(pieces, pool, &decode);
+    for &(from, to) in ranges {
+        if from > 0 {
+            out[from - 1] = FENCE_SENTRY;
+        }
+        if to < length {
+            out[to] = FENCE_SENTRY;
+        }
+    }
+    out
+}
+
+/// `decode` of each of `pieces` (`x_blastna_ranges`), on the threads of `pool` when they hold more
+/// than `RANGE_PIECE` bases.
+fn decode_pieces<F: Fn((usize, &mut [u8])) + Sync>(
+    pieces: Vec<(usize, &mut [u8])>,
+    pool: &SearchPool<'_>,
+    decode: &F,
+) {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    {
+        use rayon::prelude::*;
+        let bases: usize = pieces.iter().map(|(_, piece)| piece.len()).sum();
+        if pool.enabled() && bases > RANGE_PIECE {
+            pool.install(|| pieces.into_par_iter().for_each(decode));
+            return;
+        }
+    }
+    #[cfg(not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )))]
+    let _ = pool;
+    pieces.into_iter().for_each(decode);
 }
 
 /// EXPERIMENT (LOSAT_X_BNSTORE): the subject records (`read_subjects` without a range), each one's

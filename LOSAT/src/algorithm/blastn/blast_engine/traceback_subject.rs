@@ -18,12 +18,14 @@
 
 use super::traceback_finish::TracebackCtx;
 use super::{
-    adjust_blastn_offsets, calculate_blastn_context_statistics, encode_iupac_to_blastna,
-    traceback_list, ungapped, x_blastna_into_pool, BlastnHsp, BlastnSubjectRef, BlastnTiming,
-    ContextKarlin, GapAlignScratch, PrelimHit, QueryContext, SubjectCtx, SubjectHits,
-    SubjectScratch,
+    adjust_blastn_offsets, calculate_blastn_context_statistics, database, encode_iupac_to_blastna,
+    traceback_list, ungapped, x_blastna_into_pool, x_bn_tb_range, x_tb_range_min, BlastnHsp,
+    BlastnSubjectRef, BlastnTiming, ContextKarlin, GapAlignScratch, PrelimHit, QueryContext,
+    SubjectCtx, SubjectHits, SubjectScratch,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::x_subject_store::x_blastna_ranges;
+use crate::algorithm::common::database::x_partial_ranges;
 use crate::utils::threading::SearchPool;
 use indicatif::ProgressBar;
 
@@ -384,6 +386,65 @@ pub(super) fn traceback_subject_blastna<'v>(
             s_seq_blastna_vec.as_slice()
         }
     }
+}
+
+/// `trace` of one subject whose kept HSPs are `kept` (`traceback_subject` with the values of its
+/// caller).
+///
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): a record of a subject set of at least `x_tb_range_min` bases is
+/// traced on its letters in the ranges of its kept HSPs only (`x_record_in_ranges`), as a
+/// database's sequence is (`database::traceback_listed`, which also says why the alignments that
+/// meet no fence are those of the whole subject). When an alignment meets a fence, what it gave is
+/// dropped and the record is traced again from `kept` on its whole letters.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688 (the same for a
+/// database's sequence; NCBI has a `-subject` record whole)
+pub(super) fn trace_record<R>(
+    subject: BlastnSubjectRef<'_>,
+    kept: &[PrelimHit],
+    pool: &SearchPool<'_>,
+    mut trace: impl FnMut(BlastnSubjectRef<'_>) -> R,
+) -> R {
+    if let Some((ranges, blastna)) = x_record_in_ranges(&subject, kept, pool) {
+        let fenced = std::sync::atomic::AtomicBool::new(false);
+        let traced = trace(BlastnSubjectRef {
+            blastna: Some(&blastna),
+            x_fenced: Some(&fenced),
+            ..subject
+        });
+        let fenced = fenced.into_inner();
+        database::x_tb_range_note(subject.length, &ranges, fenced);
+        if !fenced {
+            return traced;
+        }
+    }
+    trace(subject)
+}
+
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of the HSPs `hits` on the record `subject` of a
+/// subject set (`x_partial_ranges`) and its blastna letters there (`x_blastna_ranges`), or `None`
+/// where its whole letters are read: a record below `x_tb_range_min` bases, no HSP, or the switch
+/// at `0`. `None` too for a database's sequence, which comes with its letters or has none here
+/// (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode it).
+pub(super) fn x_record_in_ranges(
+    subject: &BlastnSubjectRef<'_>,
+    hits: &[PrelimHit],
+    pool: &SearchPool<'_>,
+) -> Option<(Vec<(usize, usize)>, Vec<u8>)> {
+    let record = subject.store.is_some() || subject.letters.is_some();
+    if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
+        return None;
+    }
+    let in_ranges = subject.length >= x_tb_range_min();
+    crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", in_ranges);
+    if !in_ranges {
+        return None;
+    }
+    let spans = hits.iter().map(|hit| (hit.prelim_ss, hit.prelim_se));
+    let ranges = x_partial_ranges(spans, subject.length);
+    let (store, letters) = (subject.store, subject.letters);
+    let blastna = x_blastna_ranges(store, letters, subject.length, &ranges, pool);
+    Some((ranges, blastna))
 }
 
 /// The hits of the traceback of an ungapped (`-ungapped`) search on one subject: it aligns

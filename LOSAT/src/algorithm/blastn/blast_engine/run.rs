@@ -3195,10 +3195,12 @@ pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     }
     on && packed
 }
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
-/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
-/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback decodes a subject of at least
+/// `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial fetch does: a
+/// database's sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
+/// ambiguity data are not shorter than their count; `database::traceback_listed`), and a record of
+/// `-subject` (`traceback_subject::trace_record`; also where an `-ungapped` search re-evaluates its
+/// HSPs, `prelim_subject::finish_ungapped_prelim`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -9316,7 +9318,8 @@ struct BlastnSubjectRef<'a> {
     store: Option<&'a PackedNucleotide>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
-    /// `database::traceback_listed` traces the sequence again whole. `None` otherwise.
+    /// `database::traceback_listed` traces the sequence again whole (a subject set's record:
+    /// `traceback_subject::trace_record`). `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all

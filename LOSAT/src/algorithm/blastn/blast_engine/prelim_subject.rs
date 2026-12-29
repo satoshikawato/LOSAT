@@ -48,6 +48,7 @@ use std::sync::atomic::AtomicU64;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+use super::traceback_subject::x_record_in_ranges;
 use super::{x_few_subj, MAX_DBSEQ_LEN};
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
 
@@ -1906,6 +1907,7 @@ pub(super) fn finish_ungapped_prelim(
         prelim_reap,
         query_eff_searchsp,
         cutoff_scores,
+        parallel_pool,
         ..
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
@@ -1913,8 +1915,15 @@ pub(super) fn finish_ungapped_prelim(
     // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only, which the
+    // re-evaluation and the identities read between the HSPs' ends.
+    let x_ranged = x_record_in_ranges(&subject, combined_prelim_hits, parallel_pool);
+    let blastna = match &x_ranged {
+        Some((_, blastna)) => Some(blastna.as_slice()),
+        None => subject.blastna,
+    };
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
+    let s_blastna: Option<&[u8]> = match (blastna, subject.store, subject.letters) {
         (Some(blastna), _, _) => Some(blastna),
         (None, Some(store), _) => {
             x_subject_vec = Vec::new();

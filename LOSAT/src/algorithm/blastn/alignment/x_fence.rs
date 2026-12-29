@@ -6,8 +6,8 @@
 //! breaks its loop, and the caller fetches the whole sequence and traces the HSP list again
 //! (blast_traceback.c:516-520, 1651-1688). LOSAT's kernels return as before and count the fence
 //! here; a caller compares the count before and after its call (`x_fenced`, `x_fence_count`).
-//! Only a sequence decoded in ranges (`database::traceback_listed`) and a preliminary window have
-//! fences.
+//! Only a sequence decoded in ranges (`database::traceback_listed`, `traceback_subject::trace_record`)
+//! and a preliminary window have fences.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};

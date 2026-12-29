@@ -1974,9 +1974,7 @@ where
             let blastna = slices(&ranges, Some(&runs))?;
             let traced = on_slices(scratch, &blastna, kept);
             drop(blastna);
-            if x_tb_range_log() {
-                x_tb_range_count(length, &ranges, traced.is_none());
-            }
+            x_tb_range_note(length, &ranges, traced.is_none());
             if let Some(result) = traced {
                 x_done_block(stored);
                 return Ok(result.map(Traced::One));
@@ -2164,8 +2162,13 @@ fn x_tb_range_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_BNTBRANGELOG").is_some_and(|v| v == "1"))
 }
 
-fn x_tb_range_count(length: usize, ranges: &[(usize, usize)], fenced: bool) {
+/// Counts a subject of `length` bases decoded in `ranges` (`fenced`: traced again whole) where
+/// LOSAT_X_BNTBRANGELOG is `1`.
+pub(super) fn x_tb_range_note(length: usize, ranges: &[(usize, usize)], fenced: bool) {
     use std::sync::atomic::Ordering::Relaxed;
+    if !x_tb_range_log() {
+        return;
+    }
     let in_ranges: usize = ranges.iter().map(|range| range.1 - range.0).sum();
     X_TB_RANGE_COUNTS[0].fetch_add(1, Relaxed);
     X_TB_RANGE_COUNTS[1].fetch_add(u64::from(fenced), Relaxed);

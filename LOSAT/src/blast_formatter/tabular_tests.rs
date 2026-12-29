@@ -4595,6 +4595,12 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
             assert_eq!(found(&[(mixed, table)]), None);
             let read = [(bare, table), (mixed, alignments), ("lcl|b", table)];
             assert_eq!(found(&read), None);
+            // Review 27, M1: the scope keeps the answer of the own key for the handle, whatever is
+            // loaded after it: the same text is written, another text of the handle is refused.
+            let read = [(bare, table), (mixed, table), ("lcl|b", table)];
+            let again = |text| found(&[&read[..], &[(text, table)]].concat());
+            assert_eq!(again(mixed), Some(vec![0, 0, 1, 0]));
+            assert_eq!(again("gb|ab000013|locn"), None);
         });
     });
 }

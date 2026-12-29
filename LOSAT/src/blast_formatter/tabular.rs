@@ -4386,6 +4386,9 @@ pub(super) struct Subjects<'db> {
     own_key_reads: FxHashSet<usize>,
     /// Whether the id looked up now did so.
     took_own_key: bool,
+    /// The handles of the ids that did so. NCBI's scope keeps the answer for the handle: another
+    /// text of one of them (`gb|ab000013|locn` after `gb|AB000013|LOCN`) is refused.
+    own_key_handles: FxHashSet<FoundKey>,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
     /// equal letters (`end_query`, `record_read`): the index of that `-subject` Bioseq in the request, or of each
     /// that it may be.
@@ -4918,7 +4921,8 @@ impl<'db> Subjects<'db> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
     /// Refuses the block of the query `at` without the prefetch, where it is a location without a
     /// version whose own Bioseq no hit of an earlier query loaded and that a Bioseq matches which
-    /// one did: NCBI's scope gives the block the loaded one.
+    /// one did: NCBI's scope gives the block the loaded one, unless the block of an earlier query
+    /// loaded the location's own Bioseq. The loads of the blocks are not counted: refused too.
     pub(super) fn refuse_location(
         &self,
         formats: FormatsName,
@@ -5051,6 +5055,11 @@ impl<'db> Subjects<'db> {
                 index
             }
             None => {
+                if !self.own_key_handles.is_empty()
+                    && FoundKey::of(id).is_some_and(|key| self.own_key_handles.contains(&key))
+                {
+                    return Err(loaded_match_refusal(inputs.formats()));
+                }
                 scope.note_handles([id]);
                 match asked {
                     Asked::Unshown => {
@@ -5790,6 +5799,7 @@ impl<'db> Subjects<'db> {
                     if let Some(best) = found.filter(|_| shown == Shown::Subject) {
                         if let Some(held) = self.loaded_by_own_key(scope, &own, id, best) {
                             self.took_own_key = true;
+                            self.own_key_handles.extend(FoundKey::of(id));
                             found = Some(Finds::One(held));
                         }
                         if let Some(Finds::One(at)) = found {

@@ -2527,7 +2527,7 @@ fn the_128_bit_cell_test_equals_the_per_hit_test() {
                                 (if r % 4 == 1 { 0x8000_0000 } else { 0 })
                                     | (last as u32 & X_LAST_HIT_MASK)
                             } else if r.is_multiple_of(4) {
-                                (next(&mut seed) as u32) ^ ((next(&mut seed) as u32) << 16)
+                                next(&mut seed) ^ (next(&mut seed) << 16)
                             } else {
                                 (if r % 4 == 1 { 0x8000_0000 } else { 0 })
                                     | (near as u32 & X_LAST_HIT_MASK)

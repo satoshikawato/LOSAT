@@ -1,0 +1,2 @@
+Warning: Examining 5 or more matches is recommended
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject whose printed Seq-id finds another Bioseq of the request, where LOSAT does not know which of their titles NCBI BLAST+ writes in the description table are not supported by LOSAT's BLAST_FORMATTER

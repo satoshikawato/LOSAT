@@ -3780,6 +3780,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject whose printed Seq-id finds another Bioseq of the request",
     },
+    // The same doubt in one query: the sort joins gb||LOCN to AB000013.1 of that name.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ja012_0sh1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject whose printed Seq-id finds another Bioseq of the request",
+    },
     // No sort: the description table looks each line's printed id up too, and NCBI's scope keeps the
     // answer. In ka004 a line gets another Bioseq's title by it; in p1d a later hit of that id is
     // the Bioseq of the first line, not the first of the request.
@@ -3837,10 +3846,18 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         losat_err: "a query location of a Seq-id without a version that matches an id of several",
     },
     // A query location and a sort without the prefetch: the printed id of a description line finds
-    // another Bioseq, whose title NCBI writes there.
+    // another Bioseq, whose title NCBI writes in xl085, not in ln018.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_xl085_0sh1d2a1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "a subject whose printed Seq-id finds another Bioseq of the request",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ln018_1sh1d1a1_np",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Examining 5 or more matches",

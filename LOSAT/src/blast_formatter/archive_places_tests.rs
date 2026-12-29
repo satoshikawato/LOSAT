@@ -57,6 +57,7 @@ fn unequal_copies_are_refused_in_a_later_search() {
     let (status, _, err) = archive_of(&[&equal, TTL].concat());
     assert_eq!(status, 1, "{err}");
     assert!(err.contains(super::UNEQUAL_COPIES), "{err}");
+    let one = archive_of(&equal).1;
     let (status, out, _) = archive_of(&[equal.as_str(), &equal].concat());
-    assert_eq!((status, out), (0, [equal.as_str(), &equal].concat()));
+    assert!((status, out) == (0, [one.as_str(), &one].concat()));
 }

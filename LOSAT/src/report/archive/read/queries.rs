@@ -642,9 +642,8 @@ fn check_entry_ids<'a>(
 }
 
 /// [`check_entry_ids`] of a Bioseq that is an entry of its own (a `role` Bioseq of an archive's
-/// request): NCBI's exception where two of its ids have one handle. With a `giim` id, whose handle
-/// depends on the ids made before it and whose spelling is the exception's too, a Bioseq that two
-/// ids of one tree hold is refused.
+/// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
+/// depends on the ids made before it, leaves it unchecked.
 pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
     // Ids of different trees never have one handle.
     let mut trees = 0u32;
@@ -654,7 +653,7 @@ pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), Ren
         trees |= tree;
         held
     });
-    if !tree_repeats {
+    if !tree_repeats || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
         return Ok(());
     }
     check_entry_ids(std::iter::once(bioseq), role)

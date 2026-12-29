@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use super::refusals::ARCHIVE_FORMATS;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
-use crate::seqid::mask_handle::mask_handle_key;
+use crate::seqid::mask_handle::{handle_tree, mask_handle_key};
 use crate::seqid::relation::{finds_name, AddedHandles, Finds, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
@@ -18,7 +18,8 @@ const UNEQUAL_COPIES: &str = "-subject sequences that are not equal and share a 
 
 /// What LOSAT refuses where NCBI's scope finds a Bioseq only by an id made before its own, else
 /// ends the run.
-const GIIMPORT_ID: &str = "a sequence whose shown Seq-id is a Giimport-id";
+const GIIMPORT_ID: &str = "a sequence whose shown Seq-id is a Giimport-id, or that has two \
+     Seq-ids of one kind beside one";
 
 /// What LOSAT refuses where the walk of the matching handles ends at two Bioseqs.
 const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequences of the request";
@@ -26,7 +27,7 @@ const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequen
 /// The ids of a request's Bioseqs, where one may find another Bioseq than its own.
 pub(super) struct SharedIds {
     /// The keys of `CSeq_id::Match` of the ids, each with its Bioseq (the queries first), sorted.
-    keys: Vec<(u64, u32)>,
+    keys: Vec<(u64, usize)>,
 }
 
 impl SharedIds {
@@ -38,7 +39,7 @@ impl SharedIds {
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
                 more |= matches!(id, ParsedSeqId::Giim(_)) || finds_name(id);
-                super::archive::alike_key(id, |key| keys.push((key, at as u32)));
+                super::archive::alike_key(id, |key| keys.push((key, at)));
             }
         }
         keys.sort_unstable();
@@ -52,8 +53,8 @@ impl SharedIds {
     fn unequal_from(&self, bioseqs: &[Bioseq<'_>], from: usize) -> bool {
         let alike = self.keys.chunk_by(|a, b| a.0 == b.0);
         alike.into_iter().any(|group| {
-            let first = group.partition_point(|&(_, at)| (at as usize) < from);
-            let mut rest = group[first..].iter().map(|&(_, at)| bioseqs[at as usize]);
+            let first = group.partition_point(|&(_, at)| at < from);
+            let mut rest = group[first..].iter().map(|&(_, at)| bioseqs[at]);
             let Some(one) = rest.next() else {
                 return false;
             };
@@ -112,6 +113,30 @@ impl Places<'_, '_> {
     }
 }
 
+/// The Bioseqs that NCBI writes for a request ([`found_in_places`]).
+#[derive(Default)]
+pub(super) struct Found<'a> {
+    /// Of each query location, `None` where no `-subject` Bioseq holds its id.
+    pub(super) located: Vec<Option<Bioseq<'a>>>,
+    /// In the place of each query Bioseq.
+    pub(super) queries: Vec<Bioseq<'a>>,
+    /// In the place of each `-subject` Bioseq.
+    pub(super) subjects: Vec<Bioseq<'a>>,
+}
+
+/// Whether two ids of `bioseq` are of one handle tree beside a `giim` id: NCBI ends the run where
+/// the two are one handle, which `add_bioseq` leaves unchecked with a `giim` id.
+fn giim_beside_ids_alike(bioseq: Bioseq<'_>) -> bool {
+    let mut trees = 0u32;
+    bioseq.ids().any(|id| matches!(id, ParsedSeqId::Giim(_)))
+        && bioseq.ids().any(|id| {
+            let tree = 1 << handle_tree(id);
+            let held = trees & tree != 0;
+            trees |= tree;
+            held
+        })
+}
+
 /// The Bioseqs that NCBI writes in the places of the request's query Bioseqs `queries` and
 /// `-subject` Bioseqs `subjects`, whose ids are `shared`. Each query's place is found by its first
 /// id (`x_QueryBioseqToSSeqLoc`), each subject's by its best id (`FindBestChoice` by `BestRank`).
@@ -126,12 +151,15 @@ pub(super) fn found_in_places<'a>(
     subjects: Vec<Bioseq<'a>>,
     located: &[&ParsedSeqId],
     first: bool,
-) -> anyhow::Result<(Vec<Bioseq<'a>>, Vec<Bioseq<'a>>)> {
+) -> anyhow::Result<Found<'a>> {
     let split = queries.len();
     let mut bioseqs = queries;
     bioseqs.extend(subjects);
     if !first && shared.unequal_from(&bioseqs, split) {
         return Err(refused_in(ARCHIVE_FORMATS, UNEQUAL_COPIES));
+    }
+    if bioseqs.iter().any(|&bioseq| giim_beside_ids_alike(bioseq)) {
+        return Err(refused_in(ARCHIVE_FORMATS, GIIMPORT_ID));
     }
     let ids_of = |at: usize| bioseqs[at].ids();
     let source = |places: std::ops::Range<usize>| Source {
@@ -146,21 +174,21 @@ pub(super) fn found_in_places<'a>(
         sources: [source(0..split), source(split..bioseqs.len())],
         bound: FxHashMap::default(),
     };
+    let mut found = Found::default();
     for id in located {
-        places.find(id)?;
+        let at = places.find(id)?;
+        found.located.push(at.map(|at| bioseqs[at]));
     }
-    let mut written = Vec::with_capacity(bioseqs.len());
     for (at, bioseq) in bioseqs.iter().enumerate() {
-        let id = if at < split {
-            bioseq.ids().next()
+        let (id, written) = if at < split {
+            (bioseq.ids().next(), &mut found.queries)
         } else {
-            bioseq.best_id()
+            (bioseq.best_id(), &mut found.subjects)
         };
-        let found = id.map_or(Ok(None), |id| places.find(id))?;
-        written.push(bioseqs[found.unwrap_or(at)]);
+        let at = id.map_or(Ok(None), |id| places.find(id))?.unwrap_or(at);
+        written.push(bioseqs[at]);
     }
-    let subjects = written.split_off(split);
-    Ok((written, subjects))
+    Ok(found)
 }
 
 #[cfg(test)]

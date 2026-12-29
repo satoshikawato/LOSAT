@@ -567,12 +567,14 @@ fn build_request_endpoints<'a>(
     };
     let (queries, required, load_texts) = match &search.request.queries {
         Queries::SeqLocList(_) => {
+            let mut bioseqs = Vec::new();
             if let Some(shared) = shared {
                 let locs = search.request.queries.seq_locs();
                 let ids: Vec<&ParsedSeqId> = locs.map(location_id).collect();
-                (_, subjects) = found_in_places(shared, Vec::new(), subjects, &ids, first_object)?;
+                let found = found_in_places(shared, Vec::new(), subjects, &ids, first_object)?;
+                (bioseqs, subjects) = (found.located, found.subjects);
             }
-            located_endpoint(search, located)?
+            located_endpoint(search, located, &bioseqs)?
         }
         Queries::BioseqSet(_) | Queries::Pssm(_) => {
             let bioseqs = search.request.queries.bioseqs();
@@ -583,10 +585,9 @@ fn build_request_endpoints<'a>(
             let any_local = ids.iter().any(|id| is_local_id(id));
             let bioseqs = match shared {
                 Some(shared) => {
-                    let (queries, found) =
-                        found_in_places(shared, bioseqs, subjects, &[], first_object)?;
-                    subjects = found;
-                    queries
+                    let found = found_in_places(shared, bioseqs, subjects, &[], first_object)?;
+                    subjects = found.subjects;
+                    found.queries
                 }
                 None => bioseqs,
             };
@@ -638,12 +639,14 @@ fn location_id(loc: V<'_>) -> &ParsedSeqId {
 /// stack trace of its own binary). The first location, an interval whose length is not its
 /// Bioseq's (the `int` of `TSeqPos`), gives `RequiredStart` and `RequiredEnd`. The locations are
 /// written as read, unless one has a local or general id (`IsLocalId`): then every location's
-/// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
+/// Bioseq, a `-subject` Bioseq as read (the one of `found`, `archive_places::Found::located`, where
+/// that has one for the location) and a database sequence as the database loader makes it
 /// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
 /// readers of stored titles use, `HeaderReader::source_names`).
 fn located_endpoint<'a>(
     search: &'a Search,
     located: &tabular::ScopeInputs<'_>,
+    found: &[Option<Bioseq<'a>>],
 ) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
     let queries = &search.request.queries;
     let subjects = match located.database {
@@ -683,13 +686,15 @@ fn located_endpoint<'a>(
         .map(|(_, db)| (db, HeaderReader::new(db, false)));
     let bioseqs = blocks
         .iter()
-        .map(|&at| {
+        .enumerate()
+        .map(|(place, &at)| {
             let entry = &entries[at];
+            let found = found.get(place).copied().flatten();
             let loaded = match &headers {
                 Some((db, headers)) => LoaderBioseq::of(db, headers, entry)?,
                 None => None,
             };
-            Ok(match (loaded, entry.bioseq()) {
+            Ok(match (loaded, found.or(entry.bioseq())) {
                 (Some(loaded), _) => EmitBioseq::Loaded(Box::new(loaded)),
                 (None, Some(bioseq)) => EmitBioseq::Read(bioseq),
                 (None, None) => unreachable!("a located query is a database's or a Bioseq"),

@@ -1293,6 +1293,48 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+/// Two subjects whose ids match (`pdb|1ABC|A`, `pdb|1ABC|`) in one `Hit` of the XML and JSON reports,
+/// in either order, with a query `pdb|1ABC|A`: the HSPs of `pdb|1ABC|A` are read in the query, which
+/// NCBI's scope finds by that id, those of `pdb|1ABC|` in their own record (letters, identities and,
+/// in TBLASTX, the frames of its minus strand, counted from the end of a length of its own).
+/// `tests/fixtures/outfmt16/pd_join_*`: NCBI BLAST+ 2.17.0, two runs identical (line WQA, 2026-12-29).
+#[test]
+fn each_hsp_of_subjects_joined_in_one_hit_is_read_by_its_own_id() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (program, options) in [
+        ("blastn", &["-task", "blastn", "-dust", "no"][..]),
+        ("tblastx", &["-seg", "no"][..]),
+    ] {
+        for order in ["ab", "ba"] {
+            for outfmt in ["5", "15", "16"] {
+                let case = format!("pd_join_{program}_{order}_{outfmt}");
+                let output = losat()
+                    .current_dir(root)
+                    .args([program, "-query", "tests/fasta/outfmt0/pd_join_q.fna"])
+                    .arg("-subject")
+                    .arg(format!("tests/fasta/outfmt0/pd_join_{order}_n.fna"))
+                    .args(["-parse_deflines", "-num_threads", "1", "-outfmt", outfmt])
+                    .args(options)
+                    .output()
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{case}");
+                assert_eq!(output.status.code(), Some(0), "{case}");
+                let frozen = root.join(format!("tests/fixtures/outfmt16/{case}.out"));
+                // NCBI's bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&losat::wording::losat_output_bytes(
+                        &std::fs::read(frozen).unwrap()
+                    )),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 /// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
 /// whose letters differ from the query's inside the HSP: NCBI writes the batch's report, then
 /// `ComputePssmForNextPsiBlastIteration` reads the found query's letters from the scope for the

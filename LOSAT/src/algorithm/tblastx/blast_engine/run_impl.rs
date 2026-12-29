@@ -4419,6 +4419,7 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,

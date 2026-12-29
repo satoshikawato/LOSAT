@@ -2,7 +2,7 @@
 //! frequency ratios 0 (BLOSUM62's rows of its letters), the redo's scaled block, and RPS-BLAST's
 //! roles (the profile is the redo's query, the user's query its subject).
 
-use super::super::{FrameSubject, ProteinSubject, PssmRedo1, RedoLink, SCALING_FACTOR};
+use super::super::{FrameSeg, FrameSubject, ProteinSubject, PssmRedo1, RedoLink, SCALING_FACTOR};
 use super::*;
 use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp};
@@ -524,7 +524,10 @@ fn a_translated_subject_of_one_frame_is_redone_as_the_protein_subject() {
                         7,
                         &in_frame(&hsps, 1),
                         &buffer,
-                        FrameSubject { frames: &frames },
+                        FrameSubject {
+                            frames: &frames,
+                            segs: &FrameSeg::for_contexts(6),
+                        },
                     )
                     .map(|list| {
                         list.map(|(mut list, score, evalue)| {
@@ -567,7 +570,10 @@ fn each_frame_is_a_window() {
                 7,
                 &hsps,
                 &buffer,
-                FrameSubject { frames: &frames },
+                FrameSubject {
+                    frames: &frames,
+                    segs: &FrameSeg::for_contexts(6),
+                },
             )
             .unwrap()
     };
@@ -623,7 +629,10 @@ fn a_windows_significant_score_zero_is_decided_by_its_first_cell() {
                 0,
                 &two,
                 &buffer,
-                FrameSubject { frames: &frames },
+                FrameSubject {
+                    frames: &frames,
+                    segs: &FrameSeg::for_contexts(6),
+                },
             )
             .map(|list| list.map(|list| list.0.hsps.len()))
     };

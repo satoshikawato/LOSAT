@@ -474,6 +474,13 @@ function isCount(value: unknown): value is number {
 }
 
 /** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 16. */
+/** Refuses a size that the engine cannot be given: its sizes are 32-bit unsigned numbers, and a larger one would wrap. `what` has it. */
+function checkSize(what: string, size: number): void {
+  if (!Number.isSafeInteger(size) || size < 0 || size > 0xffff_ffff) {
+    throw new EngineCallError(`${what} (${size} bytes) is larger than the engine can hold`);
+  }
+}
+
 function registeredInput(input: InputResponse, frames: RecordFrames, fields: number): RegisteredInput {
   return {
     handle: input.handle,
@@ -796,6 +803,7 @@ export class ReactorAbi {
    * that failed is thrown in place of the engine's.
    */
   private readingInputs(inputs: readonly InputSource[], call: () => number): number {
+    for (const { size } of inputs) checkSize('the input', size);
     const reading: NonNullable<typeof this.reading> = { inputs };
     this.reading = reading;
     let status: number;
@@ -859,10 +867,7 @@ export class ReactorAbi {
 
   /** Starts a named input file of `size` bytes; returns its handle. `name` is the value the argv gives its option. */
   fileBegin(kind: number, name: string, size: number): number {
-    // The engine's size is a 32-bit unsigned number: a larger one would wrap.
-    if (!Number.isSafeInteger(size) || size < 0 || size > 0xffff_ffff) {
-      throw new EngineCallError(`the file ${name} (${size} bytes) is larger than the engine can hold`);
-    }
+    checkSize(`the file ${name}`, size);
     return this.check(this.call(this.exports.losat_web2_file_begin, [kind, encoder.encode(name), size]));
   }
 

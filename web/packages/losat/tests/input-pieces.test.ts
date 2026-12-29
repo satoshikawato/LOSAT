@@ -328,6 +328,33 @@ describe('an input that the engine reads', () => {
     expect(() => abi.register('blastn', 1, true, false, bytesOf(3))).toThrow('the engine asked for input 1, which its call does not have');
   });
 
+  it('reads the offsets of the engine as unsigned numbers: they arrive negative from 2^31 on', () => {
+    const { abi, exports } = engine();
+    const asked: number[] = [];
+    Object.assign(exports, {
+      losat_web2_register: () => {
+        for (const offset of [2 ** 31 - 1, 2 ** 31, 2 ** 32 - 4]) expect(abi.inputRead(0, offset | 0, 1024, 3)).toBe(0);
+        return -1;
+      },
+    });
+    const largest: InputSource = { size: 2 ** 32 - 1, read: (offset, into) => void asked.push(offset, into.length) };
+    expect(() => abi.register('blastn', 1, true, false, largest)).toThrow(EngineCallError);
+    expect(asked).toEqual([2 ** 31 - 1, 3, 2 ** 31, 3, 2 ** 32 - 4, 3]);
+  });
+
+  it('refuses an input whose size would wrap in the engine before the call, and reads none of it', () => {
+    const { abi, exports, freed } = engine();
+    const called: string[] = [];
+    Object.assign(exports, { losat_web2_register: () => called.push('register'), losat_web2_register_inputs: () => called.push('register_inputs') });
+    const huge: InputSource = { size: 2 ** 32 + 15, read: () => void called.push('read') };
+    const refusal = new EngineCallError('the input (4294967311 bytes) is larger than the engine can hold');
+    expect(() => abi.register('blastn', 1, true, false, huge)).toThrow(refusal);
+    expect(() => abi.registerInputs(['blastn'], huge, bytesOf(3))).toThrow(refusal);
+    expect(() => abi.registerInputs(['blastn'], bytesOf(3), huge)).toThrow(refusal);
+    expect([called, freed]).toEqual([[], []]);
+    expect(abi.stoppedBy).toBeUndefined();
+  });
+
   it('stops the instance on a trap while the engine reads', () => {
     const { abi, exports } = engine();
     Object.assign(exports, {

@@ -1045,8 +1045,8 @@ fn cut_rest(
 /// over the chunk's list on this thread with the subject's tree and scratch (`state`), with
 /// LOSAT_X_BNQGANY until a thread of the pool is idle (`cut_rest` runs the rest); then the
 /// LOSAT_TIMING counters and the verbose line, the list taken from `prelim_hits`, purged and sorted
-/// by score (only sorted, on the pool, when the tasks purged it), and moved to the subject's
-/// coordinates.
+/// by score (only sorted when the tasks purged it, on the pool for a subject its owner searches
+/// alone), and moved to the subject's coordinates.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:522-526,545,555,578
 /// No NCBI counterpart: the query groups on the pool (LOSAT_X_QGROUPPAR), scheduling only; NCBI

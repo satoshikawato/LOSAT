@@ -78,6 +78,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 With LOSAT v0.2.0 on Linux x86-64, two *Streptomyces* genomes, cut into 43,333 and 45,124 overlapping pieces of 1,000 bases, were searched against each other in both directions (`blastn -task blastn -dust no -max_target_seqs 1 -num_threads 12 -outfmt 6`). The whole program peaked at about 400 MiB with `run_collect`, 290 MiB with `run`, and 200 MiB with `run` when it also dropped the FASTA bytes and read each genome once. The reports were byte for byte the same.
 
+Packed records were measured on the same pieces with a development build after v0.2.0 and `-task megablast` in place of `-task blastn`, each genome read once. With 12 threads, the peak was 218 MiB with packed records and 294 MiB with `read_fasta`'s records in `run`, and 280 and 307 MiB in `run_collect`. With one thread, it was 172 and 261 MiB in `run`, and 262 and 285 MiB in `run_collect`. The results were the same, and the search times did not differ measurably.
+
 ## What `losat::api` offers
 
 - **Programs:** `Program::Blastn`, `Blastp`, `Blastx`, `Tblastn`, `Tblastx`, `Psiblast`.

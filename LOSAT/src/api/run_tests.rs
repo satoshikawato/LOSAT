@@ -1369,8 +1369,8 @@ fn letters_at<'a>(rows: impl IntoIterator<Item = &'a Option<String>>) -> Vec<*co
 }
 
 // A record's aligned rows are the hit's own letters, not a copy: `run_collect` and `run_batches`
-// hold the rows of an HSP once, also while they make the records. For that the search must have
-// dropped its own reference to the hit list when it ends, in each of the six programs.
+// hold the rows of an HSP once when they make the records. For that the search must have dropped
+// its own reference to the hit list when it ends, in each of the six programs.
 #[test]
 fn the_records_take_the_rows_of_the_hit_lists() {
     for program in [

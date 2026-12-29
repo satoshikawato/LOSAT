@@ -1970,9 +1970,9 @@ fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
     );
 }
 
-// Two ids of one handle are never told apart by the keys of `handles_may_repeat`.
+// `handles_repeat` tells ids by their handles, whatever keys it asks first.
 #[test]
-fn ids_of_one_handle_may_repeat() {
+fn ids_of_one_handle_repeat() {
     use crate::seqid::accguide::parse_flags;
     use crate::seqid::mask_handle::mask_handle_key;
     use crate::seqid::parse::seq_id_from_text;
@@ -1991,17 +1991,16 @@ fn ids_of_one_handle_may_repeat() {
     let mut same = 0;
     for (at, one) in ids.iter().enumerate() {
         for other in &ids[at + 1..] {
-            if mask_handle_key(one).unwrap() == mask_handle_key(other).unwrap() {
-                same += 1;
-                assert!(
-                    handles_may_repeat([one, other].into_iter()),
-                    "{one:?} {other:?}"
-                );
-            }
+            let one_handle = mask_handle_key(one).unwrap() == mask_handle_key(other).unwrap();
+            same += usize::from(one_handle);
+            assert_eq!(
+                handles_repeat([one, other].into_iter()),
+                one_handle,
+                "{one:?} {other:?}"
+            );
         }
     }
     assert!(same >= 10, "{same}");
-    assert!(!handles_may_repeat([&ids[0], &ids[4]].into_iter()));
 }
 
 // Rows `subjsetup_qid2_6` and `subjsetup_sid2_5` (NCBI BLAST+ 2.17.0, 2026-12-29).

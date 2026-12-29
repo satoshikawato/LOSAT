@@ -1462,8 +1462,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// last of a set ordered by packed value, `gb|X.1|NAME` after `gb|X.1|` and `tpg|X.2|`).
 /// `Several` where the walk ends at two Bioseqs, as where the order of two handles follows the
 /// addresses of their records (two unpacked handles of one version or of two trees). Made once
-/// for a scope, by the first lookup that needs it, so that an archive whose ids its keys tell
-/// apart makes none.
+/// for a scope, by the first lookup that needs it (blast_formatter's search setup makes its own,
+/// where a handle repeats), so that an archive whose ids its keys tell apart makes none.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.

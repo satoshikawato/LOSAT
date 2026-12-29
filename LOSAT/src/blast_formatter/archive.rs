@@ -1905,10 +1905,10 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
 /// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two share an id, [`handles_may_repeat`], and for a best id without a handle
+/// itself where no two share an id, [`handles_repeat`], and for a best id without a handle
 /// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
-/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
-/// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
+/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
+/// contains no data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
 /// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
 /// has the one formatter of its first object, and sets up no subject of the objects after it.
 /// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
@@ -1948,7 +1948,7 @@ fn setup_subjects(
     let bioseqs = subject.bioseqs();
     let ids_of = |at: usize| bioseqs[at].ids();
     let repeat =
-        bioseqs.len() > 1 && handles_may_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
+        bioseqs.len() > 1 && handles_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
     let added = repeat.then(|| {
         let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
         AddedHandles::new(ids, ids_of)
@@ -2002,21 +2002,31 @@ fn setup_subjects(
     Ok((warnings, None))
 }
 
-/// Whether two of the Seq-ids `ids` may have one handle: they share a key of `CSeq_id::Match`,
-/// which is cheaper to make than the handle's, or, for a PDB id, whose match key keeps the letter
-/// case of the molecule that its handle leaves out, the handle's own. Elsewhere each id has one
-/// holder.
-fn handles_may_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
+/// Whether two of the Seq-ids `ids` have one handle (or two of one hash): elsewhere each id has one
+/// holder. The handles are made only of ids that share a key of `CSeq_id::Match`, which is cheaper
+/// to make, as two ids of one handle do; but a PDB id's match key keeps the letter case of the
+/// molecule that its handle leaves out, so its key is its handle's.
+fn handles_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
     let mut keys = Vec::with_capacity(ids.size_hint().0);
     for id in ids {
         if matches!(id, ParsedSeqId::Pdb(_)) {
-            with_handle_key(id, |handle| keys.push(hash_handle_bytes(handle)));
+            with_handle_key(id, |handle| keys.push((hash_handle_bytes(handle), id)));
         } else {
-            match_keys_hashed::<FxHasher>(id, |key| keys.push(key));
+            match_keys_hashed::<FxHasher>(id, |key| keys.push((key, id)));
         }
     }
-    keys.sort_unstable();
-    keys.windows(2).any(|two| two[0] == two[1])
+    keys.sort_unstable_by_key(|&(key, _)| key);
+    let alike = keys.chunk_by(|a, b| a.0 == b.0).filter(|ids| ids.len() > 1);
+    let mut handles = Vec::new();
+    for ids in alike {
+        handles.clear();
+        handles.extend((ids.iter()).filter_map(|(_, id)| with_handle_key(id, hash_handle_bytes)));
+        handles.sort_unstable();
+        if handles.windows(2).any(|two| two[0] == two[1]) {
+            return true;
+        }
+    }
+    false
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

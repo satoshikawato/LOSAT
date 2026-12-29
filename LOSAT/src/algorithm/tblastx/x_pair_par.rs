@@ -3632,7 +3632,9 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
                 // is the buffer of a frame `x_tbx_sent_subject` accepted; `SENT` is the search's
                 // word length (the dispatch `scan_unit_or_bf` chooses and checks it). The scan adds
                 // the bias to every offset it writes, so `s_scanned` is not below it. `x_unit_keys` gave
-                // the keys, and a lookup hit's word lies in the letters.
+                // the keys. The hit's word lies in the letters: the lookup adds only whole words of
+                // one context, `assert_scan_range_bounds` keeps the scan's words inside the chunk, and
+                // the chunk is the whole frame.
                 unsafe {
                     h.sc.sent_two_hit_of::<SENT>(
                         h.sent_keys.unwrap_unchecked(),

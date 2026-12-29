@@ -75,10 +75,10 @@
 //! of that time (`docs/agents/diagnostics.md`, entry `LOSAT_X_TBXUNGAP`). The calls the table
 //! does not cover (the Why section's bounds and X-drop) run `extend_hit_two_hit_reference`.
 //!
-//! LOSAT_X_TBXUNGAPSENT (native builds; in the strict set, `=0` turns it off): `two_hit_sent`, the
-//! same extension with walks that the sentinels stop instead of a bound, inlined with the word loop
-//! into the callers' extension code (`extend_hit_two_hit_sent`: the unit path's `x_hit` and the
-//! batched `resolve`, the reference frame loops).
+//! LOSAT_X_TBXUNGAPSENT (native builds; in the strict set, `=0` turns it off): `two_hit_sent_walks`,
+//! the same extension with walks that the sentinels stop instead of a bound, inlined with the word
+//! loop into the callers' extension code (`TbxScore::sent_two_hit_of`: the unit path's `x_hit` and
+//! the batched `resolve`; `two_hit_sent` in `extend_hit_two_hit_sent`: the reference frame loops).
 //! * Instances. The unit path chooses for each unit of its branch-free hit loops
 //!   (LOSAT_X_TBXHITBF; `XPairPar::x_unit_sent`, in the dispatches `scan_unit_or_bf`,
 //!   `scan_unit_batched_or_bf` and `scan_unit_sliced_or_bf` of x_tbx_hitbf.rs) between instances
@@ -102,7 +102,8 @@
 //!   does, with the same best, length and stop position (the argument of the sentinel above: the
 //!   step does not raise the best and makes `best - score >= 128 > x_drop`). Every step before it
 //!   reads the positions the reference reads. The word loop reads the same positions as in
-//!   `two_hit` (or `two_hit_in_word::<W>`, the word's `W`), after the same test that they fit.
+//!   `two_hit` (or `two_hit_in_word::<W>`, the word's `W`), in the reference frame loops after the
+//!   same test that they fit; the unit path's words are the scan's hits, inside both sequences.
 //! * Overflow. A walk without a bound would step over a sentinel if its score wrapped. The left walk
 //!   (from 0) and then the right walk (from the left walk's best) read each subject position once at
 //!   most, at +`MAX_MATRIX_SCORE` (42) at most, so a score stays below `42 * (subject letters + 2)`, and
@@ -122,7 +123,8 @@
 //!   fewer than `MAX_SENT_LEN` steps, inside the keys' step part (`2^32 - 1`), and the scores stay
 //!   as in the item above. The left walk is taken up one letter before the word with the word loop's
 //!   sums (`x_key_walk::word_and_left_walk`): only a word whose scores fall by the X-drop is read again.
-//! * Other matrices and word lengths (`TbxScore::sent_two_hit`, `two_hit_sent_in::<W>`): the same
+//! * Other matrices and word lengths (`TbxScore::sent_two_hit` with `two_hit_sent_in::<W>`, and
+//!   `TbxScore::sent_two_hit_of`): the same
 //!   walks on the keys of the matrix's byte table after the word loop over `W` letters, for a table
 //!   whose cells of code 0 all hold -128 (`MatrixWalkTable::x_sentinels_stop`); the arguments above
 //!   hold with its scores, at most `MAX_MATRIX_SCORE`.

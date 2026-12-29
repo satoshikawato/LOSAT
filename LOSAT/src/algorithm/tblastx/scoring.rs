@@ -16,8 +16,8 @@
 //! The other instance also runs every search of a word length other than 3 (`-word_size` 2 or
 //! 4, NCBI's 2..=4; BLOSUM62 too): it holds the word length ([`TbxScore::word`]), which BLOSUM62's
 //! instance fixes at 3. Its two-hit extensions take the table walks and the sentinel walks with
-//! the word loop over that length (`two_hit_in2`, `two_hit_in4`, `two_hit_sent_in::<W>` for `W`
-//! in 2..=4, the matrix's byte table), and the reference two-hit extension, whose loop over the
+//! the word loop over that length (`two_hit_in2`, `two_hit_in4`, `two_hit_sent_in::<W>` and
+//! `two_hit_sent_walks::<W>` for `W` in 2..=4, the matrix's byte table), and the reference two-hit extension, whose loop over the
 //! word reads the length, for the calls those do not cover. The unit path takes every word length:
 //! the group tables of 2- and 3-letter words come from the 16-bit direct builder
 //! (`x_pair_lut::x_direct_covers`), those of 4-letter words from the joint builder of 32-bit
@@ -92,7 +92,8 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         )
     }
 
-    /// The keys of the sentinel walks of the matrix; `None` where `x_sent_walks` does not hold.
+    /// The keys of the matrix's table for the sentinel walks; `None` without one (BLOSUM62: with
+    /// LOSAT_X_TBXUNGAPSENT off). Only the units `x_unit_sent` accepts take them (`x_unit_keys`).
     fn x_sent_keys(self) -> Option<&'static KeyTable> {
         None
     }

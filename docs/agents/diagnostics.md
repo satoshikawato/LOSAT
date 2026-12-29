@@ -8066,7 +8066,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.510-0.849 / x0.421-0.749, x0.092-0.518 / x0.445-1.008.
 - `LOSAT_X_TBXUNGAPSENT=1` (TBLASTX, speed; in the strict set from the pull request that added it,
   2026-10-25; `=0` turns it off) the two-hit ungapped extension (TBXUNGAP's table walks, above) with
-  walks that the sentinels stop instead of a bound (`two_hit_sent` in
+  walks that the sentinels stop instead of a bound (`two_hit_sent_walks` in
   `tblastx/extension/x_two_hit_fast.rs`, exactness argument in its header): a query context's buffer
   and a subject frame's are `[0, residues.., 0]` (NCBI's NULLB at each end, blast_util.c:438-453), and
   the table scores code 0 against anything as -128, so a step on a sentinel stops either walk where the
@@ -8078,9 +8078,10 @@ Scheduling (each value computed by one thread with the original function; order 
   most 5,000,000 residues, `MAX_DBSEQ_LEN`, so subjects up to 15 Mb; a longer frame is searched in
   chunks whose ends are residues) of at most `i32::MAX / 64` bytes (no score wraps at +63, the largest
   score of a table). A matrix other than BLOSUM62 takes the same walks on its byte table
-  (`two_hit_sent_in`, `TbxScore::sent_two_hit`, read at `q << 5 | s`; since DI-16, 2026-10-31) where code 0
+  (`TbxScore::sent_two_hit`, `sent_two_hit_of`, read at `q << 5 | s`; since DI-16, 2026-10-31) where code 0
   scores -128 against every letter in it (`MatrixWalkTable::x_sentinels_stop`). An X-drop
-  outside 1..=127 or a word that does not fit runs the reference, and so does the debug output. In
+  outside 1..=127 runs the reference, and so does the debug output (and, in the reference frame
+  loops, a word that does not fit; the unit path's words are the scan's hits, which fit). In
   the unit path the switch acts on the units of the branch-free hit loops (`LOSAT_X_TBXHITBF`): each
   unit takes one of two instances of the loop's function (`scan_unit_bf`, `scan_unit_batched_bf`,
   `scan_unit_sliced_bf`, `const SENT`, chosen once per unit), and the instances without the walks

@@ -36,6 +36,8 @@ impl XContextTable {
     }
 
     pub(crate) fn with_shift(frame_bases: &[i32], span: usize, shift: u32) -> Self {
+        // `get` shifts a `u32`.
+        assert!(shift < u32::BITS);
         // Offsets are `i32`: no caller asks for one past `i32::MAX`.
         let covered = u32::try_from(span.min(i32::MAX as usize)).expect("span must fit u32");
         let mut starts = Vec::with_capacity(frame_bases.len() + 2);
@@ -71,7 +73,7 @@ impl XContextTable {
         if q >= self.span {
             return None;
         }
-        // SAFETY: `q < span`, so `q >> shift` is a block of `coarse` (`(span >> shift) + 1` of them).
+        // SAFETY: `q < span` and `shift < 32`, so `q >> shift` is a block of `coarse` (`(span >> shift) + 1` of them).
         // A coarse entry is a context index (0 without contexts), so `idx + 1` is inside `starts`,
         // which ends in `i32::MAX`: an offset below `span <= i32::MAX` stops there at the latest.
         // `with_shift` makes the arrays and nothing changes them.

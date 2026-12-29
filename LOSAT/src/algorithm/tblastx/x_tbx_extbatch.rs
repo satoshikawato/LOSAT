@@ -163,7 +163,8 @@ impl XPendBatch {
 /// in `x_hit`).
 ///
 /// SAFETY: `c.cell` is below the length of the table `diag_ptr` points into; with `SENT`, the unit
-/// is one `x_unit_sent` accepts.
+/// is one `x_unit_sent` accepts, `h.sent_keys` its keys (`x_unit_keys`) and `c` a hit of its scan (the
+/// word lies in the letters).
 #[inline(always)]
 unsafe fn resolve<M: TbxScore, const SENT: usize>(
     c: &mut XCand,
@@ -296,7 +297,8 @@ unsafe fn resolve_early<M: TbxScore, const SENT: usize>(
 /// Resolves every candidate of the batch, saves their init HSPs in slot order and empties it.
 /// Its own function, so that the scan loop keeps its values in registers.
 ///
-/// SAFETY: every candidate's cell is below the length of the table `diag_ptr` points into.
+/// SAFETY: every candidate's cell is below the length of the table `diag_ptr` points into; with
+/// `SENT`, `resolve`'s conditions on the unit and its candidates.
 #[inline(never)]
 pub(super) unsafe fn flush<S: XInitSink, M: TbxScore, const SENT: usize>(
     b: &mut XPendBatch,
@@ -345,7 +347,8 @@ pub(super) unsafe fn flush<S: XInitSink, M: TbxScore, const SENT: usize>(
 /// hit's subject offset plus the unit's bias, as in `x_hit`.
 ///
 /// SAFETY: `cell` and the cell of every candidate of `b` are below the length of the table
-/// `diag_ptr` points into.
+/// `diag_ptr` points into; with `SENT`, `resolve`'s conditions on the unit, its candidates and this
+/// hit.
 #[inline(always)]
 pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>(
     diag_ptr: *mut DiagStruct,

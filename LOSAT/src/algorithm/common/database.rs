@@ -6147,8 +6147,9 @@ pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str
 /// shared search, after which the library gives each format its run alone
 /// (`ReportOutputs::search_formats_alone`). The one rule of BLASTN, TBLASTN, TBLASTX and BLASTX
 /// for the finds that their walks take (`CallReads::found`); BLASTX asks a subject that a query of
-/// the prefetch's scope hides with no find noted (one that a later format alone reads, or past the
-/// formatter's cut) without the scope there (`blastx::database::ReportedSubjects::for_batch`).
+/// the prefetch's scope hides with no find noted without the scope there
+/// (`blastx::database::ReportedSubjects::for_batch`): the check of the ids has refused such a find
+/// in every format of the call.
 pub(crate) fn refuse_found_apart<'p>(
     db: &SeqDb,
     reported: impl IntoIterator<Item = (usize, u32)>,

@@ -1785,11 +1785,14 @@ impl ReportedSubjects {
                         // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
                         // throws, or that is shown only after it), nor one that the batch's scope
                         // finds as a query (`HitLoads::found_in`; past the lists that the reports
-                        // read, `BatchFinds::unread`), of which NCBI loads nothing.
+                        // read, `BatchFinds::unread`), of which NCBI loads nothing. Where the
+                        // call's formats read in different scopes, one of them loads each
+                        // (`HitLoads::unordered`).
                         .filter(move |list| {
-                            this.loads.loaded(list.oid)
-                                && !this.loads.found_in(0..reports, list.oid)
-                                && !this.finds.unread.contains(&this.ordinals[list.oid])
+                            this.loads.scopes_apart()
+                                || this.loads.loaded(list.oid)
+                                    && !this.loads.found_in(0..reports, list.oid)
+                                    && !this.finds.unread.contains(&this.ordinals[list.oid])
                         })
                         .map(|list| {
                             shared::PrefetchSubject::unflipped(

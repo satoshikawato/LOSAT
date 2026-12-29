@@ -257,6 +257,91 @@ fn a_description_line_whose_title_another_sequence_gives_is_refused_as_alone() {
     }
 }
 
+/// Makes the protein database `path` of the records `records` (`-parse_seqids`), whose sequences
+/// have the taxid `taxid`.
+fn make_protein_database(path: &std::path::Path, taxid: &str, records: &[(&str, &[u8])]) {
+    let input = TempFasta::new("made_database.fa", records);
+    let (input, path) = (input.0.display().to_string(), path.display().to_string());
+    crate::api::run_makeblastdb(
+        &[
+            "-in",
+            &input,
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-taxid",
+            taxid,
+            "-out",
+            &path,
+        ],
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+}
+
+/// BLASTX over three query batches, whose first query's generated id is the Seq-align id of the
+/// sequence X that the second one reports: outfmt 5's scope still finds that query, so its run
+/// refuses X, and the scope of the table's batch loads X. The table's taxid is then
+/// - the one of an earlier database's record that also holds X's id
+///   (`common::database::refuse_found_apart`);
+/// - for the third query's sequence, the one of X, whose second line holds that sequence's id and
+///   which the data loader keeps from the second batch (the run's record of loads,
+///   `blastx::database::ReportedSubjects::note_loaded`; as row `db.hr2.bx.L1e.b1.6y`).
+#[test]
+fn a_blastx_table_loads_by_an_id_that_an_earlier_batch_generated() {
+    let test = "a_blastx_table_loads_by_an_id_that_an_earlier_batch_generated";
+    if !in_child(module_path!(), test, &BATCHES_WITHOUT_PREFETCH) {
+        return;
+    }
+    let holder = read_records("tests/db_search/hr2/zlxpP.fa".as_ref());
+    let reports = read_records("tests/db_search/hr2/nq_XBx.fna".as_ref());
+    let queries = TempFasta::new(
+        "generated_id.fna",
+        &[
+            ("none", b"ACGTTGCAACGTTAGC".repeat(6).as_slice()),
+            ("qpX", reports[0].seq()),
+            ("qpB", reports[1].seq()),
+        ],
+    );
+    let queries = queries.0.display().to_string();
+    let folder = super::support::temp_path("generated_id_db");
+    std::fs::create_dir_all(&folder).unwrap();
+    let [earlier, own, two_lines] = ["earlier", "own", "two_lines"].map(|name| folder.join(name));
+    let unlike = b"MKWCHNPDEYFWMHCKPNDWYEHMCFKNPWDHYECMWNKPFHD".repeat(2);
+    let lines = "lcl|hx first line\u{1}lcl|Query_1 second line";
+    make_protein_database(&earlier, "9606", &[(lines, &unlike)]);
+    make_protein_database(&own, "10090", &[("lcl|Query_1 own", holder[0].seq())]);
+    let lines = "lcl|Query_1 first line\u{1}ref|NP_100001.1| second line";
+    make_protein_database(&two_lines, "10090", &[(lines, holder[0].seq())]);
+    let [earlier, own, two_lines] =
+        [earlier, own, two_lines].map(|path| path.display().to_string());
+    for (database, subject, taxid) in [
+        (format!("{earlier} {own}"), "Query_1", "9606"),
+        (
+            format!("{} {two_lines}", multidb(&["pP"])),
+            "ref|NP_100001.1|",
+            "10090",
+        ),
+    ] {
+        let argv = [
+            "losat", "blastx", "-query", &queries, "-db", &database, "-evalue", "1e-10",
+        ];
+        let table = ("6 qseqid sseqid staxid evalue", false);
+        let (result, sinks, _) = search_refusing(&argv, &[table]);
+        assert_eq!(result, Ok(()));
+        let rows = String::from_utf8(sinks[0].clone()).unwrap();
+        let mut fields = rows.lines().map(|row| row.split('\t').collect::<Vec<_>>());
+        let row = fields.find(|fields| fields[1] == subject);
+        assert_eq!(row.map(|fields| fields[2]), Some(taxid), "{rows}");
+        for formats in [[("5", true), table], [table, ("5", true)]] {
+            assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// A codon of the amino acid `residue`.
 fn codon(residue: u8) -> &'static str {
     match residue {
@@ -308,20 +393,37 @@ fn a_table_beside_outfmt_5_loads_what_an_earlier_query_hides() {
     );
     let query = file.0.display().to_string();
     let database = multidb(&["xnN", "vnN"]);
-    for program in ["blastn", "tblastx"] {
+    // BLASTX: the letters of the proteins of the same two ids.
+    let codons = |name: &str| -> String { letters(name).iter().map(|&aa| codon(aa)).collect() };
+    let (own, other) = (codons("vpP"), codons("xpP"));
+    let translated = TempFasta::new(
+        "own_record_x.fna",
+        &[
+            ("ref|NP_100001| vtitle 1 unversioned", own.as_bytes()),
+            ("qx", other.as_bytes()),
+        ],
+    );
+    let translated = translated.0.display().to_string();
+    let proteins = multidb(&["xpP", "vpP"]);
+    for (program, query, database) in [
+        ("blastn", &query, &database),
+        ("tblastx", &query, &database),
+        ("blastx", &translated, &proteins),
+    ] {
         let argv = [
             "losat",
             program,
             "-query",
-            &query,
+            query,
             "-db",
-            &database,
+            database,
             "-parse_deflines",
             "-evalue",
             "1e-5",
         ];
         for formats in [["5", "6"], ["6", "5"]] {
-            let formats = formats.map(|outfmt| (outfmt, false));
+            // BLASTX's run alone refuses the first query's own sequence in both.
+            let formats = formats.map(|outfmt| (outfmt, program == "blastx"));
             assert_owned_formats_as_alone(&argv, &formats);
         }
     }
@@ -347,6 +449,70 @@ fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
     let query_fields = ("6 qseqid evalue", true);
     assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
     assert_owned_formats_as_alone(&argv, &[query_fields, xml]);
+    // BLASTX: the first query has the id that the prefetch of the second one's batch cannot load. Its
+    // run alone refuses that query's own sequence, but where no letters are read.
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/db_search/t5/thr_nqyr.fna",
+        "-db",
+        "tests/db_search/t5/ppig1",
+        "-evalue",
+        "1e-5",
+        "-parse_deflines",
+    ];
+    let (xml, query_fields) = (("5", true), ("6 qseqid evalue", false));
+    assert_owned_formats_as_alone(&argv, &[xml, table]);
+    assert_owned_formats_as_alone(&argv, &[table, xml]);
+    assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
+    assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
+}
+
+/// A BLASTX call whose first format, the archive, reads no sequence, with a table that LOSAT
+/// refuses for a sequence with a query's id (row `db.pd.blastx.clash`; its `.6i` writes the fields
+/// without the letters) and a table that stops at its prefetch of another sequence: the check of
+/// the ids comes first and then the stop (`blastx::native::reported_batch`), and each format
+/// writes or ends as its run alone, in every order.
+#[test]
+fn a_blastx_table_refused_for_a_query_leaves_the_stop_of_another_as_alone() {
+    let named = read_records("tests/db_search/pd_clash_q.fna".as_ref());
+    let stopping = read_records("tests/db_search/multidb/mix2_qcx.fna".as_ref());
+    let records: Vec<(&str, &[u8])> = ["XP_000001.1 a", "qa", "qb"]
+        .into_iter()
+        .zip(named.iter().chain(&stopping).map(|record| record.seq()))
+        .collect();
+    let file = TempFasta::new("named_and_stopping.fna", &records);
+    let query = file.0.display().to_string();
+    let database = format!("tests/db_search/ids/prot_v5 {}", multidb(&["pa", "put"]));
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    let archive = ("11", false);
+    let (refused, stops) = (("6", true), ("6 qseqid sseqid stitle slen evalue", true));
+    for formats in [
+        [archive, refused, stops],
+        [archive, stops, refused],
+        [refused, archive, stops],
+        [stops, refused, archive],
+    ] {
+        assert_owned_formats_as_alone(&argv, &formats);
+    }
+    // Two errors: the check's for the query's id, the prefetch's for the other sequence.
+    let error = |(outfmt, _): (&str, bool)| {
+        search_refusing(&argv, &[(outfmt, false)])
+            .0
+            .expect_err("the format alone")
+    };
+    assert_ne!(error(refused), error(stops));
 }
 
 /// [`a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides`] for outfmt 8, which NCBI

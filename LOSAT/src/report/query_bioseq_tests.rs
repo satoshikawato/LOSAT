@@ -7808,6 +7808,7 @@ fn described_over_batches(
                 TwinOf {
                     weak: true,
                     moved: false,
+                    included: true,
                 },
             ),
             false => Named::Record(&named),

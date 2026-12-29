@@ -87,6 +87,9 @@ pub struct PairwiseConfig {
     /// `blast_formatter`): the description table takes a subject's row from them where its first
     /// HSP is one of them (`GivenRows`). Empty for every search.
     pub(crate) table_values: Vec<(u32, super::serial::seqalign_read::TableValues)>,
+    /// The length that `-sorthits`' query covers are of (`sort_columns`), where an archive's
+    /// Seq-aligns give it (`blast_formatter`); `None` for every search: the report's query's.
+    pub(crate) table_query_length: Option<usize>,
     /// The `seq_evalue` and `seq_percent_identity` of the query's HSPs, by index in the query's
     /// hits (`HspIndex`) in increasing order, whose Seq-align of an archive carries either
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
@@ -175,6 +178,7 @@ impl Default for PairwiseConfig {
             unconverted: None,
             global: false,
             table_values: Vec::new(),
+            table_query_length: None,
             seq_scores: Vec::new(),
             row_ranges: Vec::new(),
             strandless_query_rows: Vec::new(),
@@ -584,10 +588,10 @@ impl PairwiseConfig {
     }
 
     /// The columns that `-sorthits` adds to the description table of a query of `query_length`
-    /// letters (`ReportSort::shows_columns`), or `None`.
+    /// letters (`ReportSort::shows_columns`; `table_query_length` before it), or `None`.
     pub(crate) fn sort_columns(&self, query_length: usize) -> Option<SortColumns> {
         self.sort.shows_columns().then(|| SortColumns {
-            query_length,
+            query_length: self.table_query_length.unwrap_or(query_length),
             tblastx: self.tblastx(),
         })
     }

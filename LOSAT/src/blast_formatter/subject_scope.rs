@@ -768,10 +768,12 @@ impl SubjectScope {
         let kept = super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}).ok()?;
         let mut previous: Option<&ParsedSeqId> = None;
         for align in &aligns[..kept] {
-            // `CAlnVec::GetBioseqHandle` throws where it finds no Bioseq.
-            look(self, align.seq_id(0).ok()?)?;
+            look(self, align.seq_id(0).ok()?);
             let id = align.seq_id(1).ok()?;
-            let found = look(self, id)?;
+            // The display writes a line in place of an alignment without a Bioseq and goes on.
+            let Some(found) = look(self, id) else {
+                continue;
+            };
             let heads = previous.is_none_or(|previous| compare(id, previous) != Sic::Yes);
             previous = Some(id);
             if let (true, Some(Finds::One(at))) = (rows.headings && heads, found) {

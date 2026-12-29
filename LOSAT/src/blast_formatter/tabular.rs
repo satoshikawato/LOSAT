@@ -1203,6 +1203,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The object's `-subject` Bioseqs after NCBI's lookups, where their order decides which one a
     /// Seq-id names ([`Self::follow_order`]).
     subject_scope: Option<SubjectScope>,
+    /// Whether the order of the object's lookups decides, and LOSAT does not follow it.
+    order_unknown: bool,
     /// The subject ids that the prefetch reads (`prefetch_reads`), where [`Self::follow_order`]'s
     /// plan read them.
     prefetched: RefCell<Option<Vec<&'r ParsedSeqId>>>,
@@ -1466,6 +1468,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             added_handles: OnceCell::new(),
             places: None,
             subject_scope: None,
+            order_unknown: false,
             prefetched: RefCell::default(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
@@ -1657,6 +1660,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         };
         // The lookups of query locations without a scope after them give none here either.
         if !plan.locations.is_empty() {
+            self.order_unknown = true;
             self.places = None;
             return;
         }
@@ -1674,6 +1678,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         };
         self.subject_scope = scope.replay(&request, plan).map(|_| scope);
         if self.subject_scope.is_none() {
+            self.order_unknown = true;
             self.places = None;
         }
     }
@@ -1891,7 +1896,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The other Bioseq of the request whose title the description line of a hit shows: the one
     /// that the line's Seq-id ([`line_id`]) finds, where it is not the Bioseq `source` of the
     /// request, which the hit's subject id `id` found. `align` is the hit's first Seq-align.
-    /// `Err`: what LOSAT refuses.
+    /// `None` also where the order of the lookups decides and LOSAT does not follow it. `Err`: what
+    /// LOSAT refuses.
     pub(super) fn line_shows(
         &self,
         source: &SubjectSource,
@@ -1903,7 +1909,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             SubjectSource::Query(at) => self.queries[at].bioseq(),
             _ => None,
         };
-        let Some(bioseq) = bioseq else {
+        let Some(bioseq) = bioseq.filter(|_| !self.order_unknown) else {
             return Ok(None);
         };
         let Some(line) =

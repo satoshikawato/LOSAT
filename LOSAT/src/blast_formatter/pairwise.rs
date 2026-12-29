@@ -2510,6 +2510,7 @@ pub(super) fn print_object(
 
         config.unconverted = pq.end_exception();
         config.global = pq.global;
+        config.table_query_length = table_query_length(pq, (sort, tblastx), &queries, &lookups)?;
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -2693,6 +2694,7 @@ fn object_config(
         unconverted: None,
         global: false,
         table_values: Vec::new(),
+        table_query_length: None,
         seq_scores: Vec::new(),
         row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),
@@ -3418,6 +3420,40 @@ impl HitOrder {
             previous = Some(run);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1087-1093
+/// The length that the query covers of `-sorthits` are of (`PairwiseConfig::table_query_length`):
+/// that of the sequence which NCBI's scope finds for the query id of the first Seq-align after the
+/// sort. `None` without those columns; refused where the Seq-aligns' sequences differ in length and
+/// the order after the sort is not known here.
+fn table_query_length(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx): (ReportSort, bool),
+    queries: &[QueryEntry<'_>],
+    lookups: &QueryLookups<'_>,
+) -> Result<Option<usize>> {
+    if !sort.shows_columns() {
+        return Ok(None);
+    }
+    let length_of = |row| usize::try_from(lookups.entry(queries, row).length).unwrap_or(0);
+    let mut lengths = pq.rows.iter().map(|&row| length_of(row));
+    let first = lengths.next();
+    if lengths.all(|length| Some(length) == first) {
+        return Ok(first);
+    }
+    let first = match HitOrder::of(pq, (sort, tblastx)) {
+        HitOrder::Sorted(hits, _) => (hits.first().and_then(|hit| hit.first()))
+            .and_then(|&first| pq.rows.get(first).copied()),
+        HitOrder::Runs | HitOrder::Every => None,
+    };
+    let first = first.ok_or_else(|| {
+        refused(
+            "-sorthits of Seq-aligns whose query ids name sequences of different lengths, and \
+             whose order after the sort is not known",
+        )
+    })?;
+    Ok(Some(length_of(first)))
 }
 
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program

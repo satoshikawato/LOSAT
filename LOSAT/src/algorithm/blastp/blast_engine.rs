@@ -12049,8 +12049,8 @@ impl<'a> BlastpReports<'a> {
     /// Whether the call notes its loads in the run's record on its database
     /// (`report_prep::record_answer_loads`), for the walks and prefetch stops of the calls after
     /// it: psiblast's and deltablast's calls (a round of a query's batch), and EXPERIMENT
-    /// (LOSAT_X_BPQBLOCK) the calls of the block search (`x_run_queries`), each batch of the block
-    /// a note of its own, so that the next block's walks start from what the search of all
+    /// (LOSAT_X_BPQBLOCK) the calls of the block search (`x_run_queries`), whose record takes the
+    /// call's walk as it is, so that the next block's walks start from what the search of all
     /// queries' walk holds there (`report_prep::record_loads`). The search of all queries
     /// walks every batch in its one call and notes nothing.
     fn notes_loads(&self) -> bool {

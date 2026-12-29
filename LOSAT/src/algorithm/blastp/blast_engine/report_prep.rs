@@ -3751,9 +3751,11 @@ fn record_answer_loads(
 /// nothing of its own: the record takes its walk's state as it is
 /// (`db_subject::ScopeRecord::take_walk`), and the next block's walks and prefetch stops start
 /// where the search of all queries' one walk is at that block's first batch
-/// (`TaxdbRun::loads_before`). Every such call has its walk (`CallReads::walk_goes_on`): only a run
-/// of several answers would note one walk in the other records without it (`record_answer_loads`,
-/// whose note is empty), and a block call has one format. blastp's `-db` reports are not held
+/// (`TaxdbRun::loads_before`). Every such call with listed subjects has its walk
+/// (`CallReads::walk_goes_on`), and one without it is LOSAT's internal error (a panic), as the next
+/// block would start from the wrong state: a walk has no order only where a format refuses a throw,
+/// and the other records of a run get none (`record_answer_loads`), but the block search's formats
+/// refuse none and a block call of a database has one format. blastp's `-db` reports are not held
 /// (`blast_xml2::records::reports_held`). psiblast's one round holds its reports in outfmt 13 to 16,
 /// and a block hands its last one on to the next block only where no sequence has a parsed Seq-id
 /// to load it by (`x_handed_on_loads`). No other call holds a block's batches
@@ -3780,7 +3782,11 @@ fn record_loads<I: Iterator<Item = (usize, usize)>>(
                 arrived.is_empty() && hit_loads.batch_pass().is_empty(),
                 "a block call notes no arrived report and no other call's batch"
             );
-            if let Some(walk) = walk {
+            // A call without listed subjects loads nothing and has no walk.
+            if prep.listed_titles.is_some() {
+                let walk = walk.expect(
+                    "LOSAT internal error: a call of the block search has no walk of its loads",
+                );
                 database.take_call_walk(record, walk);
             }
         }

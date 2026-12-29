@@ -2768,9 +2768,10 @@ impl ScopeRecord {
             }
             let id = (sequence.ordinal(), requested.unwrap_or(0));
             let is_new = *self.blob_ids.entry(id).or_insert(note) == note;
-            if is_new {
+            let maybe_loaded = self.maybe_loaded(id);
+            if is_new && !maybe_loaded {
                 blob.for_each_handle(subject, |handle| uses.add(kind, handle, sequence));
-            } else if many {
+            } else if is_new || many {
                 blob.for_each_handle(subject, |handle| {
                     uses.add(NoteUse::Maybe, handle, sequence);
                 });
@@ -2831,7 +2832,11 @@ impl ScopeRecord {
                 blobs.entry(ord).or_insert_with(|| keys.clone());
             }
         }
-        if self.many_blobs.is_none() && self.blob_ids.len() > BLOBS_KEPT {
+        let maybe_blobs = self
+            .walked
+            .as_ref()
+            .map_or(0, |walked| walked.maybe_blobs.len());
+        if self.many_blobs.is_none() && self.blob_ids.len() + maybe_blobs > BLOBS_KEPT {
             self.many_blobs = Some(note);
         }
         if needs_scope {
@@ -2886,14 +2891,14 @@ impl ScopeRecord {
     /// [`ScopeRecord::note_with`] does it for the other programs: a reported subject whose load the
     /// scope answered loaded no blob id, which its subject alone does not tell.
     pub fn take_walk(&mut self, order: WalkIds) {
-        let Some(mut walk) = order.walk else {
-            debug_assert!(false, "the walk of a call that the next goes on with");
+        let mut walk = order
+            .walk
+            .expect("LOSAT internal error: a block search's call kept no walk for the next one");
+        // A call whose listed subjects have no parsed Seq-ids loads nothing and does not know that
+        // the run keeps its scope (`FormatThrow::Unread`): the state stays the one before it.
+        if self.keeps_scope == Some(true) && !walk.keeps_scope {
             return;
-        };
-        debug_assert!(
-            walk.other.is_none(),
-            "the block search's formats tell whether the run keeps one scope"
-        );
+        }
         // A database whose sequences have no parsed Seq-ids: no load by an id.
         if walk.ids.clock == 0 && walk.blob_ids.is_empty() && walk.maybe_blobs.is_empty() {
             return;
@@ -3013,10 +3018,11 @@ impl ScopeRecord {
             let id = (sequence.ordinal(), load.requested);
             // A blob that a held load before in the note loaded registers nothing again.
             let is_new = *self.blob_ids.entry(id).or_insert(note) == note && registered.insert(id);
+            let maybe_loaded = self.maybe_loaded(id);
             for &handle in keys.all_handles() {
-                if is_new {
+                if is_new && !maybe_loaded {
                     uses.add(kind, handle, sequence);
-                } else if many {
+                } else if is_new || many {
                     uses.add(NoteUse::Maybe, handle, sequence);
                 }
             }
@@ -3075,6 +3081,15 @@ impl ScopeRecord {
             })),
             None => Err((handle, sequence)),
         }
+    }
+
+    /// Whether a failed prefetch of the walk that the record took may have loaded the blob id `id`
+    /// (`WalkedState::maybe_blobs`), so that a load of it registers its lines again or not, as in
+    /// [`ScopeWalk::load_blob`].
+    fn maybe_loaded(&self, id: (u32, HandleKey)) -> bool {
+        self.walked
+            .as_ref()
+            .is_some_and(|walked| walked.maybe_blobs.contains(&id))
     }
 
     /// Whether the blob id `id` was loaded before the note `notes`.
@@ -12424,11 +12439,13 @@ impl HitLoads {
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
         // A call that the next goes on with keeps the walk itself.
-        let ids = if keep_ids && call.walk_goes_on {
-            Some(WalkIds::whole(walk))
-        } else {
-            (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk))
-        };
+        let ids = (keep_ids && walk.other.is_none() && !unordered).then(|| {
+            if call.walk_goes_on {
+                WalkIds::whole(walk)
+            } else {
+                WalkIds::from_walk(walk)
+            }
+        });
         (loads, ids)
     }
 

@@ -3762,8 +3762,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Examining 5 or more matches",
         losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
-    // An id for which NCBI's scope kept another Bioseq in a joined hit of an earlier query heads a
-    // hit (row d75_ag_0sh1_np: it follows that Bioseq again, and the report is written).
+    // An id for which NCBI's scope kept another Bioseq in a joined hit of an earlier query: in af it
+    // heads a hit, in ag the sort joins it again, and the title of a description line is in doubt.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_af_0sh1_np",
@@ -3771,6 +3771,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_ag_0sh1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject whose printed Seq-id finds another Bioseq of the request",
     },
     // No sort: the description table looks each line's printed id up too, and NCBI's scope keeps the
     // answer. In ka004 a line gets another Bioseq's title by it; in p1d a later hit of that id is
@@ -3789,7 +3797,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
     // The one hit that the sort joins has two rows of a Bioseq, with another's between them in
     // LOSAT's order.

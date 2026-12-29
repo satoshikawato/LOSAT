@@ -100,17 +100,18 @@ pub struct ReadSource<'r> {
 struct JoinedQueries {
     /// Each such query with its earlier one, by their holders' numbers ([`SpanHolders`]), ascending.
     queries: Vec<(usize, usize)>,
-    /// Whether a report shows more of a found query's Seq-ids than its accession, which tells the
-    /// queries of one accession apart.
-    ids_shown: bool,
+    /// Whether no report shows more of a found query's Seq-ids than its accession, which does not tell
+    /// the queries of one accession apart; `false` where what they show is not noted
+    /// ([`FoundShown::note_shown`]).
+    accession_alone: bool,
     /// The query whose record the reporting query's own Seq-id finds, where a report has a
     /// query-anchored section, whose rows may be others where the sequence is found as it
     /// ([`Picked::own_unsure`]).
     own: Option<usize>,
     /// What the reports show of a found query's record beside its Seq-ids.
     record_shown: RecordParts,
-    /// `ids_shown`, `record_shown` of the reports but SAM and the organism report
-    /// ([`SpanHolders::shown_as_earlier`]), and whether SAM is one.
+    /// Of the reports but SAM and the organism report ([`SpanHolders::shown_as_earlier`]): whether one
+    /// shows more than the accession, and `record_shown`; `sam`: whether SAM is one of all.
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
     /// Whether these reports are tables, which show one accession of a record.
@@ -121,6 +122,13 @@ struct JoinedQueries {
     rows_beside_sam: Option<(usize, bool)>,
     sam: bool,
 }
+
+/// The records of a span's queries as the caller holds them: a searched query's by its number, and
+/// those that a `-query_loc` range skips ([`holder_record`]).
+type SpanHeld<'s, 'r> = (
+    &'s (dyn Fn(usize) -> Option<QueryRecordRef<'r>> + 's),
+    Option<SkippedOf<'s, 'r>>,
+);
 
 /// A lookup of a reported id among the queries of a span ([`FoundShown::span_holder`]): what their
 /// keys find, the id, and whether it matches another query of them weakly
@@ -505,7 +513,7 @@ impl DustedQueries {
     fn read_to<'r>(
         &mut self,
         end: usize,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> bool {
         use std::collections::hash_map::Entry;
         let to = self.queries.partition_point(|&query| query < end);
@@ -553,7 +561,7 @@ impl DustedQueries {
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
         end: usize,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Result<Option<usize>, NotNoted> {
         if !self.read_to(end, record) {
             return Err(NotNoted::NoHolder);
@@ -1337,7 +1345,7 @@ impl FoundShown {
     ) -> Result<Picked, NotNoted> {
         use crate::seqid::relation::Found;
         let first = span.start;
-        let held = (&record, skipped);
+        let held: SpanHeld<'_, 'r> = (&record, skipped);
         let look_up = |index: &crate::seqid::relation::QueryIndex| {
             let beside = index.found_beside_weak(keys);
             (index.found(keys), reported, beside)
@@ -1418,7 +1426,7 @@ impl FoundShown {
         &mut self,
         (query, ordinal, reported): (usize, u32, &crate::seqid::model::ParsedSeqId),
         (holder, own): (usize, Option<bool>),
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
         to: NoteTo,
     ) -> Result<(), NotNoted> {
@@ -1447,10 +1455,7 @@ impl FoundShown {
         earlier: Option<EarlierRecord>,
         holder: usize,
         known: std::ops::Range<usize>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Result<Option<bool>, NotNoted> {
         let Some(EarlierRecord { place, span }) = earlier else {
             return Ok(None);
@@ -1518,7 +1523,7 @@ impl FoundShown {
         &mut self,
         (query, ordinal): (usize, u32),
         (holder, display): ((usize, bool), &crate::seqid::model::ParsedSeqId),
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
         (lookup, to): (DisplayLookup, NoteTo),
     ) -> Result<(), NotNoted> {
@@ -1581,16 +1586,32 @@ impl FoundShown {
         let first = |repeat: RepeatQuery| scopes.holder_of(repeat.first_input).number();
         let repeats = QueryScopes::repeats_in(Some(scopes), 0..usize::MAX);
         if repeats.is_empty() && self.joined.queries.is_empty() {
-            // Nothing reads the rest where no query is read as an earlier one.
+            // Nothing reads the rest where no query is read as an earlier one, but a find of several
+            // (`check`).
+            (self.joined.own, self.joined.accession_alone) = (None, false);
             return;
         }
         if repeats.len() != self.joined.queries.len() {
             let earlier = (repeats.iter()).map(|&(query, repeat)| (query, first(repeat)));
             self.joined.queries = earlier.collect();
         }
-        self.joined.ids_shown = writers
-            .is_none_or(|writers| (writers.writers.iter()).any(FoundWriter::shows_found_ids));
-        let anchored = !repeats.is_empty() && writers.is_some_and(FoundWriters::reads_own_bioseq);
+        self.note_shown(scopes, writers, query, hsps);
+    }
+
+    /// Notes what the reports `writers` show of a query found for the sequence, by which queries of one
+    /// accession differ (`joined`).
+    fn note_shown(
+        &mut self,
+        scopes: &crate::blastinput::query_batch::QueryScopes,
+        writers: Option<&FoundWriters<'_>>,
+        query: usize,
+        hsps: &ReportedHsps<'_>,
+    ) {
+        use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
+        let first = |repeat: RepeatQuery| scopes.holder_of(repeat.first_input).number();
+        self.joined.accession_alone = writers
+            .is_some_and(|writers| !(writers.writers.iter()).any(FoundWriter::shows_found_ids));
+        let anchored = writers.is_some_and(FoundWriters::reads_own_bioseq);
         self.joined.own =
             anchored.then(|| QueryScopes::repeat(Some(scopes), query).map_or(query, first));
         // The caller's hit records have the found query's length, and rows of its letters.
@@ -1636,10 +1657,7 @@ impl FoundShown {
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
         several: OfSeveral,
         find: impl Fn(&crate::seqid::relation::QueryIndex) -> Lookup<'i>,
     ) -> Result<Picked, NotNoted> {
@@ -1655,10 +1673,7 @@ impl FoundShown {
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
         find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
     ) -> Result<Option<crate::seqid::relation::Found>, NotNoted> {
         use crate::seqid::relation::Found;
@@ -1964,10 +1979,7 @@ impl FoundShown {
         &mut self,
         (query, first): (usize, usize),
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
         scopes: &crate::blastinput::query_batch::QueryScopes,
         keys: &crate::seqid::relation::ReportedKeys,
     ) -> bool {
@@ -2089,10 +2101,7 @@ impl FoundShown {
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Result<&mut SpanHolders, NotNoted> {
         Self::read_holders(&mut self.holders, (span, known), (record, skipped))
     }
@@ -2101,10 +2110,7 @@ impl FoundShown {
     fn read_holders<'h, 'r>(
         holders: &'h mut rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
-        held: (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        held: SpanHeld<'_, 'r>,
     ) -> Result<&'h mut SpanHolders, NotNoted> {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
@@ -2129,7 +2135,7 @@ impl FoundShown {
         &mut self,
         (holder, weak): (usize, bool),
         reported: &crate::seqid::model::ParsedSeqId,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<Arc<FoundBioseq>, NotNoted> {
         let Some(found) = record(holder) else {
@@ -2406,10 +2412,7 @@ impl SpanHolders {
     fn read<'r>(
         &mut self,
         span: std::ops::Range<usize>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> &mut Self {
         let Some(skipped) = skipped.filter(|skipped| self.next_input < skipped.end) else {
             // Every lookup but its caller's first: the queries read, or read on, alone.
@@ -2461,10 +2464,7 @@ impl SpanHolders {
     fn taken<'r>(
         &mut self,
         (found, id, beside): Lookup<'_>,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
         several: OfSeveral,
         joined: &JoinedQueries,
     ) -> Result<Picked, NotNoted> {
@@ -2501,7 +2501,7 @@ impl SpanHolders {
             });
         }
         let first = (found.filter(|found| !found.weak()))
-            .and_then(|_| self.joined_first(joined, id, (record, skipped)));
+            .and_then(|_| self.joined_first(joined, (id, several), (record, skipped)));
         if let Some((holder, own_unsure)) = first {
             return Ok(Picked {
                 holder,
@@ -2544,10 +2544,7 @@ impl SpanHolders {
         &self,
         joined: &JoinedQueries,
         (id, holder): (&crate::seqid::model::ParsedSeqId, usize),
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Option<usize> {
         let at = (joined.queries).binary_search_by_key(&holder, |&(query, _)| query);
         let earlier = joined.queries[at.ok()?].1;
@@ -2590,10 +2587,7 @@ impl SpanHolders {
         &self,
         joined: &JoinedQueries,
         id: &crate::seqid::model::ParsedSeqId,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Option<usize> {
         if joined.queries.is_empty() {
             return None;
@@ -2616,21 +2610,18 @@ impl SpanHolders {
         shown
     }
 
-    /// The earlier query of the queries with an own key of the reported id `id`, where all others
-    /// of them are read as it and the reports show nothing by which they differ
-    /// ([`JoinedQueries`]); with whether one of them is the reporting query's own record
-    /// ([`Picked::own_unsure`]).
+    /// The first of the queries with an own key of the reported id `id`, where every other of them is
+    /// read as it (or as itself, of `several` [`OfSeveral::FirstAdded`]) and the reports show nothing
+    /// by which they differ ([`JoinedQueries`]); with whether one of them is the reporting query's own
+    /// record ([`Picked::own_unsure`]).
     fn joined_first<'r>(
         &self,
         joined: &JoinedQueries,
-        id: &crate::seqid::model::ParsedSeqId,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (id, several): (&crate::seqid::model::ParsedSeqId, OfSeveral),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Option<(usize, bool)> {
         use crate::seqid::relation::OwnKeys;
-        if joined.queries.is_empty() || joined.ids_shown {
+        if !joined.accession_alone {
             return None;
         }
         let record = |holder| holder_record(holder, self.first, record, skipped);
@@ -2654,7 +2645,8 @@ impl SpanHolders {
                 .queries
                 .binary_search_by_key(&holder, |&(query, _)| query))
             .map(|at| joined.queries[at].1);
-            if read_as != Ok(*earlier)
+            let joins = read_as.map_or(several == OfSeveral::FirstAdded, |of| of == *earlier);
+            if !joins
                 || accessions_of(query) != *held
                 || !(joined.record_shown).within(query.own_like(record(*earlier)?))
             {
@@ -2680,10 +2672,7 @@ impl SpanHolders {
     fn first_added<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
-        (record, skipped): (
-            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-            Option<SkippedOf<'_, 'r>>,
-        ),
+        (record, skipped): SpanHeld<'_, 'r>,
     ) -> Option<usize> {
         let handles = self.handles.take();
         let ids_of = |place: usize| {
@@ -2729,7 +2718,7 @@ fn accessions_of(query: QueryRecordRef<'_>) -> Vec<(Vec<u8>, Option<i32>)> {
 fn holder_record<'r>(
     holder: usize,
     first: usize,
-    record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     skipped: Option<SkippedOf<'_, 'r>>,
 ) -> Option<QueryRecordRef<'r>> {
     match holder.checked_sub(SKIPPED_HOLDER) {
@@ -5522,8 +5511,8 @@ pub(crate) fn check(
         }
     };
     seen.note_joined(scopes, run.writers, query, hsps);
-    // Whether nothing that DUST or a repeat binds makes a find another query's (`WalkFind`).
-    let plain = seen.joined.queries.is_empty() && !scopes.dust_binds();
+    // Whether no repeat makes a find another query's (`WalkFind`).
+    let plain = seen.joined.queries.is_empty();
     if let Named::Twin(_, twin) = named {
         if twin.weak {
             check_twin(
@@ -5593,6 +5582,9 @@ pub(crate) fn check(
         && subject.lookup_throws().is_some()
     {
         return Ok(());
+    }
+    if matches!(found, crate::seqid::relation::Found::Several { .. }) {
+        seen.note_shown(scopes, run.writers, query, hsps);
     }
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a
     // `-show_domain_hits` section's domain database sequence is apart from the `-db` sequence of
@@ -5778,7 +5770,6 @@ pub(crate) fn check(
         seen.note_own_unsure(to, (query, ordinal), (subject, named, found), program);
     }
     let unfollowed = later_own_id || (later_handle && find.is_none());
-    let plain = plain && find.is_none();
     seen.finds_kept.extend(find);
     // The run's scope may take an earlier batch's query beside the reporting batch's own that the
     // keys find (`QueryIndex::found_beside_weak`): one batch's scope does not hold it, as of several

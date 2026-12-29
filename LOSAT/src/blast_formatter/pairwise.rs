@@ -7019,7 +7019,7 @@ fn archive_hsps(
             crate::report::pairwise::FoundRecords::default(),
             None,
         ),
-        is_query,
+        &is_query,
         strandless,
         found,
     )

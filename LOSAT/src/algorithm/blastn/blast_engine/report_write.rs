@@ -347,7 +347,7 @@ fn refuse_two_texts<'h>(
             titles: subject_titles,
             parsed: report.database_parsed,
         }
-        .refuse_two_texts(q_idx, unsure, |group, is_query| {
+        .refuse_two_texts(q_idx, &unsure, &|group, is_query| {
             crate::report::pairwise::blastn_section_hsps(
                 report.num_alignments,
                 group,

@@ -2147,7 +2147,7 @@ pub(super) fn refuse_two_texts(
             titles: view.subject_titles,
             parsed: view.listed_parsed,
         }
-        .refuse_two_texts(q_idx, unsure, |group, is_query| {
+        .refuse_two_texts(q_idx, &unsure, &|group, is_query| {
             crate::report::pairwise::blastp_section_hsps(
                 view.args.num_alignments,
                 group,

@@ -2592,6 +2592,19 @@ impl SubjectFinds {
     /// record's id.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
+        read: ReadFinds<'_>,
+        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        program: &str,
+    ) -> Result<Self, RefusedFind> {
+        let subjects = &mut subjects.into_iter();
+        Self::resolve_records(scope, read, subjects, record, writers, program)
+    }
+
+    /// [`Self::resolve`], one copy for the records of every caller.
+    fn resolve_records<'s, 'r>(
+        scope: &crate::seqid::id_scope::IdScope,
         ReadFinds {
             queries,
             read,
@@ -2599,7 +2612,7 @@ impl SubjectFinds {
             from,
             moved,
         }: ReadFinds<'_>,
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        subjects: &mut dyn Iterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,

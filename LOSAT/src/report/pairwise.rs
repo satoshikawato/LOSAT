@@ -5373,7 +5373,7 @@ pub(crate) fn anchored_section_stop(
                 group,
                 rows,
                 (parsed, records, loads),
-                is_query,
+                &is_query,
                 strandless,
                 found,
             )
@@ -5400,7 +5400,7 @@ pub(crate) fn translated_section_hsps(
         FoundRecords<'_>,
         Option<&crate::report::db_subject::HitLoads>,
     ),
-    is_query: impl Fn(u32) -> bool,
+    is_query: &dyn Fn(u32) -> bool,
     strandless: &[u32],
     found: super::query_anchored::FoundMolecules<'_>,
 ) -> super::query_anchored::Hsps {
@@ -7140,8 +7140,8 @@ impl<'a> AnchoredFinds<'a> {
                 }
                 .refuse_two_texts(
                     q_idx,
-                    |s_idx| self.finds.own_unsure(q_idx, s_idx as usize),
-                    |group, is_query| {
+                    &|s_idx| self.finds.own_unsure(q_idx, s_idx as usize),
+                    &|group, is_query| {
                         translated_section_hsps(
                             num_alignments,
                             group,
@@ -7221,8 +7221,8 @@ impl AnchoredReport<'_> {
     pub(crate) fn refuse_two_texts<'u>(
         &self,
         q_idx: usize,
-        unsure: impl Fn(u32) -> Option<&'u str>,
-        hsps_of: impl Fn(
+        unsure: &dyn Fn(u32) -> Option<&'u str>,
+        hsps_of: &dyn Fn(
             &super::x_pairwise_par::QueryGroup<'_>,
             &dyn Fn(u32) -> bool,
         ) -> super::query_anchored::Hsps,

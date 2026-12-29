@@ -4984,6 +4984,20 @@ reported sequence found as a query by its own or weak id shows that query's whol
   random letters), then `gb|AAQ00004.1| second` with bases 101-300 (residues 21-80) of the record, in query batches of one:
   the display ID finds the first of the two alone, and the second's own hit is lost in the first's letters (rows
   `db.qlo.{bn,bp}.sub.names.byname.f6.reject`).
+- `sp_lcname.fa`: the letters of `sp_sevd_one.fa` as `>gi|603|gb|KCW91004.1|nmx subj named` and `>lcl|kco subj found`.
+  `qpp_lcname.faa`: its residues 11-150 as `>lcl|kco found`, `>gb|KCW91004.1|NMX upper` and `>gb|KCW91004.1|nmx lower`;
+  `qpp_lcname_rev.faa`: the last two in the other order. NCBI writes the name in the letters that its process read first
+  (rows `db.qlo.bp.sub.{lcname,lcname.rev}.loc.f6.reject`).
+- `sp_twotypes.fa`: the letters of `sp_sevd_one.fa` as `>gb||KCNN subj one` and 160 random ones as `>lcl|x subj two`.
+  `qpp_twotypes.faa`: residues 6-155 of the first as `>emb||KCNN first` and of the second as `>gb||KCNN second` (rows
+  `db.qlo.bp.sub.twotypes.{loc.f5,f15}`).
+- `sp_looked.fa`: the letters of `sp_sevd_one.fa` as `>gb|KCW91004.1| subj looked up` and `>lcl|w1 subj first`, and 160 random
+  ones as `>lcl|z subj other`. `qpp_looked.faa`: the first record's letters as `>lcl|a reports`, then twice the last one's as
+  `>gb|KCW91004.1| later` (row `db.qlo.ps.sub.lookedup.f6.reject`).
+- `sp_twovers.fa`: the letters of `sp_sevd_one.fa` as `>gb|KCW91004| subj without a version`, and those of `lcl|z` of
+  `sp_looked.fa` as `>gb|KCW91004.1| subj with one`; `sp_twovers.{phr,pin,pjs,pog,psd,psi,psq}`: its database, made with NCBI
+  BLAST+ 2.17.0 (`makeblastdb -dbtype prot -parse_seqids -blastdb_version 4`). `qpp_twovers.faa`: the first record's letters
+  as `>lcl|rep reports`, then its residues 11-150 as `>gb|KCW91004.1| found` (row `db.qlo.ps.twovers.loc.f16.reject`).
 - `qnn_threenames.fna`: `rep`, then `gb|AAQ00004.1| first` and `gb|AAQ00004.2| other` in one query batch (`BATCH_SIZE=240`),
   then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
   `db.qlo.bn.sub.names.three.f6`). `qnn_twonames_itself.fna`: `rep`, `gb|AAQ00004.1| first`, `gb|AAQ00004.1|NMX second`

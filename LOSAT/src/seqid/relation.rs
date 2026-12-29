@@ -165,15 +165,33 @@ pub(crate) fn name_kind_bit(id: &ParsedSeqId) -> u8 {
 /// sequence (probe of the review of DECISIONS 15, 2026-11-02).
 pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
     let text = id.textseq()?;
-    let mut buf = [0; KEY_PART];
-    let name = part_hasher(NAME_KIND, &upper_part(text.name.as_ref()?, &mut buf));
-    let other = text.accession.is_none();
-    Some([
-        name_kind_key(&name, other, NameRelease::Any),
-        name_kind_key(&name, other, NameRelease::Is(SWISSPROT_RELEASES[0])),
-        name_kind_key(&name, other, NameRelease::Is(SWISSPROT_RELEASES[1])),
-        name_kind_key(&name, other, NameRelease::SwissprotWithout),
-    ])
+    Some(name_keys(text.name.as_ref()?, text.accession.is_none()))
+}
+
+/// The keys of [`name_held_keys`] that a record of the name `name` can hold, with or without an
+/// accession (`accession`), whatever its release.
+fn name_keys(name: &[u8], accession: bool) -> [u64; 4] {
+    let name = part_hasher(NAME_KIND, &upper_part(name, &mut [0; KEY_PART]));
+    let key = |release| name_kind_key(&name, accession, release);
+    [
+        key(NameRelease::Any),
+        key(NameRelease::Is(SWISSPROT_RELEASES[0])),
+        key(NameRelease::Is(SWISSPROT_RELEASES[1])),
+        key(NameRelease::SwissprotWithout),
+    ]
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1099-1130 (`x_FindStrInfo`)
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:143-174
+/// Of a text Seq-id with a name and no accession, what its handle holds but the name, as a hash: two of one
+/// name and unlike forms are two handles (`emb||N` and `gb||N`), which `CSeq_id::Match` can take for one
+/// ([`match_form`]). `None` for any other id.
+pub(crate) fn name_alone_form(id: &ParsedSeqId) -> Option<u64> {
+    use std::hash::BuildHasher as _;
+    let text = id.textseq().filter(|text| text.accession.is_none())?;
+    text.name.as_ref()?;
+    let form = (id.alternative(), text.version, &text.release);
+    Some(rustc_hash::FxBuildHasher.hash_one(form))
 }
 
 /// The release of a held name that a finding id asks for ([`name_kind_key`]).
@@ -783,7 +801,8 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
 /// its molecule with or without a `chain` and a `chain_id` (`MATCH_FORMS_PDB`). Two Seq-ids that
 /// `defline_set::compare` finds the same (`Sic::Yes`) with different `scope_keys` share the
 /// accession (`version_keys`) or the molecule and differ in the form: ids of one form match only
-/// where they are equal there (one accession with one version, one molecule with the same chains).
+/// where they are equal there (one accession with one version, one molecule with the same chains); or
+/// both are a name without an accession ([`name_alone_form`]).
 pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
     match id {
         ParsedSeqId::Pdb(pdb) => {
@@ -1125,6 +1144,13 @@ impl ScopeIndex {
             return false;
         }
         name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|&key| self.holds(key)))
+    }
+
+    /// Whether a Bioseq numbered below `end` has the name of `id`, a name without an accession, and no
+    /// accession either, whatever its type and release.
+    pub(crate) fn holds_name_alone_before(&self, id: &ParsedSeqId, end: usize) -> bool {
+        let name = id.textseq().and_then(|text| text.name.as_ref());
+        name.is_some_and(|name| self.holds_before(&name_keys(name, false), end))
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
@@ -2688,6 +2714,12 @@ impl QueryIndex {
     /// ([`ScopeIndex::holds_other_name_kind`]).
     pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
         self.shown.holds_other_name_kind(id)
+    }
+
+    /// Whether a query before `end` has the name of `id` without an accession
+    /// ([`ScopeIndex::holds_name_alone_before`]).
+    pub(crate) fn holds_name_alone_before(&self, id: &ParsedSeqId, end: usize) -> bool {
+        self.shown.holds_name_alone_before(id, end)
     }
 
     /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).

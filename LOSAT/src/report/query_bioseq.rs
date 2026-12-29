@@ -5164,14 +5164,18 @@ pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     }
 }
 
-/// LOSAT's refusal `refusal` of a batch that brings ids which NCBI shows another way into a run that
-/// wrote a find, of each format of the call (`writers`, 1:1 with `refusals`) whose command line alone
-/// it stops. A call of no format is refused itself.
-pub(crate) fn refuse_shown_batch<R: FormatRefusals + ?Sized>(
-    refusal: crate::blastinput::query_batch::ShownRefusal,
-    writers: &FoundWriters<'_>,
+/// LOSAT's refusal `refusal`, if any, of a batch that brings ids which NCBI shows another way into a run
+/// that wrote a find, of each format of the call (`writers`, 1:1 with `refusals`) whose command line
+/// alone it stops. A call of no format is refused itself.
+pub(crate) fn refuse_shown_batch<'w, R: FormatRefusals + ?Sized>(
+    refusal: Option<crate::blastinput::query_batch::ShownRefusal>,
+    writers: impl FnOnce() -> FoundWriters<'w>,
     refusals: &mut R,
 ) -> anyhow::Result<()> {
+    let Some(refusal) = refusal else {
+        return Ok(());
+    };
+    let writers = writers();
     if writers.writers.is_empty() {
         return Err(refusal.into());
     }
@@ -5721,6 +5725,10 @@ pub(crate) struct OtherBatches<'s, 'r> {
     /// that `-db`'s loader is asked for (`ListedTitles::section_load_throws`); `false` elsewhere.
     pub load_throws: &'s dyn Fn(&ParsedSubject, u32) -> bool,
     pub domain: &'s dyn Fn(&ParsedSubject) -> bool,
+    /// Whether the database's data loader gives a reported sequence (its record and ordinal id) itself for
+    /// its Seq-align id, which the scope asks where it dropped the query that it had found by that id: not
+    /// `gb|X|` in a database that holds `gb|X.1|` too, whose lookup can give that one first.
+    pub reloads: &'s dyn Fn(&ParsedSubject, u32) -> bool,
 }
 
 /// `OtherBatches::domain` of a run whose scope asks no data loader before the database's.
@@ -6435,8 +6443,13 @@ fn check_finds(
             return Ok(());
         }
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
+        let reloads = || {
+            !found.weak()
+                || (run.other_batches).is_none_or(|other| (other.reloads)(subject, ordinal))
+        };
+        let dropped = |holder| holder_record(holder, start, &record, run.skipped);
         let takes = seen.surely_takes(holder, span, held, subject)
-            && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
+            && !(after_drop && (takes_query(dropped(holder)) || !reloads()));
         match takes
             && !ranged
                 .note_find(RefusedFormats::Every)
@@ -6922,6 +6935,32 @@ pub(crate) fn check_replaced_queries<'s>(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
+/// Notes that the batch of the searched query `query` looks the found `-subject` record `record` up by its
+/// Seq-align id though no report of that query shows it ([`FirstReports`]): psiblast's and deltablast's
+/// prefetch reads the hits before `-max_target_seqs` cuts them. LOSAT's refusal
+/// ([`check_replaced_queries`]) where a later batch holds a query with that id, whose place the Bioseq of
+/// the lookup takes for the run (NCBI BLAST+ 2.17.0, psiblast `-max_target_seqs 1`).
+pub(crate) fn check_looked_up(
+    seen: &mut FoundShown,
+    (named, subject): (Named<'_>, &ParsedSubject),
+    (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
+    run: &SeenRun<'_, '_>,
+    program: &str,
+) -> anyhow::Result<()> {
+    seen.first_report(subject.reported_keys(), query);
+    let later = scopes.read_span_of(query).end;
+    check_replaced_queries(
+        seen,
+        [(named, subject)],
+        (scopes, later),
+        (&|_| true, None),
+        run,
+        program,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157

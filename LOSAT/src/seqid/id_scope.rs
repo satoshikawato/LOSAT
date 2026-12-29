@@ -10,7 +10,6 @@
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::hash_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
 use std::sync::{Mutex, OnceLock};
@@ -248,11 +247,6 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
-    /// Whether a subject record was added with several ids (`IdScope::subjects_have_display_ids`).
-    /// Sticky.
-    several_ids: bool,
-    /// Whether a query was added with a key of one before (`IdScope::queries_share_a_key`). Sticky.
-    queries_repeat: bool,
     /// Whether one of those records is no copy of a record of the other role (`Collision::Differs`;
     /// `IdScope::refuses_finds`). Sticky.
     apart: bool,
@@ -324,19 +318,6 @@ impl IdScope {
     /// Whether a subject record was added to this scope: none in a database search.
     pub(crate) fn has_subjects(&self) -> bool {
         !self.lock().roles[1].own.is_empty()
-    }
-
-    /// Whether two ids of the queries added to this scope have one own key (`scope_keys`): where not, no
-    /// query's scope holds an id of an earlier query of the run.
-    pub(crate) fn queries_share_a_key(&self) -> bool {
-        self.lock().queries_repeat
-    }
-
-    /// Whether a subject record added to this scope has several ids: only such a record has a
-    /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
-    /// which the description lines find a query.
-    pub(crate) fn subjects_have_display_ids(&self) -> bool {
-        self.lock().several_ids
     }
 
     /// Notes that two subjects read are of one weak family (`believed::duplicate_id`).
@@ -486,12 +467,9 @@ impl IdScope {
             roles: [queries, subjects],
             added,
             differs,
-            several_ids,
-            queries_repeat,
             apart,
             ..
         } = &mut *records;
-        *several_ids |= !query && ids.len() > 1;
         added[usize::from(!query)] += 1;
         let (own, other) = if query {
             (queries, subjects)
@@ -511,13 +489,10 @@ impl IdScope {
             );
             let mut new = false;
             for &key in &keys {
-                match own.own.entry(key) {
-                    Entry::Vacant(place) => {
-                        new = true;
-                        place.insert(mark);
-                    }
-                    Entry::Occupied(_) => *queries_repeat |= query,
-                }
+                own.own.entry(key).or_insert_with(|| {
+                    new = true;
+                    mark
+                });
             }
             for &key in &weak {
                 if own.weak.insert(key) {

@@ -1748,10 +1748,11 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     }
 }
 
-/// Only an accession with and without its version, in any case, or a PDB molecule with and
+/// Of the ids with an accession, only one with and without its version, in any case, or a PDB molecule with and
 /// without its chain may be an earlier id of the scope in another form
-/// (`QueryScope::add_version_form`): two chains of one molecule, two versions or two accessions
-/// never are, nor ids of a scope that has none of the other form. The add after a refusal
+/// (`QueryScope::add_other_form`): two chains of one molecule, two versions or two accessions
+/// never are, nor ids of a scope that has none of the other form; and a name without an accession of
+/// another type or release (`relation::name_alone_form`). The add after a refusal
 /// (`add_after_refusal`) tells another form as `add` does.
 #[test]
 fn only_another_form_of_a_scope_s_id_may_match_it() {
@@ -1766,6 +1767,18 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
         others,
         [false, false, true, false, false, true, false, false]
     );
+    // A name without an accession, in two handles.
+    let names = parsed_records(
+        b">gb||NMX a\nMKV\n>gb||NMY b\nMKV\n>emb||NMY c\nMKV\n>emb||NMZ d\nMKV\n>sp||NMZ e\nMKV\n>tr||NMZ f\nMKV\n>gb||NMA g\nMKV\n",
+    );
+    let mut scope = super::QueryScope::default();
+    let others: Vec<bool> = (names.iter().enumerate())
+        .map(|(n, name)| {
+            let ids = &name.believed().unwrap().ids;
+            scope.add(ids, (n, 3), "BLASTP", "BLASTP").unwrap()
+        })
+        .collect();
+    assert_eq!(others, [false, false, true, false, true, true, false]);
     let mut first = super::QueryScope::default();
     assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();
@@ -2674,17 +2687,24 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     }
 }
 
-// Line RG-XT item qloc-ownid, review RVQP P2: a run that notes its ids lists those of its queries once one
-// has an id of an earlier one of its scope, the earlier ones too, and answers as a run that lists every
-// query from its start (a caller that does not hold the earlier batches' records).
+// Line RG-XT item qloc-ownid, review RVQP P2: of the queries of a run that notes its ids, those alone are
+// listed that have an id of an earlier one of their scope, with the first that has it, whether the caller
+// holds the records of the batches before (`add_batch_of`, `add_batch_apart`) or reads its input a second
+// time for them (`reads_twice`).
 #[test]
-fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
+fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
     use super::{QueryScopeSpan, QueryScopes};
     use crate::blastinput::query_batch::RefusedFormats;
     use crate::blastinput::seq_range::SequenceRange;
     let range = Some(SequenceRange { from: 0, to: 1 });
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
-    // The queries' ids, by batch; the number listed by a caller that holds the records.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Caller {
+        Input,
+        Apart,
+        Twice,
+    }
+    // The queries' ids, by batch; the number listed.
     for (span, batches, listed, refused) in [
         (batch, "lcl|a lcl|b | lcl|a lcl|c", 0, false),
         (run, "lcl|a lcl|b | lcl|c lcl|d", 0, false),
@@ -2692,21 +2712,28 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
         (
             batch,
             "lcl|a | lcl|b gb|A00001.1|N gb|A00001.1| lcl|c | lcl|d",
-            4,
+            2,
             true,
         ),
-        (run, "gb|A00001.1|N lcl|b | gb|A00001.1| lcl|c", 4, true),
+        (run, "gb|A00001.1|N lcl|b | gb|A00001.1| lcl|c", 2, true),
         (
             run,
             "lcl|a | gb|A00001.1|N | gb|A00001.1| lcl|c | lcl|d",
-            5,
+            2,
             true,
         ),
         (
             run,
             "lcl|a gb|A00001.1| | gb|A00001.1| lcl|c | lcl|d",
-            5,
+            2,
             false,
+        ),
+        // The third shows in the letters of the second, and is listed after it.
+        (
+            run,
+            "gb|A00001.1| | lcl|b gb|A00001.1|N | gb|A00001.1|N lcl|b",
+            5,
+            true,
         ),
     ] {
         let fasta: String = (batches.split_whitespace())
@@ -2715,41 +2742,78 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
             .collect();
         let records = parsed_records(fasta.as_bytes());
         let skipped = vec![false; records.len()];
-        for whole in [true, false] {
-            for find_first in [true, false] {
-                let mut scopes = QueryScopes::new(span, "TBLASTX").with_query_range(range);
-                let find = |scopes: &QueryScopes| {
-                    (scopes.ids_under_range().unwrap())
-                        .note_find(RefusedFormats::Every)
-                        .refuses_every()
+        let find = |scopes: &QueryScopes| {
+            (scopes.ids_under_range().unwrap())
+                .note_find(RefusedFormats::Every)
+                .refuses_every()
+        };
+        // The scopes of the batches, and whether one of them is refused.
+        let read = |caller: Caller, find_first: bool, ahead: Option<Vec<usize>>| {
+            let mut scopes = QueryScopes::new(span, "TBLASTX")
+                .with_query_range(range)
+                .reads_twice(ahead);
+            let mut shown = find_first && find(&scopes);
+            let mut start = 0;
+            for batch in batches.split(" | ") {
+                let of_batch = start..start + batch.split(' ').count();
+                let own = &records[of_batch.clone()];
+                let added = match caller {
+                    Caller::Input => {
+                        scopes.add_batch_of((&records, &skipped), of_batch.clone(), start)
+                    }
+                    Caller::Apart => scopes.add_batch(own, &skipped[of_batch.clone()], start),
+                    Caller::Twice => {
+                        scopes.add_batch_ids(own.iter().map(|record| (record.believed(), 4)), start)
+                    }
                 };
-                let mut shown = find_first && find(&scopes);
-                let mut start = 0;
-                for batch in batches.split(" | ") {
-                    let of_batch = start..start + batch.split(' ').count();
-                    let added = match whole {
-                        true => scopes.add_batch_of(
-                            (&records, &skipped),
-                            (of_batch.clone(), true),
-                            start,
-                        ),
-                        false => scopes.add_batch(
-                            &records[of_batch.clone()],
-                            &skipped[of_batch.clone()],
-                            start,
-                        ),
-                    };
-                    shown |= added.is_err();
-                    start = of_batch.end;
+                shown |= added.is_err();
+                start = of_batch.end;
+            }
+            (scopes, shown)
+        };
+        for caller in [Caller::Input, Caller::Apart, Caller::Twice] {
+            for find_first in [true, false] {
+                let context = format!("{span:?} {batches} {caller:?} {find_first}");
+                let (mut scopes, mut shown) = read(caller, find_first, None);
+                let ahead = scopes.listed_ahead();
+                assert!(caller == Caller::Twice || ahead.is_empty(), "{context}");
+                if !ahead.is_empty() {
+                    (scopes, shown) = read(caller, find_first, Some(ahead));
+                    assert!(scopes.listed_ahead().is_empty(), "{context}");
                 }
-                let context = format!("{span:?} {batches} {whole} {find_first}");
                 assert_eq!(shown || find(&scopes), refused, "{context}");
                 let count = scopes.ids_under_range().unwrap().listed();
-                let every = span == run && !whole;
-                let listed = if every { records.len() } else { listed };
                 assert_eq!(count, listed, "{context}");
             }
         }
+    }
+}
+
+// Line RG-XT item qloc-ownid: LOSAT does not tell how a scope shows whose earlier query the caller no longer
+// gives (the query file changed during the search): a find is refused beside it.
+#[test]
+fn a_query_that_is_not_read_again_is_not_told() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::RefusedFormats;
+    let range = Some(crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 });
+    let records = parsed_records(b">gb|A00001.1| x\nACGT\n>gb|A00001.1| x\nACGT\n");
+    for given in [true, false] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "TBLASTX").with_query_range(range);
+        for start in 0..2 {
+            let batch = (&records[start..=start], &[false][..]);
+            let earlier = scopes.add_batch_apart(batch, start, &|items, list| {
+                assert_eq!(items, [0]);
+                if given {
+                    super::give_query(&records[0], list);
+                }
+            });
+            earlier.unwrap();
+        }
+        let shown = scopes.ids_under_range().unwrap();
+        assert_eq!(
+            shown.note_find(RefusedFormats::Every).refuses_every(),
+            !given
+        );
     }
 }
 
@@ -2765,7 +2829,7 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
     let range = Some(SequenceRange { from: 0, to: 1 });
     let scopes = || QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     let of_subjects = |program, range, subjects: &[u8], query: &[u8]| {
-        let ids = std::sync::Arc::new(IdScope::new());
+        let ids = IdScope::new();
         for (fasta, role) in [(subjects, "subject"), (query, "query")] {
             for record in parsed_records(fasta) {
                 ids.add_record(&record.believed().unwrap().ids, None, role);
@@ -2789,10 +2853,9 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
         ("BLASTP", range, several, other, false),
         ("BLASTP", None, one, found, true),
         ("BLASTP", None, several, found, true),
-        ("BLASTX", None, one, other, false),
-        ("BLASTX", None, several, other, true),
+        // Its queries are read batch by batch.
+        ("BLASTX", None, one, other, true),
         ("BLASTX", range, one, other, true),
-        ("BLASTX", None, one, found, true),
         ("BLASTP", range, b"", other, true),
         ("BLASTP", None, b"", other, false),
     ] {
@@ -3516,7 +3579,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         [repeat_of(1, Some(3), 0, 3)]
     );
     let held_before = format!("{:?}", stopped.held);
-    stopped.add_stopped_batch((&third, &[false]), (0..1, false), 2);
+    stopped.add_stopped_batch((&third, &[false]), 0..1, 2);
     assert_eq!(format!("{:?}", stopped.held), held_before);
     // The same batch added as a searched one changes the notes: the test is not vacuous.
     let mut added = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
@@ -3538,7 +3601,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         .add_batch(&parsed_records(b">q1\nMK\n"), &[false], 0)
         .unwrap();
     let held_before = format!("{:?}", scopes.held);
-    scopes.add_stopped_batch((&parsed_records(b">q1\nMKV\n"), &[false]), (0..1, false), 1);
+    scopes.add_stopped_batch((&parsed_records(b">q1\nMKV\n"), &[false]), 0..1, 1);
     assert_eq!(
         QueryScopes::repeats_in(Some(&scopes), 0..9),
         [repeat_of(1, Some(2), 0, 2)]
@@ -4076,7 +4139,7 @@ fn run_of_formats(
     }
     let input = parsed_records(fasta.as_bytes());
     let subjects = parsed_records(subject.as_bytes());
-    let scope = std::sync::Arc::new(IdScope::new());
+    let scope = IdScope::new();
     let protein_subject = program != crate::blastinput::app::Program::Tblastn;
     for (records, role, protein) in [
         (&subjects, "subject", protein_subject),

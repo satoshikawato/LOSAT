@@ -1435,6 +1435,28 @@ impl<'a> Queries<'a> {
         Ok(())
     }
 
+    /// Gives `list` the ids of the input records `items` of the batches before
+    /// (`query_batch::EarlierIds`), as `earlier_records` reads them.
+    pub(super) fn give_earlier(
+        &self,
+        items: &[usize],
+        list: &mut dyn FnMut(&crate::blastinput::fasta_reader::believed::BelievedIds, u64),
+    ) {
+        use crate::blastinput::query_batch::give_query;
+        match self {
+            Queries::Records { input, .. } => {
+                let records = items.iter().filter_map(|&item| input.get(item));
+                records.for_each(|record| give_query(record, list));
+            }
+            Queries::Taken(store) => {
+                let records = store.earlier_records(items).and_then(Result::ok);
+                let records = records.iter().flatten().flatten();
+                records.for_each(|record| give_query(record, list));
+            }
+            Queries::Streamed(_) => {}
+        }
+    }
+
     /// Line RG-KB item 7d: the earlier record of each query `repeats` of the loop's batch (its
     /// input records `batch_input`, its first input record `input_start`, its first searched
     /// query `start`), whole: in the batch; else, of a batch before, among the records read

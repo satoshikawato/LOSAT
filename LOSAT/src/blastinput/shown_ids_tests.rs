@@ -129,6 +129,10 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
         ("gb|KCW91010.1|", "gb|kcw91010.1|", NONE),
         ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna", ALL),
         ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|", NONE),
+        ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|kcna", NONE),
+        ("gb|KCW91010.1|KCNA", "gb|KCW91011.1|kcna", NONE),
+        ("gb||KCNA", "emb||kcna", NONE),
+        ("gb||KCNA gb||KCNB gb||KCNA", "gb||kcnb", ALL),
         ("pat|US|5|1", "pat|us|5|1", ALL),
         ("lcl|a", "lcl|A", NONE),
         // An id that the earlier query does not have, beside its best one.

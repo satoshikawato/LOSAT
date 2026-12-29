@@ -7004,6 +7004,8 @@ pub(super) struct ReportValues<'a> {
     /// are made by `run_call` after PHI-BLAST's split by pattern occurrence
     /// (`FormatReads::add_run_reads`), with the run's subject indices.
     pub(super) record_reads: Option<Box<FormatReads>>,
+    /// [`found_lookups`].
+    pub(super) found_lookups: Vec<Vec<u32>>,
     pub(super) engine_counts: EngineCounts,
     pub(super) uncut: Option<UncutLists>,
 }
@@ -7138,6 +7140,31 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
         database::ListedTitles::reported_ranks(std::slice::from_ref(hit_list)),
     );
     subjects
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+/// By query of the call, the `-subject` records found as a query (`ResolvedBlastpArgs::subject_finds`)
+/// that the prefetch of its batch looks up in NCBI's scope: those of `hit_lists` before the formatter's cut
+/// (`BlastpApp::prunes_after_traceback`), so also those that no report of the query shows. Empty in a run
+/// without a find and in one whose lists are not cut.
+fn found_lookups(
+    args: &ResolvedBlastpArgs,
+    hit_lists: &[Option<BlastpHitList>],
+    batch_prefetch: &BatchPrefetch,
+) -> Vec<Vec<u32>> {
+    let finds = (args.subject_finds.as_deref()).filter(|_| args.app.prunes_after_traceback());
+    let Some(finds) = finds.filter(|finds| !finds.is_empty()) else {
+        return Vec::new();
+    };
+    let looked = |(query, hit_list)| {
+        let mut subjects = match batch_prefetch.loads_one_by_one(query) {
+            true => Vec::new(),
+            false => seq_align_subjects(hit_list),
+        };
+        subjects.retain(|&subject| finds.check_name(subject as u32).is_some());
+        subjects.into_iter().map(|subject| subject as u32).collect()
+    };
+    hit_lists.iter().enumerate().map(looked).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530 (cited at
@@ -7771,6 +7798,7 @@ pub(super) fn report_values<'a>(
             |span: Range<usize>| fails(span),
         ),
     );
+    let found_lookups = found_lookups(args, hit_lists, &batch_prefetch);
     // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
     // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the
@@ -8037,6 +8065,7 @@ pub(super) fn report_values<'a>(
         psi_found_before,
         psiblast_hits_found,
         record_reads,
+        found_lookups,
         engine_counts,
         uncut,
     })

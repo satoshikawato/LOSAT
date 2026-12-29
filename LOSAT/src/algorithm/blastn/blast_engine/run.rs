@@ -104,6 +104,7 @@ use crate::report::pairwise::{
     write_blastn_pairwise_prolog, write_blastn_pairwise_report, BlastnIntro, BlastnPairwiseQuery,
     BlastnPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit,
 };
+use crate::report::query_bioseq::refuse_shown_batch;
 use crate::report::query_warnings::{query_warning, QueryReads};
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::stats::KarlinParams;
@@ -9707,7 +9708,7 @@ fn blastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
-            .with_subject_ids(args.id_scope.as_ref())
+            .with_subject_ids(args.id_scope.as_deref())
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
             // Beside outfmt 5, the other formats of a database search keep one batch's scope;
@@ -9767,14 +9768,10 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    // The streamed queries of the batches before are gone.
-    let (records, of_batch) = match queries {
-        x_query_stream::Queries::Records { input: records, .. } => {
-            ((records, &query_input.skipped[..]), (input.clone(), true))
-        }
-        _ => ((batch.input(), skipped), (0..skipped.len(), false)),
-    };
-    let added = scopes.add_batch_of(records, of_batch, searched.start);
+    let records = (batch.input(), skipped);
+    let earlier =
+        |items: &[usize], list: &mut dyn FnMut(&_, u64)| queries.give_earlier(items, list);
+    let added = scopes.add_batch_apart(records, searched.start, &earlier);
     let (added, shown) = ShownRefusal::split(added);
     *shown_refusal = shown;
     if let Err(refusal) = added {
@@ -10169,6 +10166,7 @@ fn check_batch_found_queries(
         letters: &other_letters,
         load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
+        reloads: &|_, _| true,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -11550,19 +11548,12 @@ fn run_in_pool(
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
         }
-        if let Some(shown) = shown_refusal {
-            let subject_records = matches!(source, SubjectSource::Prepared(_));
-            let writers = found_writers(&output_formats, subject_records);
-            let refused = crate::report::query_bioseq::refuse_shown_batch(
-                shown,
-                &writers,
-                &mut outputs.formats[..],
-            );
-            if let Err(refusal) = refused {
-                write_reports_before!();
-                batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
-                return Err(refusal);
-            }
+        let prepared = matches!(source, SubjectSource::Prepared(_));
+        let writers = || found_writers(&output_formats, prepared);
+        if let Err(refusal) = refuse_shown_batch(shown_refusal, writers, &mut outputs.formats[..]) {
+            write_reports_before!();
+            batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
+            return Err(refusal);
         }
         if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
             write_reports_before!();

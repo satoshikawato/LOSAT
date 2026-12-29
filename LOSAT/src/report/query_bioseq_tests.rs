@@ -4375,6 +4375,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             letters: &letters,
             load_throws: &load_throws,
             domain: &no_domain,
+            reloads: &|_, _| true,
         };
         let run = SeenRun {
             can_show: true,
@@ -5274,6 +5275,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                         letters: &letters,
                         load_throws: &|_, _| false,
                         domain: &no_domain,
+                        reloads: &|_, _| true,
                     }),
                 },
                 "BLASTP",
@@ -5470,6 +5472,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 letters: &letters,
                 load_throws: &|_, _| false,
                 domain: &no_domain,
+                reloads: &|_, _| true,
             }),
         };
         check(
@@ -8024,7 +8027,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     };
     // A record found as a query: the run notes its queries' ids (`ShownIds`), of which none is shown
     // another way here.
-    let noted = Arc::new(crate::seqid::id_scope::IdScope::new());
+    let noted = crate::seqid::id_scope::IdScope::new();
     noted.add_record(subject("gi|91008|lcl|kcd8").bioseq_ids(), None, "subject");
     noted.add_record(&believed("lcl|kcd8").ids, None, "query");
     let mut scopes =
@@ -8933,16 +8936,13 @@ fn one_batch_run<'s, 'r>(
 }
 
 /// The scope of a run that notes its ids, as every run does that finds a `-subject` record as a query
-/// (`QueryScopes::with_subject_ids`), and whose queries repeat an id.
+/// (`QueryScopes::with_subject_ids`).
 fn noting_scopes(program: &'static str) -> crate::blastinput::query_batch::QueryScopes {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-    let subjects = Arc::new(crate::seqid::id_scope::IdScope::new());
+    let subjects = crate::seqid::id_scope::IdScope::new();
     let ids = subject("gi|91011|gb|KCW91004|");
     subjects.add_record(ids.bioseq_ids(), None, "subject");
-    // Two queries of one id: a test's batches may hold any, which this read does not know.
-    for _ in 0..2 {
-        subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
-    }
+    subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
     QueryScopes::new(QueryScopeSpan::Run, program).with_subject_ids(Some(&subjects))
 }
 
@@ -12672,6 +12672,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "BLASTP",
@@ -12802,6 +12803,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "DELTABLAST",
@@ -12907,6 +12909,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "BLASTP",
@@ -12938,6 +12941,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
         letters: &stored,
         load_throws: &|_, _| false,
         domain: &no_domain,
+        reloads: &|_, _| true,
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
@@ -12970,6 +12974,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
     };
     let with_domain = other.map(|other| OtherBatches {
         domain: &answers,
+        reloads: &|_, _| true,
         ..other
     });
     for batch in [BatchOfFind::Later, BatchOfFind::Earlier] {
@@ -13064,6 +13069,7 @@ fn check_always_takes_an_earlier_batchs_query_apart_beside_outfmt_5() {
                         letters: &letters,
                         load_throws: &|_, _| false,
                         domain: &no_domain,
+                        reloads: &|_, _| true,
                     }),
                 },
                 "BLASTP",
@@ -13177,6 +13183,7 @@ fn a_query_that_the_batchs_own_ids_block_is_no_find_of_the_batch() {
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             };
             let checked = check(
@@ -13283,6 +13290,7 @@ fn an_earlier_batchs_own_record_hides_no_query_of_the_batch_from_one_batchs_form
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             };
             let checked = check(

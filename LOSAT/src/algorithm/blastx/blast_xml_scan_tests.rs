@@ -275,7 +275,17 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
             #[cfg(unix)]
             let descriptor = std::os::fd::AsRawFd::as_raw_fd(&*file);
             let (scan, mut file) = prescan_queries(
-                file, &path, &settings, &options, false, batch_size, None, false, true, None, None,
+                file,
+                &path,
+                &settings,
+                &options,
+                false,
+                batch_size,
+                None,
+                false,
+                true,
+                &|_| None,
+                None,
             )
             .unwrap();
             assert_eq!(scan.stops_after, None);
@@ -346,7 +356,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
                 None,
                 false,
                 true,
-                Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+                &|_| Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
                 None,
             )
             .unwrap()

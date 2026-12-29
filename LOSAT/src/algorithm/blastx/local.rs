@@ -191,7 +191,7 @@ fn search_records(
         .map(|(formats, program)| {
             super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
         });
-    let subject_finds = args.id_scope.as_ref().zip(subject_records.as_ref());
+    let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
     // The read before the search judges the finds as the search's take does, each format as its
     // command line alone, without changing the call's refusals (`query_bioseq::HeldRefusals`):
     // it only decides where the read ends, and the take decides for the call.
@@ -384,7 +384,7 @@ struct RunReports<'a> {
 /// RG-XT item X7-6) the read before the search and the loop resolve, as the command line's
 /// (`native::SubjectRecords::resolve`); none in an ordinary run.
 type SubjectFinding<'a> = Option<(
-    &'a std::sync::Arc<crate::seqid::id_scope::IdScope>,
+    &'a crate::seqid::id_scope::IdScope,
     &'a super::native::SubjectRecords<'a>,
 )>;
 
@@ -470,10 +470,9 @@ fn scan_xml_titles(
     let holds_back =
         crate::report::blast_xml2::reports_held(subject_set, false) && !structured.contains(&5);
     // A found record that `-query_loc` skips, whose Bioseq the archive among the formats writes,
-    // is read again as the loop's resolve reads it (`read_records_again`).
-    let earlier = subject_finds
-        .is_some()
-        .then(|| read_records_again(query_records, lowercase, 0));
+    // is read again as the loop's resolve reads it (`read_records_again`), and so are the ids of an
+    // earlier batch's query (`scan_queries`).
+    let earlier = parse_deflines.then(|| read_records_again(query_records, lowercase, 0));
     super::blast_xml::scan_queries(
         &resolved[0],
         holds_back,
@@ -949,7 +948,7 @@ fn write_run(
     )
     .with_earlier_records(read_records_again(query_records, lowercase, around), around)
     .with_subject_finds(
-        subject_finds.map(|(ids, _)| &**ids),
+        subject_finds.map(|(ids, _)| ids),
         subject_finds.map(|(_, records)| records),
         &refusals,
     );

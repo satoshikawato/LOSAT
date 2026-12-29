@@ -4422,6 +4422,7 @@ fn check_found_queries(
         letters: &other_letters,
         load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
+        reloads: &|_, _| true,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.
@@ -4918,8 +4919,7 @@ fn add_batch_to_scopes(
     let Some(scopes) = scopes.as_mut() else {
         return (None, false, None);
     };
-    let (added, shown) =
-        ShownRefusal::split(scopes.add_batch_of((input, skipped), (batch, true), start));
+    let (added, shown) = ShownRefusal::split(scopes.add_batch_of((input, skipped), batch, start));
     let refusal = added.err();
     let viewed = export
         && refusal
@@ -4957,7 +4957,7 @@ fn tblastx_query_scopes(
         .with_batch_scope(args.batch_scope.clone())
         .after_calls(args.first_query_ordinal > 0)
         .with_query_range(query_runs.query_range)
-        .with_subject_ids(args.id_scope.as_ref())
+        .with_subject_ids(args.id_scope.as_deref())
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)
         .with_batch_starts(!subject_records)
@@ -5579,20 +5579,18 @@ fn run_batch_loop(
                 return Err(refusal);
             }
         };
-        if let Some(shown) = shown_refusal {
-            let outfmts = outputs.formats.iter().map(|format| format.outfmt);
-            let formats: Vec<_> = outfmts.map(report::output_format).collect();
-            let writers = found_writers(&formats, true);
-            let refused = crate::report::query_bioseq::refuse_shown_batch(
-                shown,
-                &writers,
-                &mut outputs.formats[..],
-            );
-            if let Err(refusal) = refused {
-                reports.write_before_failed_batch(outputs, done, &warnings)?;
-                batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                return Err(refusal);
-            }
+        let outfmts: Vec<_> = (outputs.formats.iter())
+            .map(|format| report::output_format(format.outfmt))
+            .collect();
+        let writers = || found_writers(&outfmts, true);
+        if let Err(refusal) = crate::report::query_bioseq::refuse_shown_batch(
+            shown_refusal,
+            writers,
+            &mut outputs.formats[..],
+        ) {
+            reports.write_before_failed_batch(outputs, done, &warnings)?;
+            batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+            return Err(refusal);
         }
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
         // reads past its earlier record (`BatchReports::note_repeats`).

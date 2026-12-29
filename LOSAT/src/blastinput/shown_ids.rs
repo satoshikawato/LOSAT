@@ -3,10 +3,10 @@
 //! a run whose reports show an id otherwise. Every such find was refused before, so such a run is
 //! refused as before.
 
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::query_batch::RefusedFormats;
@@ -24,7 +24,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   handle (`gb|X.1|` after `gb|X.1|NAMEA`), which NCBI's scope holds beside it; or that has an id
 ///   of an earlier one beside ids of its own and another best id;
 /// - of a record, a sequence or a query that repeats no other, with an id that its handle gives back
-///   in another spelling, the one that NCBI read first ([`Noted::shows_otherwise`]): the type of a
+///   in another spelling, the one that NCBI read first ([`NamedId`]): the type of a
 ///   packed GenBank, EMBL or DDBJ accession is that of the first id of its prefix, number of digits
 ///   and version (`gb|Y.1|` for `emb|Y.1|` after `gb|X.1|`), the letters of a name or a patent those
 ///   of the first (`NAMEA` for `namea`), and so those of a general id past its first 64, whatever its
@@ -63,7 +63,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`), and one that notes its ids keeps nothing of a query
-/// but of a name with a lower-case letter and of a scope with two queries of one id; the library's calls
+/// but of a name with a lower-case letter, and of two queries of one scope with one id; the library's calls
 /// of one run share theirs (`query_batch::BatchScope`), as NCBI's one process does.
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
@@ -146,6 +146,20 @@ impl ShownVerdict {
         })
     }
 
+    /// Whether a report wrote a find.
+    fn wrote_find(self) -> bool {
+        self.found || self.found_but_archive || self.found_lines
+    }
+
+    /// Notes an id that NCBI shows in the spelling of an earlier one, with `lines` in the description lines
+    /// too; of a query that repeats an earlier one (`repeats`) in the formats of [`NamesIn`] alone.
+    fn note_spelling(&mut self, repeats: bool, lines: bool) {
+        match repeats {
+            true => self.names.aligns = true,
+            false => self.note(true, lines),
+        }
+    }
+
     /// Notes, where `misread`, an id that shows another way, with `lines` in the description lines too.
     fn note(&mut self, misread: bool, lines: bool) {
         self.misread |= misread;
@@ -160,18 +174,18 @@ struct Noted {
     records: bool,
     /// Whether a query of the scope has an id of an earlier one.
     met: bool,
-    /// The queries that `firsts` does not hold yet, with their ids: read where a report wrote a find,
-    /// or at the end of a scope in which a query met another. Those of a scope are listed only once one
-    /// of its queries meets another (`query_batch::QueryScopes::add_records`).
+    /// The queries that `firsts` does not hold yet, with their ids: read where a report wrote a find, or at
+    /// the end of a scope in which a query met another. Of a scope those queries alone are listed that have an
+    /// id of an earlier one, after the first with it (`query_batch::QueryScopes::add_records`).
     unread: Vec<QueryRead>,
     unread_ids: Vec<IdRead>,
-    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the id of the first query of the
-    /// scope with it, and that query.
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the id of the first query listed of
+    /// the scope with it, and that query.
     firsts: FxHashMap<u64, (u64, QueryRead)>,
-    /// By the key of a handle (`exact_handle_key`), the first query of the scope with it, as which NCBI
-    /// shows a later one.
+    /// By the key of a handle (`exact_handle_key`), the first query listed of the scope with it, as which
+    /// NCBI shows a later one (every query of a handle but the first of its key has an id of an earlier one).
     handles: FxHashMap<u64, ShownQuery>,
-    /// The number of queries in `unread` so far.
+    /// The number of queries noted.
     count: usize,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
@@ -186,86 +200,171 @@ struct Noted {
 }
 
 /// The ids of a run whose handle does not give back the letters that it is asked by: a text id with a
-/// name, a patent's, and a long general id's. Two text ids of one handle differ in the letter case of the
-/// name alone, so one of the two has a lower-case letter: of the queries, most of which no report names
-/// again, those alone are kept, and of the others a bit of the key.
+/// name or an accession of more than 64 letters, a patent's, and a long local or general id's. Two text ids
+/// of one name and handle differ in the letter case of the name alone, so one of the two has a lower-case
+/// letter: of the queries, most of which no report names again, those alone are listed, 8 bytes each, and of
+/// the others a bit of the key. They are compared once a report writes a find ([`Self::read`]).
 #[derive(Debug, Default)]
 struct NamedIds {
-    /// By its key, of the info of a handle (a general id's for every number,
-    /// `mask_handle::general_info_id`), what it keeps of the first id read (`mask_handle::info_spelling`) of a
-    /// sequence or record, or of a query that [`may_be_first`].
-    first: FxHashMap<u64, u64>,
-    /// The scope's keys of the ids of `first`.
+    /// In the order read: the sequences and records, the queries that [`may_be_first`], and those whose
+    /// key one of these has.
+    unread: Vec<NamedId>,
+    /// The sequences and records of `unread`, each once.
+    shown: FxHashSet<NamedId>,
+    /// By handle, the letters of the first id read ([`NamedId`]).
+    first: FxHashMap<u64, u32>,
+    /// The scope's keys of the ids listed.
     kept: KeyBits,
-    /// The scope's keys of the queries' ids that are not kept.
+    /// The scope's keys of the queries' ids that are not listed.
     upper: KeyBits,
 }
 
 impl NamedIds {
-    /// Notes the id `id`, of a query with the scope's key `query` where it has one, or of a sequence or
-    /// record (`None`); whether NCBI shows it in the letters of one read before, or LOSAT does not tell
-    /// ([`KeyBits`]: only for a name with a lower-case letter).
-    fn note(&mut self, id: &ParsedSeqId, query: Option<Option<u64>>) -> bool {
-        use std::collections::hash_map::Entry;
-        let key = || OwnKeys::of(id).keys().first().copied();
-        let Some(key) = query.flatten().or_else(key) else {
-            return false;
-        };
-        let lower = may_be_first(id);
-        if query.is_some() && !lower {
+    /// The letters of [`Self::first`] where a query of a bit was the first, of a name without a lower-case
+    /// letter.
+    const UPPER: u32 = u32::MAX;
+
+    /// Notes the id `id`, of the scope's key `key`, of a query or not; `repeats`: of a query that repeats an
+    /// earlier one.
+    fn note(&mut self, id: &ParsedSeqId, key: u64, of_query: bool, repeats: bool) {
+        if !of_query || may_be_first(id) {
+            self.kept.insert(key);
+        } else {
             self.upper.insert(key);
-            return self.kept.has(key) && self.shows_first(id);
-        }
-        let Some((spelling, handle)) = info_of(id) else {
-            return false;
-        };
-        match self.first.entry(handle) {
-            Entry::Vacant(place) => {
-                self.kept.insert(key);
-                // The query of a bit was the first, of a name without a lower-case letter: a record in
-                // those letters, noted after the queries, shows as itself.
-                let first = Some(())
-                    .filter(|()| lower && id.textseq().is_some() && self.upper.has(key))
-                    .and_then(|()| info_of(&with_upper_name(id)));
-                let &mut first = place.insert(first.map_or(spelling, |(first, _)| first));
-                first != spelling
+            if !self.kept.has(key) {
+                return;
             }
-            Entry::Occupied(first) => *first.get() != spelling,
+        }
+        let Some(mut named) = NamedId::of(id, key) else {
+            return;
+        };
+        // A record in the letters of such a query, noted after the queries, shows as itself.
+        named.set(NamedId::AFTER_UPPER, lower_name(id) && self.upper.has(key));
+        named.set(NamedId::REPEATS, repeats);
+        if of_query || self.shown.insert(named) {
+            self.unread.push(named);
         }
     }
 
-    /// Whether the handle of `id` shows it in other letters than its own, those of the first id kept of it.
-    fn shows_first(&self, id: &ParsedSeqId) -> bool {
-        info_of(id).is_some_and(|(spelling, handle)| {
-            (self.first.get(&handle)).is_some_and(|&first| first != spelling)
-        })
+    /// Notes in `verdict` which of the ids noted since the last call NCBI shows in the letters of one read
+    /// before, or LOSAT does not tell ([`KeyBits`]: only for a name with a lower-case letter).
+    fn read(&mut self, verdict: &mut ShownVerdict) {
+        use std::collections::hash_map::Entry;
+        self.shown.clear();
+        for named in self.unread.drain(..) {
+            let misread = match self.first.entry(named.handle()) {
+                Entry::Vacant(place) => {
+                    let upper = named.has(NamedId::AFTER_UPPER);
+                    place.insert(if upper { Self::UPPER } else { named.letters() });
+                    upper
+                }
+                Entry::Occupied(first) => named.is_other(*first.get()),
+            };
+            if misread {
+                verdict.note_spelling(named.has(NamedId::REPEATS), named.has(NamedId::LINES));
+            }
+        }
+    }
+
+    /// Whether the handle of the id `named`, which is read, shows it in the letters of an earlier one.
+    fn shows_first(&self, named: NamedId) -> bool {
+        (self.first.get(&named.handle())).is_some_and(|&first| named.is_other(first))
     }
 }
 
-/// What the info of the handle of `id` keeps of it (`mask_handle::info_spelling`), and the info's key;
-/// `None` where the handle gives back all.
-fn info_of(id: &ParsedSeqId) -> Option<(u64, u64)> {
-    let info = general_info_id(id);
-    info_spelling(&info).zip(exact_handle_key(&info))
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
+// (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
+/// An id as [`NamedIds`] lists it, in hashes: 40 bits of its handle, and 20 of what NCBI shows of it in the
+/// spelling of the first id of its handle that its scope read: the letters of a name, a patent whole (its
+/// country's letter case), and of any id the letters after its first 64 (`mask_handle::info_spelling`; of a
+/// general id those of its database, whatever its number, `mask_handle::general_info_id`). A handle keeps the
+/// type (`gb`, `emb`, `dbj`) and the release of a name, and gives back the letter case of an accession, a
+/// local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct NamedId(u64);
+
+impl NamedId {
+    /// Its name has a lower-case letter.
+    const LOWER: u64 = 1;
+    /// A query that is not listed has its key, or a key of its bit.
+    const AFTER_UPPER: u64 = 2;
+    /// Description lines show its letters: not those of a name beside an accession.
+    const LINES: u64 = 4;
+    /// It is of a query that repeats an earlier one, whose id the reports show for it.
+    const REPEATS: u64 = 8;
+    const FLAGS: u32 = 4;
+    const HANDLE: u32 = 40;
+
+    /// The id `id` of the scope's key `key`, which holds all of the handle of a name but its type, the name and
+    /// the release; `None` where the handle gives back all of it.
+    fn of(id: &ParsedSeqId, key: u64) -> Option<Self> {
+        let (handle, letters) = match id.textseq().filter(|_| !long_accession(id)) {
+            Some(text) => {
+                let name = text.name.as_ref()?;
+                let mut handle = FxHasher::default();
+                (key, id.alternative(), &text.release).hash(&mut handle);
+                for letter in name {
+                    handle.write_u8(letter.to_ascii_uppercase());
+                }
+                (handle.finish(), FxBuildHasher.hash_one(name))
+            }
+            None => {
+                let info = general_info_id(id);
+                (exact_handle_key(&info)?, info_spelling(&info)?)
+            }
+        };
+        // The high bits of a product depend on every bit of the hash.
+        let mix = |hash: u64| (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let handle = mix(handle) >> (64 - Self::HANDLE) << (64 - Self::HANDLE);
+        let letters = mix(letters) >> (Self::HANDLE + Self::FLAGS) << Self::FLAGS;
+        let mut named = Self(handle | letters);
+        let lines = id.textseq().is_none_or(|text| text.accession.is_none());
+        named.set(Self::LINES, lines);
+        named.set(Self::LOWER, lower_name(id));
+        Some(named)
+    }
+
+    fn handle(self) -> u64 {
+        self.0 >> (64 - Self::HANDLE)
+    }
+
+    fn letters(self) -> u32 {
+        (self.0 << Self::HANDLE >> (Self::HANDLE + Self::FLAGS)) as u32
+    }
+
+    /// Whether its letters are others than those of the first id of its handle, `first`.
+    fn is_other(self, first: u32) -> bool {
+        match first {
+            NamedIds::UPPER => self.has(Self::LOWER),
+            first => first != self.letters(),
+        }
+    }
+
+    fn has(self, flag: u64) -> bool {
+        self.0 & flag != 0
+    }
+
+    fn set(&mut self, flag: u64, set: bool) {
+        self.0 |= if set { flag } else { 0 };
+    }
 }
 
-/// The id `id` with the letters of its name in upper case.
-fn with_upper_name(id: &ParsedSeqId) -> ParsedSeqId {
-    let mut id = id.clone();
-    let name = id.textseq_mut().and_then(|text| text.name.as_mut());
-    name.into_iter()
-        .for_each(|name| name.make_ascii_uppercase());
-    id
+/// Whether the text id `id` has a name with a lower-case letter.
+fn lower_name(id: &ParsedSeqId) -> bool {
+    let name = id.textseq().and_then(|text| text.name.as_ref());
+    name.is_some_and(|name| name.iter().any(u8::is_ascii_lowercase))
 }
 
-/// Whether the id `id` is kept of a query too ([`NamedIds`]): a name with a lower-case letter, a text id
+/// Whether `id` is a text id whose handle may not hold the case of all letters of its accession.
+fn long_accession(id: &ParsedSeqId) -> bool {
+    let accession = id.textseq().and_then(|text| text.accession.as_ref());
+    accession.is_some_and(|accession| accession.len() > 64)
+}
+
+/// Whether the id `id` is listed of a query too ([`NamedIds`]): a name with a lower-case letter, a text id
 /// whose accession's letters its handle does not hold all, and every other one.
 fn may_be_first(id: &ParsedSeqId) -> bool {
-    id.textseq().is_none_or(|text| {
-        let name = text.name.as_deref().unwrap_or_default();
-        let accession = text.accession.as_deref().unwrap_or_default();
-        name.iter().any(u8::is_ascii_lowercase) || accession.len() > 64
-    })
+    id.textseq().is_none() || lower_name(id) || long_accession(id)
 }
 
 /// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold
@@ -309,8 +408,8 @@ struct QueryRead {
     ids: u32,
     searched: bool,
     repeats: bool,
-    /// Whether its best id shows in the letters of an earlier one ([`NamedIds::shows_first`]).
-    best_otherwise: bool,
+    /// Its best id, where that may show in the letters of an earlier one ([`NamedIds::shows_first`]).
+    best_named: Option<NamedId>,
     /// Whether the best id is an accession with its version, by which SAM names the query.
     named_by_version: bool,
 }
@@ -357,9 +456,11 @@ fn name_hash(query: &BelievedIds, buffer: &mut Vec<u8>) -> u64 {
 }
 
 impl Noted {
-    /// Reads the queries of `unread` on: whether a searched one shows another way than NCBI's.
-    fn read_queries(&mut self) {
+    /// Reads the names noted, then the queries of `unread`: whether a searched one shows another way than
+    /// NCBI's.
+    fn read(&mut self) {
         use std::collections::hash_map::Entry;
+        self.named.read(&mut self.verdict);
         let mut ids = self.unread_ids.drain(..);
         for query in self.unread.drain(..) {
             // The first query that has one of its ids, whether another one has another of them, whether
@@ -397,7 +498,12 @@ impl Noted {
                     // An accession with its version names the query as it is; for another id SAM takes
                     // the text id of the Bioseq that the scope finds for it, the first query's, else the
                     // id as its handle gives it back.
-                    let named = query.named_by_version || first.name != 0 || !query.best_otherwise;
+                    let otherwise = || {
+                        query
+                            .best_named
+                            .is_some_and(|id| self.named.shows_first(id))
+                    };
+                    let named = query.named_by_version || first.name != 0 || !otherwise();
                     verdict.names.sam |= !named;
                 }
                 first => {
@@ -408,19 +514,29 @@ impl Noted {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-313
-    /// Notes the id `id` as NCBI read it; where NCBI shows it otherwise than it is written, as the
-    /// first id read of its handle's info gives it back, whether the description lines do too: they write
-    /// no type, nor a name beside an accession. `query`: [`NamedIds::note`].
-    fn shows_otherwise(&mut self, id: &ParsedSeqId, query: Option<Option<u64>>) -> Option<bool> {
-        if let Some(family) = packed_family(id) {
-            return (self.keeps_type(family, id.alternative())).then_some(false);
+    /// Notes the id `id` as NCBI read it, of a query with the scope's key `query` where it has one, or of a
+    /// sequence or record (`None`); `repeats`: of a query that repeats an earlier one.
+    #[inline]
+    fn note_spelling(&mut self, id: &ParsedSeqId, query: Option<Option<u64>>, repeats: bool) {
+        let named = match id.textseq() {
+            Some(text) => text.name.is_some() || long_accession(id),
+            None => !handle_fasta_is_own(id),
+        };
+        if !named {
+            // Of the other ids a packed accession's handle alone does not give back what it is asked by.
+            if packed_family(id).is_some_and(|family| self.keeps_type(family, id.alternative())) {
+                self.verdict.note_spelling(repeats, false);
+            }
+            return;
         }
-        if handle_fasta_is_own(id) {
-            return None;
+        let key = || OwnKeys::of(id).keys().first().copied();
+        let Some(key) = query.flatten().or_else(key) else {
+            return;
+        };
+        self.named.note(id, key, query.is_some(), repeats);
+        if self.verdict.wrote_find() {
+            self.named.read(&mut self.verdict);
         }
-        (self.named.note(id, query))
-            .then(|| id.textseq().is_none_or(|text| text.accession.is_none()))
     }
 
     /// Notes the type `read` of an accession of the family `family`; whether the family has another.
@@ -439,11 +555,7 @@ impl Noted {
     /// Notes the ids `ids` of a `-subject` record or a database sequence, which show as they are
     /// written.
     fn note_sequence<'i>(&mut self, ids: impl Iterator<Item = &'i ParsedSeqId>) {
-        for id in ids {
-            if let Some(lines) = self.shows_otherwise(id, None) {
-                self.verdict.note(true, lines);
-            }
-        }
+        ids.for_each(|id| self.note_spelling(id, None, false));
     }
 }
 
@@ -472,16 +584,11 @@ impl QueryNotes<'_> {
     /// (`repeats`: that repeats an earlier one, whose id the reports show for it but in the formats of
     /// [`NamesIn`]). `keys`: the scope's keys of its ids, in their order.
     pub(crate) fn note_spellings(&mut self, query: &BelievedIds, repeats: bool, keys: &[u64]) {
-        let noted = &mut *self.0;
         // Not every id has a key.
         let each = keys.len() == query.ids.len();
         for (at, id) in query.ids.iter().enumerate() {
             let key = keys.get(at).filter(|_| each).copied();
-            match noted.shows_otherwise(id, Some(key)) {
-                Some(_) if repeats => noted.verdict.names.aligns = true,
-                Some(lines) => noted.verdict.note(true, lines),
-                None => {}
-            }
+            self.0.note_spelling(id, Some(key), repeats);
         }
     }
 
@@ -516,6 +623,7 @@ impl QueryNotes<'_> {
             contents: read.contents,
         };
         noted.count += 1;
+        let best_key = OwnKeys::of(&query.best).keys().first().copied();
         noted.unread.push(QueryRead {
             best: FxBuildHasher.hash_one(&query.best),
             best_handle: exact_handle_key(&query.best),
@@ -524,12 +632,11 @@ impl QueryNotes<'_> {
             ids,
             searched: read.searched,
             repeats: read.repeats,
-            best_otherwise: noted.named.shows_first(&query.best),
+            best_named: best_key.and_then(|key| NamedId::of(&query.best, key)),
             named_by_version: is_acc_ver(&query.best),
         });
-        let verdict = &noted.verdict;
-        if verdict.found || verdict.found_but_archive || verdict.found_lines {
-            noted.read_queries();
+        if noted.verdict.wrote_find() {
+            noted.read();
         }
     }
 }
@@ -548,7 +655,7 @@ impl ShownIds {
     pub(crate) fn end_scope(&self) {
         let mut noted = self.noted();
         if std::mem::take(&mut noted.met) {
-            noted.read_queries();
+            noted.read();
         }
         noted.unread.clear();
         noted.unread_ids.clear();
@@ -588,7 +695,7 @@ impl ShownIds {
             RefusedFormats::ButArchive => noted.verdict.found_but_archive = true,
             _ => noted.verdict.found = true,
         }
-        noted.read_queries();
+        noted.read();
         noted.verdict
     }
 

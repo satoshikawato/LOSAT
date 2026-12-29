@@ -4685,6 +4685,12 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   `db.x72g.ps.wver_12b.it2.f5`, LOSAT's refusal until the merge of #2022, whose rounds that make a PSSM write these
   finds, and `db.x72g.dl.wver_12b.it2.f5`); deltablast's `-num_iterations 0` keeps the one batch, and each round of the
   first query shows `gb|KCW91004.2|`, whose letters round 1's PSSM reads (row `db.x72g.dl.wver_12b.it0.f5`).
+- `qpp_skip_12.faa`, `qnn_skip_own.fna`, `qnn_skip_21.fna`, `qpp_own_skip.faa` (merge with #2186, 2026-12-29): two queries with
+  the letters of `qpp_wver_12.faa` or `qnn_wver_12.fna`, cut to 60 to 66 residues where `-query_loc` is to skip them, then
+  `lcl|reporter` with the letters of the record `gb|KCW91004|` of `../x76/kc{p,n}.fa`. That record's own ID finds
+  `gb|KCW91004.1|` skipped and `gb|KCW91004.2|`; `gb|KCW91004|` twice, both skipped; `gb|KCW91004.2|` skipped and
+  `gb|KCW91004.1|`; `gb|KCW91004|` and the same ID skipped: NCBI shows it as the first added of the ID itself, else as the better
+  version, a skipped query too (rows `db.x72g.{bp.skip_12,bn.skip_own,tx.skip_21,ps.own_skip}.sub.f6t`).
 - `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
 - `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
   `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.

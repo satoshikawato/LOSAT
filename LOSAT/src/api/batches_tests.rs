@@ -110,7 +110,8 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
         .iter()
         .map(|message| (message.q_idx, message.text.as_str()))
         .collect();
-    assert_eq!((diagnostics, messages), (warning.as_str().into(), vec![]));
+    assert_eq!(diagnostics, warning);
+    assert_eq!(messages, vec![]);
     assert!(batches.next().is_none());
     // Two batches: a first query of 10,000 letters fills the first; the second ends the run.
     let long: String = letters[0].chars().cycle().take(10_000).collect();

@@ -8569,7 +8569,8 @@ fn query_warnings(program: Program, stderr: &[u8], labels: &[&str]) -> Vec<Strin
         .collect()
 }
 
-/// The queries' messages in a structured report, without NCBI's `No hits found`.
+/// The queries' messages in a structured report, without NCBI's `No hits found`, which XML2 and
+/// JSON write a second time, on a line of its own, for a query of a batch that is not searched.
 fn structured_messages(report: &[u8]) -> Vec<String> {
     let report = String::from_utf8(report.to_vec()).unwrap();
     report
@@ -8587,6 +8588,12 @@ fn structured_messages(report: &[u8]) -> Vec<String> {
                 .unwrap()
         })
         .filter(|&text| text != "No hits found")
+        .map(|text| {
+            [" \\u000ANo hits found", " &#xa;No hits found"]
+                .iter()
+                .find_map(|second| text.strip_suffix(second))
+                .unwrap_or(text)
+        })
         .map(|text| text.strip_suffix(" No hits found").unwrap_or(text))
         .map(str::to_owned)
         .collect()

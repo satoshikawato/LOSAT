@@ -27,6 +27,7 @@
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::num::NonZeroUsize;
 
 use rustc_hash::{FxHashMap, FxHasher};
 
@@ -788,6 +789,9 @@ pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
 
 /// The forms of `match_form` of a text Seq-id's accession.
 pub(crate) const MATCH_FORMS_ACCESSION: u8 = 0b11;
+
+/// Of these, that of an accession without a version.
+pub(crate) const MATCH_FORM_VERSIONLESS: u8 = 0b01;
 
 /// The forms of `match_form` of a PDB Seq-id.
 pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
@@ -2331,9 +2335,12 @@ pub(crate) struct ReportedKeys {
     /// The keys of the ids that the display id matches weakly.
     pub(crate) display_weak: Vec<u64>,
     /// The number `N` of a Seq-align id `lcl|Query_N` in any letter case ([`generated_number`]).
-    pub(crate) generated: Option<usize>,
+    pub(crate) generated: Option<NonZeroUsize>,
     /// The key of the letters of a local string Seq-align id as they are (`spelling_key`).
     pub(crate) spelling: Option<u64>,
+    /// Whether an id of the sequence, whichever, is an accession without a version
+    /// (`query_bioseq::FoundShown::has_loaded`).
+    pub(crate) versionless: bool,
 }
 
 impl ReportedKeys {
@@ -2348,7 +2355,7 @@ impl ReportedKeys {
             weak_keys(display, &mut keys.display_weak);
         }
         if let ParsedSeqId::Local(ObjectId::Str(text)) = alignment {
-            keys.generated = generated_number(alignment);
+            keys.generated = generated_number(alignment).and_then(NonZeroUsize::new);
             keys.spelling = Some(spelling_key(text));
         }
         keys
@@ -2700,7 +2707,7 @@ impl QueryIndex {
         Self::of_items(self.shown.finds_keys(&keys.own, &keys.weak)).or_else(|| {
             let later = self.later.as_ref()?;
             keys.generated
-                .filter(|number| later.contains(number))
+                .filter(|number| later.contains(&number.get()))
                 .map(|_| Found::Later)
         })
     }
@@ -2808,7 +2815,7 @@ impl QueryIndex {
             || keys.generated.is_some_and(|number| {
                 self.later
                     .as_ref()
-                    .is_some_and(|later| later.contains(&number))
+                    .is_some_and(|later| later.contains(&number.get()))
                     && spelling == spelling_key(format!("Query_{number}").as_bytes())
             })
     }

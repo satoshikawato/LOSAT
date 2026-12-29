@@ -7,7 +7,7 @@ use crate::report::query_bioseq::HolderRecord;
 
 mod dust_binds;
 mod scope_feed;
-pub(crate) use dust_binds::{none_loaded, DustAsks, EarlierQuery};
+pub(crate) use dust_binds::{none_loaded, DustAsks, EarlierQuery, ScopeSubjects};
 pub(crate) use scope_feed::{give_loaded, ToldLines};
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
@@ -539,11 +539,14 @@ impl BatchCount {
             };
         }
         let counted = match meets {
+            _ if skipped => own,
             Meets::Repeat {
                 first: Some((_, first)),
-            } if !skipped => first,
+            } => first,
             _ => own,
         };
+        let resolved = QueryScope::resolved_letters(earlier, believed);
+        let counted = resolved.filter(|_| !skipped).unwrap_or(counted);
         let record = (number, length);
         let past_another = self.scope.handles.past_another_handle();
         let key_counted = match by_key {
@@ -1420,6 +1423,26 @@ impl QueryScope {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2951
+    /// The letters by which NCBI's reader counts a record with the ids `believed` where the run's
+    /// scope `earlier` has resolved its Seq-loc id before the batch: those of what it
+    /// is resolved to (`GetSequenceLength`), a query or a `-subject` record, whichever query the
+    /// readers read for it (`ScopeLog::read_as`, which the walk of the batch decides). `None` where
+    /// nothing resolved it, or the log does not know to what. A database sequence tells none: a
+    /// later query that has its id is that sequence, or the report that shows it refuses
+    /// (`report::query_bioseq::check`).
+    fn resolved_letters(earlier: Earlier<'_>, believed: &BelievedIds) -> Option<usize> {
+        use crate::seqid::scope_log::{form_of, Answer, Taken};
+        let earlier = earlier?;
+        let log = earlier.log.as_deref()?;
+        match log.resolved_to(&form_of(&believed.best)?)? {
+            Answer::Of(Taken::Query(query)) => Some(earlier.own_letter_count(query)),
+            Answer::Of(taken) => log.letters_of(taken),
+            Answer::Untold => None,
+        }
+    }
+
     /// The letters noted for `record`, one of these records.
     fn own_letter_count(&self, record: usize) -> usize {
         let len = self.letters[record - self.first];
@@ -2131,7 +2154,7 @@ impl<'a> GeneratedQueries<'a> {
         subject
             .reported_keys()
             .generated
-            .is_none_or(|number| number <= self.batch.end)
+            .is_none_or(|number| number.get() <= self.batch.end)
     }
 
     /// Whether the query that the scope finds for `subject` (`found`) is of a batch before this
@@ -2142,7 +2165,7 @@ impl<'a> GeneratedQueries<'a> {
         subject
             .reported_keys()
             .generated
-            .is_some_and(|number| number <= self.batch.start)
+            .is_some_and(|number| number.get() <= self.batch.start)
     }
 
     /// Whether the query that the scope finds for `subject` (`found`) has the Seq-align id's local
@@ -2839,6 +2862,9 @@ pub(crate) struct QueryScopes {
     /// What the log of the run's scope is fed with (`scope_feed::LogFeed`), once it follows the
     /// batches.
     log_feed: Option<Box<scope_feed::LogFeed>>,
+    /// Whether two queries of `whole_run` share an accession, both with a version or both without
+    /// one, or a name (`QueryIndex::shares_kinds`).
+    whole_run_shares: Option<bool>,
     /// Whether two queries of the run may have one accession in two forms or versions, known before
     /// the first batch (`with_whole_run_of`): the log then follows them from there on
     /// (`scope_feed`).
@@ -4083,6 +4109,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             batch_logs: Vec::new(),
             log_feed: None,
+            whole_run_shares: None,
             logs_from_start: false,
             versions_before: None,
             dust_warnings: None,
@@ -5160,6 +5187,7 @@ impl QueryScopes {
     /// batches are cut as the search goes (blastn's, tblastx's loops), with their
     /// `whole_run_handles`.
     pub(crate) fn with_whole_run_of(mut self, records: &[FastaRecord]) -> Self {
+        use crate::seqid::id_scope::{match_form, version_key, MATCH_FORM_VERSIONLESS};
         if self.span != QueryScopeSpan::Run {
             return self;
         }
@@ -5169,10 +5197,13 @@ impl QueryScopes {
                 .map_or(&[][..], |believed| &believed.ids)
         };
         let mut whole_run = crate::seqid::relation::QueryIndex::default();
-        let mut forms = 0;
+        // The ids of an accession alone, by the key of one with a version.
+        let mut versionless = Vec::new();
         for item in 0..records.len() {
             for id in ids_of(item) {
-                forms |= crate::seqid::id_scope::match_form(id);
+                if match_form(id) == MATCH_FORM_VERSIONLESS {
+                    versionless.extend(version_key(id, false));
+                }
                 let own = crate::seqid::relation::OwnKeys::of(id);
                 if let Some(first) = whole_run.add_keys(item, own.keys(), id) {
                     self.whole_run_handles
@@ -5180,10 +5211,10 @@ impl QueryScopes {
                 }
             }
         }
-        let both = crate::seqid::id_scope::MATCH_FORMS_ACCESSION;
+        self.whole_run_shares = Some(whole_run.shares_kinds());
         self.logs_from_start = whole_run.shares_kinds()
             || self.whole_run_handles.past_another_handle() > 0
-            || forms & both == both;
+            || (versionless.iter()).any(|&key| whole_run.first_holder(key).is_some());
         whole_run.settle();
         self.with_whole_run(whole_run)
     }

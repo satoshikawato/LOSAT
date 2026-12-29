@@ -5334,7 +5334,7 @@ fn with_scope_asks<R>(
     orders: &[crate::report::lookup_order::Lookups],
     f: impl FnOnce(Option<&crate::blastinput::query_batch::DustAsks<'_>>) -> R,
 ) -> R {
-    use crate::blastinput::query_batch::{give_loaded, DustAsks, EarlierQuery};
+    use crate::blastinput::query_batch::{give_loaded, DustAsks, EarlierQuery, ScopeSubjects};
     let args = reports.args;
     if !args.parse_deflines {
         return f(None);
@@ -5351,8 +5351,13 @@ fn with_scope_asks<R>(
                 .collect()
         },
         subjects: match subjects {
-            ShownSubjects::Fasta { records, .. } => records,
-            ShownSubjects::Database { .. } => &[],
+            ShownSubjects::Fasta { records, x_stored } => ScopeSubjects {
+                records,
+                placements: reports.query_runs.subject_placements,
+                stores: x_stored.map(|(stores, _)| stores),
+                listed_by_others: reports.listing.finds_others(),
+            },
+            ShownSubjects::Database { .. } => ScopeSubjects::of(&[]),
         },
         id_scope: args.id_scope.as_deref(),
         orders,

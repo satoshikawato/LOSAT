@@ -36,6 +36,7 @@ use super::{BatchCount, CountedBatch, Meets, QueryScope, QueryScopeSpan, QuerySc
 use super::{RecordRead, SetUpRead};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::seq_range::Placements;
 use crate::report::lookup_order::{self, Dusted, Lookups};
 use crate::report::query_bioseq::HolderRecord;
 use crate::seqid::id_scope::{match_form, subject_find_refusal, IdScope};
@@ -45,6 +46,7 @@ use crate::seqid::scope_log::{
     form_of, link_parts, links_of, AccessionKey, Answer, Asked, ScopeLog, Taken,
 };
 use crate::seqid::ParsedSeqId;
+use crate::sequence::packed_subject::PackedNucleotide;
 
 #[path = "scope_warnings.rs"]
 mod scope_warnings;
@@ -74,12 +76,12 @@ pub(crate) struct DustAsks<'r> {
     /// it finds one of them as a query with other contents (`IdScope::differs`), or may take a
     /// query for one (`IdScope::binds_query`): the caller then tells every report
     /// (`QueryScopes::tell_reports`).
-    pub(crate) subjects: &'r [FastaRecord],
+    pub(crate) subjects: ScopeSubjects<'r>,
     pub(crate) id_scope: Option<&'r IdScope>,
     /// What the run's reports ask the scope, by format. Empty where the caller tells none.
     pub(crate) orders: &'r [Lookups],
-    /// Gives each Seq-id of the database sequences that the reports of the batches before loaded,
-    /// and whether they surely did (not those of a sequence that a query was found for).
+    /// Gives each Seq-id of the database sequences that the batches before reported, and whether
+    /// one of their scopes surely made its handle (`give_loaded`).
     pub(crate) loaded: &'r Loaded<'r>,
 }
 
@@ -88,6 +90,42 @@ impl DustAsks<'_> {
     /// alone: DUST's synonyms, or those of a query's title.
     pub(super) fn binds_queries(&self) -> bool {
         self.masks.is_some() || (self.orders.iter()).any(|order| order.titles_queries().is_some())
+    }
+}
+
+/// The `-subject` records as NCBI's scope has them.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeSubjects<'r> {
+    /// As the search holds them: cut to a range (`placements`), and without their letters where
+    /// `stores` has those.
+    pub(crate) records: &'r [FastaRecord],
+    pub(crate) placements: &'r Placements,
+    pub(crate) stores: Option<&'r [PackedNucleotide]>,
+    /// Whether the run's archive resolves an id that finds several of them
+    /// (`report::db_subject::ArchiveListing::finds_others`).
+    pub(crate) listed_by_others: bool,
+}
+
+impl<'r> ScopeSubjects<'r> {
+    /// The records `records`, whole and with their letters, of a run without an archive or where no
+    /// id finds several.
+    pub(crate) const fn of(records: &'r [FastaRecord]) -> Self {
+        const WHOLE: &Placements = &Placements(Vec::new());
+        Self {
+            records,
+            placements: WHOLE,
+            stores: None,
+            listed_by_others: false,
+        }
+    }
+
+    /// The letters of the record at `index` itself, whatever part of it is searched.
+    fn letters(&self, index: usize) -> usize {
+        let searched = match self.stores {
+            Some(stores) => stores[index].len(),
+            None => self.records[index].seq().len(),
+        };
+        self.placements.length(index, searched)
     }
 }
 
@@ -405,7 +443,7 @@ impl QueryScopes {
                 numbers = self.repeats_of(&firsts);
             }
             for index in new.iter().flat_map(|key| feed.records_of(key)) {
-                let ids = asks.subjects[index as usize].believed();
+                let ids = asks.subjects.records[index as usize].believed();
                 if let Some(ids) = ids.filter(|_| subjects.insert(index)) {
                     wanted.extend(links_of(&ids.ids));
                 }
@@ -414,9 +452,11 @@ impl QueryScopes {
         if covered {
             log.begin_batch(0);
             for index in subjects {
-                let record = &asks.subjects[index as usize];
+                let record = &asks.subjects.records[index as usize];
                 if let Some(ids) = record.believed_shared() {
-                    log.add(Taken::Record(index), &ids, is_untitled(record, &ids));
+                    let taken = Taken::Record(index);
+                    log.add(taken, &ids, is_untitled(record, &ids));
+                    log.note_letters(taken, asks.subjects.letters(index as usize));
                 }
             }
         }
@@ -593,7 +633,9 @@ impl QueryScopes {
         let place = (peers.iter().find(|peer| peer.of_several)).map(|peer| peer.place);
         let searched = peers.iter().filter(|peer| !skipped[peer.place]);
         let walked = self.walk_batch(&mut log, counted, records, (searched, before), asks);
-        let asked = log.take_asked();
+        let mut asked = log.take_asked();
+        // No reader asks the log of one batch's scope what it does not know: the batch is refused.
+        asked.unexplained |= !of_run && log.is_unsure();
         let warnings = walked.and_then(|walked| {
             let texts = scope_warnings::Texts {
                 batch: records,
@@ -643,11 +685,32 @@ impl QueryScopes {
     }
 
     /// The forms (`id_scope::match_form`) of the `-subject` records' Seq-ids.
-    pub(super) fn subject_forms(&mut self, asks: &DustAsks<'_>) -> u8 {
+    fn subject_forms(&mut self, asks: &DustAsks<'_>) -> u8 {
+        if asks.subjects.records.is_empty() {
+            return 0;
+        }
+        if let Some(scope) = asks.id_scope {
+            return scope.subject_forms();
+        }
         *self.subject_forms.get_or_insert_with(|| {
-            let ids = asks.subjects.iter().filter_map(FastaRecord::believed);
+            let ids = asks
+                .subjects
+                .records
+                .iter()
+                .filter_map(FastaRecord::believed);
             (ids.flat_map(|ids| &ids.ids)).fold(0, |forms, id| forms | match_form(id))
         })
+    }
+
+    /// Whether two queries of the run's scope, in whichever batches, may share an accession: known
+    /// before the first batch where the reads of the queries told it.
+    fn batches_share(&self, asks: &DustAsks<'_>) -> bool {
+        self.span == QueryScopeSpan::Run
+            && match (self.whole_run_shares, asks.id_scope) {
+                (Some(shares), _) => shares,
+                (None, Some(scope)) if !asks.subjects.records.is_empty() => scope.queries_share(),
+                _ => true,
+            }
     }
 
     /// The accessions that a record of the batch `records` has with another version than an earlier
@@ -664,6 +727,12 @@ impl QueryScopes {
         asks: &DustAsks<'_>,
     ) -> FxHashSet<AccessionKey> {
         use crate::seqid::id_scope::{version_key, MATCH_FORMS_ACCESSION};
+        // Two records of an accession with a version each share its key: none in an ordinary run,
+        // whatever forms its ids have.
+        let shares = |scope: &QueryScope| scope.index.shares_kinds();
+        if !(counted.scope.as_ref().is_some_and(shares) || self.batches_share(asks)) {
+            return FxHashSet::default();
+        }
         let subject_forms = self.subject_forms(asks);
         let earlier = (self.span == QueryScopeSpan::Run).then_some(&self.adding);
         let forms = counted.scope.as_ref().map_or(0, |scope| scope.forms)
@@ -672,17 +741,16 @@ impl QueryScopes {
         let mut several = FxHashSet::default();
         let loaded_alone = || {
             let mut alone = false;
-            (asks.loaded)(&mut |id, _| {
-                alone |= AccessionForm::of(&form_of(id).unwrap_or_default())
-                    .is_some_and(|form| form.is_versionless());
+            (asks.loaded)(&mut |id, sure| {
+                alone |= sure
+                    && AccessionForm::of(&form_of(id).unwrap_or_default())
+                        .is_some_and(|form| form.is_versionless());
             });
             alone
         };
-        let shares = |scope: &QueryScope| scope.index.shares_kinds();
         let alone = forms & MATCH_FORMS_ACCESSION == MATCH_FORMS_ACCESSION;
         // Else a sequence that an earlier batch loaded may have the accession alone.
-        let of_batch = || earlier.is_none() && counted.scope.as_ref().is_some_and(shares);
-        if !(alone || of_batch()) {
+        if !alone && earlier.is_some() {
             return several;
         }
         if earlier.is_some() && self.versions_before.is_none() {

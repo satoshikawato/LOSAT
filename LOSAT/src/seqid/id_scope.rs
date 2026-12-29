@@ -24,6 +24,7 @@ use crate::blastinput::fasta_reader::gap_letter;
 pub(crate) use super::relation::{
     kind_keys, match_form, name_kind_bit, name_other_kind_keys, version_key, version_keys,
     weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    MATCH_FORM_VERSIONLESS,
 };
 
 /// The piece through which a record's mark takes its letters and runs into its stream
@@ -197,8 +198,11 @@ struct RoleIds {
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
     weak: FxHashSet<u64>,
-    /// Whether an id was added that has an accession without a version ([`IdScope::binds_query`]).
-    versionless: bool,
+    /// The forms of the ids added ([`match_form`]).
+    forms: u8,
+    /// Whether an id was added after another with one of its keys of `weak`
+    /// ([`IdScope::queries_share`]).
+    shares: bool,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -301,11 +305,23 @@ impl IdScope {
             for &key in &keys {
                 own.own.entry(key).or_insert(mark);
             }
-            own.weak.extend(weak.iter().copied());
-            own.versionless |= (id.textseq())
-                .is_some_and(|text| text.version.is_none() && text.accession.is_some());
+            for &key in &weak {
+                own.shares |= !own.weak.insert(key);
+            }
+            own.forms |= match_form(id);
         }
         collision
+    }
+
+    /// The forms ([`match_form`]) of the ids of the `-subject` records added.
+    pub(crate) fn subject_forms(&self) -> u8 {
+        self.lock().roles[1].forms
+    }
+
+    /// Whether two ids of the queries added share an accession, both with a version or both without
+    /// one, or a name (`kind_keys`).
+    pub(crate) fn queries_share(&self) -> bool {
+        self.lock().roles[0].shares
     }
 
     /// Whether one of the `-subject` records `records` (its ids, and whether it has a title of its
@@ -319,7 +335,7 @@ impl IdScope {
     ) -> bool {
         let scope = self.lock();
         let queries = &scope.roles[0];
-        queries.versionless
+        queries.forms & MATCH_FORM_VERSIONLESS != 0
             && (records.into_iter()).any(|(ids, titled)| {
                 !titled
                     && (ids.iter()).any(|id| {

@@ -1,6 +1,6 @@
 use super::super::{
     none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, RepeatQuery,
-    ToldLines,
+    ScopeSubjects, ToldLines,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::query_bioseq::HolderRecord;
@@ -77,7 +77,7 @@ fn read_beside(
         requested,
         archive,
         earlier: &earlier,
-        subjects,
+        subjects: ScopeSubjects::of(subjects),
         id_scope: Some(&id_scope),
         orders: &orders,
         loaded: &none_loaded,
@@ -674,4 +674,30 @@ fn a_repeat_of_one_version_makes_no_log() {
     assert!(!logs(&[one, two, other]));
     assert!(logs(&[alone, one, one, two]));
     assert!(logs(&[one, two, alone, one]));
+}
+
+// Review RVS4 COST: ids of an accession with and without a version, of no accession that two queries
+// share, make no log and no question of the versions, whatever tells the queries' ids.
+#[test]
+fn ids_of_both_forms_alone_make_no_log() {
+    let run = |ids: &[&str]| {
+        let fasta = |id: &&str| nucleotides(format!(">{id} t\nACGTAAAACG\n").as_bytes());
+        ids.iter().map(fasta).collect::<Vec<_>>()
+    };
+    let apart = run(&["gb|ZZZ91010.1|", "gb|ZZZ55555|", "gb|ZZZ91011.2|"]);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let found = read_beside(&mut scopes, (&[], None), &apart, (false, false));
+    assert_eq!(found.1, None);
+    assert!(scopes.adding.log.is_none());
+    let whole = |ids: &[&str]| {
+        QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_whole_run_of(&run(ids).concat())
+    };
+    let scopes = whole(&["gb|ZZZ91010.1|", "gb|ZZZ55555|", "gb|ZZZ91011.2|"]);
+    assert_eq!(
+        (scopes.whole_run_shares, scopes.logs_from_start),
+        (Some(false), false)
+    );
+    for shared in ["gb|ZZZ55555.1|", "gb|ZZZ91010|KCNA", "gb|ZZZ91010.3|"] {
+        assert!(whole(&["gb|ZZZ91010.1|", "gb|ZZZ55555|", shared]).logs_from_start);
+    }
 }

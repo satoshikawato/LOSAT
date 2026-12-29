@@ -110,9 +110,10 @@ struct JoinedQueries {
     /// What the reports show of a found query's record beside its Seq-ids.
     record_shown: RecordParts,
     /// `ids_shown`, `record_shown` of the reports but SAM and the organism report
-    /// ([`SpanHolders::shown_as_earlier`]).
+    /// ([`SpanHolders::shown_as_earlier`]), and whether SAM is one.
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
+    sam: bool,
 }
 
 /// A lookup of a reported id among the queries of a span ([`FoundShown::span_holder`]): what their
@@ -444,6 +445,10 @@ pub struct FoundShown {
     /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]); `None` in every other
     /// run and where it masks none.
     dusted: Option<Box<DustedQueries>>,
+    /// The database sequences that NCBI's scope loaded for the report of some query, as it held no
+    /// query of their Seq-align id then, by ordinal id: those with an id of an accession alone, whose
+    /// handle that load makes for every accession like it ([`FoundShown::has_loaded`]).
+    loaded: rustc_hash::FxHashSet<u32>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
@@ -1147,6 +1152,13 @@ impl FoundShown {
         self.finds_in(0..usize::MAX, ordinal)
     }
 
+    /// Whether the scope of some batch reported so far loaded the database sequence `ordinal`, which
+    /// has an id of an accession without a version (`relation::ReportedKeys::versionless`): the
+    /// scope of another batch may have found it as a query.
+    pub(crate) fn has_loaded(&self, ordinal: u32) -> bool {
+        self.loaded.contains(&ordinal)
+    }
+
     /// Whether the scope of some searched query of the run in `queries` finds a query for the
     /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
     /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
@@ -1556,8 +1568,10 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
+        self.joined.sam = false;
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
+            self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
             let beside = || {
                 (writers.writers.iter())
                     .filter(|writer| !writer.is_sam() && !writer.leaves_queries_out())
@@ -2467,9 +2481,10 @@ impl SpanHolders {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1050
     /// The earlier query that NCBI reads the query `holder` as, where the scope finds that query's
     /// own Bioseq for a reported id and the reports show nothing by which the two differ. SAM looks
-    /// the Bioseq found up again, by the accession with its version: that is the query's Seq-loc id
-    /// (a synonym, by which DUST bound it, is no GI), so that it finds the earlier query itself. The
-    /// organism report leaves a query out.
+    /// the Bioseq found up again, by the accession with its version: where that is the query's Seq-loc
+    /// id, which was found as the earlier query, it finds that one. Where the Seq-loc id is another
+    /// (a GI, by which the query repeats the earlier one), nothing resolved the accession: SAM finds
+    /// the query's own Bioseq and writes its length. The organism report leaves a query out.
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,
@@ -2483,9 +2498,12 @@ impl SpanHolders {
         let earlier = joined.queries[at.ok()?].1;
         let record = |holder| holder_record(holder, self.first, record, skipped);
         let (query, first) = (record(holder)?, record(earlier)?);
+        let own = query.own_ids()?;
+        let named = super::db_subject::forced_accession(&own.best, &own.ids);
         let alike = accessions_of(query) == accessions_of(first)
             && !joined.ids_beside_sam
-            && joined.shown_beside_sam.within(query.own_like(first));
+            && joined.shown_beside_sam.within(query.own_like(first))
+            && (!joined.sam || *named == own.best);
         alike.then_some(earlier)
     }
 
@@ -5315,6 +5333,9 @@ pub(crate) fn check(
     // (`common::database::refuse_id_of_a_query`).
     let seq_align = seq_align_find(seen, scopes, (query, keys, finds), (run, alone), one_batch);
     let Some((found, span, batch)) = seq_align else {
+        if keys.versionless && matches!(named, Named::Database(_)) {
+            seen.loaded.insert(ordinal);
+        }
         return check_display_find(
             seen,
             (subject, named),

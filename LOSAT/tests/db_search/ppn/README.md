@@ -205,3 +205,11 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `founddustctl` with `lcl|z` as the first Seq-id. `foundname` (`qn_foundname.fna`) `lcl|z`, the third sequence's letters, then
   `ref|NP_000111.1|NMA` and `gb||KCNA|ref|NP_000111.1|NMB` without titles, and `ref|NP_000111.1|`, of other letters.
   `dustweaktwo` (`qn_dustweaktwo.fna`) `dustweak` with `ref|NP_000111.1|` before the first record's id.
+- Added 2026-12-29 (review RVS4): `repgi` (`qn_repgi.fna`), for the sequence `gb|KCW91004|` of `kb12c/kcn`,
+  `gi|5|gb|KCW91004.1|`, its bases 1-300, and `gi|5|gb|KCW91004.1|KCNA`, its bases 1-240. `foundload` (`qn_foundload.fna`)
+  `lcl|z` and `gb|KCW88888.1|`, both the first sequence of the database `found`, then the last two records of `founddust`;
+  `loadfound` (`qn_loadfound.fna`) with the first two the other way round. `subcount` (random letters, Python
+  `random.Random('ST3I subcount')`; `qn_subcount.fna`) `gb|KCW55555|`, 945 bases, `gb|KCW99999.2|KCNB` without a title, 405, the
+  first of the `-subject` records of `sn_subcount.fna`, `gb|KCW99999.2|`, 135 of its own, and `gb|KCW88888|`, 270; the other
+  record is `gb|KCW88888.1|KCNA` without a title, which shares 135 bases with query 2. `subcountlong` (`qn_subcountlong.fna`)
+  with 540 bases for the third query.

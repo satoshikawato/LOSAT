@@ -156,8 +156,8 @@ fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject, found: bool)
     }
 }
 
-/// `DustAsks::loaded` of the sequences `headers`: one that the reports of `seen` found as a query is
-/// not loaded.
+/// `DustAsks::loaded` of the reported sequences `headers`: the scope of a batch loads one where it
+/// holds no query of its Seq-align id (`FoundShown::has_loaded`), else looks that id up alone.
 pub(crate) fn give_loaded(
     headers: &Headers,
     seen: &crate::report::query_bioseq::FoundShown,
@@ -167,9 +167,12 @@ pub(crate) fn give_loaded(
         let Some(subject) = sequence_of(headers, ordinal) else {
             continue;
         };
-        let found = seen.finds(ordinal);
+        let loaded = seen.has_loaded(ordinal);
         for id in subject.deflines().iter().flat_map(|line| &line.ids) {
-            give(id, !found || id == subject.alignment_id());
+            give(
+                id,
+                loaded || id == subject.alignment_id() && seen.finds(ordinal),
+            );
         }
     }
 }
@@ -244,16 +247,15 @@ impl QueryScopes {
             return;
         }
         let records = || {
-            (asks.subjects.iter()).filter_map(|record| {
+            (asks.subjects.records.iter()).filter_map(|record| {
                 let ids = record.believed()?;
                 Some((&ids.ids[..], !super::dust_binds::is_untitled(record, ids)))
             })
         };
-        let both = crate::seqid::id_scope::MATCH_FORMS_ACCESSION;
         let of_records = (asks.id_scope)
             .is_some_and(|scope| scope.differs() || scope.binds_query(records()))
             || (asks.orders.iter()).any(|order| order.asks_every_record())
-                && self.subject_forms(asks) & both == both;
+                && asks.subjects.listed_by_others;
         let asks_synonyms = || {
             (asks.orders.iter()).any(|order| order.titles_queries().is_some())
                 || records().any(|(_, titled)| !titled)
@@ -288,7 +290,7 @@ impl QueryScopes {
                 .collect::<Vec<(AccessionKey, Vec<u8>)>>()
         };
         let own = match names.is_empty() {
-            true => own_links(asks.subjects, queries()),
+            true => own_links(asks.subjects.records, queries()),
             false => FxHashSet::default(),
         };
         let mut wanted: FxHashSet<AccessionKey> = FxHashSet::default();
@@ -355,7 +357,7 @@ impl QueryScopes {
             self.program == "BLASTN",
         );
         let mut form = Vec::new();
-        for (index, record) in (0u32..).zip(asks.subjects) {
+        for (index, record) in (0u32..).zip(asks.subjects.records) {
             let ids = record.believed().map_or(&[][..], |ids| &ids.ids);
             for id in ids {
                 if let Some(link) = link_hash(id, &mut form) {
@@ -382,14 +384,16 @@ impl QueryScopes {
     }
 
     /// The log of the scope of one batch exists, with what the sequences loaded for the batches
-    /// before made: their infos outlive the scope that loaded them.
+    /// before made: their infos outlive the scope that loaded them. Beside another format, the
+    /// archive of a database search, which loads none, does not tell alike what they made.
     pub(super) fn start_batch_log(&mut self, asks: &DustAsks<'_>) {
         let log = (self.adding.log).get_or_insert_with(Default::default);
         log.of_run(false, true, self.program == "BLASTN");
         log.begin_batch(1);
+        let alike = !asks.archive || asks.orders.len() < 2;
         (asks.loaded)(&mut |id, sure| {
-            if let Some(form) = form_of(id) {
-                match sure {
+            if let Some(form) = form_of(id).filter(|_| sure) {
+                match alike {
                     true => log.note_made(&form, 0),
                     false => log.may_be_made(&form),
                 }

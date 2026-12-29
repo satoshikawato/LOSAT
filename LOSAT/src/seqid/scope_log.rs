@@ -175,6 +175,8 @@ struct Peer {
     /// Whether NCBI makes a title of its source where a report writes one
     /// (`report::defline::bioseq_title_from_source`), for which it asks for the synonyms.
     untitled: bool,
+    /// The letters of a record that is no query ([`ScopeLog::note_letters`]).
+    letters: Option<usize>,
 }
 
 /// A handle that exists, of an accession that the log covers.
@@ -381,7 +383,22 @@ impl ScopeLog {
             looked_up: false,
             asked: false,
             untitled,
+            letters: None,
         });
+    }
+
+    /// The record `taken`, no query, has `letters` letters itself, whatever part of it a range
+    /// searches: a query whose Seq-id is resolved to it counts so many
+    /// (`query_batch::QueryScope::resolved_letters`).
+    pub(crate) fn note_letters(&mut self, taken: Taken, letters: usize) {
+        if let Some(&at) = self.at.get(&taken) {
+            self.peers[at].letters = Some(letters);
+        }
+    }
+
+    /// [`Self::note_letters`] of the record `taken`.
+    pub(crate) fn letters_of(&self, taken: Taken) -> Option<usize> {
+        self.peers[*self.at.get(&taken)?].letters
     }
 
     /// Adds the record `taken`, which is not at hand but for its handles `forms`: whether its
@@ -406,6 +423,7 @@ impl ScopeLog {
             looked_up: false,
             asked: false,
             untitled: false,
+            letters: None,
         });
         for id in forms.iter().filter_map(|form| AccessionForm::of(form)) {
             for form in [id.nameless(), id.versionless()].into_iter().flatten() {
@@ -835,6 +853,11 @@ impl ScopeLog {
             }
         }
         apart
+    }
+
+    /// Whether the log does not know of some handle to which record it is resolved.
+    pub(crate) fn is_unsure(&self) -> bool {
+        (self.resolved.values()).any(|held| held.answer == Answer::Untold)
     }
 
     /// What the handle `form` is resolved to.

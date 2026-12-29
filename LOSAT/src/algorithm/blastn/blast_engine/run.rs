@@ -9745,13 +9745,19 @@ fn add_batch_to_scopes<'a>(
 
 /// What the run's scopes ask of the loop (`query_batch::DustAsks`), whose `-subject` records or
 /// database are `source`, whose formats ask the scope as `orders` tells and `archive` tells whether
-/// one of them is the BLAST archive; `None` without `-parse_deflines`. `reads`: DUST's reading of a
+/// one of them is the BLAST archive, whose listing of the records is `listing`; `placements`: where
+/// `-subject_loc` cut them. `None` without `-parse_deflines`. The last: DUST's reading of a
 /// query's letters, that of the queries of the batches before, and the Seq-ids of the database
 /// sequences loaded for them.
 fn scope_asks<'r>(
     args: &'r BlastnArgs,
     source: SubjectSource<'r>,
-    (orders, archive): (&'r [crate::report::lookup_order::Lookups], bool),
+    (orders, archive, listing, placements): (
+        &'r [crate::report::lookup_order::Lookups],
+        bool,
+        &crate::report::db_subject::ArchiveListing,
+        &'r Placements,
+    ),
     (masks, earlier, loaded): (
         &'r dyn Fn(&[u8]) -> bool,
         &'r dyn Fn(
@@ -9761,6 +9767,7 @@ fn scope_asks<'r>(
         &'r dyn Fn(&mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)),
     ),
 ) -> Option<crate::blastinput::query_batch::DustAsks<'r>> {
+    use crate::blastinput::query_batch::ScopeSubjects;
     args.parse_deflines
         .then(|| crate::blastinput::query_batch::DustAsks {
             masks: args.dust.is_enabled().then_some(masks),
@@ -9769,8 +9776,13 @@ fn scope_asks<'r>(
             archive,
             earlier,
             subjects: match source {
-                SubjectSource::Prepared(prepared) => prepared.records,
-                SubjectSource::Database(_) => &[],
+                SubjectSource::Prepared(prepared) => ScopeSubjects {
+                    records: prepared.records,
+                    placements,
+                    stores: prepared.stores,
+                    listed_by_others: listing.finds_others(),
+                },
+                SubjectSource::Database(_) => ScopeSubjects::of(&[]),
             },
             id_scope: args.id_scope.as_deref(),
             orders,
@@ -11317,7 +11329,8 @@ fn run_in_pool(
         let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
             crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
         };
-        let scope = (&orders[..], outputs.writes_archive());
+        let placements = subject_ranges.placements;
+        let scope = (&orders[..], outputs.writes_archive(), &listing, placements);
         let dust = scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded));
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
         // `CFastaReader` writes its messages about a batch's queries (their lines and
@@ -12336,7 +12349,7 @@ fn run_in_pool(
         let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
             crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
         };
-        let scope = (&orders[..], outputs.writes_archive());
+        let scope = (&orders[..], outputs.writes_archive(), &listing, placements);
         asked_warnings = tell_batch_reports(
             (&args, source, &titles),
             query_scopes.as_mut(),

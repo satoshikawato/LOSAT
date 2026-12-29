@@ -7191,7 +7191,12 @@ impl ParsedSubject {
     /// (`seqid::relation::ReportedKeys` of the Seq-align id and the display id), made once.
     pub(crate) fn reported_keys(&self) -> &crate::seqid::relation::ReportedKeys {
         self.reported_keys.get_or_init(|| {
-            crate::seqid::relation::ReportedKeys::of(&self.alignment_id, self.display_id())
+            use crate::seqid::relation::{match_form, ReportedKeys, MATCH_FORM_VERSIONLESS};
+            let mut ids = self.deflines().iter().flat_map(|line| &line.ids);
+            ReportedKeys {
+                versionless: ids.any(|id| match_form(id) == MATCH_FORM_VERSIONLESS),
+                ..ReportedKeys::of(&self.alignment_id, self.display_id())
+            }
         })
     }
 
@@ -9288,6 +9293,8 @@ pub fn archive_listed(
         found.clear();
         for &key in &weak {
             let from = kinds.partition_point(|&(held, _)| held < key);
+            let mut holders = kinds[from..].iter().take_while(|&&(held, _)| held == key);
+            listing.finds_others |= holders.any(|&(_, held)| held != index);
             found.extend(
                 kinds[from..]
                     .iter()
@@ -9363,6 +9370,9 @@ pub enum ArchiveQueries<'q> {
 pub struct ArchiveListing {
     /// Each record listed in another's place, with that record, in ascending order.
     others: Vec<(usize, usize)>,
+    /// Whether a record's best id finds another record weakly, in whichever order they are read
+    /// ([`Self::finds_others`]).
+    finds_others: bool,
     /// The refusal of the records, where NCBI's choice is not sure (`archive_unsure`,
     /// `archive_refusal`).
     refusal: Option<Box<ListingRefusal>>,
@@ -9384,6 +9394,7 @@ impl ArchiveListing {
     pub fn own() -> &'static ArchiveListing {
         static OWN: ArchiveListing = ArchiveListing {
             others: Vec::new(),
+            finds_others: false,
             refusal: None,
         };
         &OWN
@@ -9421,6 +9432,13 @@ impl ArchiveListing {
     /// The records listed in another's place, each with that record, in ascending order.
     pub fn others(&self) -> &[(usize, usize)] {
         &self.others
+    }
+
+    /// Whether the archive's lookups resolve an id by which NCBI's scope may find several of the
+    /// records (`gb|X|` beside `gb|X.1|`): the query batches after it are read by what they found
+    /// (`query_batch::QueryScopes::open_log`).
+    pub(crate) fn finds_others(&self) -> bool {
+        self.finds_others
     }
 
     /// Whether the archive lists each record as itself, without a refusal (`own`'s answer).

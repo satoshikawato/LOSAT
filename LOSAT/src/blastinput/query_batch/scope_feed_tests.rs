@@ -1,13 +1,14 @@
 //! Tests of `query_batch::scope_feed`.
 
 use super::super::{
-    none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, ToldLines,
+    none_loaded, BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, ScopeSubjects,
+    ToldLines,
 };
 use super::Headers;
 use crate::algorithm::common::database::ReportedHeader;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::SequenceRange;
-use crate::report::db_subject::ParsedSubject;
+use crate::report::db_subject::{ArchiveListing, ArchiveQueries, ParsedSubject};
 use crate::report::lookup_order::{CallShape, Lookups};
 use crate::seqid::id_scope::IdScope;
 use std::sync::Arc;
@@ -132,13 +133,21 @@ fn read(run: &Run<'_>) -> Read {
             .map(|&at| EarlierQuery::of(&queries[at], masked))
             .collect()
     };
+    let listing = ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        archive == Some(true),
+        ArchiveQueries::Unknown,
+    );
     let asks = DustAsks {
         masks: if run.dust { Some(&masks) } else { None },
         masks_wait: true,
         requested: false,
         archive: false,
         earlier: &earlier,
-        subjects: if run.subject { &subjects[..] } else { &[] },
+        subjects: ScopeSubjects {
+            listed_by_others: listing.finds_others(),
+            ..ScopeSubjects::of(if run.subject { &subjects[..] } else { &[] })
+        },
         id_scope: run.subject.then_some(&id_scope),
         orders: &orders,
         loaded: &none_loaded,
@@ -692,6 +701,38 @@ fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
     assert_eq!(run(5, false, 1, &bare, &bare), repeats);
     let other = titled("gb|KCW99999.2|KCNB", 64, &[]);
     assert_eq!(run(6, true, 1, &masked, &other).1, Some(1));
+}
+
+// Review RVS4 C1: NCBI's reader counts a query by the letters of the record that its Seq-id is
+// resolved to, also in the batch of the first query that is that record. Here the title of the first
+// query's hit bound `gb|X.2|` to the untitled record, and the last query is read before or after the
+// title of the second record binds `gb|Y|` to it.
+#[test]
+fn a_query_counts_the_letters_of_the_record_that_its_id_is_resolved_to() {
+    let record = untitled("gb|KCW99999.2|KCNB", 60, &[0, 1]);
+    let other = untitled("gb|KCW88888.1|KCNA", 50, &[]);
+    let run = |length, batch_size| {
+        let queries = [
+            titled("gb|KCW55555|", 100, &[0]),
+            record.clone(),
+            titled("gb|KCW99999.2|", length, &[0]),
+            titled("gb|KCW88888|", 20, &[1]),
+        ];
+        let found = read(&Run {
+            outfmts: &[5],
+            subject: true,
+            dust: false,
+            batch_size,
+            range: None,
+            queries: &queries,
+            subjects: &[record.clone(), other.clone()],
+        });
+        (found.queries, found.refused.map(|(batch, _)| batch))
+    };
+    // 60 letters and 60, not 20: the batch ends before the last query.
+    assert_eq!(run(20, 100), (vec![0, 1, 1, 3], Some(3..4)));
+    // 60 and 60, not 90: it holds the last query, which is itself.
+    assert_eq!(run(90, 150), (vec![0, 1, 1, 3], None));
 }
 
 /// `read` of a database run in outfmt 5 without DUST.

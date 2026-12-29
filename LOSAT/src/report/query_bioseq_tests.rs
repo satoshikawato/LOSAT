@@ -10992,7 +10992,8 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::blastinput::query_batch::{
-        BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, SubjectFinds,
+        BatchCount, DustAsks, EarlierQuery, QueryScopeSpan, QueryScopes, ScopeSubjects,
+        SubjectFinds,
     };
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
@@ -11028,7 +11029,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
             requested: false,
             archive: false,
             earlier: &earlier,
-            subjects: &subjects,
+            subjects: ScopeSubjects::of(&subjects),
             id_scope: None,
             orders: &[],
             loaded: &crate::blastinput::query_batch::none_loaded,

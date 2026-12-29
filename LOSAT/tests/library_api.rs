@@ -8719,8 +8719,8 @@ impl MessageCase<'_> {
         outcome
     }
 
-    /// The batches' messages, one batch after the other, against `whole`'s, and how many batches
-    /// there are.
+    /// The batches' messages and diagnostics, one batch after the other, against those of `whole`
+    /// (its first format a tabular one), and how many batches there are.
     fn check_batches(&self, whole: &Outcome) -> usize {
         let context = format!("{} {:?}", self.program, self.options);
         let search = validate(self.program, self.options).unwrap();
@@ -8732,7 +8732,7 @@ impl MessageCase<'_> {
             Some(database) => Inputs::database(&queries, database),
             None => Inputs::new(&queries, &subjects),
         };
-        let mut messages = Vec::new();
+        let (mut messages, mut diagnostics) = (Vec::new(), Vec::new());
         let mut count = 0;
         for batch in run_batches(&search, inputs).unwrap() {
             let batch = batch.unwrap();
@@ -8741,9 +8741,15 @@ impl MessageCase<'_> {
                 assert_eq!(batch.messages_of(&query), of_whole, "{context}");
             }
             messages.extend(batch.query_messages);
+            diagnostics.extend(batch.diagnostics);
             count += 1;
         }
         assert_eq!(messages, whole.query_messages, "{context}: the batches");
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            String::from_utf8_lossy(&whole.diagnostics),
+            "{context}: the batches' diagnostics"
+        );
         count
     }
 }
@@ -8911,12 +8917,12 @@ fn a_database_emptied_by_an_id_list_gives_each_query_a_message() {
     std::fs::write(&list, "zz\n").unwrap();
     let options = ["-seqidlist", list.to_str().unwrap()];
     for (program, db) in [
-        (Program::Blastn, "seqdb/db/nucl_v5"),
-        (Program::Blastp, "seqdb/db/prot_v5"),
-        (Program::Blastx, "seqdb/db/prot_v5"),
-        (Program::Psiblast, "seqdb/db/prot_v5"),
-        (Program::Tblastn, "seqdb/db/nucl_v5"),
-        (Program::Tblastx, "seqdb/db/nucl_v5"),
+        (Program::Blastn, "db_search/bptg/na"),
+        (Program::Blastp, "db_search/taxfilter/tfp"),
+        (Program::Blastx, "db_search/taxfilter/tfp"),
+        (Program::Psiblast, "db_search/taxfilter/tfp"),
+        (Program::Tblastn, "db_search/bptg/na"),
+        (Program::Tblastx, "db_search/bptg/na"),
     ] {
         let letters = letters_of(program, Role::Query);
         let query = format!(">r0 a\n{letters}\n>r1 b\n{letters}\n");
@@ -9039,15 +9045,30 @@ fn each_round_of_psiblast_has_the_messages_of_its_query() {
         labels: &["Query_1 r0 a", "Query_2 r1 b"],
     };
     let outcome = case.check(&[&["6"], &["0"], &["0", "6"]], false);
-    let rounds: Vec<(usize, u32)> = outcome
-        .query_messages
-        .iter()
-        .map(|message| (message.q_idx, message.round))
-        .collect();
-    let searched = outcome.rounds[0].stats.len() as u32;
-    assert!(searched > 1, "rounds of the first query");
-    let expected: Vec<(usize, u32)> = (1..=searched).map(|round| (0, round)).collect();
-    assert_eq!(rounds, expected);
+    // The places of the messages that hold `words`.
+    let places = |words: &str| -> Vec<(usize, u32)> {
+        let of_words = outcome
+            .query_messages
+            .iter()
+            .filter(|message| message.text.contains(words));
+        of_words
+            .map(|message| (message.q_idx, message.round))
+            .collect()
+    };
+    let rounds = |query: usize, first: u32| {
+        let last = outcome.rounds[query].stats.len() as u32;
+        (first..=last).map(move |round| (query, round))
+    };
+    assert!(rounds(0, 2).count() > 0, "rounds of the first query");
+    assert_eq!(
+        places("One or more O characters"),
+        rounds(0, 1).collect::<Vec<_>>()
+    );
+    // A later round searches with a PSSM, whose set-up has a message for each query.
+    assert_eq!(
+        places("not supported with PSSMs"),
+        rounds(0, 2).chain(rounds(1, 2)).collect::<Vec<_>>()
+    );
     case.check_batches(&outcome);
 }
 
@@ -9088,7 +9109,8 @@ fn a_phi_pattern_query_has_the_messages_of_its_report() {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
 /// `-parse_deflines` queries of one id: the second is read past the first's end, which its messages
-/// tell, IDENTITY's between two of them (`parse_deflines_subject.rs` has NCBI's text).
+/// tell, IDENTITY's between two of them (`parse_deflines_subject.rs` has NCBI's text). BLASTN's
+/// search of such a query ends with NCBI's engine error instead.
 #[test]
 fn a_query_of_an_earlier_querys_id_has_the_messages_of_its_read() {
     for (program, options, count) in [
@@ -9105,7 +9127,6 @@ fn a_query_of_an_earlier_querys_id_has_the_messages_of_its_read() {
         ),
         (Program::Blastx, &["-parse_deflines"], 1),
         (Program::Tblastx, &["-parse_deflines"], 1),
-        (Program::Blastn, &["-parse_deflines"], 1),
     ] {
         let letters = letters_of(program, Role::Query);
         let query = format!(">q1 a\n{letters}\n>q1 b\n{letters}{letters}\n");

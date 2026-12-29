@@ -3091,8 +3091,10 @@ fn search(
     // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
     // that every query batch reuses: the first batch resets the mode and warns its queries, and
     // the later batches start in mode 0 without the warning. These are the searched queries of
-    // the reader's first batch (a repeat counts its earlier record's letters).
-    let identity_warned = batches.identity_warned(identity_cbs_reset);
+    // the reader's first batch (a repeat counts its earlier record's letters); a call of
+    // `api::run_batches` for a later batch has none.
+    let first_call = args.first_query_ordinal == 0;
+    let identity_warned = batches.identity_warned(identity_cbs_reset && first_call);
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.

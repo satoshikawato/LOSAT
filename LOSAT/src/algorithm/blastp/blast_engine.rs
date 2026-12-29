@@ -8394,8 +8394,10 @@ fn search_after_formatter(
     // IDENTITY's reset of the composition mode (`ResolvedBlastpArgs::identity_cbs_reset`) writes
     // through the options memento into the options that every query batch reuses: the first
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
-    // the warning. These are the searched queries of the first batch.
-    let identity_warned = batches.identity_warned(args.identity_cbs_reset);
+    // the warning. These are the searched queries of the first batch; a call of `api::run_batches`
+    // for a later batch has none.
+    let first_call = args.first_query_ordinal == 0;
+    let identity_warned = batches.identity_warned(args.identity_cbs_reset && first_call);
     // When a single letter-window of a compressed table absorbs all queries during in-build
     // block closing (case 3a), Block 0's already-built lookup moves here so the single-call
     // search below uses it without rebuilding.

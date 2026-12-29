@@ -7,3 +7,6 @@
   statistics, and a message that says why) from one searched without a hit, and need not read the
   text of `diagnostics`, which stays as it was. A call that fails gives the messages that came before
   the error (`Failed::query_messages`, `Batches::failed_query_messages`).
+- Library: `run_batches` with `-matrix IDENTITY` (blastp, tblastn) warns the queries of the first
+  batch only, as the command line does, that the composition-based statistics are off (before: the
+  queries of every batch).

@@ -333,8 +333,9 @@ fn the_queries_of_blastps_later_blocks_are_counted_from_the_first_query() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-285
-/// psiblast's rounds: a query with messages has them in each round, as its warnings. A search of
-/// one round (`-num_iterations 1`) has no `round_begin`.
+/// psiblast's rounds: a query with messages has them in each round, as its warnings, and from the
+/// second round on every query has those of its PSSM's set-up (NCBI BLAST+ 2.17.0, probe of
+/// 2026-12-30). A search of one round (`-num_iterations 1`) has no `round_begin`.
 #[test]
 fn psiblast_gives_a_querys_messages_in_each_round() {
     let first = drawn_protein(3, 200);
@@ -357,7 +358,7 @@ fn psiblast_gives_a_querys_messages_in_each_round() {
     );
     for (rounds, expected) in [
         ("1", &[(0, 0), (2, 0)][..]),
-        ("2", &[(0, 1), (0, 2), (2, 1), (2, 2)]),
+        ("2", &[(0, 1), (0, 2), (1, 2), (2, 1), (2, 2)]),
     ] {
         let argv = [
             "losat",

@@ -3411,6 +3411,22 @@ impl PrefetchFormat {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+    /// The view `seen` of a database search's finds as the format's own run reads them at a batch's
+    /// prefetch and at the reads of its reports one by one: outfmt 5's formatter keeps its scope,
+    /// and so the queries of the batches before, for the run; every other format's holds one
+    /// batch's. The one choice of that scope for the texts of a call's first format, and of a later
+    /// one that prefetches where the first does not, in BLASTN and TBLASTX.
+    pub(crate) fn finds_in(
+        self,
+        seen: crate::report::query_bioseq::FoundFrom<'_>,
+    ) -> crate::report::query_bioseq::FoundFrom<'_> {
+        let xml = self.outfmt == crate::blastinput::app::output_format::XML;
+        seen.in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+            false, xml,
+        ))
+    }
+
     /// The format's number (`PrefetchFormat::of`).
     pub(crate) fn outfmt(self) -> i32 {
         self.outfmt

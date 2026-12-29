@@ -130,13 +130,9 @@ impl AnswerBatch<'_> {
             return Ok(posts);
         }
         let own = std::slice::from_ref(format);
-        // The finds of the scope that the format's run keeps.
-        let xml = matches!(format, BlastnOutputFormat::Xml);
-        let all_seen = (self.seen).in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
-            false, xml,
-        ));
         let gapped = !self.args.ungapped;
         let prefetch_format = format.prefetch_format();
+        let all_seen = prefetch_format.finds_in(self.seen);
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         // The batch's finds, numbered as `hit_lists`.

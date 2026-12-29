@@ -11659,9 +11659,12 @@ fn run_in_pool(
                     .formats
                     .first()
                     .and_then(crate::api::local_blast::FormatOutput::report_format);
+                let format = database::prefetch_format(&output_formats);
+                // The finds of the first format's run, whose texts these are.
+                let finds = |first| format.finds_in(query_bioseqs.numbered_from(first));
                 let fetches = database::QueryFetches::of(
                     (database, &titles),
-                    (&run_loads, query_bioseqs.numbered_from(0)),
+                    (&run_loads, finds(0)),
                     first_report,
                     (
                         rows,
@@ -11695,13 +11698,12 @@ fn run_in_pool(
                 // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts, then
                 // the texts of the reads of the loads that it did not make (review 1 of line DBID
                 // pf7, H1).
-                let format = database::prefetch_format(&output_formats);
                 // The batch's queries are the run's from `start` (its finds,
                 // `PrefetchQueries::finding` below).
                 let read = database::batches_prefetch(
                     format,
                     (&batch_hit_lists, Some(&titles)),
-                    (0, query_bioseqs.numbered_from(start)),
+                    (0, finds(start)),
                     &[],
                     !args.ungapped,
                 )
@@ -11714,7 +11716,7 @@ fn run_in_pool(
                 .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(
                     &output_formats,
                 ))
-                .finding(query_bioseqs.numbered_from(0), start..end);
+                .finding(finds(0), start..end);
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.
                 let prefetch =

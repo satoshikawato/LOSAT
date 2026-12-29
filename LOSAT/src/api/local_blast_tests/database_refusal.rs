@@ -12,7 +12,7 @@
 use super::blastp::{command_line_error, drawn_protein};
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
-    assert_receivers_as_alone, search_refusing, temp_path, TempFasta,
+    assert_receivers_as_alone, call_with_receivers_as_alone, search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -1589,7 +1589,9 @@ fn a_taxids_names_beside_outfmt_5_are_the_sequences() {
 // Outfmt 5 after outfmt 8, which prefetches nothing: the prefetch of its own run loads no sequence
 // that its scope, which keeps the first batch's query, finds weakly by the id (`gb|AF123456|` and
 // the query `gb|AF123456.1|`), so its receiver holds no offset error of the taxonomy database;
-// outfmt 6's scope holds the second batch alone, whose prefetch loads the sequence.
+// outfmt 6's scope holds the second batch alone, whose prefetch loads the sequence. The same in the
+// prefetch of the call's first format, before outfmt 8 (review RVG F4: BLASTN's and TBLASTX's read
+// one batch's scope for outfmt 5).
 #[test]
 fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly() {
     let test = "a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly";
@@ -1600,7 +1602,12 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
     if !lib_child_support::in_child(module_path!(), test, &environment) {
         return;
     }
-    for program in ["blastp", "blastn"] {
+    let offsets = |posts: &[u8]| {
+        String::from_utf8_lossy(posts)
+            .matches("Offset error at end of taxdb file")
+            .count()
+    };
+    for program in ["blastp", "blastn", "tblastx"] {
         let whole = drawn(program != "blastp", 11);
         let queries = [
             ("gb|AF123456.1| earlier", whole.clone()),
@@ -1612,13 +1619,17 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
             for (outfmt, errors) in [("5", 0), ("6", 1)] {
                 let (refused, later) = assert_receivers_as_alone(argv, &["8", outfmt]);
                 assert_eq!(refused, [None, None], "{program}, outfmt {outfmt}");
-                let later = String::from_utf8_lossy(&later[1]);
-                let found = later.matches("Offset error at end of taxdb file").count();
-                assert_eq!(found, errors, "{program}, outfmt {outfmt}: {later}");
-            }
-            // The call's own prefetch, of outfmt 5 before outfmt 8.
-            if program == "blastp" {
-                assert_receivers_as_alone(argv, &["5", "8"]);
+                let what = String::from_utf8_lossy(&later[1]);
+                assert_eq!(offsets(&later[1]), errors, "{program}, {outfmt}: {what}");
+                let (called, _) =
+                    call_with_receivers_as_alone(argv, &[(outfmt, false), ("8", true)]);
+                assert_eq!(called.refused, [None, None], "{program}, {outfmt} first");
+                let what = String::from_utf8_lossy(&called.posts);
+                assert_eq!(
+                    offsets(&called.posts),
+                    errors,
+                    "{program}, {outfmt} first: {what}"
+                );
             }
         });
     }
@@ -1921,7 +1932,8 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
 // Seq-align's id, the scores, the length and the letters, which both records have). One search
 // writes the call of two of them, and TBLASTX's tables alone, which LOSAT refused; the two queries
 // have the same letters, so the same rows. Beside outfmt 5, and where a field shows the other
-// record (`stitle`: `nine`; `sallseqid`) or in outfmt 0, each format is its command line's. `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
+// record (`stitle`: `nine`; `sallseqid`) or in outfmt 0, each format is its command line's.
+// `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
 // (`-taxids`) changes no byte of NCBI's rows (review RVR3FQ N2, `pf.py` and `list18.py` of
 // `h/lead140/R3FQ/pr`), so its calls of two formats, of one walk, write those without it. A table
 // alone that is written batch by batch (BLASTN's, TBLASTX's `6` and `7`) is refused there: the

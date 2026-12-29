@@ -812,13 +812,14 @@ pub(crate) fn batch_prefetch(
 /// LOSAT's refusal of the query batch whose reported hits are `ordered` where the prefetch of a
 /// later format of the call's `formats` (`shared::FormatBatches::later_prefetch`: outfmt 6 after
 /// 8), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`, stops that format's run alone
-/// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`).
-pub(crate) fn refuse_later_stop(
+/// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`). `queries` gives
+/// the batch's queries as that format's run finds them (`shared::PrefetchFormat::finds_in`).
+pub(crate) fn refuse_later_stop<'q>(
     database: &TblastxDatabase,
     (formats, limit): (&[crate::api::local_blast::FormatOutput<'_>], Option<i32>),
     ordered: &[TblastxHsp],
     titles: &DatabaseTitles,
-    queries: &shared::PrefetchQueries<'_>,
+    queries: &dyn Fn(shared::PrefetchFormat) -> shared::PrefetchQueries<'q>,
 ) -> Result<()> {
     let prefetches = formats
         .iter()
@@ -827,7 +828,11 @@ pub(crate) fn refuse_later_stop(
         return Ok(());
     };
     if !later.runs_at(limit, seq_aligns_of(ordered))
-        || !shared::batch_stops(&database.db, prefetch_subjects(ordered, titles), queries)
+        || !shared::batch_stops(
+            &database.db,
+            prefetch_subjects(ordered, titles),
+            &queries(later),
+        )
     {
         return Ok(());
     }

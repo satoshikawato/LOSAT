@@ -1559,7 +1559,8 @@ impl<'a> FoundFrom<'a> {
     /// This view as the one walk of a call's loads reads it, whose formats answer `after` to a
     /// throw: by the run's scope where outfmt 5 alone reads the subjects (also after outfmt 8 or
     /// 11), else by one batch's, as the formats beside outfmt 5 read them (`scopes_apart`,
-    /// `common::database::FormatBatches::scopes_apart`): a sequence that only outfmt 5's scope
+    /// `common::database::FormatBatches::scopes_apart`; also where `after` is a refusal, of formats
+    /// that the call's other searches by hit list size write): a sequence that only outfmt 5's scope
     /// finds as a query is loaded and checked as those formats show it.
     pub(crate) fn in_loads_scope(
         self,

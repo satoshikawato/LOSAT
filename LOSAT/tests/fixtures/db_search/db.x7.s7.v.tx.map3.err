@@ -1,0 +1,1 @@
+Warning: (1202.17) [tblastx] CScope::GetSynonyms: Bioseq[gb|AAA00001.1|]: id gb|AAA00001| is resolved to another Bioseq[gb|AAA00001|]

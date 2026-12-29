@@ -4398,6 +4398,16 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   of BLAST XML and JSON, and NCBI's scope finds the query for the one record with the query's Seq-id. That record's
   alignments show the query's letters, the other's its own, also where the record found is the second of the `Hit`
   (`v_ns1r.fa`): BLASTN and TBLASTX, `db.x7.s7.v.*.nqg.f5`, `.nqg.f15`, `.nqgr.f5`, `.pdb.f5`.
+- `v_map_*` (rows `db.x7.s7.v.*.map*`, line DBID item s7v, #2247): the runs in which a report makes a title for the
+  untitled `gb|AAA00001.1|`, after which NCBI's scope gives that record for the id `gb|AAA00001|`. `v_map_s.fa`
+  (`gb|AAA00001| part A`, 300 letters; the untitled `gb|AAA00001.1|`, 400 other letters; two titled records like the
+  first) and `v_map_q.fa` (the first query hits only the untitled record, so that with `BATCH_SIZE=1` a later batch
+  shows it in the other's place); `v_map_ns.fa` / `v_map_nq.fa` are their nucleotide forms (the queries with one on
+  the minus strand), `v_map_bq.fa` the queries of BLASTX, `v_map_tsp.fa` / `v_map_tsm.fa` TBLASTN's records
+  back-translated on the plus and minus strands and `v_map_tq.fa` its queries. `v_map_pq.fa` (queries `gb|AAA00001| t`
+  and the untitled `gb|AAA00001.1|`) against `v_map_pqs.fa`, and `v_map_vq.fa` (queries `gb|AAA00001| t`, `lcl|q2 t`)
+  against `v_map_vqs.fa` (subjects `gb|AAA00001.1|` without a title, `lcl|b tB`): a query is the record whose id the
+  made title takes (`db.x7.s7.v.bp.map5`, `.map6`). Probes in `blastdb-ids-20261021/R/ad158/s7v/f15/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

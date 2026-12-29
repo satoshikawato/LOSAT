@@ -369,11 +369,16 @@ pub struct QueryInput {
 impl QueryInput {
     /// Every record searched whole (no `-query_loc`).
     pub fn whole<R: InputRecord>(records: &[R]) -> Self {
+        Self::whole_of(records.iter().map(|record| record.seq().len()).collect())
+    }
+
+    /// `whole` of records with the lengths `input_lengths`, whose letters are held elsewhere.
+    pub(crate) fn whole_of(input_lengths: Vec<usize>) -> Self {
         Self {
             placements: Placements::default(),
-            ordinals: (0..records.len()).collect(),
-            input_lengths: records.iter().map(|record| record.seq().len()).collect(),
-            skipped: vec![false; records.len()],
+            ordinals: (0..input_lengths.len()).collect(),
+            skipped: vec![false; input_lengths.len()],
+            input_lengths,
             range_length: None,
         }
     }

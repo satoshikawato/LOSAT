@@ -21,6 +21,7 @@ pub(crate) use run::repeat_search_hits;
 pub use run::run;
 pub use run::run_local;
 pub use run::run_local_database;
+pub(crate) use run::run_local_letters;
 pub(crate) use run::QueryBatchSizes;
 // The MegaBLAST index files that the search's loader reads (`report::log_inputs`, line WQA D26).
 pub(crate) use run::{index_volume_names, old_style_names, volume_super_header};

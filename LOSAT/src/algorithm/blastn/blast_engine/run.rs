@@ -4,6 +4,7 @@
 //! search process.
 
 use crate::api::local_blast::{FormatOutput, FormatProbe, OutputSink, ReportOutputs};
+use crate::api::packed::PackedSides;
 use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
@@ -7448,7 +7449,7 @@ struct ReadQueries {
     /// its summary line (`x_query_stream::Store`'s `Drop`, with LOSAT_X_STATS).
     stream: x_query_stream::Store,
     /// EXPERIMENT (LOSAT_X_BNQPACK): the store that the batch loop takes the records out of.
-    taken: Option<x_query_drop::Store>,
+    taken: Option<x_query_drop::Store<'static>>,
 }
 
 impl ReadQueries {
@@ -7734,10 +7735,30 @@ fn process_options(args: &mut BlastnArgs, outputs: &mut ReportOutputs<'_>) -> Re
 /// (`ReaderConfig::with_defline(true)`). Records without a kept defline get `>` and their
 /// title, which differs from NCBI for a defline with extra spaces or control bytes.
 pub fn run_local(
+    args: BlastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    subject_records: &[FastaRecord],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_letters(
+        args,
+        query_records,
+        query_end,
+        subject_records,
+        None,
+        outputs,
+    )
+}
+
+/// `run_local` of records whose letters are in `packed` (`api::packed`: the `sequence` of every
+/// record is then empty), or in the records (`None`).
+pub(crate) fn run_local_letters(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     subject_records: &[FastaRecord],
+    packed: Option<PackedSides<'_>>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -7774,7 +7795,16 @@ pub fn run_local(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
+        |args, outputs| {
+            run_local_formats(
+                args,
+                query_records,
+                query_end,
+                subject_records,
+                packed,
+                outputs,
+            )
+        },
     )
 }
 
@@ -7783,6 +7813,7 @@ fn run_local_formats(
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     subject_records: &[FastaRecord],
+    packed: Option<PackedSides<'_>>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // `run_local` searches subject records (the library, `api::run`; the WebAssembly adapter,
@@ -7855,9 +7886,17 @@ fn run_local_formats(
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
     let setting = args.taxdb_setting.take();
     subject_taxonomy(&mut args, setting.as_ref(), &output_formats);
+    let taken = packed.map(|packed| {
+        let id_prefix = ReaderConfig::query("BLASTN", false, true).id_prefix;
+        x_query_drop::Store::of_set(query_records, packed.query, id_prefix)
+    });
+    let queries = match &taken {
+        Some(store) => SearchQueries::Taken(store),
+        None => SearchQueries::Records(query_records),
+    };
     search(
         args,
-        SearchQueries::Records(query_records),
+        queries,
         query_end.reading(),
         Ranges {
             query: query_range,
@@ -7866,7 +7905,10 @@ fn run_local_formats(
                 records: ranged_subjects.is_some().then_some(subject_records),
             },
         },
-        Subjects::Records(SubjectLetters::new(searched_subjects, None)),
+        Subjects::Records(SubjectLetters::new(
+            searched_subjects,
+            packed.map(|packed| packed.subject),
+        )),
         outputs,
         output_formats,
         None,
@@ -8157,7 +8199,7 @@ enum SearchQueries<'a> {
     Streamed(&'a x_query_stream::Store),
     /// EXPERIMENT (LOSAT_X_BNQPACK): records read before the search that the batch loop takes out
     /// of their store (`x_query_drop.rs`).
-    Taken(&'a x_query_drop::Store),
+    Taken(&'a x_query_drop::Store<'a>),
 }
 
 /// The search of the records handed in by a caller of `run_local`, `run_local_formats` and
@@ -8180,7 +8222,11 @@ fn search(
     // reader (`fasta_reader`; `run_local`'s callers read them so). The CLI has already
     // reported an empty query file (`search_cli`); the records of the other callers get NCBI's
     // warning for an input without records.
-    if search_records(queries).is_empty() && matches!(reading, QueryReading::Records) {
+    let no_records = match queries {
+        SearchQueries::Taken(store) => store.lengths().is_empty(),
+        _ => search_records(queries).is_empty(),
+    };
+    if no_records && matches!(reading, QueryReading::Records) {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
         )?;

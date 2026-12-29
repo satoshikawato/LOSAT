@@ -19,9 +19,9 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
+    run_local_blastp, run_local_blastx, run_local_database_blastn, run_local_database_blastp,
+    run_local_database_blastx, run_local_database_tblastn, run_local_database_tblastx,
+    run_local_letters_blastn, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
     FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence, PostsFirst, ReportOutputs,
     ReportedSubject,
 };
@@ -1000,7 +1000,7 @@ fn run_local_entry(
                 let settings = start.settings();
                 args.resolve_repeat_filter(&settings);
             }
-            run_local_blastn(args, query, end, subject, outputs)
+            run_local_letters_blastn(args, query, end, subject, inputs.packed, outputs)
         }
         Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, outputs),
         Commands::Blastx(args) => run_local_blastx(args, query, end, subject, outputs),

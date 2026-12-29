@@ -131,7 +131,7 @@ impl RecordFiles {
 /// application's settings give them (`data_loaders`, `ApplicationSettings::data_loaders`).
 /// `files` is what the search writes of the records ([`RecordFiles`]), or `None` where its
 /// formats are not known yet (`read_inputs`).
-fn reader_config(
+pub(super) fn reader_config(
     program: Program,
     role: Role,
     files: Option<RecordFiles>,
@@ -922,6 +922,9 @@ pub struct Inputs<'a> {
     pub(crate) query_read: Option<&'a ReadOptions>,
     /// The options of the reading of the subject records, as `query_read`.
     pub(crate) subject_read: Option<&'a ReadOptions>,
+    /// The packed letters of the query and subject records, whose `sequence` is then empty
+    /// (`super::packed`); none for records that hold their letters.
+    pub(crate) packed: Option<super::packed::PackedSides<'a>>,
 }
 
 impl<'a> Inputs<'a> {
@@ -965,6 +968,7 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
         }
     }
 
@@ -989,6 +993,7 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
         }
     }
 
@@ -1061,6 +1066,7 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
         }
     }
 

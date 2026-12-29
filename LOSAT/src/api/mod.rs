@@ -199,6 +199,9 @@ mod describe;
 pub(crate) mod error;
 mod id;
 pub(crate) mod input;
+// A prototype for a measurement (`packed.rs`), outside the public API.
+#[doc(hidden)]
+pub mod packed;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.

@@ -1016,7 +1016,7 @@ pub(super) enum Queries<'a> {
     Streamed(&'a Store),
     /// EXPERIMENT (LOSAT_X_BNQPACK): the records read before the search, which the loop takes out
     /// batch by batch (`x_query_drop.rs`).
-    Taken(&'a super::x_query_drop::Store),
+    Taken(&'a super::x_query_drop::Store<'a>),
 }
 
 /// The records of one batch of the loop: its input records (skipped ones included) and its

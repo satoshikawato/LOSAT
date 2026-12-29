@@ -111,6 +111,7 @@ use crate::blastinput::fasta_reader::{
 };
 use crate::blastinput::seq_range::QueryInput;
 use crate::sequence::packed_letters::{unpack_from, PackedAt, PackedLetters};
+use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
 /// No NCBI counterpart: LOSAT_X_BNQPACK (read once).
@@ -165,13 +166,16 @@ impl Rule<'_> {
 
 /// The query records read before a search, which the batch loop takes out batch by batch, in
 /// order (`x_query_stream::Queries::Taken`).
-pub(super) struct Store {
+pub(super) struct Store<'s> {
     /// The records the loop has not taken, the packed letters of those packed, and how many
     /// records the loop has taken.
     left: Mutex<Left>,
     /// EXPERIMENT (LOSAT_X_BNQPARTS): the records held in parts (`Store::from_parts`; `left` is then
     /// empty).
     parts: Option<Mutex<PartsLeft>>,
+    /// The caller's packed records, which the store borrows (`Store::of_set`; `left` is then
+    /// empty).
+    set: Option<PackedSet<'s>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
     /// Line RG-KB item 7d: under `-parse_deflines`, the earlier records of repeated ids that a
@@ -191,11 +195,59 @@ struct PartsLeft {
     in_parts: bool,
 }
 
+/// The packed records of a library caller (`api::packed`), one packed sequence per record, whose
+/// `sequence` is empty. A search reads them and changes nothing, so one set serves several
+/// searches, and both roles of a search.
+#[derive(Clone, Copy)]
+struct PackedSet<'s> {
+    records: &'s [FastaRecord],
+    letters: &'s [PackedNucleotide],
+    /// The prefix of a query's local ID (`ReaderConfig::id_prefix`).
+    id_prefix: &'static str,
+}
+
+impl PackedSet<'_> {
+    /// The records `range` with their letters, as the query reader gives them. The local ID is
+    /// made here because the set may hold the IDs of the subject reader.
+    fn records(&self, range: std::ops::Range<usize>, pool: &SearchPool<'_>) -> Vec<FastaRecord> {
+        let mut batch: Vec<FastaRecord> = self.records[range.clone()]
+            .iter()
+            .zip(range.clone())
+            .map(|(record, ordinal)| FastaRecord {
+                local_id: format!("{}{}", self.id_prefix, ordinal + 1),
+                title: record.title.clone(),
+                sequence: Vec::new(),
+                warnings: record.warnings.clone(),
+                source: record.source.clone(),
+            })
+            .collect();
+        let stores = self.letters[range].iter().map(Some).collect();
+        unpack(
+            &mut batch,
+            stores,
+            |store, letters| store.ascii_into(letters),
+            pool,
+        );
+        batch
+    }
+}
+
 struct Left {
     records: std::vec::IntoIter<FastaRecord>,
     /// The packed letters of the records not taken, with their positions among all records.
     packed: std::collections::VecDeque<(usize, Arc<PackedLetters>)>,
     taken: usize,
+}
+
+impl Left {
+    /// No record: the store holds its records in another form (`Store::parts`, `Store::set`).
+    fn nothing() -> Self {
+        Left {
+            records: Vec::new().into_iter(),
+            packed: Default::default(),
+            taken: 0,
+        }
+    }
 }
 
 /// The letters of a batch's records for the readers that set the batch up
@@ -227,7 +279,7 @@ impl QueryLetters for Letters<'_> {
     }
 }
 
-impl Store {
+impl<'s> Store<'s> {
     /// The store of `records`, and of the letters of those packed as they were read (`packed`:
     /// their positions among the records, in order, and their letters; empty when none was).
     pub(super) fn new(records: Vec<FastaRecord>, packed: Vec<(usize, PackedLetters)>) -> Self {
@@ -260,6 +312,33 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
+            set: None,
+            earlier: None,
+        }
+    }
+
+    /// The store of a library caller's packed records: `letters` holds the letters of each of
+    /// `records`, and `id_prefix` is the query reader's (`ReaderConfig::id_prefix`). The store
+    /// borrows them, and `take` makes each batch's records from them.
+    pub(super) fn of_set(
+        records: &'s [FastaRecord],
+        letters: &'s [PackedNucleotide],
+        id_prefix: &'static str,
+    ) -> Self {
+        assert_eq!(
+            records.len(),
+            letters.len(),
+            "one packed sequence per record"
+        );
+        Self {
+            query_input: QueryInput::whole_of(letters.iter().map(PackedNucleotide::len).collect()),
+            left: Mutex::new(Left::nothing()),
+            parts: None,
+            set: Some(PackedSet {
+                records,
+                letters,
+                id_prefix,
+            }),
             earlier: None,
         }
     }
@@ -297,18 +376,8 @@ impl Store {
             })
             .collect();
         Self {
-            query_input: QueryInput {
-                placements: Default::default(),
-                ordinals: (0..count).collect(),
-                input_lengths,
-                skipped: vec![false; count],
-                range_length: None,
-            },
-            left: Mutex::new(Left {
-                records: Vec::new().into_iter(),
-                packed: Default::default(),
-                taken: 0,
-            }),
+            query_input: QueryInput::whole_of(input_lengths),
+            left: Mutex::new(Left::nothing()),
             parts: Some(Mutex::new(PartsLeft {
                 parts,
                 taken: 0,
@@ -316,6 +385,7 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
+            set: None,
             earlier: None,
         }
     }
@@ -402,6 +472,8 @@ impl Store {
         let batch = if let Some(parts) = &self.parts {
             let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
             parts.take(range.clone(), total, pool)?
+        } else if let Some(set) = &self.set {
+            set.records(range.clone(), pool)
         } else {
             let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
             let Left {
@@ -422,7 +494,12 @@ impl Store {
                 stores[index - range.start] = Some(store);
             }
             drop(left);
-            unpack(&mut batch, stores, pool);
+            unpack(
+                &mut batch,
+                stores,
+                |store, letters| store.unpack_into(letters),
+                pool,
+            );
             batch
         };
         // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
@@ -457,7 +534,11 @@ impl Store {
             return Ok(());
         }
         let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        for record in left.records.as_slice() {
+        let records = match &self.set {
+            Some(set) => set.records,
+            None => left.records.as_slice(),
+        };
+        for record in records {
             out.write_all(&record.warnings)?;
         }
         Ok(())
@@ -466,7 +547,7 @@ impl Store {
 
 // No NCBI counterpart: the summary line of LOSAT_X_BNQPARTS (with LOSAT_X_STATS); it prints
 // counters and changes no value NCBI computes.
-impl Drop for Store {
+impl Drop for Store<'_> {
     fn drop(&mut self) {
         let Some(parts) = &self.parts else {
             return;
@@ -860,10 +941,12 @@ fn read_parts_of<R: std::io::Read>(
 const PART_BYTES: usize = 1 << 20;
 
 /// No NCBI counterpart: the letters of a batch's packed records made again, by the search pool
-/// where it has two threads or more (each record by one thread).
-fn unpack(
+/// where it has two threads or more (each record by one thread). `into` writes the letters of a
+/// store.
+fn unpack<L: Send>(
     batch: &mut [FastaRecord],
-    stores: Vec<Option<Arc<PackedLetters>>>,
+    stores: Vec<Option<L>>,
+    into: impl Fn(&L, &mut Vec<u8>) + Sync,
     pool: &SearchPool<'_>,
 ) {
     if stores.is_empty() {
@@ -882,7 +965,7 @@ fn unpack(
                 .zip(stores.into_par_iter())
                 .for_each(|(record, store)| {
                     if let Some(store) = store {
-                        store.unpack_into(&mut record.sequence);
+                        into(&store, &mut record.sequence);
                     }
                 })
         });
@@ -892,7 +975,7 @@ fn unpack(
     let _ = pool;
     for (record, store) in batch.iter_mut().zip(stores) {
         if let Some(store) = store {
-            store.unpack_into(&mut record.sequence);
+            into(&store, &mut record.sequence);
         }
     }
     add_unpack_time(t0);

@@ -1475,9 +1475,27 @@ fn assert_beside_outfmt_5(argv: &[&str], others: &[(&str, &str)]) {
         for formats in [["5", other], [other, "5"]] {
             assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
         }
-        let report = search_refusing(argv, &[(other, false)]).1.remove(0);
-        let report = String::from_utf8_lossy(&report);
-        assert!(report.contains(text), "{other}: {text}: {report}");
+        assert_report_holds(argv, other, text);
+    }
+}
+
+/// The report of `outfmt` alone of the command line `argv` holds `text`.
+fn assert_report_holds(argv: &[&str], outfmt: &str, text: &str) {
+    let report = search_refusing(argv, &[(outfmt, false)]).1.remove(0);
+    let report = String::from_utf8_lossy(&report);
+    assert!(report.contains(text), "{outfmt}: {text}: {report}");
+}
+
+/// [`assert_beside_outfmt_5`] of `program` where outfmt 5's scope alone finds a query for a
+/// sequence that another one may answer for: BLASTP makes each format's loads apart, and the other
+/// programs' formats get a run each (`assert_each_beside_outfmt_5`).
+fn assert_found_beside_outfmt_5(program: &str, argv: &[&str], others: &[(&str, &str)]) {
+    if program == "blastp" {
+        return assert_beside_outfmt_5(argv, others);
+    }
+    for &(other, text) in others {
+        assert_each_beside_outfmt_5(argv, other);
+        assert_report_holds(argv, other, text);
     }
 }
 
@@ -1766,7 +1784,7 @@ fn a_merged_record_that_a_sequences_own_lookup_gives_is_written_beside_outfmt_5(
                 let table = String::from_utf8_lossy(&table);
                 let mut rows = table.lines().filter(|row| row.starts_with("q\t"));
                 assert!(rows.all(|row| row.ends_with("\tmerged record")), "{table}");
-                assert_beside_outfmt_5(argv, &others);
+                assert_found_beside_outfmt_5(program, argv, &others);
             });
         }
     }
@@ -2337,7 +2355,7 @@ fn a_merged_record_that_both_scopes_show_beside_outfmt_5() {
             let queries = [(query, w()), ("lcl|q plain", w())];
             one_query_batches(program, &queries, &databases, &[], |argv| {
                 let others = [(HOLDER_TABLE, "\tmerged record\n"), ("7", "\nq\t")];
-                assert_beside_outfmt_5(argv, &others);
+                assert_found_beside_outfmt_5(program, argv, &others);
             });
         }
     }

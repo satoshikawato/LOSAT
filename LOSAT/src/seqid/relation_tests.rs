@@ -2054,7 +2054,7 @@ fn first_object_finds(texts: &[&str], sought: &str) -> Option<Finds> {
     for (item, each) in added.iter().enumerate() {
         index.add(item, each);
     }
-    let places = RecordPlaces::of_queries(added.iter().map(|each| [each]));
+    let places = RecordPlaces::of_request(added.iter().map(|each| [each]), std::iter::empty());
     let sought = id(sought);
     index.finds_added(
         (&OwnKeys::of(&sought), &sought),

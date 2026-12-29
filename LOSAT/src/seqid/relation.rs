@@ -736,26 +736,44 @@ pub(crate) struct RecordPlaces {
 }
 
 impl RecordPlaces {
-    /// The places of the records that a request's query Bioseqs make, whose Seq-ids `bioseqs`
-    /// gives in the order in which NCBI's blast_formatter adds them.
-    pub(crate) fn of_queries<'i, I>(bioseqs: impl Iterator<Item = I>) -> Self
+    /// The places of the records that a request's Bioseqs make, whose Seq-ids `queries` and
+    /// `subjects` give in the order in which NCBI's blast_formatter adds them: its query Bioseqs,
+    /// then its `-subject` Bioseqs. Those of the 2nd `-subject` Bioseq after 2 queries and of the
+    /// 1st after 3 have their place at most where a query made the record of a `-subject` Seq-id:
+    /// NCBI BLAST+ 2.17.0 put them before the queries' records in some allocator settings and
+    /// after them in others.
+    pub(crate) fn of_request<'i, I>(
+        queries: impl Iterator<Item = I>,
+        subjects: impl Iterator<Item = I> + Clone,
+    ) -> Self
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
-        /// The bytes of a query's entry in NCBI's vector of them.
-        const ENTRY: usize = 8;
+        /// The bytes of a query's and of a subject's entry in NCBI's vectors of them.
+        const ENTRIES: [usize; 2] = [8, 32];
         let mut made = Self::default();
-        for (nth, ids) in (1..).zip(bioseqs) {
-            let at_most = takes_outgrown_list(nth, ENTRY);
-            for id in ids.into_iter().filter(|id| id.textseq().is_some()) {
-                if let Ok(Some(key)) = mask_info_key(id) {
-                    let nth = made.places.len();
-                    (made.places.entry(key.into_boxed_slice()))
-                        .or_insert(RecordPlace { nth, at_most });
-                }
-            }
+        let mut count = 0;
+        for ids in queries {
+            count += 1;
+            made.add(ids, takes_outgrown_list(count, ENTRIES[0]));
+        }
+        let shared = (subjects.clone().flatten()).any(|id| made.of(id).is_some());
+        for (nth, ids) in (1..).zip(subjects) {
+            let unsteady = shared && matches!((count, nth), (2, 2) | (3, 1));
+            made.add(ids, unsteady || takes_outgrown_list(nth, ENTRIES[1]));
         }
         made
+    }
+
+    /// Adds the records that the Seq-ids `ids` of one Bioseq make, of their places at most where
+    /// `at_most`.
+    fn add<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>, at_most: bool) {
+        for id in ids.into_iter().filter(|id| id.textseq().is_some()) {
+            if let Ok(Some(key)) = mask_info_key(id) {
+                let nth = self.places.len();
+                (self.places.entry(key.into_boxed_slice())).or_insert(RecordPlace { nth, at_most });
+            }
+        }
     }
 
     /// The place of the record of the id `id`, `None` where no Bioseq's add made it.
@@ -1649,6 +1667,14 @@ impl AddedHandles {
         handles
     }
 
+    /// [`Self::new`] with every Bioseq that holds a handle under it, not only the first: for a
+    /// caller whose `ids_of` leaves Bioseqs out ([`Self::finds`]).
+    pub(crate) fn of_every_holder<'i>(
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+    ) -> Self {
+        Self::new(added, |_| std::iter::empty())
+    }
+
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
     /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
     /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
@@ -1694,7 +1720,7 @@ impl AddedHandles {
     /// handle that may match, a `pir` or `prf` name under `NameBlockers::Unknown`, decides the
     /// choice), whose records lie at `places` where they are known; `ids_of` gives the ids of a
     /// Bioseq.
-    fn finds<'i, I>(
+    pub(crate) fn finds<'i, I>(
         &self,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,

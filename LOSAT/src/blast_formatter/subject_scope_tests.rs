@@ -113,6 +113,7 @@ fn a_date_matters_where_another_bioseq_holds_the_chain() {
     assert!(!mix(&[dated, REF]));
     assert!(!mix(&[CHAIN_A, REF]));
     assert!(mix(&[dated, CHAIN_A]));
+    assert!(!mix(&[dated, dated]));
     assert!(!mix(&[dated, CHAIN_B]));
 }
 

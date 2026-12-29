@@ -29,7 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
-use super::subject_scope::{dates_mix, ids_meet, LookupPlan, RowLookups, SubjectScope};
+use super::subject_scope::{dated_pdb, dates_mix, ids_meet, LookupPlan, RowLookups, SubjectScope};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -6491,15 +6491,17 @@ fn lookup_plan<'p, 'a>(
     if inputs.database.is_some() {
         return Ok(None);
     }
-    let Some(members) = ids_meet(subjects, index, names_asked) else {
-        return Ok(None);
-    };
     let queries = request.queries.bioseqs();
-    if dates_mix(queries.iter().chain(subjects).copied()) {
+    if (index.holds_dated_pdb() || queries.iter().flat_map(|query| query.ids()).any(dated_pdb))
+        && dates_mix(queries.iter().chain(subjects).copied())
+    {
         return Err(refused(
             "a PDB chain that several sequences of the request hold, one with a release date",
         ));
     }
+    let Some(members) = ids_meet(subjects, index, names_asked) else {
+        return Ok(None);
+    };
     let prefetched = match prefetches {
         true => prefetch_reads(sets, alignments, inputs.formats())?,
         false => None,

@@ -2170,9 +2170,32 @@ fn records_after_an_outgrown_list_can_lie_in_its_memory() {
         [2, 3, 4].map(of),
         [Some((2, 2)), Some((2, 3)), Some((4, 4))]
     );
-    // A packed accession's record has no place, and leaves the others theirs.
+    // A packed accession's record has no place.
     let ids = ["gb|AB000001.1|", "gb|AB000001.1|NAME"].map(id);
     let places = RecordPlaces::of_request(std::iter::empty(), ids.iter().map(|id| [id]));
     assert_eq!(places.of(&ids[0]), None);
-    assert_eq!(places.of(&ids[1]).map(|place| place.nth), Some(0));
+    assert_eq!(places.of(&ids[1]).map(|place| place.nth), Some(1));
+}
+
+// Item WKF-L3 of line RG-F3 (2026-12-30; NCBI BLAST+ 2.17.0 blast_formatter of 356 archives, `gb|X|`
+// looked up among `emb|X.1|`, `ref|X.1|` and `gb|X|NAMEY`): the records of one Bioseq lie before
+// those of the next one, but in any order among themselves.
+#[test]
+fn the_records_of_one_bioseq_lie_in_any_order() {
+    let finds = |bioseqs: &[&[&str]]| {
+        let ids: Vec<Vec<ParsedSeqId>> = (bioseqs.iter())
+            .map(|ids| ids.iter().map(|text| id(text)).collect())
+            .collect();
+        let places = RecordPlaces::of_request(ids.iter(), std::iter::empty());
+        let held: Vec<(&ParsedSeqId, usize)> = (ids.iter().enumerate())
+            .flat_map(|(at, ids)| ids.iter().map(move |id| (id, at)))
+            .collect();
+        weak_match_choice_of(&held, |_| true, |at| places.of(held[at].0))
+    };
+    let (emb, other, named) = ("emb|ABCDE7.1|", "ref|ABCDE7.1|", "gb|ABCDE7|NAMEY");
+    assert_eq!(finds(&[&[emb], &[other], &[named]]), Some(2));
+    assert_eq!(finds(&[&[other], &[emb], &[named]]), Some(1));
+    assert_eq!(finds(&[&[emb], &[other, named]]), Some(1));
+    assert_eq!(finds(&[&[emb, other], &[named]]), None);
+    assert_eq!(finds(&[&[other, emb], &[named]]), None);
 }

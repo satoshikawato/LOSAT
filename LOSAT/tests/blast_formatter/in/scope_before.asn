@@ -4,11 +4,95 @@ Blast4-archive ::= {
     body queue-search {
       program "blastp",
       service "plain",
-      queries seq-loc-list { whole gi 12 },
-      subject sequences { { id { genbank { name "NMX", accession "AB000007" }, general { db "Y", tag id 7 } }, descr { title "TITLE 0" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { local str "ab", swissprot { name "NMX", accession "AB000007", release "reviewed", version 1 } }, descr { title "TITLE 1" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { local str "zz" }, descr { title "TITLE 2" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { gi 12, pir { accession "AB000007" } }, descr { user { type str "CFastaReader", data { { label str "DefLine", data str ">x" } } } }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEEWLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } } },
+      queries seq-loc-list {
+        whole gi 12
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "NMX",
+              accession "AB000007"
+            },
+            general {
+              db "Y",
+              tag id 7
+            }
+          },
+          descr {
+            title "TITLE 0"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            local str "ab",
+            swissprot {
+              name "NMX",
+              accession "AB000007",
+              release "reviewed",
+              version 1
+            }
+          },
+          descr {
+            title "TITLE 1"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            local str "zz"
+          },
+          descr {
+            title "TITLE 2"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            gi 12,
+            pir {
+              accession "AB000007"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">x"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEEWLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        }
+      },
       algorithm-options {
         {
           name "EvalueThreshold",
@@ -95,7 +179,13 @@ Blast4-archive ::= {
         segs denseg {
           dim 2,
           numseg 1,
-          ids { gi 12, genbank { name "NMX", accession "AB000007" } },
+          ids {
+            gi 12,
+            genbank {
+              name "NMX",
+              accession "AB000007"
+            }
+          },
           starts {
             0,
             0
@@ -133,4 +223,3 @@ Blast4-archive ::= {
     }
   }
 }
-

@@ -4,10 +4,94 @@ Blast4-archive ::= {
     body queue-search {
       program "blastp",
       service "plain",
-      queries seq-loc-list { whole local str "ab" },
-      subject sequences { { id { local str "ZZ" }, descr { molinfo { biomol peptide }, user { type str "CFastaReader", data { { label str "DefLine", data str ">x" } } } }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { embl { accession "P12345" } }, descr { source { org { taxname "Homo sapiens" } }, molinfo { biomol peptide }, title "" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } },
-{ id { embl { accession "P12345" }, embl { accession "P12345", version 1 }, genbank { name "NMX", accession "P12345", version 1 }, local str "ab" }, descr { source { org { taxname "Homo sapiens" } }, title "TITLE 2" }, inst { repr raw, mol aa, length 105, seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR" } } },
+      queries seq-loc-list {
+        whole local str "ab"
+      },
+      subject sequences {
+        {
+          id {
+            local str "ZZ"
+          },
+          descr {
+            molinfo {
+              biomol peptide
+            },
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">x"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQWEERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            embl {
+              accession "P12345"
+            }
+          },
+          descr {
+            source {
+              org {
+                taxname "Homo sapiens"
+              }
+            },
+            molinfo {
+              biomol peptide
+            },
+            title ""
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
+        {
+          id {
+            embl {
+              accession "P12345"
+            },
+            embl {
+              accession "P12345",
+              version 1
+            },
+            genbank {
+              name "NMX",
+              accession "P12345",
+              version 1
+            },
+            local str "ab"
+          },
+          descr {
+            source {
+              org {
+                taxname "Homo sapiens"
+              }
+            },
+            title "TITLE 2"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEWRLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        }
+      },
       algorithm-options {
         {
           name "EvalueThreshold",
@@ -94,7 +178,12 @@ Blast4-archive ::= {
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "ab", embl { accession "P12345" } },
+          ids {
+            local str "ab",
+            embl {
+              accession "P12345"
+            }
+          },
           starts {
             0,
             0
@@ -148,7 +237,14 @@ Blast4-archive ::= {
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "ab", genbank { name "NMX", accession "P12345", version 1 } },
+          ids {
+            local str "ab",
+            genbank {
+              name "NMX",
+              accession "P12345",
+              version 1
+            }
+          },
           starts {
             0,
             0
@@ -186,4 +282,3 @@ Blast4-archive ::= {
     }
   }
 }
-

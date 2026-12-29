@@ -146,6 +146,7 @@ batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/common/unknown_matrix.rs	wrap	1	0	feature/wqa-log-idmx: the one wrap of BLASTX's and TBLASTN's batch error of a `-matrix` outside NCBI's tables (c++/src/algo/blast/core/blast_setup.c:498-501); the batch driver does not drive their set-up yet
 batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
@@ -154,7 +155,7 @@ batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	7	6	feature/wqa-log-idmx: the error of a matrix outside the tables, raised by the batch set-up
+batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	2	2	

@@ -1201,7 +1201,7 @@ fn check_unlisted_matrix(
 ) -> Result<()> {
     use crate::blastinput::query_batch::QueryScopes;
     use crate::report::query_warnings::{messages_of, QueryRead};
-    let error = crate::algorithm::common::unknown_matrix::batch_error(
+    let error = crate::algorithm::common::unknown_matrix::batch_error_after_reports(
         matrix,
         |scores| {
             Ok(frames
@@ -1214,10 +1214,7 @@ fn check_unlisted_matrix(
             messages_of(query, QueryRead::Protein, repeat, true, None, false)
         }),
     );
-    match error {
-        Some(error) => Err(crate::blastinput::app::ErrorAfterBatchReports::new(error).into()),
-        None => Ok(()),
-    }
+    error.map_or(Ok(()), Err)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980 and

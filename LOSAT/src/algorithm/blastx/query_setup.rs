@@ -210,8 +210,10 @@ fn matrix_error(
     buffer: &[u8],
     options: &ResolvedOptions,
 ) -> Option<anyhow::Error> {
-    use crate::algorithm::common::unknown_matrix::{batch_error, NamedMatrix};
-    batch_error(
+    use crate::algorithm::common::unknown_matrix::{batch_error_after_reports, NamedMatrix};
+    // LOSAT's refusal is not an error of NCBI's engine, and NCBI's error has its report already
+    // (`native::search_error_as_is`).
+    batch_error_after_reports(
         NamedMatrix {
             name: &options.matrix_bytes,
             file: options.matrix_file.as_deref(),
@@ -228,9 +230,6 @@ fn matrix_error(
         },
         set_up_messages(records),
     )
-    // LOSAT's refusal is not an error of NCBI's engine, and NCBI's error has its report already
-    // (`native::search_error_as_is`).
-    .map(|error| crate::blastinput::app::ErrorAfterBatchReports::new(error).into())
 }
 
 /// NCBI's error of a query batch whose score block cannot load the `-matrix` of an ungapped search

@@ -138,6 +138,17 @@ pub(crate) fn batch_error(
     }
 }
 
+/// `batch_error` for a program whose batch loop takes the error from the batch's set-up: it comes
+/// after the reports of the batches before, as it is (`ErrorAfterBatchReports`).
+pub(crate) fn batch_error_after_reports(
+    matrix: NamedMatrix<'_>,
+    has_valid_context: impl FnOnce(&BlockScores) -> anyhow::Result<bool>,
+    messages: impl IntoIterator<Item = Vec<String>>,
+) -> Option<anyhow::Error> {
+    batch_error(matrix, has_valid_context, messages)
+        .map(|error| crate::blastinput::app::ErrorAfterBatchReports::new(error).into())
+}
+
 /// LOSAT's refusal of a query batch with a valid context whose `-matrix` name `name` the matrix
 /// loader reads as IDENTITY without IDENTITY's statistics table (`UngappedMatrix::IdentityNamed`);
 /// `program` is the program's name in capitals.

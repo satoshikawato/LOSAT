@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""ntso.py W OUT PART DEV PROBE: blastn's score-only X-drop kernel on aarch64, one build with switches, one core."""
+import json, shutil, statistics, sys
+from pathlib import Path
+import bench
+X = "LOSAT_X_"
+PARTS = {"blastn": (8, {"blastn": bench.MB.format(t="blastn")}), "fly": (8, {"short50k": "blastn -task blastn -query bx50k.fna -db fly -outfmt 6"}),
+         "dc": (8, {"dcmega": bench.MB.format(t="dc-megablast"), "ap": "blastn -task blastn -query AP027131.fasta -subject AP027133.fasta -outfmt 6"})}
+def main(w, out, part, dev, probe):
+    rounds, cases = PARTS[part]; out.mkdir(parents=True, exist_ok=True); t = bench.tmp(w); rows = []
+    for a, b in (("dev", dev), ("nul", dev), ("prb", probe)): shutil.copy(b, t/f"losat-{a}")
+    arms = {"dev": ("dev", {}), "null": ("nul", {}), **{f"w{f}": ("prb", {"LOSAT_PROBE_F": str(f)}) for f in (0, 1, 2, 3, 4, 7)}}
+    names = list(arms)
+    for case, cmd in cases.items():
+        def one(a, extra=()): return bench.run([str(t/f"losat-{arms[a][0]}"), *cmd.split()], {**bench.base_env(), **arms[a][1], **dict(extra)}, w)
+        for a in names:
+            _, err = one(a, {X+"STATS": "1"}); lines = [l for l in err.splitlines() if "DPNTSO" in l]
+            print("PATH", case, a, lines, flush=True); assert bool(lines) == a.startswith("w"), (case, a)
+        got = {a: [] for a in names}
+        for r in range(rounds):
+            k = r % len(names); order = names[k:] + names[:k]
+            if r // len(names) % 2: order.reverse()
+            for a in order:
+                m, _ = one(a); got[a].append(m); rows.append(dict(case=case, arm=a, round=r, **m))
+        same = len({m["sha"] for ms in got.values() for m in ms}) == 1
+        for a in names[1:]:
+            line = dict(case=case, arm=a, same_output=same, lines=got[a][0]["lines"], dev_wall=round(statistics.median(m["wall"] for m in got["dev"]), 3))
+            for key in ("wall", "cyc", "ins", "rss"):
+                rat = [m[key]/b[key] for m, b in zip(got[a], got["dev"])]
+                line[key+"_x"] = round(statistics.median(rat), 4); line[key+"_range"] = [round(min(rat), 4), round(max(rat), 4)]
+            print("SUM", json.dumps(line), flush=True)
+    (out/f"ntso-{part}.json").write_text(json.dumps(rows))
+a = sys.argv[1:]
+main(Path(a[0]).resolve(), Path(a[1]).resolve(), a[2], str(Path(a[3]).resolve()), str(Path(a[4]).resolve()))

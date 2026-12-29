@@ -2813,7 +2813,7 @@ impl<'a> SubjectRecords<'a> {
             };
             let &(believed, length, place) = ordered.get(at)?;
             Some(match place {
-                super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?),
+                super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?)?,
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed,

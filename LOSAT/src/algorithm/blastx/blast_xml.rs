@@ -1251,7 +1251,7 @@ pub(super) fn prescan_queries(
             holds_back,
             checks_titles,
             query_scopes,
-            ids.as_deref()
+            ids.as_ref()
                 .zip(subject_records)
                 .map(move |(ids, records)| (ids, records, scan_refusals)),
         )?;

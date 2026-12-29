@@ -1,15 +1,11 @@
 - Under `-subject` and `-parse_deflines`, when two or more queries hold the Seq-id of one
-  `-subject` record, its description-line ID (such as `lcl|abc` of `gi|779|lcl|abc`), or IDs
-  that NCBI BLAST+ matches to it weakly (such as `gb|X.1|` and `gb|X.2|` for `gb|X|`), LOSAT
-  now writes what NCBI BLAST+ 2.17.0 writes instead of refusing the run (exit status 1), in
-  every format where a record matched by one query was already written: for a match by the
-  Seq-id itself or weakly, in `blastp`, `psiblast`, `deltablast` and `blastn`, every such
+  `-subject` record, or IDs that NCBI BLAST+ matches to it weakly (such as `gb|X.1|` and
+  `gb|X.2|` for `gb|X|`), LOSAT now writes what NCBI BLAST+ 2.17.0 writes instead of refusing the run (exit status 1), in
+  every format where a record matched by one query was already written: in `blastp`, `psiblast`, `deltablast` and `blastn`, every such
   format (`-outfmt 11` included); in `tblastx`, the same except `-outfmt 0` to `4`; and in
   `blastx` and `tblastn`, `-outfmt 11` and the formats that the match does not change (`8`,
   `9`, `12`, `18`, and tables such as `-outfmt "6 qseqid evalue"`), except where NCBI BLAST+
-  takes the query and the record for one sequence; and where only the description-line ID
-  matches, `-outfmt 0` to `4` of `blastp`, `psiblast`, `deltablast` and `blastn` (every format
-  outside `-outfmt 0` to `4` was already written in all programs). The record is shown as the
+  takes the query and the record for one sequence. The record is shown as the
   query NCBI BLAST+ takes: the first query that holds the ID itself, or else the first of the
   best weak match (the higher version of an accession, in either order). Such a record of two
   or more queries is still refused (exit status 1) where the queries' IDs do not tell NCBI's
@@ -18,9 +14,7 @@
   `gb|X.1|NAMEA` and `gb|X.1|NAMEB` for `gb|X|`), without a name, or with another database type
   (`tpe|X.1|` beside `gb|X.1|`), even where the IDs would tell; where the query that the IDs
   choose is not in the first query batch, as NCBI BLAST+ may keep an earlier batch's answer
-  (`psiblast` reads one query a batch); with `-query_loc`, where the record is matched by its
-  Seq-id itself or weakly (not where only its description-line ID matches) and an alignment of
-  the record is reported, as with one query; and in rarer cases, such as a record `emb|X.1|`
+  (`psiblast` reads one query a batch); and in rarer cases, such as a record `emb|X.1|`
   with two queries `gb|X.1|`, that [the manual](docs/manual/src/refusals-edge-cases.md) lists.
   If what refuses the run comes in a later query batch, `blastn`, `tblastx` and `blastx` may
   already have written the reports of the batches before it.

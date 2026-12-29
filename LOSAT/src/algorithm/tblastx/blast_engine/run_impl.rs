@@ -4536,7 +4536,7 @@ fn resolve_subject_finds(
         .map(|format| report::output_format(format.outfmt))
         .collect();
     let record = |item: usize| {
-        Some(crate::report::query_bioseq::QueryRecordRef::of_own(
+        Some(crate::report::query_bioseq::QueryRecordRef::of(
             input_records.get(item)?,
         ))
     };

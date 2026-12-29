@@ -7476,7 +7476,7 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
 // `OfSeveral::FirstAdded` (line RG-XT item X7-2g-R3, row `db.x72g.bp.wver_12.sub.f6`).
 #[test]
 fn check_refuses_a_subject_record_in_the_words_of_the_read() {
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::BatchQueries;
     use crate::seqid::id_scope::subject_find_refusal;
     let fasta: &[u8] = b">gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKVL\n";
     let input = {
@@ -9773,7 +9773,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
 #[test]
 fn two_queries_with_a_subject_records_id_follow_the_first_query() {
     use crate::blastinput::app::Program;
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::blastinput::query_batch::{BatchQueries, SubjectFinds};
     use crate::seqid::id_scope::{subject_find_refusal, IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     let subject_record = believed("lcl|kco1");

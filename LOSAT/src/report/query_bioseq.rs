@@ -4323,7 +4323,9 @@ impl FoundWriters<'_> {
             | FoundWriter::Xml
             | FoundWriter::Structured
             | FoundWriter::SubjectArchive => true,
-            FoundWriter::Sam { reference, .. } => *reference,
+            FoundWriter::Sam {
+                subject_reference, ..
+            } => *subject_reference,
             FoundWriter::Table(_) | FoundWriter::TaxReport | FoundWriter::Annots => false,
         })
     }
@@ -4357,8 +4359,8 @@ impl FoundWriters<'_> {
             }
             FoundWriter::Sam {
                 target_letters,
-                reference,
-            } => (shows.sam_name || reference && shows.other_id || {
+                subject_reference,
+            } => (shows.sam_name || subject_reference && shows.other_id || {
                 let found = found();
                 !found.length || (target_letters && !found.aligned)
             })

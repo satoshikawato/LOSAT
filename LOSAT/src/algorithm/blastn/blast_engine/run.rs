@@ -10220,12 +10220,7 @@ fn resolve_subject_finds<'r>(
         bool,
         &std::cell::OnceCell<ParsedSubjectRecords>,
     ),
-    (input, input_start, queries, last): (
-        &'r [FastaRecord],
-        usize,
-        x_query_stream::Queries<'r>,
-        bool,
-    ),
+    (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
     earlier: KeptBefore<'r>,
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     program: &str,
@@ -10240,7 +10235,7 @@ fn resolve_subject_finds<'r>(
             },
             (None, _) => return None,
         };
-        Some(crate::report::query_bioseq::QueryRecordRef::of_own(record))
+        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
     };
     let parsed = parsed.get_or_init(|| {
         crate::report::db_subject::parsed_records(
@@ -10663,7 +10658,7 @@ impl SubjectFindRun {
             &BlastnArgs,
         ),
         start: usize,
-        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>, bool),
+        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
         kept: &'r x_query_stream::Kept,
         (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     ) -> Result<()> {
@@ -11455,7 +11450,7 @@ fn run_in_pool(
         if let Err(refusal) = subject_finds.resolve(
             (source, query_scopes.as_ref(), &args),
             start,
-            (batch_records.input(), input_start, queries, last),
+            (batch_records.input(), input_start, queries),
             &kept,
             (&output_formats, &mut outputs.formats[..]),
         ) {

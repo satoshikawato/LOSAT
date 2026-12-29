@@ -374,7 +374,7 @@ pub(crate) fn update_delayed(ty: u16, value: &mut Value, written: Encoding) {
 
 /// `value` as one document of its type (an object written to a stream after `MSerial_AsnText`:
 /// `WriteFileHeader`, the object, `EndOfWrite` and the separator), for the named type `ty`.
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub(crate) fn write_document<E: Encoder>(enc: &mut E, ty: u16, value: &Value) {
     write_document_until(enc, ty, value, |_| false);
 }

@@ -145,8 +145,8 @@ fn damaged_pssm_files_never_panic() {
 
 /// One archive in each format of `blast_formatter::exercise_tests::FORMATS`, each with its subject
 /// sequences in it: a database that an archive names is not found from the tests' directory.
-/// Windows reads a binary archive only up to its first Ctrl-Z and refuses it, as NCBI does
-/// (`windows_text_mode_support`): there the same archive is read as text.
+/// On Windows LOSAT reads a binary archive only up to its first Ctrl-Z and refuses it, as NCBI does
+/// (`windows_text_mode_support`): there the test takes the text file of the same archive.
 #[test]
 fn damaged_archives_never_panic() {
     let binary = include_bytes!("../../../../tests/blast_formatter/in/bn.asnb");

@@ -1924,7 +1924,7 @@ impl FoundShown {
         if reads_on {
             self.read_on(&span);
         }
-        let held = (&run.record, run.skipped);
+        let held: SpanHeld<'_, '_> = (run.record, run.skipped);
         let kept = self.holders.contains_key(&span);
         let spans = (span.clone(), run.known.clone());
         let holders = Self::read_holders(&mut self.holders, spans, held)?;
@@ -5981,7 +5981,7 @@ fn check_display_find(
                 }
             }
             DisplayLookup::Rows => {
-                let held = (&run.record, run.skipped);
+                let held: SpanHeld<'_, '_> = (run.record, run.skipped);
                 let of_batch = seen.span_find(span.clone(), run.known.clone(), held, |holders| {
                     holders.display_found(keys)
                 });

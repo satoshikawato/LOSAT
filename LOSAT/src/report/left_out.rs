@@ -8,55 +8,105 @@
 use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, IoSlice, Result, Write};
 
-/// A hash of a stream of bytes, whatever the writes that it comes in. Each word of eight bytes is
-/// one step, which maps the words, and the states before it, one to one: a stream with one other
-/// word always has another hash.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The bytes of one step of `ByteHash`.
+const BLOCK: usize = 256;
+
+/// The lanes of `ByteHash`: eight of 16 bytes, which `blocks_aes` takes whole.
+type Lanes = [u64; 16];
+
+/// A hash of a stream of bytes, whatever the writes that it comes in. Each lane takes its words of
+/// the stream one after the other, by a step that maps the word, and the state before it, one to
+/// one: a stream with one other word always has another hash. The values are those of the machine
+/// (`blocks`); they are compared within a run alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ByteHash {
-    hash: u64,
-    /// The `len % 8` bytes after the last whole word.
-    rest: u64,
+    lanes: Lanes,
+    /// The `len % BLOCK` bytes after the last whole block, then bytes 0.
+    rest: [u8; BLOCK],
     len: u64,
+}
+
+impl Default for ByteHash {
+    fn default() -> Self {
+        ByteHash {
+            lanes: Lanes::default(),
+            rest: [0; BLOCK],
+            len: 0,
+        }
+    }
 }
 
 impl ByteHash {
     fn add(&mut self, mut bytes: &[u8]) {
-        let held = (self.len % 8) as usize;
+        let held = (self.len % BLOCK as u64) as usize;
         self.len += bytes.len() as u64;
         if held > 0 {
-            let (first, others) = bytes.split_at(bytes.len().min(8 - held));
-            self.rest |= Self::word(first) << (8 * held);
-            if held + first.len() < 8 {
+            let (first, others) = bytes.split_at(bytes.len().min(BLOCK - held));
+            let end = held + first.len();
+            self.rest[held..end].copy_from_slice(first);
+            if end < BLOCK {
                 return;
             }
-            self.step(self.rest);
+            blocks(&mut self.lanes, &self.rest);
+            self.rest = [0; BLOCK];
             bytes = others;
         }
-        let mut words = bytes.chunks_exact(8);
-        for word in &mut words {
-            self.step(Self::word(word));
+        let (whole, rest) = bytes.split_at(bytes.len() - bytes.len() % BLOCK);
+        blocks(&mut self.lanes, whole);
+        self.rest[..rest.len()].copy_from_slice(rest);
+    }
+}
+
+/// The whole blocks `bytes` into `lanes`. Every byte of a run's report goes through here, most
+/// often for nothing (no block refuses): with AES one instruction takes 16 bytes.
+fn blocks(lanes: &mut Lanes, bytes: &[u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("aes") && std::arch::is_x86_feature_detected!("avx") {
+        // SAFETY: the CPU has the features of `blocks_aes`.
+        return unsafe { blocks_aes(lanes, bytes) };
+    }
+    blocks_words(lanes, bytes);
+}
+
+/// `blocks` by words of eight bytes, one lane each.
+fn blocks_words(lanes: &mut Lanes, bytes: &[u8]) {
+    for row in bytes.chunks_exact(8 * lanes.len()) {
+        for (lane, word) in lanes.iter_mut().zip(row.chunks_exact(8)) {
+            let word = u64::from_le_bytes(word.try_into().expect("eight bytes"));
+            *lane = (lane.rotate_left(23) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         }
-        self.rest = Self::word(words.remainder());
     }
+}
 
-    /// At most eight bytes, the first one lowest.
-    #[inline]
-    fn word(bytes: &[u8]) -> u64 {
-        let mut word = [0; 8];
-        word[..bytes.len()].copy_from_slice(bytes);
-        u64::from_le_bytes(word)
-    }
-
-    #[inline]
-    fn step(&mut self, word: u64) {
-        self.hash = (self.hash.rotate_left(23) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+/// `blocks` by words of 16 bytes: a lane's step is a round of AES with the word as its key.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "aes,avx")]
+unsafe fn blocks_aes(lanes: &mut Lanes, bytes: &[u8]) {
+    use std::arch::x86_64::{__m128i, _mm_aesenc_si128, _mm_loadu_si128, _mm_storeu_si128};
+    let state = lanes.as_mut_ptr().cast::<__m128i>();
+    // SAFETY: `lanes` has eight words of 16 bytes and each `block` 16; the loads and stores take
+    // any address.
+    unsafe {
+        let mut held: [__m128i; 8] = std::array::from_fn(|at| _mm_loadu_si128(state.add(at)));
+        for block in bytes.chunks_exact(BLOCK) {
+            let block = block.as_ptr().cast::<__m128i>();
+            for row in 0..2 {
+                for (at, lane) in held.iter_mut().enumerate() {
+                    *lane = _mm_aesenc_si128(*lane, _mm_loadu_si128(block.add(8 * row + at)));
+                }
+            }
+        }
+        for (at, lane) in held.into_iter().enumerate() {
+            _mm_storeu_si128(state.add(at), lane);
+        }
     }
 }
 
 /// The writes of a device since a mark, as the device made them: the bytes that it took, by their
 /// count and hash, and its failures. After `restart` the run makes them again, and the device is
 /// given nothing: each ends as it did before, a failed one at the same byte, whatever the device
-/// would do now. The writes after them are the device's. No byte is kept.
+/// would do now. The writes after them are the device's. No byte is kept but those of a hash's
+/// last block.
 #[derive(Default)]
 pub(crate) struct Journal {
     /// The parts of the journal; made again, those still to come.

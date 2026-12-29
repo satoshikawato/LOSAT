@@ -12,26 +12,69 @@ fn hash_of<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> ByteHash {
 // does one byte less or a byte 0 more.
 #[test]
 fn the_hash_is_that_of_the_bytes_however_they_are_cut() {
-    let whole: Vec<u8> = (0..61u8).map(|at| at.wrapping_mul(37) ^ 0xA5).collect();
-    for len in 0..whole.len() {
-        let bytes = &whole[..len];
-        let hash = hash_of([bytes]);
-        for size in 1..=17 {
-            assert_eq!(hash_of(bytes.chunks(size)), hash, "{len} bytes by {size}");
+    let whole: Vec<u8> = (0..3 * BLOCK + 61)
+        .map(|at| (at * 37 + at / BLOCK) as u8 ^ 0xA5)
+        .collect();
+    for blocks in 0..=3 {
+        for rest in [0, 1, 60, BLOCK - 1] {
+            let len = (blocks * BLOCK + rest).min(whole.len());
+            let bytes = &whole[..len];
+            let hash = hash_of([bytes]);
+            for size in [1, 7, 16, 100, BLOCK - 1, BLOCK, BLOCK + 1] {
+                assert_eq!(hash_of(bytes.chunks(size)), hash, "{len} bytes by {size}");
+            }
+            for cut in 0..=len {
+                assert_eq!(
+                    hash_of([&bytes[..cut], &[], &bytes[cut..]]),
+                    hash,
+                    "{len} bytes cut at {cut}"
+                );
+            }
+            for at in 0..len {
+                let mut other = bytes.to_vec();
+                other[at] ^= 0x80;
+                assert_ne!(hash_of([&other[..]]), hash, "{len} bytes, other at {at}");
+            }
+            assert_ne!(hash_of([bytes, &[0]]), hash, "{len} bytes and a 0");
         }
-        for cut in 0..=len {
-            assert_eq!(
-                hash_of([&bytes[..cut], &[], &bytes[cut..]]),
-                hash,
-                "{len} bytes cut at {cut}"
-            );
+    }
+}
+
+// Each form of `blocks` goes on from the lanes that it left, and has other lanes for each other
+// byte, for two bytes exchanged and for two rows exchanged.
+#[test]
+fn each_form_of_the_blocks_tells_other_bytes() {
+    type Form = fn(&mut Lanes, &[u8]);
+    let forms: [(&str, Form); 2] = [("words", blocks_words), ("this machine's", blocks)];
+    let bytes: Vec<u8> = (0..2 * BLOCK)
+        .map(|at| (at * 37 + at / 128) as u8)
+        .collect();
+    for (name, form) in forms {
+        let of = |bytes: &[u8]| {
+            let mut lanes = Lanes::default();
+            form(&mut lanes, bytes);
+            lanes
+        };
+        let whole = of(&bytes);
+        let mut parts = Lanes::default();
+        bytes
+            .chunks(BLOCK)
+            .for_each(|block| form(&mut parts, block));
+        assert_eq!(parts, whole, "{name}");
+        for at in 0..bytes.len() {
+            let mut other = bytes.clone();
+            other[at] ^= 1;
+            assert_ne!(of(&other), whole, "{name}: other at {at}");
+            for with in [at + 1, at + 128, at + BLOCK] {
+                let mut other = bytes.clone();
+                if with < bytes.len() && other[at] != other[with] {
+                    other.swap(at, with);
+                    assert_ne!(of(&other), whole, "{name}: {at} and {with} exchanged");
+                }
+            }
         }
-        for at in 0..len {
-            let mut other = bytes.to_vec();
-            other[at] ^= 0x80;
-            assert_ne!(hash_of([&other[..]]), hash, "{len} bytes, other at {at}");
-        }
-        assert_ne!(hash_of([bytes, &[0]]), hash, "{len} bytes and a 0");
+        let rows = [&bytes[128..BLOCK], &bytes[..128], &bytes[BLOCK..]].concat();
+        assert_ne!(of(&rows), whole, "{name}: rows exchanged");
     }
 }
 

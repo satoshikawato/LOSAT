@@ -1030,24 +1030,27 @@ for (const c of PROGRAM_CASES) {
     // where its room holds the note with the unit (BLASTX's short subject axis may not).
     const drawnAt = (unit: Unit, other: Unit) => (codon(unit, other) === 3 && toScale ? '(?:; drawn at 3\u00a0nt per aa)?' : '');
     // Where the room is short, the ID is cut with an ellipsis and the unit kept.
-    const subjectTitle = (await titles())[1];
-    const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
-    expect(shown, subjectTitle).not.toBeNull();
-    const shownId = shown![1]!;
-    expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    // The titles of the pair drawn before may still be there: they are read until they are this pair's.
+    await expect(async () => {
+      const subjectTitle = (await titles())[1];
+      const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
+      expect(shown, subjectTitle).not.toBeNull();
+      const shownId = shown![1]!;
+      expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    }).toPass({ timeout: 10_000 });
     if (c.id === 'tblastn') {
       // TBLASTN's pair is to scale at 1280 px, its protein axis drawn at 3 nt per aa, which its title
       // says; on a phone the 120 px minimum changes the scale, and the note says so instead (W4b
       // screen review finding 4).
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
-      expect((await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
+      await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByTestId('dotplot-scale-note')).toBeVisible();
       await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa)`);
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
     } else {
-      expect((await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
+      await expect.poll(async () => (await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
     }
 
     // Run details: the run's own command (default outfmt 0) matches Outputs, and nothing marks the run but a development build.
@@ -1913,6 +1916,8 @@ const focusedInRange = (page: Page) =>
     const focus = document.activeElement as HTMLElement | null;
     return `${focus?.dataset['testid'] ?? focus?.tagName}@${focus?.closest('section.range-block')?.getAttribute('data-n') ?? ''}`;
   });
+/** `focusedInRange` of Range `n`'s first button, that of the candidates (`range-add-` and the HSP's label). */
+const addOfRange = (n: number) => new RegExp(`^range-add-[\\w-]+@${n}$`);
 
 // A Range's Try again leaves as it is pressed: the section is read again, and "Reading the alignment…" comes in its
 // place. The focus stays with the Range, on its label, and not on the page's body (WA2-AX-04); Tab goes on to its
@@ -1957,8 +1962,8 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
   expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
   await page.keyboard.press('Tab');
-  // The second Range is the last: its Next Match is disabled.
-  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
+  // The Range's first button is that of the candidates.
+  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toMatch(addOfRange(2));
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
@@ -2286,7 +2291,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(later).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
+  expect.soft(await focusedInRange(page), 'Tab after Show later left').toMatch(addOfRange(shown + 1));
 
   // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
   // the first comes.
@@ -2311,7 +2316,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(earlier).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
 });
 
 // A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
@@ -2424,7 +2429,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
       if (press === 1) {
         const scroll = await scrollOf(page);
         await page.keyboard.press('Tab');
-        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
+        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toMatch(addOfRange(start + 1));
         samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
         await page.keyboard.press('Shift+Tab');
         expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
@@ -2437,7 +2442,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
     const scroll = await scrollOf(page);
     await page.keyboard.press('Tab');
-    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });
 
@@ -3660,6 +3665,12 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
   await expect(byOrder(1100)).toHaveAttribute('aria-rowindex', '1101');
+  // The same on a phone.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(byOrder(1100).locator('[data-field="order"]')).toHaveText('1100');
+  await expect.poll(() => cutValues(page, 'subject-table')).toEqual([]);
+  await page.setViewportSize(desktop);
 
   // The list scrolled to rows 500 to 509, the Dot Plot and back, the selection unchanged: the same rows.
   await list.evaluate((element) => (element.scrollTop = 499 * 28));

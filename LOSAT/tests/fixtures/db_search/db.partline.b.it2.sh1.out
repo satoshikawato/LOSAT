@@ -1,0 +1,211 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: b0; b1
+           4 sequences; 374 total letters
+
+Results from round 1
+
+
+Query= q
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BBB00002.1 t3                                                         185     1e-67
+AAA00001 same                                                         174     2e-62
+BBB00000.1 t1                                                         132     5e-47
+AAA00001 same                                                         110     2e-38
+
+
+>BBB00002.1 t3
+Length=90
+
+ Score = 185 bits (469),  Expect = 1e-67
+ Identities = 84/89 (94%), Positives = 84/89 (94%), Gaps = 0/89 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           EG PPGASGKVAMEWYVMTWGQP LGAWQHSDQLYNQLKSPSYLHRIA  TMMPAMLHFN
+Sbjct  1   EGSPPGASGKVAMEWYVMTWGQPTLGAWQHSDQLYNQLKSPSYLHRIASTTMMPAMLHFN  60
+
+Query  61  QLLCAGCTLSTCRKIETMPGAQGYDMRWF  89
+           QLLC GCTLSTCRKIETMPGAQGYDMRWF
+Sbjct  61  QLLCYGCTLSTCRKIETMPGAQGYDMRWF  89
+
+
+>AAA00001 same
+Length=164
+
+ Score = 174 bits (442),  Expect = 2e-62
+ Identities = 81/90 (90%), Positives = 83/90 (92%), Gaps = 0/90 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           EGHPPG SGKVAMEWY MTWGQPKLGA QHSD LYNQLKSP YL RIALQT+MPAMLHFN
+Sbjct  1   EGHPPGTSGKVAMEWYPMTWGQPKLGAAQHSDCLYNQLKSPLYLMRIALQTLMPAMLHFN  60
+
+Query  61  QLLCAGCTLSTCRKIETMPGAQGYDMRWFA  90
+           QLL AGCT+STCRKIETMPGAQGYDMRWFA
+Sbjct  61  QLLSAGCTVSTCRKIETMPGAQGYDMRWFA  90
+
+
+>BBB00000.1 t1
+Length=70
+
+ Score = 132 bits (333),  Expect = 5e-47
+ Identities = 61/70 (87%), Positives = 62/70 (89%), Gaps = 0/70 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           +GHPPGAS KVAM WYVMTWGQ KLGAWQHSDQLYN LKSPSYLHRI LQTMMP MLHF 
+Sbjct  1   DGHPPGASVKVAMAWYVMTWGQFKLGAWQHSDQLYNALKSPSYLHRIDLQTMMPHMLHFK  60
+
+Query  61  QLLCAGCTLS  70
+           QLLC GCTLS
+Sbjct  61  QLLCQGCTLS  70
+
+
+>AAA00001 same
+Length=164
+
+ Score = 110 bits (275),  Expect = 2e-38
+ Identities = 44/50 (88%), Positives = 44/50 (88%), Gaps = 0/50 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQ  50
+           EGHPPG SGKVAMEWY MTWGQPKLGA QHSD LYNQLKSP YL RIALQ
+Sbjct  1   EGHPPGTSGKVAMEWYPMTWGQPKLGAAQHSDCLYNQLKSPLYLMRIALQ  50
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.134    0.461    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 21744
+Results from round 2
+
+
+Query= q
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+BBB00002.1 t3                                                         194     4e-71
+AAA00001 same                                                         192     3e-69
+
+Sequences not found previously or not previously below threshold:
+
+BBB00000.1 t1                                                         131     3e-46
+
+
+>BBB00002.1 t3
+Length=90
+
+ Score = 194 bits (492),  Expect = 4e-71
+ Identities = 84/89 (94%), Positives = 84/89 (94%), Gaps = 0/89 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           EG PPGASGKVAMEWYVMTWGQP LGAWQHSDQLYNQLKSPSYLHRIA  TMMPAMLHFN
+Sbjct  1   EGSPPGASGKVAMEWYVMTWGQPTLGAWQHSDQLYNQLKSPSYLHRIASTTMMPAMLHFN  60
+
+Query  61  QLLCAGCTLSTCRKIETMPGAQGYDMRWF  89
+           QLLC GCTLSTCRKIETMPGAQGYDMRWF
+Sbjct  61  QLLCYGCTLSTCRKIETMPGAQGYDMRWF  89
+
+
+>AAA00001 same
+Length=164
+
+ Score = 192 bits (487),  Expect = 3e-69
+ Identities = 81/90 (90%), Positives = 83/90 (92%), Gaps = 0/90 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           EGHPPG SGKVAMEWY MTWGQPKLGA QHSD LYNQLKSP YL RIALQT+MPAMLHFN
+Sbjct  1   EGHPPGTSGKVAMEWYPMTWGQPKLGAAQHSDCLYNQLKSPLYLMRIALQTLMPAMLHFN  60
+
+Query  61  QLLCAGCTLSTCRKIETMPGAQGYDMRWFA  90
+           QLL AGCT+STCRKIETMPGAQGYDMRWFA
+Sbjct  61  QLLSAGCTVSTCRKIETMPGAQGYDMRWFA  90
+
+
+>BBB00000.1 t1
+Length=70
+
+ Score = 131 bits (328),  Expect = 3e-46
+ Identities = 61/70 (87%), Positives = 62/70 (89%), Gaps = 0/70 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQTMMPAMLHFN  60
+           +GHPPGAS KVAM WYVMTWGQ KLGAWQHSDQLYN LKSPSYLHRI LQTMMP MLHF 
+Sbjct  1   DGHPPGASVKVAMAWYVMTWGQFKLGAWQHSDQLYNALKSPSYLHRIDLQTMMPHMLHFK  60
+
+Query  61  QLLCAGCTLS  70
+           QLLC GCTLS
+Sbjct  61  QLLCQGCTLS  70
+
+
+>AAA00001 same
+Length=164
+
+ Score = 108 bits (270),  Expect = 1e-37
+ Identities = 44/50 (88%), Positives = 44/50 (88%), Gaps = 0/50 (0%)
+
+Query  1   EGHPPGASGKVAMEWYVMTWGQPKLGAWQHSDQLYNQLKSPSYLHRIALQ  50
+           EGHPPG SGKVAMEWY MTWGQPKLGA QHSD LYNQLKSP YL RIALQ
+Sbjct  1   EGHPPGTSGKVAMEWYPMTWGQPKLGAAQHSDCLYNQLKSPLYLMRIALQ  50
+
+
+
+Lambda      K        H        a         alpha
+   0.313    0.129    0.437    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0395    0.140     1.90     42.6     43.6 
+
+Effective search space used: 21744
+
+Search has CONVERGED!
+
+
+  Database: b0
+    Posted date:  Dec 28, 2026  4:18 PM
+  Number of letters in database: 234
+  Number of sequences in database:  2
+
+  Database: b1
+    Posted date:  Dec 28, 2026  4:18 PM
+  Number of letters in database: 140
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

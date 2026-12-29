@@ -1228,7 +1228,7 @@ impl FoundShown {
 
     /// Whether one of the run's scope's notes (outfmt 5's) and the call's (one batch's) alone finds a
     /// query for the database sequence `ordinal` of the run's searched query `query`.
-    fn one_scope_finds(&self, query: usize, ordinal: u32) -> bool {
+    fn in_one_scope_alone(&self, query: usize, ordinal: u32) -> bool {
         (self.run_notes.as_deref()).is_some_and(|run| {
             run.of(query, ordinal).is_some() != self.notes.of(query, ordinal).is_some()
         })
@@ -6114,7 +6114,7 @@ pub(crate) fn check(
             }
             // The formats of the scope that finds none load the sequence, the others do not: a text of
             // that load is theirs alone, which a search of all does not tell the formats' receivers.
-            if load_effect(run, subject).is_some() && seen.one_scope_finds(query, ordinal) {
+            if load_effect(run, subject).is_some() && seen.in_one_scope_alone(query, ordinal) {
                 return Err(scopes_texts_refusal(subject, oid(), program));
             }
             return Ok(());
@@ -7057,7 +7057,7 @@ fn scopes_pssm_refusal(
 }
 
 /// `check`'s refusal, as [`scopes_pssm_refusal`], where one of the two scopes alone finds a query for
-/// the sequence ([`FoundShown::one_scope_finds`]) and its load, which the other's formats make, posts a
+/// the sequence ([`FoundShown::in_one_scope_alone`]) and its load, which the other's formats make, posts a
 /// message ([`load_effect`]): each format's run alone has its own messages.
 fn scopes_texts_refusal(
     subject: &ParsedSubject,

@@ -14573,7 +14573,12 @@ impl HitLoads {
     }
 
     /// The loads of a run in which the load of subject `key` throws `exception`.
-    #[cfg(test)]
+    /// Built with the tests of the search pool's tables, its only caller.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(crate) fn throwing(key: usize, exception: crate::ncbi_exception::NcbiException) -> Self {
         HitLoads {
             throws: [(key, exception)].into(),

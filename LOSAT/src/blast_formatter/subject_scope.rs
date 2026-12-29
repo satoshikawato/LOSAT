@@ -63,7 +63,7 @@ pub(super) fn ids_meet<'i>(
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
 /// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date:
-/// NCBI's match of two PDB ids leaves the date out, so its scope can give either.
+/// NCBI's match of two PDB ids leaves the date out, so its scope can give either (refused).
 pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -> bool {
     let chains = || {
         let ids = (bioseqs.clone().enumerate())
@@ -74,17 +74,6 @@ pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -
     chains()
         .filter(|(_, id)| dated(id))
         .any(|(with, id)| chains().any(|(at, other)| at != with && compare(id, other) == Sic::Yes))
-}
-
-/// What LOSAT knows of the order of NCBI's lookups of an object ([`LookupPlan`]).
-pub(super) enum LookupOrder<'p, 'a> {
-    /// Each lookup finds the same in any order ([`ids_meet`]).
-    Any,
-    /// The order decides, and is this.
-    Of(LookupPlan<'p, 'a>),
-    /// The order decides, and LOSAT does not follow it: each lookup is made as if it were the first
-    /// ([`dates_mix`]).
-    Unknown,
 }
 
 /// The lookups of an object's report in NCBI's order ([`SubjectScope::replay`]).

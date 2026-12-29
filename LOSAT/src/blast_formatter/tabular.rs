@@ -29,9 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
-use super::subject_scope::{
-    dates_mix, ids_meet, LookupOrder, LookupPlan, RowLookups, SubjectScope,
-};
+use super::subject_scope::{dates_mix, ids_meet, LookupPlan, RowLookups, SubjectScope};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -1617,22 +1615,22 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         RecordPlaces::of_request(queries.map(Bioseq::ids), subjects.map(Bioseq::ids))
     }
 
-    /// Follows NCBI's order `order` of the lookups of an object of the run's `first` one or not:
-    /// makes them, whose answers the lookups of the `-subject` Bioseqs then read, or takes the scope
-    /// `located` after them where the queries are locations ([`replayed_queries`]). Where the
-    /// order is known, or decides nothing, so is the query Bioseq that an id of several matching
-    /// ones finds in the first object ([`Self::record_places`]).
+    /// Makes the lookups of `plan`, where their order decides which `-subject` Bioseq a Seq-id
+    /// names, whose answers the lookups of the `-subject` Bioseqs then read, or takes the scope
+    /// `located` after them where the queries are locations ([`replayed_queries`]). In the run's
+    /// `first` object the query Bioseq that an id of several matching ones finds is known too
+    /// ([`Self::record_places`]).
     fn follow_order(
         &mut self,
-        order: &LookupOrder<'_, '_>,
+        plan: Option<&LookupPlan<'_, '_>>,
         located: Option<SubjectScope>,
         first: bool,
     ) {
-        if first && !matches!(order, LookupOrder::Unknown) {
+        if first {
             self.places = OnceCell::new();
         }
         self.subject_scope = located;
-        let (LookupOrder::Of(plan), None) = (order, &self.subject_scope) else {
+        let (Some(plan), None) = (plan, &self.subject_scope) else {
             return;
         };
         let unpacked = self.handles.as_ref().map(|held| held.borrow().clone());
@@ -5807,7 +5805,7 @@ pub(super) fn print_object(
         blastn,
         ungapped,
     };
-    let order = lookup_order(
+    let plan = lookup_plan(
         inputs,
         request,
         &subject_bioseqs,
@@ -5820,10 +5818,7 @@ pub(super) fn print_object(
         &request.queries,
         &subject_bioseqs,
         inputs.formats(),
-        match &order {
-            LookupOrder::Of(plan) => Some(plan),
-            LookupOrder::Any | LookupOrder::Unknown => None,
-        },
+        plan.as_ref(),
     )?;
     if commented && !queries.iter().all(QueryEntry::found) {
         return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
@@ -5832,7 +5827,7 @@ pub(super) fn print_object(
         return Err(refused("a result set without its query Bioseq"));
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
-    scope.follow_order(&order, subject_scope, inputs.loaders.first_object());
+    scope.follow_order(plan.as_ref(), subject_scope, inputs.loaders.first_object());
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -6445,16 +6440,17 @@ fn replayed_queries<'r>(
     Ok((queries, scope))
 }
 
-/// The lookups of a tabular object whose order decides which `-subject` Bioseq a Seq-id names
-/// ([`ids_meet`]).
-fn lookup_order<'p, 'a>(
+/// The lookups of a tabular object whose order decides which `-subject` Bioseq a Seq-id names,
+/// `None` of another object ([`ids_meet`]). Refused where a PDB chain's release date decides it too
+/// ([`dates_mix`]).
+fn lookup_plan<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
     subjects: &[Bioseq<'a>],
     (sets, alignments): (&'p [std::ops::Range<usize>], &'p [V<'a>]),
     prefetches: bool,
     (rows, headers): (RowLookups<'p>, bool),
-) -> Result<LookupOrder<'p, 'a>> {
+) -> Result<Option<LookupPlan<'p, 'a>>> {
     let asked = || {
         let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
         aligns.flat_map(|align| {
@@ -6465,11 +6461,13 @@ fn lookup_order<'p, 'a>(
         })
     };
     if inputs.database.is_some() || !ids_meet(subjects, asked()) {
-        return Ok(LookupOrder::Any);
+        return Ok(None);
     }
     let queries = request.queries.bioseqs();
     if dates_mix(queries.iter().chain(subjects).copied()) {
-        return Ok(LookupOrder::Unknown);
+        return Err(refused(
+            "a PDB chain that several sequences of the request hold, one with a release date",
+        ));
     }
     let prefetched = match prefetches {
         true => prefetch_reads(sets, alignments, inputs.formats())?,
@@ -6484,7 +6482,7 @@ fn lookup_order<'p, 'a>(
             .collect(),
         false => Vec::new(),
     };
-    Ok(LookupOrder::Of(LookupPlan {
+    Ok(Some(LookupPlan {
         prefetched,
         locations: request
             .queries

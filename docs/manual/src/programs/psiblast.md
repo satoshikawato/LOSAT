@@ -86,6 +86,7 @@ Details on formats: [Output formats](../output-formats.md).
 ## Differences from NCBI BLAST+
 
 - **`-in_pssm` with a very small or negative gapped Lambda** (such as `1e-9`, where NCBI's search for the hit-saving cutoff passes 32-bit integers, or below 0): the report has no hits; NCBI BLAST+ never ends there, or writes the same report ([Differences from NCBI BLAST+](../differences.md#-in_pssm-with-a-very-small-or-negative-gapped-lambda)).
+- **`-outfmt 5` with several queries, `-parse_deflines` and two or more rounds** against a database made with `-parse_seqids`: when a query of more than 1,024 letters is a sequence that an earlier query has reported as a hit, the report is complete (exit status 0); NCBI BLAST+ stops after that query's first round with `Cannot get sequence data` (exit status 3).
 - **Other NCBI undefined behavior** is computed without it or refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)). Some messages are in LOSAT's words, such as `Empty sequence list` where NCBI writes `Empty CBlastQueryVector` ([Differences from NCBI BLAST+](../differences.md#wording-of-messages)).
 
 ## What LOSAT refuses

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "p1025",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "p1025",
+  "number-of-letters": 1525,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-29T21:22:00",
+  "number-of-volumes": 1,
+  "bytes-total": 51082,
+  "bytes-to-cache": 1632,
+  "files": [
+    "p1025.pdb",
+    "p1025.phr",
+    "p1025.pin",
+    "p1025.pog",
+    "p1025.pos",
+    "p1025.pot",
+    "p1025.psq",
+    "p1025.ptf",
+    "p1025.pto"
+  ]
+}

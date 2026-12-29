@@ -96,7 +96,7 @@ use super::*;
 fn report_sums_past_ncbis_types_are_refused_for_the_formats_that_sum_them() {
     let info = |num_sequences: i32, total_letters: i64| DatabaseInfo {
         definition: b"t".to_vec(),
-        date: String::new(),
+        date: Vec::new(),
         num_sequences,
         total_letters,
         filt_algorithm_name: String::new(),
@@ -159,7 +159,7 @@ fn the_report_sums_of_each_format_go_to_its_refusal() {
     use crate::api::local_blast::FormatRefusal;
     let info = |total_letters: i64| DatabaseInfo {
         definition: b"t".to_vec(),
-        date: String::new(),
+        date: Vec::new(),
         num_sequences: 23,
         total_letters,
         filt_algorithm_name: String::new(),
@@ -212,7 +212,7 @@ use crate::utils::matrix::BLASTAA_SIZE;
 // source of a protein without parsed Seq-ids (an empty stored title) is `unnamed protein
 // product` and ` [name]`, which no name of punctuation makes read past its end, while a
 // RefSeq record's (parsed Seq-ids), the name alone, can: that one is checked from its own
-// source (`check_shown_parsed_subject`), and the block search's check never takes it.
+// source (`check_shown_parsed_subject`).
 #[test]
 fn a_stored_protein_title_from_any_source_ends_in_its_own_text() {
     use crate::report::defline::{generate_bioseq_defline, BioseqFacts};
@@ -1976,8 +1976,8 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
     // The run's limit, which the caller reads once (review 3 of line RG-KB item 9b-2, R3-L2):
-    // unset, 0, a positive count and `INT_MAX`.
-    let limits = [None, Some(0), Some(3), Some(i32::MAX)];
+    // unset, 0, a negative count (as 0), a positive count and `INT_MAX`.
+    let limits = [None, Some(0), Some(-1), Some(3), Some(i32::MAX)];
     for (app, limit) in [
         RequestKind::Blastn,
         RequestKind::Blastp,
@@ -1988,15 +1988,17 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     .into_iter()
     .flat_map(|app| limits.map(|limit| (app, limit)))
     {
-        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
+        let of = |outfmts: &[i32]| {
+            TitleReads::of_outfmts(app, outfmts.iter().map(|&number| (number, true)), limit)
+        };
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
         for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
-        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
-        // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
-        // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
+        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count, 0 or a
+        // negative one may turn a batch's prefetch off. The tables 10 and 20 and the organism
+        // report 18 prefetch as 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
         // (the expected values are written out, not made by the helpers under test: review 5 of
         // line RG-KB item 9b-2, R5b-N2).
         let every_batch = match limit {
@@ -2005,6 +2007,19 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         };
         for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
             assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
+        }
+        // A table whose rows load no subject: no batch reads a title again at the limit 0 or
+        // below.
+        for outfmt in [6, 7, 10, 20] {
+            let of = |outfmts: &[(i32, bool)]| {
+                TitleReads::of_outfmts(app, outfmts.iter().copied(), limit)
+            };
+            let alone = match limit {
+                Some(0 | -1) => TitleReads::SeqAligns,
+                _ => every_batch,
+            };
+            assert_eq!(of(&[(outfmt, false)]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(of(&[(outfmt, false); 2]), TitleReads::Reports, "{app:?}");
         }
         // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
         // read the titles there, with the archive 11 (written without the prefetch) again; at any
@@ -2031,7 +2046,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     ] {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
-                TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
+                TitleReads::of_outfmts(app, outfmts.iter().map(|&number| (number, false)), Some(0)),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );
@@ -2192,7 +2207,9 @@ fn a_batch_holds_the_refusals_of_its_loads_posts_with_them() {
     db.note_replaced_title();
     let (a, b) = (0..=5u32, 6..=10u32);
     let parts = |reads: std::ops::RangeInclusive<u32>, utf8| {
-        batch_title_posts_before_loads(&db, reads, utf8, true, "TBLASTN")
+        let subjects = BatchSubjects::of(reads.clone());
+        let loads = (TitleReads::Prefetched, subjects.listed(), ParsedOf::NONE);
+        batch_title_posts_before_loads(&db, reads, utf8, loads, "TBLASTN")
     };
     const ORDER: &str = "also post NCBI BLAST+'s warning of a UTF8String header (803.10)";
     const HELD: &str = "NCBI's data source may still hold its sequence from a batch before";
@@ -3684,6 +3701,49 @@ fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
         reads.iter().map(|read| read.shows()).collect::<Vec<_>>(),
         [true, true, false, false]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
+// #2201 with #2492: beside outfmt 5, whose scope finds the subject as an earlier batch's query, a
+// table's scope loads it, and the lookup of that load reads the headers of the id's other
+// versions: one whose title posts (`tc_dmg_p`'s sequence 0) is refused as in the table's run alone.
+#[test]
+fn a_subject_found_in_one_scope_is_asked_for_the_titles_of_its_versions_in_the_other() {
+    use crate::report::db_subject::{CallReads, FormatThrow, HitLoads, LoadsBefore, ThrowRefusal};
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let subject = genbank_subject("AAA00001", Some(2))
+        .in_database(crate::seqdb::DbSequence::of_unrestricted(2));
+    let refusal = |why, found: &[(usize, usize)]| {
+        let call = CallReads {
+            found: found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        let parsed = |key: usize| (key == 2).then_some(&subject);
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(why),
+            [(true, vec![Some(2)])],
+            parsed,
+            |_, _| 0,
+            (&call, crate::report::db_subject::NO_HOLDER_LINES),
+        );
+        let refused = refuse_found_apart(&db, [(0, 2)], &loads, parsed, "BLASTN");
+        refused.err().map(|error| error.to_string())
+    };
+    db.note_replaced_title();
+    assert_eq!(refusal(ThrowRefusal::Scopes, &[(0, 2)]), None);
+    db.note_version_reads(2, vec![0]);
+    let text = refusal(ThrowRefusal::Scopes, &[(0, 2)]).unwrap();
+    assert!(
+        text.starts_with("database sequence 0 has a stored title"),
+        "{text}"
+    );
+    // A subject that no query hides is asked by the checks of the loads themselves, and formats of
+    // one scope load nothing of a found one.
+    assert_eq!(refusal(ThrowRefusal::Scopes, &[]), None);
+    assert_eq!(refusal(ThrowRefusal::Mixed, &[(0, 2)]), None);
 }
 
 // Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks

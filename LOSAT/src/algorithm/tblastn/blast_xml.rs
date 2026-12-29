@@ -676,7 +676,8 @@ impl PreparedXml {
                         .all(|list| list.hsps.hsps.is_empty() || list.oid >= 0),
                     "negative TBLASTN subject OID"
                 );
-                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `joins_in_hit` of the `Hit`'s first subject).
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),

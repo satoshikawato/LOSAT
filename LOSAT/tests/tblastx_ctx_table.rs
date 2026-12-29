@@ -11,13 +11,11 @@
 //! report does not depend on the switch; that reports equal NCBI's is the business of the fixture
 //! comparisons. The inputs (pieces of MelaMJNV against 60,000 bases of PemoMJNVA) have frames of
 //! 5,000 letters and more, so the unit path runs: one query (six contexts) and three queries in one
-//! batch (eighteen). The reach rows (`LOSAT_X_REACH`, `tests/reach_support`) show that the table's
-//! path ran.
+//! batch (eighteen). `[X_STATS] PAIRPAR ... ctx_tables=` (`LOSAT_X_STATS`) counts the batches
+//! that took the table.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-mod reach_support;
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -103,9 +101,10 @@ impl Inputs {
         }
     }
 
-    /// One TBLASTX search on standard output (`-outfmt 6`); returns the report.
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> Vec<u8> {
-        let output = losat(switches)
+    /// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the batches
+    /// that took the table (`ctx_tables`).
+    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, u64) {
+        let output = losat(&[&[("LOSAT_X_STATS", "1")][..], switches].concat())
             .arg("tblastx")
             .arg("-query")
             .arg(&self.query)
@@ -115,12 +114,20 @@ impl Inputs {
             .args(["-num_threads", &threads.to_string()])
             .output()
             .expect("run LOSAT");
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success(),
-            "{switches:?} threads {threads}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            "{switches:?} threads {threads}: {stderr}"
         );
-        output.stdout
+        let tables = stderr
+            .lines()
+            .filter(|line| line.starts_with("[X_STATS] PAIRPAR "))
+            .flat_map(str::split_whitespace)
+            .find_map(|field| field.strip_prefix("ctx_tables="))
+            .unwrap_or_else(|| panic!("no ctx_tables counter:\n{stderr}"))
+            .parse()
+            .expect("counter");
+        (output.stdout, tables)
     }
 }
 
@@ -135,22 +142,13 @@ fn the_context_table_gives_the_same_report() {
     for pieces in [1, 3] {
         let inputs = Inputs::new(&format!("same{pieces}"), pieces);
         for threads in [1, 2] {
-            let off = inputs.tblastx(threads, &[OFF]);
-            assert!(
-                !off.is_empty(),
-                "{pieces} queries, threads {threads}: no hits"
-            );
-            let reach = reach_support::Reach::new("ctx");
-            let report = inputs.tblastx(threads, &[reach.var()]);
-            assert_eq!(
-                report, off,
-                "{pieces} queries, threads {threads}: against =0"
-            );
-            let sides = reach.sides("LOSAT_X_TBXCTXTABLE");
-            assert!(
-                sides.0,
-                "{pieces} queries, threads {threads}: sides {sides:?}: its path did not run"
-            );
+            let what = format!("{pieces} queries, threads {threads}");
+            let (off, tables) = inputs.tblastx(threads, &[OFF]);
+            assert!(!off.is_empty(), "{what}: no hits");
+            assert_eq!(tables, 0, "{what}: =0 makes no table");
+            let (report, tables) = inputs.tblastx(threads, &[]);
+            assert_eq!(report, off, "{what}: against =0");
+            assert!(tables > 0, "{what}: its path did not run");
         }
     }
 }

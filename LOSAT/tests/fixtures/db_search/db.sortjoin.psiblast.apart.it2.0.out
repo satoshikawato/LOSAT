@@ -1,0 +1,176 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: psort_3p
+           4 sequences; 562 total letters
+
+Results from round 1
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001 record one again                                             118     3e-37
+JHT00003.1 record three                                               100     3e-30
+JHT00001.1 record one                                                 36.2    3e-07
+
+
+>JHT00001 record one again
+Length=145
+
+ Score = 118 bits (296),  Expect = 3e-37, Method: Compositional matrix adjust.
+ Identities = 55/55 (100%), Positives = 55/55 (100%), Gaps = 0/55 (0%)
+
+Query  1   MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC  55
+           MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC
+Sbjct  41  MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC  95
+
+
+>JHT00003.1 record three
+Length=150
+
+ Score = 100 bits (249),  Expect = 3e-30, Method: Compositional matrix adjust.
+ Identities = 57/105 (54%), Positives = 63/105 (60%), Gaps = 0/105 (0%)
+
+Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
+            GACT  GTSYRED TASAR PFDP  P HA          T +I  +DI           
+Sbjct  21   GACTNPGTSYREDDTASARLPFDPCEPLHAWMDGVVKNTVTCYITFVDICDMCWGMPAPA  80
+
+Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMF  160
+             R QI F+D  D CDWFHVRIG MTH WFWNWR+F+KDHQ  + F
+Sbjct  81   VRTQIWFEDLRDSCDWFHVRIGQMTHRWFWNWRMFEKDHQYPIKF  125
+
+
+>JHT00001.1 record one
+Length=133
+
+ Score = 36.2 bits (82),  Expect = 3e-07, Method: Compositional matrix adjust.
+ Identities = 19/37 (51%), Positives = 24/37 (65%), Gaps = 6/37 (16%)
+
+Query  1   MSHD--THSTVFPEGMYGSI----DCQEIYGEGSMKE  31
+           M HD   HSTVFPEGMYGSI      ++I+  G +K+
+Sbjct  44  MKHDDFRHSTVFPEGMYGSISPMTSLRKIHAAGRLKD  80
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 128180
+Results from round 2
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+JHT00003.1 record three                                               204     2e-70
+JHT00001 record one again                                             108     2e-33
+
+Sequences not found previously or not previously below threshold:
+
+JHT00002.1 record two                                                 61.2    5e-16
+
+
+>JHT00003.1 record three
+Length=150
+
+ Score = 204 bits (519),  Expect = 2e-70, Method: Composition-based stats.
+ Identities = 57/105 (54%), Positives = 63/105 (60%), Gaps = 0/105 (0%)
+
+Query  56   GACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKD  115
+            GACT  GTSYRED TASAR PFDP  P HA          T +I  +DI           
+Sbjct  21   GACTNPGTSYREDDTASARLPFDPCEPLHAWMDGVVKNTVTCYITFVDICDMCWGMPAPA  80
+
+Query  116  QRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMF  160
+             R QI F+D  D CDWFHVRIG MTH WFWNWR+F+KDHQ  + F
+Sbjct  81   VRTQIWFEDLRDSCDWFHVRIGQMTHRWFWNWRMFEKDHQYPIKF  125
+
+
+>JHT00001 record one again
+Length=145
+
+ Score = 108 bits (271),  Expect = 2e-33, Method: Composition-based stats.
+ Identities = 55/55 (100%), Positives = 55/55 (100%), Gaps = 0/55 (0%)
+
+Query  1   MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC  55
+           MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC
+Sbjct  41  MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDC  95
+
+
+>JHT00002.1 record two
+Length=134
+
+ Score = 61.2 bits (147),  Expect = 5e-16, Method: Composition-based stats.
+ Identities = 10/56 (18%), Positives = 15/56 (27%), Gaps = 3/56 (5%)
+
+Query  65   YREDCTASARRP---FDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQR  117
+            Y   C  + R        ++  HA          T +I  +DI            R
+Sbjct  19   YNNKCACNGRLAEFVHQAHKMTHAWMDGVVKNTVTCYITFVDICDMCWGMPAPAVR  74
+
+
+>JHT00001.1 record one
+Length=133
+
+ Score = 51.6 bits (122),  Expect = 1e-12, Method: Composition-based stats.
+ Identities = 19/37 (51%), Positives = 24/37 (65%), Gaps = 6/37 (16%)
+
+Query  1   MSHD--THSTVFPEGMYGSI----DCQEIYGEGSMKE  31
+           M HD   HSTVFPEGMYGSI      ++I+  G +K+
+Sbjct  44  MKHDDFRHSTVFPEGMYGSISPMTSLRKIHAAGRLKD  80
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.135    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0414    0.140     1.90     42.6     43.6 
+
+Effective search space used: 128180
+
+
+  Database: psort_3p
+    Posted date:  Dec 29, 2026  12:16 AM
+  Number of letters in database: 562
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

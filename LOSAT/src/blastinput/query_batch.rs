@@ -624,7 +624,7 @@ impl QueryScope {
             record: record.0,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
-            ids, &mut adder, "query", program, name, false,
+            ids, &mut adder, "query", program, name,
         ) {
             return Err(refusal);
         }
@@ -786,7 +786,7 @@ impl QueryScope {
 /// (`add_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
 /// where the first record has no believed ids, else the ids of the records. One owner of such an
 /// index of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`;
-/// under `-parse_deflines` blastx and rpstblastn ask the run's scopes instead,
+/// under `-parse_deflines` the title loads and the translated queries ask the run's scopes instead,
 /// `QueryScopes::at_prefetch`) and the generated ids of a batch's check (`GeneratedQueries`).
 pub(crate) fn index_of_shown<'r>(
     records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
@@ -830,6 +830,155 @@ pub(crate) fn index_of_shown_records(
             .iter()
             .map(|record| (record.local_id.as_str(), record.believed())),
     )
+}
+
+/// The queries that NCBI's scope holds for the batch of the input records `batch` of `records`:
+/// with those before it where the formatter keeps the scope (`xml`: outfmt 5). They are the records
+/// that NCBI's reader added, those that `-query_loc` drops included, numbered in the run
+/// (`FastaRecord::local_id`).
+pub(crate) fn scope_of_input(
+    xml: bool,
+    records: &[FastaRecord],
+    batch: std::ops::Range<usize>,
+) -> crate::seqid::relation::QueryIndex {
+    let first = if xml { 0 } else { batch.start };
+    index_of_shown_records(&records[first..batch.end])
+}
+
+/// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
+/// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
+/// which the run holds in one index. The two are asked one after the other, not joined: a copy
+/// of the run's index for each batch would cost its batches times its queries.
+#[derive(Default)]
+pub(crate) struct ScopeQueries<'a> {
+    batch: crate::seqid::relation::QueryIndex,
+    kept: Option<Box<dyn std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>>,
+    /// Where the reports show the queries' ids ([`believed_queries`]) all of them, which the run's
+    /// scopes hold already ([`QueryScopes::at_prefetch`]).
+    finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
+}
+
+impl<'a> ScopeQueries<'a> {
+    /// The queries `batch` of a scope that keeps none before.
+    pub(crate) fn of_batch(batch: crate::seqid::relation::QueryIndex) -> Self {
+        Self {
+            batch,
+            ..Self::default()
+        }
+    }
+
+    /// The queries that the run's scopes `run`, which it has where the reports show the queries'
+    /// ids ([`believed_queries`]), hold at the prefetch of the batch of the searched query `query`
+    /// ([`QueryScopes::at_prefetch`]); where they hold none of its ids, those of `other`.
+    pub(crate) fn of_scopes(
+        run: Option<&'a QueryScopes>,
+        query: usize,
+        other: impl FnOnce() -> Self,
+    ) -> Self {
+        match run.and_then(|scopes| scopes.at_prefetch(query)) {
+            Some(finds) => Self::of_finds(finds),
+            None => other(),
+        }
+    }
+
+    /// The queries `finds` that the run's scopes hold at the batch's prefetch.
+    pub(crate) fn of_finds(finds: crate::seqid::relation::FindsAtPrefetch<'a>) -> Self {
+        Self {
+            finds: Some(finds),
+            ..Self::default()
+        }
+    }
+
+    /// The queries `kept` that the run's scope holds, the batch's among them.
+    pub(crate) fn of_run(
+        kept: impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a,
+    ) -> Self {
+        Self::default().and(Some(kept))
+    }
+
+    /// These queries and those of the batches before, `kept`.
+    pub(crate) fn and(
+        self,
+        kept: Option<impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>,
+    ) -> Self {
+        Self {
+            kept: kept.map(|kept| Box::new(kept) as _),
+            ..self
+        }
+    }
+
+    fn any(&self, finds: impl Fn(&crate::seqid::relation::QueryIndex) -> bool) -> bool {
+        finds(&self.batch) || self.kept.as_ref().is_some_and(|kept| finds(kept))
+    }
+
+    /// Whether the scope surely finds a query (`QueryIndex::surely_finds`) by the Seq-align id of a
+    /// reported sequence with the keys `keys` and by its display id, where it has one: each by a
+    /// query of either part (an own key's find is sure whatever the other part finds).
+    pub(crate) fn surely_find_each(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        let shown = self.finds;
+        (self.any(|queries| queries.surely_finds(keys))
+            || shown.is_some_and(|finds| finds.surely_finds(keys)))
+            && (keys.display.is_empty()
+                || self.any(|queries| queries.surely_finds_display(keys))
+                || shown.is_some_and(|finds| finds.surely_finds_display(keys)))
+    }
+
+    /// Whether the scope finds a query, surely or not (`QueryIndex::may_find`).
+    pub(crate) fn may_find(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        self.any(|queries| queries.may_find(keys))
+            || self.finds.is_some_and(|finds| finds.finds(keys))
+    }
+}
+
+/// The scope of the records that a run has read, in one index that takes the records of each batch
+/// once (outfmt 5; [`ScopeQueries`]).
+#[derive(Default)]
+pub(crate) struct GrownScope {
+    /// The index and the number of records that it holds.
+    held: std::cell::RefCell<(crate::seqid::relation::QueryIndex, usize)>,
+}
+
+impl GrownScope {
+    /// The scope of the records `records`: those of the last call and the ones read since (made
+    /// again where they are fewer).
+    pub(crate) fn of(
+        &self,
+        records: &[FastaRecord],
+    ) -> std::cell::Ref<'_, crate::seqid::relation::QueryIndex> {
+        {
+            let mut held = self.held.borrow_mut();
+            if records.len() < held.1 {
+                *held = Default::default();
+            }
+            let (index, len) = &mut *held;
+            if *len < records.len() {
+                let more = records[*len..].iter();
+                add_shown(
+                    index,
+                    *len,
+                    more.map(|record| (record.local_id.as_str(), record.believed())),
+                );
+                index.settle();
+                *len = records.len();
+            }
+        }
+        std::cell::Ref::map(self.held.borrow(), |held| &held.0)
+    }
+
+    /// The queries of the batch of the input records `batch` of `records`: with those before it
+    /// where the scope keeps them (`xml`: outfmt 5).
+    pub(crate) fn of_batch(
+        &self,
+        xml: bool,
+        records: &[FastaRecord],
+        batch: std::ops::Range<usize>,
+    ) -> ScopeQueries<'_> {
+        if xml {
+            ScopeQueries::of_run(self.of(&records[..batch.end]))
+        } else {
+            ScopeQueries::of_batch(index_of_shown_records(&records[batch]))
+        }
+    }
 }
 
 /// `index_of_shown_records` of runs of records `numbered` (the first record's number, the
@@ -1400,6 +1549,17 @@ impl SubjectFinds {
     /// (`read.start` 0) does not see the batches: there such a record is refused where any query of
     /// the run may hold it weakly by another id (`IdScope::finds_weakly`).
     ///
+    /// Where every query found is a copy of a subject (`IdScope::refuses_finds`), none is refused: a
+    /// record that would be is no find, and shows as itself, and so is one whose first found query
+    /// is not of the run's first batch. In the archive alone (outfmt 11) such a query's find is none
+    /// beside two subjects of one weak family either, whether a later query hides it or not: NCBI's
+    /// scope holds the subjects by then and lists each as itself (other formats of the call refuse
+    /// the find, `RefusedFormats::ButArchive`). But where the id of a query after the first batch
+    /// that is itself a subject finds another subject that the archive lists as itself before the
+    /// query's copy (`ListedSubjects::finds_another_first`: a name with and without an accession, an
+    /// accession with a version before the one without), NCBI takes that subject for the query,
+    /// whether a record finds the query or not: the archive is refused at that query.
+    ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
     /// read's refusal of such a record came at the first query read that the scope found as it. The
@@ -1409,27 +1569,85 @@ impl SubjectFinds {
     /// finds by the same id and as weakly (`QueryIndex::finds_as` of a scope of that query's ids),
     /// where the read's refusal of the record came, not a query found as another record; else the
     /// record's id.
+    ///
+    /// Before all of them, in a run with a report that makes titles (`FoundWriter::makes_titles`)
+    /// and two subject records of one weak family (`believed::SubjectPairs`): a pair with an
+    /// untitled record is refused, and so is an untitled query, read so far, that is one with a
+    /// record of a pair, at that query: the made titles read what the scope finds for the ids.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
         (read, same_batch): (std::ops::Range<usize>, &dyn Fn(usize, usize) -> bool),
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        subjects: impl IntoIterator<
+            Item = (u32, &'s crate::report::db_subject::ParsedSubject),
+            IntoIter: Clone,
+        >,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
     ) -> Result<Self, RefusedFind> {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
-        use crate::seqid::id_scope::Collision;
+        use crate::seqid::id_scope::{Collision, ListedSubjects};
         use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
-        if !scope.differs() {
+        if !scope.resolves() {
             return Ok(resolved);
         }
         let reports = |pick: &dyn Fn(&FoundWriter<'_>) -> bool| writers.writers.iter().any(pick);
+        let subjects = subjects.into_iter();
+        let mut untitled_query = None;
+        if (writers.writers.iter()).any(FoundWriter::makes_titles) {
+            let titled = (subjects.clone())
+                .map(|(_, subject)| (subject.bioseq_ids(), !subject.first_title().is_empty()));
+            if let Some(pairs) = scope.subject_pairs(titled) {
+                if let Some(error) = pairs.untitled_refusal(program) {
+                    return Err(RefusedFind {
+                        query: None,
+                        error,
+                        found: Box::new(resolved),
+                        formats: RefusedFormats::MakingTitles,
+                    });
+                }
+                untitled_query = (0..read.end).find_map(|item| {
+                    let query = record(item).filter(|query| query.title.is_empty())?;
+                    Some((item, pairs.query_refusal(&query.believed?.ids, program)?))
+                });
+            }
+        }
+        let listed = subjects.clone();
+        let subjects = scope.differs().then_some(subjects);
+        let refuses_finds = scope.refuses_finds();
         let pairwise = |writer: &FoundWriter<'_>| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
+        // The records that the archive lists as themselves, which NCBI's scope holds from the first
+        // batch's archive on.
+        let held = std::cell::OnceCell::new();
+        let finds_another_first = |query: &crate::seqid::ParsedSeqId| {
+            held.get_or_init(|| {
+                let records: Vec<_> = (listed.clone()).map(|(_, subject)| Some(subject)).collect();
+                let listing = crate::report::db_subject::archive_listed(
+                    &records,
+                    crate::report::db_subject::ArchiveQueries::Unknown,
+                );
+                ListedSubjects::of(
+                    (records.iter().flatten().enumerate())
+                        .filter(|&(index, _)| listing.listed(index) == index)
+                        .map(|(_, subject)| subject.bioseq_ids()),
+                )
+            })
+            .finds_another_first(query)
+        };
+        // Whether an archive alone shows a record found as the query `first`, of a later batch, as
+        // itself.
+        let archive_shows = |first: usize| {
+            !scope.finds_apart()
+                && (record(first).and_then(|query| query.believed))
+                    .is_some_and(|query| !finds_another_first(&query.best))
+        };
+        let archive_alone = archive
+            && (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::SubjectArchive));
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         // The pairwise report and the query-anchored formats write a record's find where the
         // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
@@ -1439,10 +1657,10 @@ impl SubjectFinds {
         });
         let refuses_display = reports(&pairwise) && (!subject_rows || !writers.describes_found());
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
-        // The found query's number of the refused record kept (`RefusedFind::query`), and the id
-        // its refusal names.
-        let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
-        for (index, subject) in subjects {
+        // The found query's number of the refused record kept (`RefusedFind::query`), the id its
+        // refusal names, and the formats that make it.
+        let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId, RefusedFormats)> = None;
+        for (index, subject) in subjects.into_iter().flatten() {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
             let mut found = queries.record_found(keys);
@@ -1501,13 +1719,23 @@ impl SubjectFinds {
             };
             // The found query's number, of several the first one's.
             let first = item.or_else(|| queries.first_query_of(keys, found?));
-            let met_id =
-                |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| match scope
+            // The found query's number where its batch comes after the run's first: such a find is
+            // none in the archive alone, also where a later query hides it, and in every format
+            // where every query found is a copy of a subject.
+            let past_first = first.filter(|&first| first >= read.start);
+            let archive_shows =
+                || (!later || read.start > 0) && past_first.is_some_and(archive_shows);
+            if (!refuses_finds && !later && past_first.is_some())
+                || (archive_alone && archive_shows())
+            {
+                continue;
+            }
+            let met_id = |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| {
+                scope
                     .collision(&query.ids, "query")
-                {
-                    Collision::Differs { id } => query.ids.get(id),
-                    _ => None,
-                };
+                    .other()
+                    .and_then(|id| query.ids.get(id))
+            };
             let named = match (item, found) {
                 (Some(_), _) => query.and_then(met_id),
                 // The first query read that the record's lookup finds as `found` does (a scope
@@ -1531,7 +1759,7 @@ impl SubjectFinds {
                     subject.alignment_id(),
                     query,
                 );
-            let refused = unseen
+            let refused_elsewhere = unseen
                 || later
                 || (first.is_some_and(|first| first >= read.start)
                     && (item.is_some()
@@ -1542,9 +1770,17 @@ impl SubjectFinds {
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
                     }))
-                || (own && ((archive && !archived) || refuses_own))
+                || (own && refuses_own)
                 || (!own && refuses_display);
-            if refused {
+            if refused_elsewhere || (own && archive && !archived) {
+                if !refuses_finds {
+                    continue;
+                }
+                let formats = if refused_elsewhere && archive_shows() {
+                    RefusedFormats::ButArchive
+                } else {
+                    RefusedFormats::Every
+                };
                 if let Some((hidden, _)) = deferred {
                     resolved.deferred.push((index, hidden, named.clone()));
                 }
@@ -1554,9 +1790,9 @@ impl SubjectFinds {
                 let earliest = |query: Option<usize>| query.unwrap_or(0);
                 if refusal
                     .as_ref()
-                    .is_none_or(|&(kept, _)| earliest(first) < earliest(kept))
+                    .is_none_or(|&(kept, ..)| earliest(first) < earliest(kept))
                 {
-                    refusal = Some((first, named));
+                    refusal = Some((first, named, formats));
                 }
                 continue;
             }
@@ -1568,12 +1804,38 @@ impl SubjectFinds {
                 resolved.archived.push((index, item));
             }
         }
+        // A query after the first batch, itself a subject, for which NCBI's archive takes another
+        // record.
+        if archive && !scope.finds_apart() {
+            let before = (refusal.as_ref()).map_or(read.end, |&(query, ..)| query.unwrap_or(0));
+            let taken = (read.start..read.end.min(before)).find_map(|item| {
+                let query = record(item)?.believed?;
+                scope.collision(&query.ids, "query").shared()?;
+                finds_another_first(&query.best).then(|| (item, query.best.clone()))
+            });
+            if let Some((item, best)) = taken {
+                refusal = Some((Some(item), best, RefusedFormats::Archive));
+            }
+        }
+        // The earlier query's refusal.
+        let untitled_query = untitled_query.filter(|&(item, _)| {
+            (refusal.as_ref()).is_none_or(|&(query, ..)| item < query.unwrap_or(0))
+        });
+        if let Some((item, error)) = untitled_query {
+            return Err(RefusedFind {
+                query: Some(item),
+                error,
+                found: Box::new(resolved),
+                formats: RefusedFormats::MakingTitles,
+            });
+        }
         match refusal {
             None => Ok(resolved),
-            Some((query, named)) => Err(RefusedFind {
+            Some((query, named, formats)) => Err(RefusedFind {
                 query,
                 error: crate::seqid::id_scope::subject_find_refusal(&named, program),
                 found: Box::new(resolved),
+                formats,
             }),
         }
     }
@@ -1660,21 +1922,54 @@ impl SubjectFinds {
     }
 }
 
-/// LOSAT's refusal of a `-subject` record that a batch's scope finds as a query
-/// (`SubjectFinds::resolve`): the refusal of the earliest found query's record, the found query's
+/// The formats of a call that make a refusal of `SubjectFinds::resolve`: each as its command line
+/// alone would, so the others go on (`QueryBatches::resolve_run_finds`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefusedFormats {
+    /// Every format, or, of a query of the first batch, the ones that the walk of each format
+    /// alone tells.
+    Every,
+    /// The reports that make titles (`FoundWriter::makes_titles`).
+    MakingTitles,
+    /// Every format but the `-subject` archive, which shows the record as itself.
+    ButArchive,
+    /// The `-subject` archive.
+    Archive,
+}
+
+impl RefusedFormats {
+    /// Whether the format of `writer` makes the refusal.
+    fn made_by(self, writer: &crate::report::query_bioseq::FoundWriter<'_>) -> bool {
+        use crate::report::query_bioseq::FoundWriter;
+        let archive = matches!(writer, FoundWriter::SubjectArchive);
+        match self {
+            Self::Every => true,
+            Self::MakingTitles => writer.makes_titles(),
+            Self::ButArchive => !archive,
+            Self::Archive => archive,
+        }
+    }
+}
+
+/// What `SubjectFinds::resolve` refuses: the earliest found query's `-subject` record, a title
+/// that a report makes, or a query that the archive takes for another record; with the query's
 /// number, so that a run that reads its queries before it searches stops at that query's batch
 /// (`QueryBatches::resolve_run_finds`), and the other records found, which the batches before it
 /// write.
 #[derive(Debug)]
 pub(crate) struct RefusedFind {
-    /// The found query's number in the batch's scope (its input record, skipped ones too; of
-    /// several queries, the first one's; of a deferred record, the later query's with its id);
-    /// `None` for a find of none numbered, which stops at the first batch.
+    /// The found, or the untitled, query's number in the batch's scope (its input record, skipped
+    /// ones too; of several queries, the first one's; of a deferred record, the later query's with
+    /// its id); `None` for a find of none numbered and for a pair of subjects with an untitled
+    /// record, which stop at the first batch.
     pub(crate) query: Option<usize>,
-    /// LOSAT's refusal (`id_scope::subject_find_refusal`).
+    /// LOSAT's refusal (`id_scope::subject_find_refusal`; of a made title,
+    /// `believed::SubjectPairs::untitled_refusal` and `query_refusal`).
     pub(crate) error: anyhow::Error,
     /// The records found besides the refused ones.
     pub(crate) found: Box<SubjectFinds>,
+    /// The formats of the call that make the refusal.
+    pub(crate) formats: RefusedFormats,
 }
 
 /// The scopes of the query records of a search under `-parse_deflines`, by searched query:
@@ -4040,7 +4335,10 @@ impl QueryBatches {
     /// makes (rule 1, the remap's mapper) is the run's: it fails the call at its first batch,
     /// under `FailsAlone` too (`query_bioseq::per_format_or_run_wide`, lead answer L12). A stop at
     /// a later batch (a find not in the first batch, no writer's) is every format's alike and
-    /// stops the run there, as before.
+    /// stops the run there, as before; one that some of the call's formats do not make
+    /// (`RefusedFind::formats`: an untitled query's, a find that the archive shows as itself, a
+    /// query that the archive takes for another record) fails the formats that make it before the
+    /// run's first batch, and the others go on.
     #[cold]
     #[inline(never)]
     pub(crate) fn resolve_run_finds<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
@@ -4079,8 +4377,13 @@ impl QueryBatches {
                     .map_or(searched_done, |&(_, searched)| searched)
             })
         };
+        let call = &writers.writers;
+        let others_go_on =
+            |refused: &RefusedFind| !call.iter().all(|writer| refused.formats.made_by(writer));
         // A walk of the formats `writers`: the finds and the later batch's stop where it refuses
-        // a find at a later batch; `Err` where it refuses one of the first batch.
+        // a find at a later batch; `Err` where it refuses one of the first batch, or where other
+        // formats of the call go on (not of the walk of no writer, which asks for the run's own
+        // refusal).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                     _: crate::report::query_bioseq::FormatWalk|
          -> anyhow::Result<(SubjectFinds, Option<(usize, anyhow::Error)>)> {
@@ -4097,7 +4400,12 @@ impl QueryBatches {
             ) {
                 Ok(finds) => Ok((finds, None)),
                 Err(refused) => match stop_of(&refused) {
-                    query if query == first.1 => Err(refused.error),
+                    query
+                        if query == first.1
+                            || (!writers.writers.is_empty() && others_go_on(&refused)) =>
+                    {
+                        Err(refused.error)
+                    }
                     query => Ok((*refused.found, Some((query, refused.error)))),
                 },
             }

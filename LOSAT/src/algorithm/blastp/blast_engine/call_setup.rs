@@ -839,7 +839,7 @@ pub(super) fn db_extent<'a>(
 // `BlastScoreBlkCheck`, core/blast_stat.c:853-877: 1 where no context has a Karlin block, so a
 // batch without a valid query never reaches `BLAST_GapAlignSetUp`, core/blast_setup.c:969-975,
 // whose average divides by the count.)
-/// Whether LOSAT refuses a setup that divides by 0 sequences (`check_setup_count`): without the
+/// LOSAT's refusal of a setup that divides by 0 sequences: without the
 /// Gumbel block (`!has_gumbel`: `-searchsp`, `OLD_FSC`, an ungapped search) NCBI's shortest subject
 /// length is the statistics' average (blast_setup.c:975, cited at `setup_fails`), whose division
 /// by a count of 0 crashes (SIGFPE, DECISIONS 14 of line RG; the one test of every program,
@@ -855,22 +855,13 @@ pub(super) fn db_extent<'a>(
 /// so only a database search reaches 0 (review E of D1a-4, N2). The one test of the refusal:
 /// `check_setup_count` makes it in the call, after the reports of the batches before the call's
 /// first searched batch, where NCBI crashes (`split_steps::first_batch_setup`, line RG item
-/// bp-SF1), and the block search (`x_query_block_plan`) leaves a search it would refuse to the call
-/// of all queries, the one place of the refusal (review D of D1a-4, SF1).
-pub(super) fn setup_count_refused(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> bool {
-    let (setup_total, setup_count) = setup_numbers;
-    crate::algorithm::common::database::setup_count_refused(
-        setup_total,
-        setup_count,
-        args.has_gumbel(),
-    )
-}
-
-/// LOSAT's refusal of `setup_count_refused`. `setup_fails` makes it only where a query of the call
+/// bp-SF1); in blastp's block search the first block that holds a valid query makes it, after the
+/// reports of the blocks before (`run_one_block`, as the call of all queries; review D of D1a-4,
+/// SF1). `setup_fails` makes it only where a query of the call
 /// is valid: a call of invalid queries only is reported as NCBI reports such a batch (exit 0;
 /// review C of line RG D1a-4, MF1: probes e1 and e6). A call is NCBI's query batches of the run
-/// (blastp and rpsblast; blastp's block search runs a block of them as a call only where this
-/// test passes) or one query's round (psiblast, which searches one query per batch). blastp's,
+/// (blastp and rpsblast; a block of them in blastp's block search) or one query's round
+/// (psiblast, which searches one query per batch). blastp's,
 /// psiblast's and rpsblast's call of every program's refusal (`common::database::check_setup_count`;
 /// rpstblastn: `RpsUnit::check_setup_count` per unit in its batches, the same gate).
 fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Result<()> {

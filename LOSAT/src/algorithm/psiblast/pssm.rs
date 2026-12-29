@@ -948,8 +948,8 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:122-141
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:529-565
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:283-323
-// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, which is the
-// handle in the runs LOSAT accepts, `SetKey::check_handles`), and a Seq-align whose id `Match`es
+// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, compared as the
+// handles are; `SetKey::check_handles`), and a Seq-align whose id `Match`es
 // the previous Seq-align's id takes the previous row (`SetKey::matches`). So copies of one record
 // that follow each other share a row (their later HSPs fill only cells left unaligned), and so do
 // ids of two handles that `Match` (`gb|X|` and `gb|X.1|`), which leave the last row empty (line
@@ -982,10 +982,17 @@ fn input_msa<'s>(
     unread: &mut Vec<u32>,
     app: BlastpApp,
 ) -> Result<PsiMsa> {
-    let qualifying: std::collections::BTreeSet<SetKey> = alignments
+    // One key for the following Seq-aligns of a subject.
+    let subjects: Vec<(&[PssmAlignment<'_>], SetKey)> = alignments
+        .chunk_by(|a, b| a.subject == b.subject)
+        .map(|run| (run, key(run[0].subject)))
+        .collect();
+    let counted =
+        |alignment: &PssmAlignment<'_>| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh;
+    let qualifying: std::collections::BTreeSet<&SetKey> = subjects
         .iter()
-        .filter(|alignment| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh)
-        .map(|alignment| key(alignment.subject))
+        .filter(|(run, _)| run.iter().any(counted))
+        .map(|(_, key)| key)
         .collect();
     let mut msa = PsiMsa::new(query.len(), qualifying.len());
     for (cell, &letter) in msa.rows[0].iter_mut().zip(query) {
@@ -995,14 +1002,11 @@ fn input_msa<'s>(
         };
     }
     let mut msa_index = 1;
-    let mut last_sid: Option<SetKey> = None;
-    for alignment in alignments {
-        let current_sid = key(alignment.subject);
-        if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh {
-            if last_sid
-                .as_ref()
-                .is_some_and(|last| !current_sid.matches(last))
-            {
+    let mut last_sid: Option<&SetKey> = None;
+    let aligned = (subjects.iter()).flat_map(|(run, key)| run.iter().map(move |one| (one, key)));
+    for (alignment, current_sid) in aligned {
+        if counted(alignment) {
+            if last_sid.is_some_and(|last| !current_sid.matches(last)) {
                 msa_index += 1;
             }
             let Some(row) = msa.rows.get_mut(msa_index) else {

@@ -1680,10 +1680,16 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
-    /// `ordinal` (`FoundShown::finds`).
+    /// `ordinal` (`FoundShown::finds`); of a view of one batch ([`FoundFrom::narrow`]), whether
+    /// that batch's does.
     pub fn finds(&self, ordinal: u32) -> bool {
+        let first = if self.end == usize::MAX {
+            0
+        } else {
+            self.first
+        };
         self.notes()
-            .is_some_and(|notes| notes.finds_in(0..usize::MAX, ordinal))
+            .is_some_and(|notes| notes.finds_in(first..self.end, ordinal))
     }
 
     /// Restricts this view to the query range `queries` (in the call's numbering), computing the

@@ -19,7 +19,7 @@ use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row
 use crate::seqid::defline_set::{compare, match_keys_hashed, ordered_key, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::UnpackedAccessions;
-use crate::seqid::relation::{found_by_name_alone, AddedHandles, NameBlockers, RecordPlaces};
+use crate::seqid::relation::{weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces};
 use crate::seqid::ParsedSeqId;
 
 /// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: two of
@@ -259,7 +259,7 @@ impl SubjectScope {
         let matches = |held: &ParsedSeqId, held_key: &FoundKey| {
             key.as_ref() == Some(held_key)
                 || compare(id, held) == Sic::Yes
-                || found_by_name_alone(std::slice::from_ref(held), id)
+                || weak_match_holds_with(id, held, self.blockers())
         };
         bioseq.ids().any(|held| {
             FoundKey::of(held).is_some_and(|held_key| {

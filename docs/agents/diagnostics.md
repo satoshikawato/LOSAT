@@ -1971,8 +1971,9 @@ Rebuilding less:
   0.99x; a pyani pair at 1 thread 0.95x, wall 0.99x, instructions 0.99x; Sakai against EDL933 `-subject` and the `r16`
   row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
   0.4 % in instructions on these rows).
-- `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
-  it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
+- `LOSAT_X_BNTBRANGE=1` (BLASTN, every task, memory and time; in the strict set from the pull request that added
+  it (perf/bn-tb-range, evidence at the end of this entry) for `-db`, and for `-subject` since perf/spd-rm-5 (the end of
+  this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
   1 Mi bases or more to BLASTNA only in the ranges of the HSPs the preliminary stage kept of it, as NCBI's partial fetch
   does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
@@ -2024,6 +2025,14 @@ Rebuilding less:
   16 threads x0.815 (8, 0.788-0.844; max RSS 263 against 313 MiB), at 8 x0.845 (6, 0.806-0.886; 263 against 308),
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
+  `-subject` (perf/spd-rm-5): a record of 1 Mi bases or more takes the same ranges, fences and second traceback
+  (`blastn/blast_engine/traceback_subject.rs` `trace_record`); NCBI has such a record whole. Before, every query batch
+  decoded the whole record again for its traceback, and an `-ungapped` search once more for the re-evaluation of its
+  HSPs (`prelim_subject.rs` `finish_ungapped_prelim`, now the ranges too). The letters come from the packed subject
+  (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`), in pieces of 128 Ki bases on the
+  search pool (`blastn/x_subject_store.rs` `x_blastna_ranges`). Tests: `tests/blastn_subject_ranges.rs` (every task,
+  `-ungapped` and `-subject_loc`, one and four threads, also with `LOSAT_X_BNTBRANGEPAD=16`), the unit test of
+  `x_blastna_ranges`. @@NUM@@
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

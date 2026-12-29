@@ -323,3 +323,53 @@ fn the_word_counts_read_the_packed_records() {
     assert!(want.iter().any(|&count| count != 0));
     assert!(counts(Some(&packed)) == want);
 }
+
+/// `x_blastna_ranges` gives the letters of the whole decode inside the ranges, a fence before and
+/// after each range within the record and zero elsewhere, from the packed subject and from the
+/// letters, on one thread and on a pool (ranges of several pieces, `RANGE_PIECE`).
+#[test]
+fn a_record_in_ranges_has_the_whole_records_letters_there() {
+    let mut rng = Rng(0x5eed_4a11);
+    let long = 3 * RANGE_PIECE + 1_234;
+    for ambiguous in [false, true] {
+        let seq = letters(&mut rng, long, ambiguous);
+        let store = PackedNucleotide::from_subject_letters(&seq).expect("IUPAC letters");
+        let whole = crate::core::blast_encoding::encode_iupac_to_blastna(&seq);
+        let mut sets = vec![
+            vec![(0, long)],
+            vec![(0, 5), (7, 8), (4_001, 4_002), (long - 3, long)],
+            vec![(3, 2 * RANGE_PIECE + 9), (2 * RANGE_PIECE + 30, long - 1)],
+        ];
+        // short ranges at every remainder of a packed byte
+        let mut at = 1;
+        let mut short = Vec::new();
+        while at + 200 < long {
+            let to = at + 1 + rng.below(90) as usize;
+            short.push((at, to));
+            at = to + 2 + rng.below(3_000) as usize;
+        }
+        sets.push(short);
+        for ranges in sets {
+            let mut want = vec![0u8; long];
+            for &(from, to) in &ranges {
+                want[from..to].copy_from_slice(&whole[from..to]);
+                if from > 0 {
+                    want[from - 1] = FENCE_SENTRY;
+                }
+                if to < long {
+                    want[to] = FENCE_SENTRY;
+                }
+            }
+            for threads in [1, 4] {
+                with_search_pool(threads, "blastn", |pool| {
+                    let packed = x_blastna_ranges(Some(&store), None, long, &ranges, pool);
+                    let kept = x_blastna_ranges(None, Some(&seq), long, &ranges, pool);
+                    assert!(packed == want, "packed, {threads} threads, {ambiguous}");
+                    assert!(kept == want, "letters, {threads} threads, {ambiguous}");
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+    }
+}

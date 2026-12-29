@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -198,11 +199,16 @@ def strip(built: Path, output: Path) -> dict[str, object]:
         toolchain = subprocess.run(["rustc", "-vV"], check=True, capture_output=True, text=True).stdout
         host = next(line.removeprefix("host: ") for line in toolchain.splitlines() if line.startswith("host: "))
         sysroot = subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True, text=True)
-        tool = Path(sysroot.stdout.strip()) / "lib/rustlib" / host / "bin/rust-objcopy"
+        lib = Path(sysroot.stdout.strip()) / "lib"
+        tool = lib / "rustlib" / host / "bin/rust-objcopy"
+        # On Linux the tool looks for libLLVM in rustlib/<host>/lib, where only rustup's `llvm-tools`
+        # component puts a copy; rustc's own is in lib.
+        paths = [str(lib), *filter(None, [os.environ.get("LD_LIBRARY_PATH")])]
+        env = {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(paths)}
         with tempfile.TemporaryDirectory(prefix="losat-strip-") as folder:
             # The new signature of a Mach-O file names the file it is written to.
             target = Path(folder) / output.name
-            subprocess.run([str(tool), *OPTIONS[kind], str(built), str(target)], check=True)
+            subprocess.run([str(tool), *OPTIONS[kind], str(built), str(target)], check=True, env=env)
             result = target.read_bytes()
         check(data, result)
         record["command"] = " ".join(("rust-objcopy", *OPTIONS[kind]))

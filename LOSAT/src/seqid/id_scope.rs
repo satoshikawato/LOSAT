@@ -234,6 +234,11 @@ impl IdScope {
         self.lock().differs
     }
 
+    /// Whether a subject record was added to this scope: none in a database search.
+    pub(crate) fn has_subjects(&self) -> bool {
+        !self.lock().roles[1].own.is_empty()
+    }
+
     /// Whether a subject record added to this scope has several ids: only such a record has a
     /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
     /// which the description lines find a query.

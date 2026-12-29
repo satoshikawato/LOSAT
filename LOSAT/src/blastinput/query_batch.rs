@@ -3348,17 +3348,17 @@ impl QueryScopes {
         self
     }
 
-    /// With the ids `scope` of a `-subject` search's readers: the run notes its ids (`shown`; from the calls
+    /// With the ids `scope` of a search's readers. A `-subject` search notes its ids (`shown`; from the calls
     /// before, where the library gave theirs, `BatchScope::shown`) where a query was read that finds a
     /// record as another one (`IdScope::differs`), the only runs with a find. Every program has read its
     /// queries by now but BLASTX, which reads them batch by batch: it notes them under a range, or where a
     /// display id may find one (`IdScope::subjects_have_display_ids`); in its other runs LOSAT does not tell
-    /// (`SubjectFinds::resolve`).
+    /// (`SubjectFinds::resolve`). A database search notes them under a range (`with_query_range`).
     pub(crate) fn with_subject_ids(
         mut self,
         scope: Option<&crate::seqid::id_scope::IdScope>,
     ) -> Self {
-        let Some(scope) = scope else {
+        let Some(scope) = scope.filter(|scope| scope.has_subjects()) else {
             return self;
         };
         let by_batch = self.program == "BLASTX"

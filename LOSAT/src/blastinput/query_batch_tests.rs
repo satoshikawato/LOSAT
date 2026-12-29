@@ -2631,6 +2631,8 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
         ("BLASTX", None, several, other, true),
         ("BLASTX", range, one, other, true),
         ("BLASTX", None, one, found, true),
+        ("BLASTP", range, b"", other, true),
+        ("BLASTP", None, b"", other, false),
     ] {
         let context = format!("{program} {range:?}");
         assert_eq!(

@@ -899,8 +899,8 @@ pub(crate) fn x_two_hit_from(base: usize, r: TwoHit) -> TwoHit {
 
 /// LOSAT_X_TBXUNGAPSENT: `two_hit(&q_full[1..q_full.len() - 1], &s[1..s.len() - 1], s_left_off,
 /// s_right_off, q_right_off, x_drop)`, `s` the buffer of `s_full` and the subject offsets with its
-/// base ([`XSentFrame`]), with walks that the sentinels stop instead of a bound, inlined with the word loop into the callers' extension code. `None` where `two_hit`
-/// returns `None`.
+/// base ([`XSentFrame`]), with walks that the sentinels stop instead of a bound, inlined with the
+/// word loop into the callers' extension code. `None` where `two_hit` returns `None`.
 ///
 /// Inlined, the walks reload the table pointer and the X-drop from the stack (one or two loads
 /// every two steps), and a call costs more: on AP027131 x AP027133 (code 4) at 1 thread the

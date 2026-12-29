@@ -157,7 +157,8 @@ impl XPendBatch {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-605 (module doc)
 // The extension of one candidate and the cell writes of `x_hit` (without a right extension, there
-// before the extension, and with one, after it), the flag written with the value, since the cell holds the pending mark.
+// before the extension, and with one, after it), the flag written with the value, since the cell
+// holds the pending mark.
 /// Runs the extension of `c` and writes its cell as `x_hit` does (`SENT`: LOSAT_X_TBXUNGAPSENT, as
 /// in `x_hit`).
 ///

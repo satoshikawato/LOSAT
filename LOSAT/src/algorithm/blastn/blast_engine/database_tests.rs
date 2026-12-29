@@ -647,7 +647,7 @@ fn database_numbers_come_from_the_index_files() {
     assert_eq!(database.metadata().db_len_total, 850);
     let shown = database.pairwise_database();
     assert_eq!(shown.definition, b"nucleotide in volumes");
-    assert_eq!(shown.databases[0].date, "Oct 12, 2026  4:12 PM");
+    assert_eq!(shown.databases[0].date, b"Oct 12, 2026  4:12 PM");
     assert_eq!((shown.num_sequences, shown.total_letters), (12, 850));
     assert_eq!(database.name(), fixture("nucl_mv").as_bytes());
 }

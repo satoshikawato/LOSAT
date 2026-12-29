@@ -4605,13 +4605,14 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
             let mut subjects = Subjects::default();
             let mut lookups = QueryLookups::new();
             let (first, other) = (seq_id(bare), seq_id("gb|ab000013|locn"));
+            let better = seq_id("lcl|b");
             let hit = subjects.index_when(inputs, scope, &first, table).unwrap();
             let of_hit = (&first, Some(hit));
             let further =
                 subjects.index_in_hit(inputs, scope, &seq_id(mixed), of_hit, &mut lookups);
             assert_eq!(further.unwrap(), hit);
             let mut read = |id| subjects.index_when(inputs, scope, id, table);
-            assert_ne!(read(&seq_id("lcl|b")).unwrap(), hit);
+            assert_ne!(read(&better).unwrap(), hit);
             assert!(read(&other).is_err());
         });
     });

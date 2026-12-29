@@ -7609,16 +7609,13 @@ fn check_held_xml2_reports(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
             // A load that throws is no find: the report's catch writes the query by its Seq-loc
             // id (`DroppedLoad::Throws`).
-            let find = match found {
-                Some(DroppedLoad::Find(source, oid)) => {
-                    Some(crate::report::query_bioseq::DroppedFind::read(
-                        &databases[source],
-                        oid,
-                        &id,
-                        program,
-                    )?)
-                }
-                Some(DroppedLoad::Throws(..)) | None => None,
+            use crate::report::query_bioseq::DroppedFind;
+            let (find, sequence) = match found {
+                Some(DroppedLoad::Find(source, oid)) => (
+                    Some(DroppedFind::read(&databases[source], oid, &id, program)?),
+                    DroppedFind::sequence(&databases[source], oid, &id)?,
+                ),
+                Some(DroppedLoad::Throws(..)) | None => (None, None),
             };
             // `-db`'s answer (the last of `databases`), which the run checks against its
             // batch's loads at the end of the batch (`DroppedQueries::refuse_batch_loads`); none
@@ -7640,6 +7637,7 @@ fn check_held_xml2_reports(
                 dropped.push((
                     query,
                     crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer)
+                        .with_sequence(sequence)
                         .with_domain(domain_ask),
                 ));
             }
@@ -7656,7 +7654,9 @@ fn check_held_xml2_reports(
 /// the best of the ids that `-parse_deflines` read of its own record (a repeated query's, not the
 /// earlier record's that its view shows: `FastaRecord::seq_loc_believed`), else its generated
 /// local id. Borrowed from the record where `-parse_deflines` read it.
-fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
+pub(crate) fn held_query_id(
+    record: &FastaRecord,
+) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
     match record.seq_loc_believed() {
         Some(ids) => std::borrow::Cow::Borrowed(&ids.best),
         None => std::borrow::Cow::Owned(crate::seqid::ParsedSeqId::Local(

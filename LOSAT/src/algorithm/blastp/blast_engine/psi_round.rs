@@ -4277,6 +4277,7 @@ fn epilog_held_loads(
         epilog: true,
         epilog_in_scope: in_scope,
         held_in: held.hits.clone(),
+        held_in_query: held.query.clone(),
         held_found: making
             .map(|making| making.arrival.keys().copied().collect())
             .unwrap_or_default(),
@@ -4394,7 +4395,12 @@ fn write_round_epilogs(
                                 crate::report::db_subject::HeldKey::Key(_) => None,
                             })
                             .collect();
-                        Some(database.held_arrival(made, &hits, &call.held_found)?)
+                        let others = loads.made_loads(made);
+                        let query = others.and_then(|others| others.query.as_deref());
+                        let joined =
+                            super::report_prep::held_joined_loads(made, &hits, others, &|_| None);
+                        let others = (query, joined.as_slice());
+                        Some(database.held_arrival(made, &hits, others, &call.held_found)?)
                     }
                     None => None,
                 };

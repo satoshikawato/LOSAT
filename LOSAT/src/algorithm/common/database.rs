@@ -13476,10 +13476,11 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_matching_hits` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
-///   before them: a Seq-align id that matches its first subject's (`joins_in_hit`, a copy of its
-///   record or not, as the writers' `blast_xml::hit_ranges`). NCBI's `Hit` looks the taxids of
-///   its first Seq-align up alone.
+/// - When `joins_matching_hits` is true (BLAST XML, XML2, JSON), drops of the keys that join the
+///   `Hit` before them (`joins_in_hit` of its first, as the writers' `blast_xml::hit_ranges`) those
+///   that load no Bioseq: a copy of a record that the `Hit` has loaded, and one for whose id the
+///   scope gives another sequence. The HSPs load each other joined subject by its own id, whose
+///   load looks its taxid up as the `Hit`'s does.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -13498,22 +13499,32 @@ where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
     let mut out = Vec::new();
-    // The first subject of the last `Hit`.
-    let mut first: Option<usize> = None;
+    // The records of the last `Hit`, by their first subjects.
+    let mut hit: Vec<usize> = Vec::new();
+    type Alike = fn(
+        &crate::report::db_subject::ParsedSubject,
+        &crate::report::db_subject::ParsedSubject,
+    ) -> bool;
+    let alike = |earlier: usize, later: usize, alike: Alike| {
+        earlier == later
+            || matches!(
+                (parsed(earlier), parsed(later)),
+                (Some(earlier), Some(later)) if alike(&earlier, &later)
+            )
+    };
     for rank in ranks {
         if joins_matching_hits {
-            let joins = first.is_some_and(|first| {
-                first == rank
-                    || matches!(
-                        (parsed(first), parsed(rank)),
-                        (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
-                    )
-            });
-            if joins {
-                continue;
+            use crate::report::db_subject::{joins_in_hit, one_bioseq, HitLoad};
+            if (hit.first()).is_some_and(|&first| alike(first, rank, joins_in_hit)) {
+                if (hit.iter()).any(|&record| alike(record, rank, one_bioseq))
+                    || matches!(loads.load(rank), HitLoad::Shown(_))
+                {
+                    continue;
+                }
+            } else {
+                hit.clear();
             }
-            first = Some(rank);
+            hit.push(rank);
         }
         if !loads.loads().reached(rank) {
             continue;

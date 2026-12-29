@@ -1662,6 +1662,8 @@ pub(super) fn prefetch_reported_subjects(
         dropped: reports.made_after_drop(ranges) && reports.fasta_queries(args),
         held_made_first: held_in.made_first,
         held_in: held_in.hits,
+        held_in_query: held_in.query,
+        held_queries: Vec::new(),
         // Set from the scope of the arrival that makes the held report (`arrival_finds`), and of
         // the batch of the first later query of another Seq-id where the call hands it on
         // (`later_finds`, `BatchScopes::later_scope`), or of the kept scope of a later making in
@@ -1674,6 +1676,7 @@ pub(super) fn prefetch_reported_subjects(
         pass_made: reports.pass_made,
         walk_goes_on: reports.x_run_queries.is_some(),
     };
+    call_reads.held_queries = held_queries(prep, &call_reads, held_of, reported_lists.len());
     note_made_before_prefetch(held_carry, reports, &call_reads);
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
@@ -1762,8 +1765,17 @@ pub(super) fn prefetch_reported_subjects(
         }
         let hits: Vec<crate::report::db_subject::HeldHit> =
             made.hits.iter().filter_map(held_hit).collect();
-        held_arrivals.push(database.held_arrival(made, &hits, &call_reads.held_found)?);
+        let loads = hit_loads.made_loads(made);
+        let query = loads.and_then(|loads| loads.query.clone());
+        let joined = held_joined_loads(made, &hits, loads, &held_hit);
+        held_arrivals.push(database.held_arrival(
+            made,
+            &hits,
+            (query.as_deref(), &joined),
+            &call_reads.held_found,
+        )?);
         if reports.psi_round.is_some() && !epilog {
+            arrived.extend(query.and_then(crate::report::db_subject::HeldHit::of_query));
             arrived.extend(arrival_loads(made, hits, (&call_reads, hit_loads)));
         }
         Ok(())
@@ -1792,6 +1804,7 @@ pub(super) fn prefetch_reported_subjects(
             held_of,
             crate::report::db_subject::HeldCarry {
                 hits,
+                query: hit_loads.held_out_query().clone(),
                 run: after_throw,
                 made_first: false,
             },
@@ -3816,6 +3829,64 @@ pub(super) fn epilog_finds<'p>(
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+/// The queries of the call's `reports` held reports as the scope that makes them has them
+/// (`CallReads::held_queries`), in the walk of the database `held_of`; none where that scope still
+/// has the call's queries, or the call has no held report of parsed Seq-ids.
+fn held_queries(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    held_of: crate::algorithm::blastp::held_report::HeldOf,
+    reports: usize,
+) -> Vec<crate::report::db_subject::HeldQuery> {
+    use crate::report::db_subject::{HeldQuery, IdKeys};
+    if !call_reads.held || !call_reads.dropped || prep.database.is_none() {
+        return Vec::new();
+    }
+    let domain = held_of == crate::algorithm::blastp::held_report::HeldOf::Domain;
+    (0..reports)
+        .map(|query| {
+            let dropped = &prep.args.dropped_queries;
+            match (
+                dropped.of(prep.ranges.searched_base + query),
+                prep.query_records.get(query),
+            ) {
+                (Some(dropped), _) => dropped.held(domain),
+                (None, Some(record)) => {
+                    HeldQuery::Unserved(IdKeys::of(&super::held_query_id(record)))
+                }
+                (None, None) => HeldQuery::InScope,
+            }
+        })
+        .collect()
+}
+
+/// The joined subjects that the HSPs of the held report `made` load (`loads`,
+/// `HitLoads::made_loads`), each with its `Hit`'s place: of a carried `Hit`, its
+/// `HeldHit::joined` (`hits`: the report's `Hit`s), of a call's own, the subject of that key
+/// (`held_hit`).
+pub(super) fn held_joined_loads(
+    made: &crate::report::db_subject::HeldMade,
+    hits: &[crate::report::db_subject::HeldHit],
+    loads: Option<&crate::report::db_subject::MadeLoads>,
+    held_hit: &dyn Fn(
+        &crate::report::db_subject::HeldKey,
+    ) -> Option<crate::report::db_subject::HeldHit>,
+) -> Vec<(usize, crate::report::db_subject::HeldHit)> {
+    use crate::report::db_subject::HeldKey;
+    loads
+        .into_iter()
+        .flat_map(|loads| &loads.joined)
+        .filter_map(|&(place, joined)| {
+            let hit = match made.hits.get(place)? {
+                HeldKey::Key(_) => held_hit(&HeldKey::Key(joined))?,
+                HeldKey::Carried(_) => hits.get(place)?.joined.get(joined)?.clone(),
+            };
+            Some((place, hit))
+        })
+        .collect()
+}
+
 /// The records of the queries that the scope where the call makes a held report finds for its
 /// `Hit`s (`arrival`, `arrival_finds`: those that the calls before handed on and the call's own),
 /// for the writer (`held_report::KeptRecords`), after the checks of the loads of the carried
@@ -3832,7 +3903,8 @@ fn held_made_records(
     held_of: crate::algorithm::blastp::held_report::HeldOf,
 ) -> Result<Vec<crate::algorithm::blastp::held_report::MadeRecord>> {
     let ReportPrep { args, database, .. } = *prep;
-    let Some(database) = database.filter(|_| !call_reads.held_in.is_empty() || !arrival.is_empty())
+    let Some(database) =
+        database.filter(|_| !hit_loads.made().is_empty() || !call_reads.held_in.is_empty())
     else {
         return Ok(Vec::new());
     };
@@ -4861,9 +4933,6 @@ fn check_answer_reports(
     }
     check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
-    if hit_loads.holds_reports() {
-        titles.refuse_found_in_held(reported_lists, &shown_records, hit_loads)?;
-    }
     Ok((shown_records, rank_reads))
 }
 

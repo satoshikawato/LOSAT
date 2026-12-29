@@ -496,7 +496,9 @@ impl BlastpDatabase {
     /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
     /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the
     /// one whose load throws and fails the report (`made.thrown`; a `Hit` that the `catch` writes
-    /// goes on to the next), and the first that asks the taxonomy database opens
+    /// goes on to the next), after the sequence that the dropped query's Seq-id gives and before
+    /// the joined subjects that the `Hit`'s HSPs load (`others`: that sequence, and those
+    /// subjects each with its `Hit`'s place), and the first that asks the taxonomy database opens
     /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The run's record takes
     /// those loads with the call's own, in the order of the call's walk
     /// (`BlastpDatabase::note_call_loads`).
@@ -504,6 +506,10 @@ impl BlastpDatabase {
         &self,
         made: &crate::report::db_subject::HeldMade,
         hits: &[crate::report::db_subject::HeldHit],
+        others: (
+            Option<&ParsedSubject>,
+            &[(usize, crate::report::db_subject::HeldHit)],
+        ),
         held_found: &std::collections::HashSet<(usize, crate::report::db_subject::HeldKey)>,
     ) -> Result<crate::report::blast_xml2::HeldArrival> {
         let made_hits = &hits[..made
@@ -517,14 +523,21 @@ impl BlastpDatabase {
                 .get(place)
                 .is_some_and(|&hit| held_found.contains(&(made.at, hit)))
         };
+        let (query, joined) = others;
+        let query =
+            query.and_then(|query| Some((0, query.database_sequence()?.ordinal(), Some(query))));
+        let of_hits = made_hits.iter().enumerate().flat_map(|(place, hit)| {
+            let joined = joined.iter().filter(move |&&(at, _)| at == place);
+            (!found(place))
+                .then_some(hit)
+                .into_iter()
+                .chain(joined.map(|(_, hit)| hit))
+                .map(move |hit| (place as u32, hit.ordinal, hit.subject.as_deref()))
+        });
         let reads = shared::subject_read_texts(
             &self.db,
             &self.taxdb,
-            made_hits
-                .iter()
-                .enumerate()
-                .filter(|&(place, _)| !found(place))
-                .map(|(place, hit)| (place as u32, hit.ordinal, hit.subject.as_deref())),
+            query.into_iter().chain(of_hits),
             (shared::RowLookups::Taxids, &shared::nothing_found),
             self.program,
         )?;
@@ -620,6 +633,18 @@ impl BlastpDatabase {
         use crate::report::db_subject::HeldHitCheck;
         let mut records = Vec::new();
         for made in loads.made() {
+            if loads
+                .made_loads(made)
+                .is_some_and(|loads| loads.query_other)
+            {
+                anyhow::bail!(
+                    "-outfmt 13 to 16: NCBI BLAST+ makes the report after it dropped the report's \
+                     query from its scope, which then holds, for the query's Seq-id, another \
+                     database sequence than the database's lookup gives, and shows that sequence \
+                     for the query; this is not supported by LOSAT's {}",
+                    self.program
+                );
+            }
             if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
                 anyhow::bail!(
                     "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's \
@@ -4226,47 +4251,6 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
-    /// LOSAT's refusal of the subject of rank `rank`, which a query's scope found as a query,
-    /// in an XML2 or JSON report that NCBI makes after it dropped that query, where the scope can
-    /// give the sequence `other` for the subject's Seq-align id.
-    fn after_drop_refusal(&self, rank: usize, other: u32) -> anyhow::Error {
-        let id = self
-            .parsed_subject(rank)
-            .map(ParsedSubject::alignment_fasta);
-        shared::parsed_refusal(
-            self.oid(rank),
-            &format!(
-                "has the Seq-align id {}, by which NCBI BLAST+'s scope finds a query of its query batch, and the XML2 and JSON report is made after the scope has dropped the query, where the id can give database sequence {}",
-                String::from_utf8_lossy(&id.unwrap_or_default()),
-                self.oids.oid(other)
-            ),
-            self.program,
-        )
-    }
-
-    /// `after_drop_refusal` of the held reports `reports` (outfmt 13 to 16) of the query lists
-    /// `hit_lists`: of a subject that the reports write as another sequence (`records`), which a
-    /// load of another report gave, where the scope of a query that reports it found it as a query.
-    /// The writer reads one record of a rank for all of the call's reports.
-    pub(super) fn refuse_found_in_held(
-        &self,
-        hit_lists: &[Option<BlastpHitList>],
-        records: &ShownRecords,
-        loads: &HitLoads,
-    ) -> Result<()> {
-        for (rank, bioseq) in &records.call {
-            for (query, hit_list) in hit_lists.iter().enumerate() {
-                let lists = hit_list.iter().flat_map(|hits| &hits.hsplist_array);
-                if loads.found_in(query..query + 1, *rank)
-                    && lists.into_iter().any(|list| list.oid as usize == *rank)
-                {
-                    return Err(self.after_drop_refusal(*rank, bioseq.ordinal()));
-                }
-            }
-        }
-        Ok(())
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
     /// LOSAT's refusals of the subjects with parsed Seq-ids of the final hit lists `hit_lists` of
     /// the call's queries, whose XML2 and JSON reports NCBI makes after it dropped the queries from
@@ -4279,12 +4263,6 @@ impl ListedTitles<'_> {
     /// domain database before `-db` as NCBI's scope does after the drop too) has decided for
     /// every report of the call. `Ok`: the domain loader's answers that the run checks at the end
     /// of the batch (`DroppedReport::hit_asking`, `DroppedQueries::note_hit_asks`).
-    ///
-    /// A subject that the scope of `q` found as a query was not loaded by the call, whose checks
-    /// know no other sequence for it. The report loads it after the drop: where the lookup of its
-    /// Seq-align id gives another sequence, or the load of the dropped query's own id
-    /// (`DroppedQuery::loads_match_of`), that sequence's record is written, which LOSAT refuses
-    /// (`after_drop_refusal`).
     pub(super) fn refuse_dropped_hits<'r>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -4307,16 +4285,6 @@ impl ListedTitles<'_> {
                         report.narrowed(|| self.queries_finding(|| std::iter::once(query), rank));
                     let (hit, ask) = report.hit_asking(subject);
                     hit.refuse(|| self.oids.oid(self.listed.ordinals[rank]), self.program)?;
-                    let ordinal = self.listed.ordinals[rank];
-                    let other = (subject.lookup_holder().map(|holder| holder.ordinal()))
-                        .or_else(|| report.query?.loads_match_of(subject, ordinal));
-                    if let (crate::report::query_bioseq::DroppedHit::Database, Some(other)) =
-                        (hit, other)
-                    {
-                        if self.queries_finding(|| std::iter::once(query), rank) == Some(true) {
-                            return Err(self.after_drop_refusal(rank, other));
-                        }
-                    }
                     asks.extend(ask);
                 }
             }

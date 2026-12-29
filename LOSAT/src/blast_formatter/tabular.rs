@@ -1964,21 +1964,10 @@ enum LoadedFrom {
     Row(usize),
 }
 
-/// Writes the [`FoundKey`] bytes of `id` into `out` (`0` + `handle_superset_key` for a local id,
-/// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
-/// key (a Textseq-id with neither accession nor name, or a `giim` id).
+/// Writes the [`FoundKey`] bytes of `id` into `out` (`mask_handle_key_into`); returns `false` when
+/// `id` has no reusable handle key (a Textseq-id with neither accession nor name, or a `giim` id).
 pub(super) fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
-    match id {
-        ParsedSeqId::Local(_) => {
-            out.push(0);
-            crate::seqid::defline_set::handle_superset_key(id, out);
-            true
-        }
-        _ => {
-            out.push(1);
-            matches!(mask_handle_key_into(id, out), Ok(true))
-        }
-    }
+    matches!(mask_handle_key_into(id, out), Ok(true))
 }
 
 /// Whether `FoundKey::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither accession
@@ -1990,10 +1979,9 @@ fn may_lack_found_key(id: &ParsedSeqId) -> bool {
             .is_some_and(|text| text.accession.is_none() && text.name.is_none())
 }
 
-/// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): a
-/// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
-/// number are one handle), another id by its handle's key (`mask_handle_key`: without case, and
-/// one for `gb|X.1|` and `emb|X.1|` where the accession packs).
+/// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): by its
+/// handle's key (`mask_handle_key`: without case, one for `gb|X.1|` and `emb|X.1|` where the
+/// accession packs, and two for a tag as a string and as a number, which only match).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct FoundKey(Vec<u8>);
 
@@ -2017,10 +2005,7 @@ impl FoundKey {
     /// handle is not packed (`mask_handle::unpacked_accession`) of one of the trees `trees` (bit
     /// `1 << tree`).
     fn unpacked_accession(&self, trees: u32) -> Option<(u8, Box<[u8]>)> {
-        let (1, key) = self.0.split_first()? else {
-            return None;
-        };
-        let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(key)?;
+        let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(&self.0)?;
         (trees & (1 << tree) != 0)
             .then(|| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
     }

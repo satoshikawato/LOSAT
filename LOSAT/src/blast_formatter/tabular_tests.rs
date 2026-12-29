@@ -4458,27 +4458,51 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&matched, &[copy]]));
             assert!(last(&[&[matched[0], copy], &[("lcl|b", sorted)]]));
 
-            // The later id of a hit that a sort joins, after the loads `loaded` of the hit's ids
-            // before it and those of the queries before.
-            let read = |before: &[&str], loaded: usize, id: &str, letters: bool| {
+            // In NCBI's order over all reads (`When::Ordered`) an id finds the loaded Bioseq, which
+            // stays the answer of each text of its handle (row `d75_zb4_0sh3_np`).
+            let [all, further] = [false, true].map(|letters| When::Ordered { letters });
+            let found = |reads: &[(&str, When)]| {
                 let mut subjects = Subjects::default();
-                for id in before {
-                    let index = subjects.index_when(inputs, scope, &seq_id(id), sorted);
-                    index.unwrap();
-                }
-                subjects.begin_query();
-                let id = seq_id(id);
-                let index = subjects.index_when(inputs, scope, &id, sorted).unwrap();
-                subjects.joined_read(scope, &[loaded], (&id, index), letters)
+                let read = reads.iter().map(|&(text, when)| {
+                    let index = subjects.index_when(inputs, scope, &seq_id(text), when);
+                    match subjects.sources[index.ok()?] {
+                        SubjectSource::Bioseq(at) => Some(at),
+                        _ => panic!("{text}"),
+                    }
+                });
+                read.collect::<Vec<_>>()
             };
-            assert_eq!(read(&[], 1, own, true), None);
-            assert_eq!(read(&[], 3, twin, true), Some(vec![3]));
-            assert_eq!(read(&[], 3, twin, false), None);
-            assert_eq!(read(&[], 1, twin, false), Some(Vec::new()));
-            assert_eq!(read(&[own], 1, own, false), Some(Vec::new()));
+            assert_eq!(found(&[(own, all), (named, all)])[0], Some(0));
+            let lower = "gb|ab000013.2|LOCN";
+            assert_eq!(
+                found(&[(named, all), (own, all), ("lcl|a", all), (lower, all)]),
+                [Some(1), Some(1), Some(0), Some(1)]
+            );
+            assert_eq!(found(&[(lower, all), (named, all)])[0], Some(0));
+            assert_eq!(
+                found(&[("gb|AB000020.2|", all), ("gb|AB000020|", all)]),
+                [Some(16), Some(16)]
+            );
+            assert_eq!(found(&[("gb|AB000020|", all)]), [Some(15)]);
+            // One of two, as memory addresses decide: with the letters of both, where only those
+            // are shown.
+            let two = two.map(|(id, _)| (id, all));
+            assert_eq!(found(&[two[0], two[1], (bare, all)])[2], None);
+            assert_eq!(
+                found(&[
+                    two[0],
+                    two[1],
+                    (bare, further),
+                    (bare, further),
+                    (bare, all)
+                ])[2..],
+                [Some(5), Some(5), None]
+            );
+            let apart = ("gb|AB000017.1|LOCP", all);
+            assert_eq!(found(&[two[0], apart, (bare, further)])[2], None);
 
             let mut subjects = Subjects::default();
-            for (text, when) in [two[0], two[1], (bare, letters)] {
+            for (text, when) in [(two[0].0, table), (two[1].0, table), (bare, letters)] {
                 let id = seq_id(text);
                 subjects.index_when(inputs, scope, &id, when).unwrap();
             }

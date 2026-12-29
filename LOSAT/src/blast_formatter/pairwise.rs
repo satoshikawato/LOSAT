@@ -2021,8 +2021,8 @@ pub(super) fn print_object(
             tblastx,
             (table_hits, formatting.counts.num_alignments),
         );
-        let shows = (sort.sorts(), view == PairwiseView::Pairwise);
-        if let Err(error) = read_hits.load_in_order(&mut subjects, (inputs, &scope), shows) {
+        let letters = view == PairwiseView::Pairwise;
+        if let Err(error) = read_hits.load_in_order(&mut subjects, (inputs, &scope), letters) {
             catch_up_tables!(0);
             return Err(error);
         }
@@ -4346,18 +4346,20 @@ fn hits_as_shown<'db>(
     (read_hits, table_runs, formatting): (&ReadHits, bool, &super::formatting::Formatting),
 ) -> (bool, Result<Vec<DescribedHit>>) {
     let num_alignments = formatting.counts.num_alignments;
+    // Whether the plan's reads gave what NCBI's find.
+    let locations = scope.own_finds.locations;
+    let followed = read_hits.in_order && !locations;
     let (held_in_hits, refusal) =
         hits_of_one_subject((runs, joined), &subjects.sources, view, || {
-            let shown = (prefetched, num_alignments);
+            let shown = (prefetched || followed, num_alignments);
             displayed_hits((runs, &subjects.sources), inputs, shown)
         });
     let described = refusal.and_then(|()| {
-        let order_decides = scope.own_finds.at_reads || scope.own_finds.locations;
+        let order_decides = locations || (scope.own_finds.at_reads && !followed);
         // The loads of a database are `ScopeWalk`'s.
-        if order_decides && object.database.is_none() {
-            let hits = (runs, run_ids, joined);
-            let shown = (view, held_in_hits, (table_hits, num_alignments));
-            refuse_reads_in_hits(hits, (subjects, object, scope), inputs, shown)?;
+        if held_in_hits && order_decides && object.database.is_none() {
+            let shown = (view != PairwiseView::Pairwise, inputs.sort.sorts());
+            refuse_reads_in_hits(subjects, (runs, joined), shown, object.formats())?;
         }
         let hits = (runs, run_ids, joined);
         let (shown, read) = ((table_hits, sources_before), &read_hits.titles);
@@ -4370,87 +4372,23 @@ fn hits_as_shown<'db>(
 }
 
 /// Refuses a query's hits where the order of all of the report's lookups decides which `-subject`
-/// Bioseq NCBI shows for an id, which LOSAT does not follow: without the prefetch
-/// (`OwnHandleFinds::at_reads`), or with query locations (`OwnHandleFinds::locations`). So is a
-/// subject in two hits (`held_in_hits`) that the query-anchored rows or a sort can show by another
-/// Bioseq, also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is
-/// not shown is not looked up, and another id may find another Bioseq for the one that is. Under a
-/// sort without the prefetch, so is a hit whose line is a Bioseq kept for an earlier query's
-/// (`Subjects::kept_other`), or one in which a Seq-align's id finds a Bioseq loaded before in the
-/// same hit where the report shows it (`joined_reads`); the others that it finds are kept.
-fn refuse_reads_in_hits<'db>(
-    (runs, run_ids, joined): (&[u32], &[&ParsedSeqId], &JoinedBioseqs<'_>),
-    (subjects, object, scope): (
-        &mut Subjects<'db>,
-        &ObjectInputs<'db>,
-        &ScopeBioseqs<'_, '_>,
-    ),
-    inputs: SortInputs<'_, '_>,
-    (view, held_in_hits, (described, num_alignments)): (PairwiseView, bool, (usize, usize)),
+/// Bioseq NCBI shows for an id, and LOSAT does not follow it: with query locations
+/// (`OwnHandleFinds::locations`), or without the prefetch (`OwnHandleFinds::at_reads`) where the
+/// plan did not look the ids up in NCBI's order (`ReadHits::in_order`). So is a subject in two hits
+/// that the query-anchored rows (`anchored`) or a sort (`sorts`) can show by another Bioseq, also
+/// where the report does not show both: the hit that is not shown is not looked up, and another id
+/// may find another Bioseq for the one that is.
+fn refuse_reads_in_hits(
+    subjects: &Subjects<'_>,
+    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
+    (anchored, sorts): (bool, bool),
+    formats: super::refusals::FormatsName,
 ) -> Result<()> {
-    let elsewhere = || super::tabular::loaded_match_refusal(object.formats());
-    let (anchored, sorts) = (view != PairwiseView::Pairwise, inputs.sort.sorts());
-    if held_in_hits && (anchored || sorts) && subjects.in_two_hits(runs, joined.hit_sources()) {
+    if (anchored || sorts) && subjects.in_two_hits(runs, joined.hit_sources()) {
         refuse_bioseq_in_hits(anchored)?;
-        return Err(elsewhere());
-    }
-    let hits_join = inputs.id_matches.shared;
-    if !(sorts && scope.own_finds.at_reads && (hits_join || subjects.keeps_others())) {
-        return Ok(());
-    }
-    let Some(groups) = sorted_order(inputs) else {
-        return Ok(());
-    };
-    // The run of a hit's first Seq-align.
-    let first = |group: &Vec<usize>| Some(inputs.s_idxs[*group.first()?] as usize);
-    let mut heads = groups.iter().take(described.max(num_alignments));
-    if heads
-        .any(|group| first(group).is_some_and(|run| subjects.kept_other(run_ids[run]).is_some()))
-    {
-        return Err(elsewhere());
-    }
-    let shown = &groups[..num_alignments.min(groups.len())];
-    let kept = joined_reads(subjects, scope, (shown, inputs), (runs, run_ids), !anchored)
-        .ok_or_else(elsewhere)?;
-    for (id, others) in kept {
-        subjects.keep_others(id, others);
+        return Err(super::tabular::loaded_match_refusal(formats));
     }
     Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1975
-/// Without the prefetch, the ids of the runs (`runs`, `run_ids`: their sources and Seq-align ids)
-/// that a sort put in the hits `shown` of the alignments (`sorted_order` of `inputs`) for which
-/// NCBI's scope finds a Bioseq that a run before loaded in the same hit, not LOSAT's, each with
-/// that Bioseq (`Subjects::joined_read`). `None` where the report shows the difference: at
-/// `-outfmt 0` (`letters`) in the letters, as the first Seq-align of a hit gives it its line.
-fn joined_reads<'i>(
-    subjects: &Subjects<'_>,
-    scope: &ScopeBioseqs<'_, '_>,
-    (shown, inputs): (&[Vec<usize>], SortInputs<'_, '_>),
-    (runs, run_ids): (&[u32], &[&'i ParsedSeqId]),
-    letters: bool,
-) -> Option<Vec<(&'i ParsedSeqId, Vec<usize>)>> {
-    let (mut kept, mut loaded) = (Vec::new(), Vec::new());
-    let mut read = FxHashSet::default();
-    for group in shown {
-        loaded.clear();
-        read.clear();
-        for &align in group {
-            let run = inputs.s_idxs[align] as usize;
-            if !read.insert(run) {
-                continue;
-            }
-            let (id, index) = (run_ids[run], runs[run] as usize);
-            let others = subjects.joined_read(scope, &loaded, (id, index), letters)?;
-            if !others.is_empty() {
-                kept.push((id, others));
-            } else if let SubjectSource::Bioseq(own) = &subjects.sources[index] {
-                loaded.push(*own);
-            }
-        }
-    }
-    Some(kept)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
@@ -4500,17 +4438,18 @@ fn hits_of_one_subject(
 /// Whether each of a query's `runs` hits is among those that its alignments show: the first
 /// `num_alignments` (`PruneSeqalign`, before `CDisplaySeqalign`), under a sort in its order
 /// (`sorted_order`: a run in a hit that it shows). Every hit where the report ends at the sort,
-/// or for `-subject` Bioseqs (`sources`) without the prefetch (`prefetched`), where NCBI's scope
-/// gives an id the loaded Bioseq whose id it matches before its own, which LOSAT does not follow
-/// (in/s7own.asn: `gb||LOCUSZ` finds `emb||LOCUSZ`), so the refusal stays as wide as it was.
+/// or for `-subject` Bioseqs (`sources`) whose reads did not give what NCBI's find (`followed`:
+/// after the prefetch, or in NCBI's order, `ReadHits::in_order`): its scope gives an id the loaded
+/// Bioseq whose id it matches before its own (in/s7own.asn: `gb||LOCUSZ` finds `emb||LOCUSZ`), so
+/// the refusal stays as wide as it was.
 fn displayed_hits(
     (runs, sources): (&[u32], &[SubjectSource]),
     inputs: SortInputs<'_, '_>,
-    (prefetched, num_alignments): (bool, usize),
+    (followed, num_alignments): (bool, usize),
 ) -> Vec<bool> {
     let of_subject_set =
         |&source: &u32| matches!(sources.get(source as usize), Some(SubjectSource::Bioseq(_)));
-    let all = !prefetched && runs.iter().any(of_subject_set);
+    let all = !followed && runs.iter().any(of_subject_set);
     let runs = runs.len();
     if all {
         return vec![true; runs];
@@ -8870,8 +8809,8 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
     read.is_none().then_some(groups)
 }
 
-/// When the pairwise report reads the subject id of a Seq-align: in an order that LOSAT does not
-/// model (`sorts`), in the description table (`table`: the first id of one of its hits), or in the
+/// When the pairwise report reads the subject id of a Seq-align that `ReadHits::load_in_order` did
+/// not look up: in an order that LOSAT does not follow (`sorts`), in the description table (`table`: the first id of one of its hits), or in the
 /// alignments (`aligned`: the id of a hit that they show), where they may show only `letters` of it
 /// (a further id of the hit at `-outfmt 0`, with `-html` too).
 fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
@@ -9049,12 +8988,13 @@ impl<'a> ReadHits<'a> {
     /// the plan reads the Seq-aligns, whose lookups then find them (`Subjects::index_of`). An id
     /// whose lookup throws can find a sequence at a later read (`thrown`): refused where the table
     /// meets the throw of a Seq-align whose subject the display then finds, but under `-html`,
-    /// where that throw ends the report.
+    /// where that throw ends the report. Each read is so in turn (`When::Ordered`); `letters`:
+    /// whether the display shows only letters of a further id of a hit (`-outfmt 0`).
     fn load_in_order<'db>(
         &mut self,
         subjects: &mut Subjects<'db>,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
-        (sorts, letters): (bool, bool),
+        letters: bool,
     ) -> Result<()> {
         let Some(order) = self.order.take() else {
             return Ok(());
@@ -9062,7 +9002,7 @@ impl<'a> ReadHits<'a> {
         self.in_order = true;
         self.read = order.reads();
         for (at, id) in order.table {
-            let when = read_when(sorts, true, false, false);
+            let when = When::Ordered { letters: false };
             let index = subjects.index_when(inputs, scope, id, when)?;
             let title = subjects.hit_title(inputs, scope, index, id)?;
             self.titles.push((at, title));
@@ -9077,7 +9017,9 @@ impl<'a> ReadHits<'a> {
                 Some((read, index)) if read == id => index,
                 _ => {
                     let in_hit = last.is_some_and(|(read, _)| compare(read, id) == Sic::Yes);
-                    let when = read_when(sorts, false, true, letters && in_hit);
+                    let when = When::Ordered {
+                        letters: letters && in_hit,
+                    };
                     subjects.index_when(inputs, scope, id, when)?
                 }
             };
@@ -9136,6 +9078,13 @@ impl<'a> ReadHits<'a> {
             return Ok(index);
         }
         if self.reads(place) {
+            // `load_in_order` read it, when NCBI does.
+            let known = subjects.known(id).filter(|&index| {
+                self.in_order && matches!(subjects.sources[index], SubjectSource::Bioseq(_))
+            });
+            if let Some(index) = known {
+                return Ok(index);
+            }
             return subjects.index_when(inputs, scope, id, when);
         }
         match (subjects.index_unread(inputs, scope, id), in_hit) {

@@ -12,9 +12,15 @@ use crate::sequence::shared_letters::SharedLetters;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 
-/// A query frame containing translated sequence and metadata
+/// A query frame: its letters are shared with the lookup contexts.
+pub type QueryFrame = Frame<SharedLetters>;
+
+/// A frame with letters of its own: a subject's, or a query's until its masks are written.
+pub type OwnedFrame = Frame<Vec<u8>>;
+
+/// A frame containing translated sequence and metadata
 #[derive(Debug, Clone)]
-pub struct QueryFrame {
+pub struct Frame<L> {
     /// Frame number: 1..3 for forward, -1..-3 for reverse
     pub frame: i8,
     /// Translated amino acid sequence with NCBI-style sentinel bytes.
@@ -29,14 +35,14 @@ pub struct QueryFrame {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:438-453
     /// The first and the last letter of each translated frame are the `NULLB` sentinel.
-    pub aa_seq: SharedLetters,
+    pub aa_seq: L,
     /// Unmasked amino acid sequence (NCBI `sequence_nomask` semantics), including sentinels.
     ///
     /// NCBI BLAST preserves a copy of the unmasked query sequence buffer, then overwrites
     /// masked residues in the working sequence with X.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381-1382
-    pub aa_seq_nomask: Option<SharedLetters>,
+    pub aa_seq_nomask: Option<L>,
     /// Number of actual amino acids (excluding sentinels)
     pub aa_len: usize,
     /// Original DNA sequence length
@@ -44,6 +50,19 @@ pub struct QueryFrame {
     /// SEG-masked AA intervals (logical positions, frame-specific)
     /// Seeds should not be generated from these positions
     pub seg_masks: Vec<(usize, usize)>,
+}
+
+impl From<OwnedFrame> for QueryFrame {
+    fn from(frame: OwnedFrame) -> Self {
+        Self {
+            frame: frame.frame,
+            aa_seq: frame.aa_seq.into(),
+            aa_seq_nomask: frame.aa_seq_nomask.map(Into::into),
+            aa_len: frame.aa_len,
+            orig_len: frame.orig_len,
+            seg_masks: frame.seg_masks,
+        }
+    }
 }
 
 /// Convert a codon to amino acid index in NCBISTDAA encoding (0-27)
@@ -112,10 +131,10 @@ pub(crate) fn frame_residue(sequence: &[u8], frame: i8, offset: usize, table: &G
 /// * `table` - Genetic code table to use for translation
 ///
 /// # Returns
-/// Vector of QueryFrame structures, one for each valid reading frame.
+/// Vector of OwnedFrame structures, one for each valid reading frame.
 /// Each frame's aa_seq contains sentinel bytes at positions 0 and len-1.
 /// Amino acids are encoded in NCBISTDAA (0-27).
-pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
+pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<OwnedFrame> {
     let mut frames = Vec::with_capacity(6);
     let rev_seq = revcomp(seq);
     let seq_len = seq.len();
@@ -124,9 +143,9 @@ pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
     for i in 0..3 {
         if i + 3 <= seq_len {
             let (aa_seq, aa_len) = translate_sequence(&seq[i..], table);
-            frames.push(QueryFrame {
+            frames.push(OwnedFrame {
                 frame: (i as i8) + 1,
-                aa_seq: aa_seq.into(),
+                aa_seq,
                 aa_seq_nomask: None,
                 aa_len,
                 orig_len: seq_len,
@@ -138,9 +157,9 @@ pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
     for i in 0..3 {
         if i + 3 <= rev_seq.len() {
             let (aa_seq, aa_len) = translate_sequence(&rev_seq[i..], table);
-            frames.push(QueryFrame {
+            frames.push(OwnedFrame {
                 frame: -((i as i8) + 1),
-                aa_seq: aa_seq.into(),
+                aa_seq,
                 aa_seq_nomask: None,
                 aa_len,
                 orig_len: seq_len,
@@ -231,7 +250,7 @@ pub(crate) fn x_generate_frames_in_windows(
     len: usize,
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     x_frames_in_windows(len, X_FRAME_WINDOW, fill, table)
 }
 
@@ -240,23 +259,23 @@ fn x_frames_in_windows(
     window: usize,
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     let frame_of = |frame: i8, i: usize| {
         let aa_len = (len - i) / 3;
-        QueryFrame {
+        OwnedFrame {
             frame,
-            aa_seq: vec![SENTINEL_BYTE; aa_len + 2].into(),
+            aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
             aa_seq_nomask: None,
             aa_len,
             orig_len: len,
             seg_masks: Vec::new(),
         }
     };
-    let mut forward: Vec<QueryFrame> = (0..3)
+    let mut forward: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(i as i8 + 1, i))
         .collect();
-    let mut reverse: Vec<QueryFrame> = (0..3)
+    let mut reverse: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(-(i as i8 + 1), i))
         .collect();
@@ -287,8 +306,8 @@ fn x_frames_in_windows(
                 let k0 = q0 / 3;
                 let r0 = len - 3 - q0;
                 let (ir, kr0) = (r0 % 3, r0 / 3);
-                let fw = &mut forward[f].aa_seq.make_mut()[1 + k0..1 + k0 + count];
-                let rv = &mut reverse[ir].aa_seq.make_mut()[2 + kr0 - count..2 + kr0];
+                let fw = &mut forward[f].aa_seq[1 + k0..1 + k0 + count];
+                let rv = &mut reverse[ir].aa_seq[2 + kr0 - count..2 + kr0];
                 let codons = letters[q0 - start..end - start].chunks_exact(3);
                 for ((codon, out_f), out_r) in codons.zip(fw.iter_mut()).zip(rv.iter_mut().rev()) {
                     let (b0, b1, b2) = (codon[0] as usize, codon[1] as usize, codon[2] as usize);
@@ -304,10 +323,9 @@ fn x_frames_in_windows(
             for q in start..codons_end {
                 let at = q - start;
                 let (b0, b1, b2) = (letters[at], letters[at + 1], letters[at + 2]);
-                forward[q % 3].aa_seq.make_mut()[q / 3 + 1] =
-                    codon_to_aa_ncbistdaa(&[b0, b1, b2], table);
+                forward[q % 3].aa_seq[q / 3 + 1] = codon_to_aa_ncbistdaa(&[b0, b1, b2], table);
                 let r = len - 3 - q;
-                reverse[r % 3].aa_seq.make_mut()[r / 3 + 1] =
+                reverse[r % 3].aa_seq[r / 3 + 1] =
                     codon_to_aa_ncbistdaa(&[complement(b2), complement(b1), complement(b0)], table);
             }
         }

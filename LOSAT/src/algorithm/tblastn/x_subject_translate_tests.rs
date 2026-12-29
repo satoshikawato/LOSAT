@@ -365,7 +365,7 @@ fn x_plan_difference_sees_every_part_of_a_plan() {
     assert_eq!(x_plan_difference(&Ok(table_plan()), &reference), None);
 
     let mut plan = table_plan();
-    plan.frames[4].aa_seq.make_mut()[17] ^= 1;
+    plan.frames[4].aa_seq[17] ^= 1;
     let difference = x_plan_difference(&Ok(plan), &reference).expect("a residue");
     assert!(difference.contains("frame -2") && difference.contains("byte 17"));
 
@@ -379,7 +379,7 @@ fn x_plan_difference_sees_every_part_of_a_plan() {
     plan.frames[5].frame = 3;
     assert!(x_plan_difference(&Ok(plan), &reference).is_some());
     let mut plan = table_plan();
-    plan.frames[1].aa_seq_nomask = Some(Vec::new().into());
+    plan.frames[1].aa_seq_nomask = Some(Vec::new());
     assert!(x_plan_difference(&Ok(plan), &reference).is_some());
     let mut plan = table_plan();
     plan.frames[1].seg_masks.push((0, 1));

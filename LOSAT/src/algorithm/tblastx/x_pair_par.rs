@@ -1377,8 +1377,8 @@ enum XUnitOutputs {
 /// The per-subject inputs of `XPairPar::run_subject_units` and `XPairPar::merge_subject` (the
 /// values the reference loop reads).
 pub(super) struct XSubject<'a> {
-    pub s_frames_preliminary: &'a [QueryFrame],
-    pub s_frames: &'a [QueryFrame],
+    pub s_frames_preliminary: &'a [OwnedFrame],
+    pub s_frames: &'a [OwnedFrame],
     pub contexts: &'a [QueryContext],
     pub cutoff_scores: &'a [i32],
     pub x_dropoff_per_context: &'a [i32],
@@ -2457,7 +2457,7 @@ impl<M: TbxScore> XPairPar<M> {
         let window = inp.window;
         let unit0 = &chunk_units[0];
         let s_frame = &inp.s_frames_preliminary[unit0.f];
-        let subject_full = s_frame.aa_seq.as_slice();
+        let subject_full = &s_frame.aa_seq;
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit0.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);
@@ -3127,7 +3127,7 @@ impl<M: TbxScore> XPairPar<M> {
         let wordsize = inp.wordsize;
         let window = inp.window;
         let s_frame = &inp.s_frames_preliminary[unit.f];
-        let subject_full = s_frame.aa_seq.as_slice();
+        let subject_full = &s_frame.aa_seq;
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);

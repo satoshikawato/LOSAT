@@ -35,21 +35,21 @@ use std::{cell::Cell, ffi::c_void, ptr::NonNull};
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
-) -> Vec<BlastCompoQueryInfo<'static>> {
+) -> Vec<BlastCompoQueryInfo> {
     batch
         .contexts
         .iter()
         .zip(parameters)
         .map(|(c, p)| {
-            let query = &batch.sequence_start[1 + c.offset..1 + c.offset + c.length];
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(batch.context_letters(c));
             BlastCompoQueryInfo {
                 origin: c.offset as i32,
-                seq: BlastCompoQuerySequence::in_shared_block(batch.context_block(c)),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,
                 // EXPERIMENT (LOSAT_X_BXENDMEM): no table; `get_range` reads the context's words.
-                words: (!x_end_mem()).then(|| build_query_word_hashes(query)),
+                words: (!x_end_mem()).then(|| build_query_word_hashes(seq.data())),
+                seq,
             }
         })
         .collect()
@@ -189,7 +189,7 @@ struct RedoContext<'a> {
 fn get_range<'a>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence<'_>,
+    orig_query: &BlastCompoQuerySequence,
     query_range: &BlastCompoSequenceRange,
     words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -527,7 +527,7 @@ pub struct KappaState {
     // NCBI builds one query_info per thread (query_info_tld). Here the query information is never
     // written during the redo, so the per-thread states share one copy. Placement only.
     // Read-only, shared with the per-thread copies.
-    infos: std::sync::Arc<Vec<BlastCompoQueryInfo<'static>>>,
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
     lambda: f64,
     scratch: GapAlignScratch,
     workspace: BlastCompositionWorkspace,
@@ -648,7 +648,7 @@ impl XParamsSnapshot {
 /// (placement only, as `KappaState`): `kappa_redo_batch` holds it through the redo.
 #[cfg(feature = "parallel")]
 pub(crate) struct XKappaTemplate {
-    infos: std::sync::Arc<Vec<BlastCompoQueryInfo<'static>>>,
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
     params: XParamsSnapshot,
     lambda: f64,
     workspace: BlastCompositionWorkspace,

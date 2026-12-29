@@ -1,1 +1,1 @@
-- BLASTP, BLASTX, TBLASTN and TBLASTX: a query's letters are held once and shared by the search, its lookup table and the composition-based redo, as in BLAST+, so a long query takes less private memory; the reports do not change.
+- BLASTP, BLASTX, TBLASTN and TBLASTX: a query's frames, its lookup contexts and, where composition-based statistics apply, the redo read one buffer of the query's letters instead of a copy each, so a long query takes less private memory; the reports do not change.

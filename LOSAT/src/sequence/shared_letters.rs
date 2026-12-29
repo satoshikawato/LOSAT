@@ -1,14 +1,14 @@
-//! The letters of a query, held once and shared by all that read them.
+//! A query's letters, in one buffer for the frame, the lookup context and the redo that read them.
 
 use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
-/// A range of a letter buffer; a clone shares the buffer (NCBI's contexts are offsets into one
-/// `query->sequence`). The `Vec` is moved in, not copied. A loop over letters takes the slice once.
-#[derive(Debug, Clone, Default)]
+/// A range of a buffer of letters; a clone shares the buffer (NCBI's contexts are offsets into one
+/// `query->sequence`). The buffer is copied once, when it is made from a `Vec`.
+#[derive(Debug, Clone)]
 pub struct SharedLetters {
-    block: Arc<Vec<u8>>,
+    block: Arc<[u8]>,
     start: usize,
     end: usize,
 }
@@ -28,16 +28,11 @@ impl SharedLetters {
             end: self.start + range.end,
         }
     }
+}
 
-    /// The letters to write: a buffer that others hold too is copied first, so they keep theirs.
-    pub fn make_mut(&mut self) -> &mut [u8] {
-        let (start, end) = (self.start, self.end);
-        &mut Arc::make_mut(&mut self.block)[start..end]
-    }
-
-    /// The whole buffer, when nothing else holds it.
-    pub fn into_unshared(self) -> Option<Vec<u8>> {
-        Arc::try_unwrap(self.block).ok()
+impl Default for SharedLetters {
+    fn default() -> Self {
+        Vec::new().into()
     }
 }
 
@@ -47,7 +42,7 @@ impl From<Vec<u8>> for SharedLetters {
         Self {
             start: 0,
             end: letters.len(),
-            block: Arc::new(letters),
+            block: letters.into(),
         }
     }
 }

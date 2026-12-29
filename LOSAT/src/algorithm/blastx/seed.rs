@@ -606,7 +606,7 @@ fn lookup_contexts(
         .map(|(c, p)| QueryContext {
             q_idx: c.query_index as u32,
             frame: c.frame,
-            aa_seq: batch.context_block(c),
+            aa_seq: batch.context_letters(c),
             aa_seq_nomask: None,
             aa_len: c.length,
             orig_len: batch.original_lengths[c.query_index],

@@ -91,7 +91,7 @@ pub(crate) use super::sum_stats_linking::{
 pub(crate) use super::tracing::{
     trace_final_hit_if_match, trace_hsp_target, trace_match_target, trace_ungapped_hit_if_match,
 };
-pub(crate) use super::translation::{generate_frames, QueryFrame};
+pub(crate) use super::translation::{generate_frames, OwnedFrame, QueryFrame};
 pub(crate) use crate::stats::karlin::bit_score as calc_bit_score;
 
 // Import OffsetPair from scan submodule
@@ -253,8 +253,8 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
     sc: S,
     ungapped_hits: Vec<UngappedHit>,
     contexts: &[QueryContext],
-    s_frames_scoring: &[QueryFrame],
-    s_frames_report: &[QueryFrame],
+    s_frames_scoring: &[OwnedFrame],
+    s_frames_report: &[OwnedFrame],
     cutoff_scores: &[i32],
     timing_enabled: bool,
     reeval_ns: &AtomicU64,
@@ -284,7 +284,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:311-315, c++/src/algo/blast/core/blast_util.c:112-116.
         let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
-        let subject_full = s_frame_scoring.aa_seq.as_slice();
+        let subject_full = &s_frame_scoring.aa_seq;
         let subject = &subject_full[1..subject_full.len() - 1];
 
         // Context-relative 0-based query and subject start offsets (`hsp->query.offset`).
@@ -344,7 +344,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // identity reporting follow the requested DB genetic code. Keep those
         // buffers separate so code-4 TGA->W display parity does not change the
         // raw-score path.
-        let subject_report_full = s_frame_report.aa_seq.as_slice();
+        let subject_report_full = &s_frame_report.aa_seq;
         let subject_report = &subject_report_full[1..subject_report_full.len() - 1];
         let num_ident = if let Some((num_ident, _align_length)) =
             get_num_identities_and_positives_ungapped(

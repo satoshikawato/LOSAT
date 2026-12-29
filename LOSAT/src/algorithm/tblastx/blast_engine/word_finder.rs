@@ -29,8 +29,8 @@ use super::{
     sort_init_hsps_by_score_ncbi, tblastx_scan_interiors, trace_hsp_target,
     trace_init_hsp_if_match, trace_match_target, x_scan_ranges, x_soft_chunk, x_soft_scan_letters,
     x_tbx_sent_frame, x_tbx_sent_subject, AtomicOrdering, AtomicU64, DiagStruct,
-    DiagnosticCounters, HashSet, InitHSP, Instant, OffsetPair, QueryBatch, QueryContext,
-    QueryFrame, SubjectChunk, TblastxChunkScanResult, TblastxChunkScanStats, TbxScore,
+    DiagnosticCounters, HashSet, InitHSP, Instant, OffsetPair, OwnedFrame, QueryBatch,
+    QueryContext, SubjectChunk, TblastxChunkScanResult, TblastxChunkScanStats, TbxScore,
     TranslatedChunk, UngappedHit,
 };
 use crate::algorithm::common::translated_chunks::ChunkLetters;
@@ -198,11 +198,11 @@ pub(super) struct FrameCx<'a> {
     pub(super) lookup_ref: &'a BlastAaLookupTable,
     pub(super) s_idx: usize,
     pub(super) s_len: usize,
-    pub(super) s_frames_listed: &'a [QueryFrame],
+    pub(super) s_frames_listed: &'a [OwnedFrame],
     pub(super) is_long_sequence: bool,
     pub(super) collect_hsp_saving_stats: bool,
     pub(super) s_f_idx: usize,
-    pub(super) s_frame: &'a QueryFrame,
+    pub(super) s_frame: &'a OwnedFrame,
     pub(super) subject_full: &'a [u8],
     pub(super) subject_all: &'a [u8],
     pub(super) x_soft_calls: Option<&'a [(TranslatedChunk, Vec<(i32, i32)>)]>,
@@ -857,7 +857,7 @@ pub(super) fn finish_chunk_scan<L>(
     hsp_list: L,
 ) -> TblastxChunkScanResult
 where
-    L: FnOnce(Vec<InitHSP>, &[QueryContext], &[QueryFrame]) -> Vec<UngappedHit>,
+    L: FnOnce(Vec<InitHSP>, &[QueryContext], &[OwnedFrame]) -> Vec<UngappedHit>,
 {
     let &WordFinderCx {
         window,

@@ -58,7 +58,7 @@ impl PreparedQueryBatch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
     /// The letters of `context` between their sentinels, in the batch's buffer (neighbours share a
     /// sentinel; a context without letters may have no second one there).
-    pub(crate) fn context_block(&self, context: &QueryContext) -> SharedLetters {
+    pub(crate) fn context_letters(&self, context: &QueryContext) -> SharedLetters {
         if context.length == 0 {
             return vec![0, 0].into();
         }

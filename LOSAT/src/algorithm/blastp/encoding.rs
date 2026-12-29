@@ -2,7 +2,7 @@
 
 use crate::algorithm::common::masks::combine_masks;
 use crate::algorithm::common::masks::lowercase_runs;
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::translation::{OwnedFrame, QueryFrame};
 use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
 use crate::utils::seg::{SegMasker, SegParams};
 
@@ -50,7 +50,7 @@ pub fn encode_protein_sequence(seq: &[u8]) -> EncodedProtein {
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:72-77,83-84
 pub fn encode_protein_query_frame_with_seg(seq: &[u8], seg: Option<&SegParams>) -> QueryFrame {
-    encode_query_frame::<false>(seq, seg, false)
+    encode_query_frame::<false>(seq, seg, false).into()
 }
 
 /// As `encode_protein_query_frame_with_seg`, and with LOSAT_TIMING the encoding and the SEG are
@@ -60,7 +60,7 @@ pub fn encode_protein_query_frame_with_seg_timed(
     seq: &[u8],
     seg: Option<&SegParams>,
 ) -> QueryFrame {
-    encode_query_frame::<false>(seq, seg, true)
+    encode_query_frame::<false>(seq, seg, true).into()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:621-624
@@ -73,7 +73,7 @@ pub fn encode_protein_query_frame_soft_masked(
     seg: Option<&SegParams>,
     timed: bool,
 ) -> QueryFrame {
-    encode_query_frame::<true>(seq, seg, timed)
+    encode_query_frame::<true>(seq, seg, timed).into()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1239-1256
@@ -105,13 +105,12 @@ pub fn encode_protein_query_frame_lcase(
         .collect();
     if !soft && !frame.seg_masks.is_empty() {
         frame.aa_seq_nomask = Some(frame.aa_seq.clone());
-        let letters = frame.aa_seq.make_mut();
         for &(start, end) in &frame.seg_masks {
             // Past the leading sentinel.
-            letters[1 + start..1 + end].fill(ncbistdaa::X);
+            frame.aa_seq[1 + start..1 + end].fill(ncbistdaa::X);
         }
     }
-    frame
+    frame.into()
 }
 
 // `MASK_AT_HASH` is a const parameter so that the default (hard) instance and its callers keep the
@@ -120,7 +119,7 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
     seq: &[u8],
     seg: Option<&SegParams>,
     timed: bool,
-) -> QueryFrame {
+) -> OwnedFrame {
     // Diagnostic (LOSAT_TIMING): the encoding for the common line (utils/xtiming.rs). No NCBI
     // counterpart.
     let t_encode = if timed {
@@ -164,10 +163,10 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
     }
 
-    QueryFrame {
+    OwnedFrame {
         frame: 0,
-        aa_seq: aa_seq.into(),
-        aa_seq_nomask: aa_seq_nomask.map(Into::into),
+        aa_seq,
+        aa_seq_nomask,
         aa_len: encoded.aa_len,
         orig_len: encoded.aa_len,
         seg_masks,

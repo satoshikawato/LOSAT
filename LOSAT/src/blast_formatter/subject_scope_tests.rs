@@ -113,3 +113,40 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     assert!(later.look(&request, &named, Read::Handle).is_some());
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::One(1)));
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+// Row `scope_slen_6p`: a length is asked of all Bioseqs, whatever was found before, and the scope
+// keeps nothing of it; a handle's Bioseq gives its own.
+#[test]
+fn a_length_read_asks_all_and_binds_nothing() {
+    let set = bioseq_set(&[GB_1, &format!("{NAMED}, {REF}")]);
+    let subjects = bioseqs(&set);
+    let request = Request {
+        subjects: &subjects,
+        queries_answer: &|_, _| false,
+    };
+    let places = RecordPlaces::of_request(std::iter::empty(), subjects.iter().map(|one| one.ids()));
+    let mut scope = SubjectScope::new(&subjects, Some(places), None);
+    let (gb, xp) = (id("gb|AB000001.1|"), id("ref|XP_000002.1|"));
+    let one = |at| Some(Some(Finds::One(at)));
+    assert_eq!(scope.look(&request, &xp, Read::Handle), one(1));
+    assert_eq!(scope.look(&request, &gb, Read::Length), one(0));
+    assert_eq!(scope.look(&request, &gb, Read::Handle), one(1));
+    assert_eq!(scope.look(&request, &gb, Read::Length), one(1));
+}
+
+// Rows `scope_unread_6` and `scope_later_tie_6`: a pick among several that no row shows is no
+// refusal; equal Bioseqs are one.
+#[test]
+fn a_pick_that_no_row_shows_is_any_holder() {
+    let set = bioseq_set(&[REF, GB_1, &format!("{GB_1}, {CHAIN_A}")]);
+    let subjects = bioseqs(&set);
+    let gb = id("gb|AB000001.1|");
+    let mut later = SubjectScope::new(&subjects, None, None);
+    assert_eq!(later.finds(&subjects, &gb), Some(Finds::Several));
+    later.pick_shows = false;
+    assert_eq!(later.finds(&subjects, &gb), Some(Finds::One(1)));
+    let copies = [subjects[0], subjects[1], subjects[1]];
+    let later = SubjectScope::new(&copies, None, None);
+    assert_eq!(later.finds(&copies, &gb), Some(Finds::One(1)));
+}

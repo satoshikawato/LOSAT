@@ -738,10 +738,10 @@ pub(crate) struct RecordPlaces {
 impl RecordPlaces {
     /// The places of the records that a request's Bioseqs make, whose Seq-ids `queries` and
     /// `subjects` give in the order in which NCBI's blast_formatter adds them: its query Bioseqs,
-    /// then its `-subject` Bioseqs. Those of the 2nd `-subject` Bioseq after 2 queries and of the
-    /// 1st after 3 have their place at most where a query made the record of a `-subject` Seq-id:
-    /// NCBI BLAST+ 2.17.0 put them before the queries' records in some allocator settings and
-    /// after them in others.
+    /// then its `-subject` Bioseqs. An observation, for which no source line gives the reason: NCBI
+    /// BLAST+ 2.17.0 put the records of the 2nd `-subject` Bioseq after 2 queries, and of the 1st
+    /// after 3, before the queries' records in some allocator settings and after them in others,
+    /// where a query made the record of a `-subject` Seq-id. They have their place at most there.
     pub(crate) fn of_request<'i, I>(
         queries: impl Iterator<Item = I>,
         subjects: impl Iterator<Item = I> + Clone,
@@ -791,9 +791,11 @@ impl RecordPlaces {
 /// full: Bioseq `n + 1` outgrows the list of `n` entries, and what Bioseq `n + 2` makes can take its
 /// memory. glibc gives a list of 64 bytes to the next block of that size, as a record is; one of
 /// 2048 bytes or more, which its thread cache does not keep, to all that fits, for a few Bioseqs
-/// (each takes 2560 bytes or more); one of 128 KiB or more goes back to the system. LOSAT does not
-/// follow the allocator: it gives such a record its place at most ([`RecordPlace::at_most`];
-/// decision D135-1 of line RG-F3).
+/// (each takes 2560 bytes or more); one of 128 KiB or more goes back to the system. A list of 128 to
+/// 1024 bytes stays in glibc's thread cache, and the records after it lie in the order made: so it
+/// is in NCBI's official build by default, not where `GLIBC_TUNABLES` turns that cache off or down.
+/// LOSAT does not follow the allocator: it gives such a record its place at most
+/// ([`RecordPlace::at_most`]; decision D135-1 of line RG-F3).
 fn takes_outgrown_list(nth: usize, entry: usize) -> bool {
     let Some(doublings) = nth.checked_sub(2).and_then(usize::checked_ilog2) else {
         return false;

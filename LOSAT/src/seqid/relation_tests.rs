@@ -2047,7 +2047,7 @@ fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_tre
 }
 
 /// The text Seq-ids `texts` of query Bioseqs of one id each, added in that order, as
-/// [`RecordPlaces::of_queries`] and [`ScopeIndex::finds_added`] take them, asked for `sought`.
+/// [`RecordPlaces::of_request`] and [`ScopeIndex::finds_added`] take them, asked for `sought`.
 fn first_object_finds(texts: &[&str], sought: &str) -> Option<Finds> {
     let added: Vec<ParsedSeqId> = texts.iter().map(|text| id(text)).collect();
     let mut index = ScopeIndex::default();

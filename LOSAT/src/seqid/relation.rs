@@ -740,7 +740,7 @@ pub(crate) struct RecordPlace {
 /// Bioseq lie in any order: NCBI BLAST+ 2.17.0 put the second of two before the first in 23 of 83
 /// archives (2026-12-30; in none of 273 across Bioseqs). Where the queries are locations they lie
 /// in the order made, but one record after that of the third id can lie before it: it takes the
-/// memory of a list that the Bioseq's fourth id outgrew (in all 80 with that pair of 1,344 archives
+/// memory of a list that the Bioseq's third id outgrew (in all 80 with that pair of 1,344 archives
 /// of NCBI's blastp, and of the fifth or sixth id where those before make no record). LOSAT gives
 /// that place to each id from the fourth to the first that makes a record here. A packed
 /// accession, whose record is its family's (`mask_info_key`), has no place here: NCBI BLAST+

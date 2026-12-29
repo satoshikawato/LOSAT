@@ -2055,12 +2055,16 @@ fn a_rows_masks_are_those_of_its_own_id() {
         ("sp|P01001.1|NAME", "sp|P01001.1|"),
         ("gb||LOCN", "gb||locn"),
         ("lcl|abc", "lcl|ABC"),
+        ("gnl|db|a", "gnl|DB|A"),
     ] {
         assert!(is(row, subject), "{row} {subject}");
     }
     for (row, subject) in [
         ("gb|AAA00001.1|", "gb|AAA00001|"),
         ("gb|AAA00001.1|", "tpg|AAA00001.1|"),
+        ("gb|AAA00001.1|", "emb|AAA00001.1|LOCN"),
+        ("emb|XYZ.1|", "gb|XYZ.1|"),
+        ("pdb|1ABC|A", "pdb|1abc|A"),
         ("gb||LOCN", "emb||LOCN"),
         ("gb||LOCN", "gb|AAA00001.1|LOCN"),
         ("ref|NM_000001.1|", "ref|NM_000001|"),

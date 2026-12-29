@@ -13382,11 +13382,11 @@ fn check_subject_finds(
     let types_apart = scopes.run().has_unfollowed_ids();
     let pssm_reads = writers.search_reads != crate::report::query_bioseq::SearchReads::None
         && list_cut != crate::algorithm::blastp::args::ListCut::BeforePssm;
-    let of_query = |query: usize| -> Vec<(u32, PairUse)> {
+    let of_query = |query: usize| -> Vec<(u32, PairUse, bool)> {
         let listed = listed_hits(hit_lists.get(query).and_then(Option::as_ref));
         let Some(pairs) = looked_up else {
             let reported = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
-                (hsp_list.oid, PairUse::Reported)
+                (hsp_list.oid, PairUse::Reported, true)
             };
             return listed.iter().map(reported).collect();
         };
@@ -13401,13 +13401,14 @@ fn check_subject_finds(
                     false if pssm_reads && pair.included => PairUse::PssmReads,
                     false => PairUse::LookedUp,
                 };
-                (pair.looked_up || every || types_apart).then_some((pair.record, used))
+                let looked_up = pair.looked_up || every || types_apart;
+                looked_up.then_some((pair.record, used, pair.included))
             })
             .collect()
     };
     let shown = (0..hit_lists.len())
         .flat_map(of_query)
-        .map(|(record, _)| record);
+        .map(|(record, ..)| record);
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
@@ -13495,7 +13496,7 @@ fn check_subject_finds(
          -> Result<()> {
             for query in queries {
                 let described = described_of(query);
-                for (index, used) in of_query(query) {
+                for (index, used, included) in of_query(query) {
                     let (Some(named), Some(Some(subject))) =
                         (finds.check_name(index), records_parsed.get(index as usize))
                     else {
@@ -13508,7 +13509,7 @@ fn check_subject_finds(
                     let checked = crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
-                        named,
+                        named.with_included(included),
                         (scopes.first() + query, index),
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: 1,

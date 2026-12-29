@@ -71,7 +71,7 @@ pub(crate) use filter::{DbSequence, Oid, OidMap};
 #[cfg(test)]
 mod blob_cache_tests;
 #[cfg(test)]
-mod damaged_files_tests;
+pub(crate) mod damaged_files_tests;
 #[cfg(any(test, losat_fuzz))]
 pub(crate) mod exercise_tests;
 #[cfg(test)]

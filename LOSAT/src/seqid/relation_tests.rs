@@ -2089,9 +2089,9 @@ fn the_first_object_s_records_order_the_ids_that_match_alike() {
 }
 
 // The walk of [`weak_match_ends_of`] where the records' places are known, against the walks of
-// every order that those places allow: a record of its place at most (`RecordPlace::at_most`)
-// comes before each made after it. The ends given hold those of all these walks, and no other
-// where no record is of its place at most.
+// every order that those places allow: a record lies after each one made before its first place
+// (`RecordPlace::from`). The ends given hold those of all these walks, and no other where each
+// record has one place.
 #[test]
 fn known_places_leave_the_ends_of_the_orders_they_allow() {
     let kinds = [0, 1]
@@ -2112,16 +2112,14 @@ fn known_places_leave_the_ends_of_the_orders_they_allow() {
         [2, 0, 1],
         [2, 1, 0],
     ];
-    for code in 0..kinds.len().pow(3) * 8 {
-        let (code, open) = (code / 8, code % 8);
+    for code in 0..kinds.len().pow(3) * 6 {
+        let (code, from) = (code / 6, [0, code % 2, code / 2 % 3]);
         let held = [code, code / 6, code / 36].map(|at| kinds[at % 6]);
-        let at_most = |at: usize| open >> at & 1 == 1;
         let mut walked: Vec<Option<usize>> = orders
             .iter()
             .filter(|order| {
                 let at = |handle: usize| order.iter().position(|&each| each == handle);
-                // `made` before `later`, but where `later` can lie anywhere below its place.
-                (0..3).all(|later| (0..later).all(|made| at_most(later) || at(made) < at(later)))
+                (0..3).all(|later| (0..from[later]).all(|made| at(made) < at(later)))
             })
             .map(|order| {
                 let mut taken: Option<usize> = None;
@@ -2138,26 +2136,38 @@ fn known_places_leave_the_ends_of_the_orders_they_allow() {
         let place = |nth: usize| {
             Some(RecordPlace {
                 nth,
-                at_most: at_most(nth),
+                from: from[nth],
             })
         };
         let ends = weak_match_ends_of(&held, |_| true, place);
         assert!(
             walked.iter().all(|end| ends.contains(end)),
-            "{held:?} {open:b}"
+            "{held:?} {from:?}"
         );
-        if open == 0 {
+        if from == [0, 1, 2] {
             assert_eq!(ends, walked, "{held:?}");
         }
     }
 }
 
 // Decision D135-1 of line RG-F3: the query Bioseqs whose records may lie in the memory of a list
-// of 8-byte entries that NCBI outgrew: the 10th (64 bytes), then a few after 256 entries.
+// of 8-byte entries that NCBI outgrew: the 10th (64 bytes, made after the 5th), then a few after
+// 256 entries. Of 32-byte entries, a `-subject` Bioseq's, the first is the 4th (made after the 2nd).
 #[test]
-fn records_after_an_outgrown_list_have_their_place_at_most() {
-    let after: Vec<usize> = (1..600)
-        .filter(|&nth| takes_outgrown_list(nth, 8))
+fn records_after_an_outgrown_list_can_lie_in_its_memory() {
+    let after: Vec<(usize, usize)> = (1..600)
+        .filter_map(|nth| Some((nth, outgrown_list(nth, 8)?)))
         .collect();
-    assert_eq!(after, [10, 258, 514, 515]);
+    assert_eq!(after, [(10, 5), (258, 0), (514, 0), (515, 0)]);
+    let first = (1..60).find_map(|nth| Some((nth, outgrown_list(nth, 32)?)));
+    assert_eq!(first, Some((4, 2)));
+    let ids: Vec<ParsedSeqId> = (1..=5)
+        .map(|n| id(&format!("gb|AB00000{n}|NAME{n}")))
+        .collect();
+    let places = RecordPlaces::of_request(std::iter::empty(), ids.iter().map(|id| [id]));
+    let of = |at: usize| places.of(&ids[at]).map(|place| (place.from, place.nth));
+    assert_eq!(
+        [2, 3, 4].map(of),
+        [Some((2, 2)), Some((2, 3)), Some((4, 4))]
+    );
 }

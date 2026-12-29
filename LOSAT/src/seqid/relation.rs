@@ -652,9 +652,8 @@ fn ranks<T>(held: &[(&ParsedSeqId, T)]) -> Vec<HandleRank> {
 
 /// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
 /// end, `None` first where it may take none. The handles of one packed value come in any order,
-/// but where the place of the record of each is known (`place`), in that of the places: those
-/// after the last one that lies at its place at most ([`RecordPlace::at_most`]) one by one, those
-/// up to it in any order.
+/// but where the places that the record of each can have are known (`place`), in their order: those
+/// whose places overlap ([`RecordPlace`]) in any order among themselves.
 pub(crate) fn weak_match_ends_of(
     held: &[HandleRank],
     sure: impl Fn(usize) -> bool,
@@ -667,19 +666,27 @@ pub(crate) fn weak_match_ends_of(
         .map(|(at, handle)| (handle.order, place(at), at))
         .collect();
     order.sort_unstable();
-    let groups = order.chunk_by(|a, b| a.0 == b.0).flat_map(|packed| {
-        let known = packed.iter().all(|handle| handle.1.is_some())
-            && (packed.windows(2)).all(|two| two[0].1.map(|a| a.nth) != two[1].1.map(|b| b.nth));
-        let last_open =
-            || (packed.iter()).rposition(|handle| handle.1.is_some_and(|place| place.at_most));
-        let open = if known {
-            last_open().map_or(0, |last| last + 1)
-        } else {
-            packed.len()
-        };
-        let (any_order, in_order) = packed.split_at(open);
-        (std::iter::once(any_order).filter(|group| !group.is_empty())).chain(in_order.chunks(1))
-    });
+    let mut groups = Vec::with_capacity(order.len());
+    for packed in order.chunk_by(|a, b| a.0 == b.0) {
+        let mut start = 0;
+        // A handle without a place comes first and lies anywhere.
+        if packed[0].1.is_some() {
+            // The first place that a handle from each one on can have.
+            let mut from: Vec<_> = (packed.iter())
+                .map(|handle| handle.1.map(|place| place.from))
+                .collect();
+            for at in (1..from.len()).rev() {
+                from[at - 1] = from[at - 1].min(from[at]);
+            }
+            for at in 1..packed.len() {
+                if packed[at - 1].1.map(|place| place.nth) < from[at] {
+                    groups.push(&packed[start..at]);
+                    start = at;
+                }
+            }
+        }
+        groups.push(&packed[start..]);
+    }
     // The handles that the walk may have taken after the groups so far (`None`: none yet). A
     // group's members come in any order, each one that the set may hold (`!sure`) there or not.
     // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
@@ -713,13 +720,14 @@ pub(crate) fn weak_match_ends_of(
     taken
 }
 
-/// The place of the record of a text Seq-id's handle among those that a run made, first the one
-/// made first ([`RecordPlaces`]).
+/// The places that the record of a text Seq-id's handle can have among those that a run made,
+/// first the one made first ([`RecordPlaces`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RecordPlace {
+    /// Its place in the order made, the last that it can have.
     nth: usize,
-    /// Whether it may lie before those made before it too ([`takes_outgrown_list`]).
-    at_most: bool,
+    /// The first that it can have: `nth`, or an earlier one ([`outgrown_list`]).
+    from: usize,
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
@@ -741,7 +749,8 @@ impl RecordPlaces {
     /// then its `-subject` Bioseqs. An observation, for which no source line gives the reason: NCBI
     /// BLAST+ 2.17.0 put the records of the 2nd `-subject` Bioseq after 2 queries, and of the 1st
     /// after 3, before the queries' records in some allocator settings and after them in others,
-    /// where a query made the record of a `-subject` Seq-id. They have their place at most there.
+    /// where a query made the record of a `-subject` Seq-id. They can have any place up to theirs
+    /// there.
     pub(crate) fn of_request<'i, I>(
         queries: impl Iterator<Item = I>,
         subjects: impl Iterator<Item = I> + Clone,
@@ -752,26 +761,35 @@ impl RecordPlaces {
         /// The bytes of a query's and of a subject's entry in NCBI's vectors of them.
         const ENTRIES: [usize; 2] = [8, 32];
         let mut made = Self::default();
-        let mut count = 0;
-        for ids in queries {
-            count += 1;
-            made.add(ids, takes_outgrown_list(count, ENTRIES[0]));
+        // The records made once each number of the Bioseqs of a kind were added.
+        let mut after = vec![0];
+        for (nth, ids) in (1..).zip(queries) {
+            made.add(
+                ids,
+                outgrown_list(nth, ENTRIES[0]).map(|added| after[added]),
+            );
+            after.push(made.places.len());
         }
+        let count = after.len() - 1;
         let shared = (subjects.clone().flatten()).any(|id| made.of(id).is_some());
+        after.truncate(1);
         for (nth, ids) in (1..).zip(subjects) {
+            let list = outgrown_list(nth, ENTRIES[1]).map(|added| after[added]);
             let unsteady = shared && matches!((count, nth), (2, 2) | (3, 1));
-            made.add(ids, unsteady || takes_outgrown_list(nth, ENTRIES[1]));
+            made.add(ids, if unsteady { Some(0) } else { list });
+            after.push(made.places.len());
         }
         made
     }
 
-    /// Adds the records that the Seq-ids `ids` of one Bioseq make, of their places at most where
-    /// `at_most`.
-    fn add<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>, at_most: bool) {
+    /// Adds the records that the Seq-ids `ids` of one Bioseq make, each at its place in the order
+    /// made, or where `from` is given at any from that one to its own.
+    fn add<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>, from: Option<usize>) {
         for id in ids.into_iter().filter(|id| id.textseq().is_some()) {
             if let Ok(Some(key)) = mask_info_key(id) {
                 let nth = self.places.len();
-                (self.places.entry(key.into_boxed_slice())).or_insert(RecordPlace { nth, at_most });
+                let from = from.unwrap_or(nth);
+                (self.places.entry(key.into_boxed_slice())).or_insert(RecordPlace { nth, from });
             }
         }
     }
@@ -785,24 +803,26 @@ impl RecordPlaces {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 211-218
-/// Whether the Seq-id records that the `nth` Bioseq (from 1) of a request makes may lie in the
-/// memory of a list that NCBI has outgrown, so that their address order is not the order made.
+/// Where the Seq-id records that the `nth` Bioseq (from 1) of a request makes may lie in the memory
+/// of a list that NCBI has outgrown, so that their address order is not the order made: the number
+/// of Bioseqs added before that list was made (0: not known), whose records lie before it.
 /// NCBI puts each Bioseq, once added, into a vector (`entry` bytes each), which doubles when it is
-/// full: Bioseq `n + 1` outgrows the list of `n` entries, and what Bioseq `n + 2` makes can take its
-/// memory. glibc gives a list of 64 bytes to the next block of that size, as a record is; one of
-/// 2048 bytes or more, which its thread cache does not keep, to all that fits, for a few Bioseqs
-/// (each takes 2560 bytes or more); one of 128 KiB or more goes back to the system. A list of 128 to
-/// 1024 bytes stays in glibc's thread cache, and the records after it lie in the order made: so it
-/// is in NCBI's official build by default, not where `GLIBC_TUNABLES` turns that cache off or down.
-/// LOSAT does not follow the allocator: it gives such a record its place at most
-/// ([`RecordPlace::at_most`]; decision D135-1 of line RG-F3).
-fn takes_outgrown_list(nth: usize, entry: usize) -> bool {
-    let Some(doublings) = nth.checked_sub(2).and_then(usize::checked_ilog2) else {
-        return false;
-    };
-    let list = 1 << doublings;
+/// full: Bioseq `n / 2 + 1` makes the list of `n` entries, Bioseq `n + 1` outgrows it, and what
+/// Bioseq `n + 2` makes can take its memory. glibc gives a list of 64 bytes to the next block of
+/// that size, as a record is; one of 2048 bytes or more, which its thread cache does not keep, to
+/// all that fits, for a few Bioseqs (each takes 2560 bytes or more), and joins it to free memory
+/// before it; one of 128 KiB or more goes back to the system. A list of 128 to 1024 bytes stays in
+/// glibc's thread cache, and the records after it lie in the order made: so it is in NCBI's official
+/// build by default, not where `GLIBC_TUNABLES` turns that cache off or down. LOSAT does not follow
+/// the allocator: it gives such a record every place from the list's to its own ([`RecordPlace`];
+/// decision D135-1 of line RG-F3).
+fn outgrown_list(nth: usize, entry: usize) -> Option<usize> {
+    let list = 1 << nth.checked_sub(2)?.checked_ilog2()?;
     let (bytes, after) = (list * entry, nth - 2 - list);
-    (bytes == 64 && after == 0) || ((2048..128 << 10).contains(&bytes) && after <= bytes / 2560)
+    if bytes == 64 && after == 0 {
+        return Some(list / 2 + 1);
+    }
+    ((2048..128 << 10).contains(&bytes) && after <= bytes / 2560).then_some(0)
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -1426,8 +1446,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
-/// The handles of the ids of Bioseqs added one by one (a request's query or `-subject` Bioseqs), by which
-/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
+/// The handles of the ids of Bioseqs added one by one (a request's query or `-subject` Bioseqs), by
+/// which NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `keys`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id

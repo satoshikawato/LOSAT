@@ -230,3 +230,36 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
         Some(Some(Finds::One(1)))
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3158-3205
+// `-outfmt 0` to `4`: a title that NCBI makes of a Bioseq's annotations binds each Seq-id that the
+// Bioseq holds or matches and that no lookup asked before; where such a Seq-id finds another
+// Bioseq later, the order of the lookups is not followed.
+#[test]
+fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
+    let set = bioseq_set(&[GB_1, &format!("{NAMED}, {REF}"), CHAIN_A]);
+    let subjects = bioseqs(&set);
+    let request = Request {
+        subjects: &subjects,
+        queries_answer: &|_, _| false,
+        others_answer: &|_, _| None,
+    };
+    let (gb, xp) = (id("gb|AB000001.1|"), id("ref|XP_000002.1|"));
+    let one = |at| Some(Some(Finds::One(at)));
+    for (asked_before, binds) in [(false, true), (true, false)] {
+        let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
+        if asked_before {
+            assert_eq!(scope.look(&request, &gb, Read::Handle), one(0));
+        }
+        scope.title(&request, one(1));
+        assert_eq!(scope.look(&request, &xp, Read::Handle), one(1));
+        assert!(!scope.title_binds);
+        // Of all the Bioseqs, the first added.
+        assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(0));
+        assert_eq!(scope.title_binds, binds);
+    }
+    // A PDB id gives the title without the annotations.
+    let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
+    scope.title(&request, one(2));
+    assert!(scope.titled.is_empty());
+}

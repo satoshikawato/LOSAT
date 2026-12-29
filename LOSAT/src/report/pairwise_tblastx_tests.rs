@@ -2096,6 +2096,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         unconverted: None,
         global: false,
         table_values: Vec::new(),
+        table_query_length: None,
         seq_scores: Vec::new(),
         row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),

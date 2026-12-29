@@ -1786,6 +1786,7 @@ pub(super) fn write_pairwise(
         unconverted: None,
         global: false,
         table_values: Vec::new(),
+        table_query_length: None,
         seq_scores: Vec::new(),
         row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),

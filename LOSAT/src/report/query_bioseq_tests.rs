@@ -8679,8 +8679,16 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
             .unwrap();
             assert!(seen.described_query(query, 0).is_some());
             assert_eq!(seen.made.keys().copied().collect::<Vec<_>>(), [2]);
-            let again = query > 2 || walk == 1;
-            assert_eq!(asked.get() == 1, again, "{query} {walk}: {asked:?}");
+            // The query whose title the line writes, and at the first walk of a batch its own query,
+            // which NCBI has read by then and no walk before; at the last batch the scope, which holds no
+            // later query, tells that it finds several.
+            let reads = asked.get();
+            let wanted = match (query, walk) {
+                (2, 0) => reads > 2,
+                (3, 0) => reads == 2,
+                _ => reads == 1,
+            };
+            assert!(wanted, "{query} {walk}: {reads}");
         }
         first_reports = seen.take_first_reports();
     }

@@ -742,6 +742,13 @@ struct DisplayReports {
     /// ([`FoundShown::alike_holder`]): what a scope of whole batches finds does not change, for a
     /// later call and for a walk that reads the call's batches again alike.
     read_picks: rustc_hash::FxHashMap<(u64, usize, HiddenParts), Option<ReadPick>>,
+    /// The one searched query (its holder) that each of those ids finds among the records read by then,
+    /// by the id's first own key and their number; `None` where none or several
+    /// ([`FoundShown::wrote_title_before`]).
+    one_searched: rustc_hash::FxHashMap<(u64, usize), Option<usize>>,
+    /// The searched queries of the run's scope read so far, by their numbers, and the next one: kept
+    /// from walk to walk and from call to call, so that each is read here once.
+    searched: Option<Box<(crate::seqid::relation::QueryIndex, usize)>>,
     /// The largest span of the call's holders that those lookups made: a later batch's lookup reads
     /// on in its holders, so that a run keeps one reading of its queries, not one a batch.
     read_span: Option<std::ops::Range<usize>>,
@@ -1991,17 +1998,47 @@ impl FoundShown {
             _ => {}
         }
         let span = scopes.read_span_of(query);
-        let start = span.start;
-        self.read_on(&span);
-        let held = (&run.record, run.skipped);
-        let Ok(holders) = self.span_holders(span, run.known.clone(), held) else {
+        let (start, held) = (span.start, (&run.record, run.skipped));
+        let at = (keys.display.first()).map(|&key| (key, scopes.read_records_of(query)));
+        let kept = self.first_reports.displays_mut();
+        let kept = at.and_then(|at| kept.one_searched.get(&at).copied());
+        let searched = match kept {
+            Some(searched) => searched,
+            None => {
+                let displays = self.first_reports.displays_mut();
+                let (index, next) = &mut **displays.searched.get_or_insert_default();
+                // A walk that asks of an earlier batch what no walk asked before reads its own.
+                let mut before = (crate::seqid::relation::QueryIndex::default(), 0);
+                let (index, next) = match *next <= span.end {
+                    true => (index, next),
+                    false => (&mut before.0, &mut before.1),
+                };
+                for searched in (*next).max(start)..span.end {
+                    let Some(record) = (run.record)(searched) else {
+                        break;
+                    };
+                    let ids = record.bioseq_ids().iter();
+                    ids.for_each(|id| index.add(searched, id));
+                    *next = searched + 1;
+                }
+                if *next < span.end && span.end != usize::MAX {
+                    return false;
+                }
+                let searched = match index.display_found(keys) {
+                    Some(Found::Query { item, .. }) => Some(item),
+                    _ => None,
+                };
+                let kept = &mut self.first_reports.displays_mut().one_searched;
+                kept.extend(at.map(|at| (at, searched)));
+                searched
+            }
+        };
+        let Some(before) = searched else {
             return false;
         };
-        let searched = holders.searched(held.0).display_found(keys);
-        let Some(Found::Query { item, .. }) = searched else {
-            return false;
-        };
-        let before = holders.holder(item);
+        if before == taken {
+            return true;
+        }
         let record = |holder| holder_record(holder, start, held.0, held.1);
         let (Some(before), Some(shown)) = (record(before), record(taken)) else {
             return false;
@@ -2794,11 +2831,6 @@ struct SpanHolders {
     /// Whether `read` left out records of its caller that the span's queries do not reach: a
     /// longer span cannot read on from here.
     cut: bool,
-    /// Whether one of `holders` is a skipped record.
-    skips: bool,
-    /// The searched queries alone of the first places (their number), read on at each lookup of
-    /// them ([`Self::searched`]); made at the first in a span that holds skipped records.
-    searched: Option<Box<(crate::seqid::relation::QueryIndex, usize)>>,
 }
 
 impl SpanHolders {
@@ -2813,8 +2845,6 @@ impl SpanHolders {
             handles: None,
             handled: 0,
             cut: false,
-            skips: false,
-            searched: None,
         }
     }
 
@@ -2876,7 +2906,6 @@ impl SpanHolders {
         for id in found.bioseq_ids() {
             self.index.add(place, id);
         }
-        self.skips |= holder >= SKIPPED_HOLDER;
         self.holders.push(holder);
     }
 
@@ -2909,28 +2938,6 @@ impl SpanHolders {
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
         }
-    }
-
-    /// The index of the searched queries alone (numbered by their places in `index`), of the records
-    /// that `record` gives.
-    fn searched<'r>(
-        &mut self,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> &crate::seqid::relation::QueryIndex {
-        if !self.skips {
-            return &self.index;
-        }
-        let (index, read) = &mut **self.searched.get_or_insert_default();
-        for (place, &holder) in self.holders.iter().enumerate().skip(*read) {
-            if let Some(query) = (holder < SKIPPED_HOLDER).then(|| record(holder)).flatten() {
-                query
-                    .bioseq_ids()
-                    .iter()
-                    .for_each(|id| index.add(place, id));
-            }
-        }
-        *read = self.holders.len();
-        index
     }
 
     /// The holder at the place `place` of `index`.

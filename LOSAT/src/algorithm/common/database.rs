@@ -6274,7 +6274,7 @@ pub(crate) type FindsInHits<'f> = Option<&'f dyn Fn(u32) -> bool>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct SortAsks {
     /// A subject that was read has an empty Bioseq handle where the lookup of its Seq-align id
-    /// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`; with `hits` of
+    /// gives another sequence first (`ListedRecord::empty_handle_of_other`; with `hits` of
     /// `usize::MAX` every subject is read), which `sorted_empty_handle_join` is asked about.
     empty_handle: bool,
     /// The pairwise reports show a hit of the search's order that is written for the sequence found
@@ -6379,8 +6379,7 @@ fn refuse_joined_hits<'a>(
         if hit > hits && !joined.by_first {
             break;
         }
-        asks.empty_handle |=
-            subject.is_some_and(|subject| subject.written.scope_finds_none_of_other());
+        asks.empty_handle |= subject.is_some_and(ListedRecord::empty_handle_of_other);
         let read = hit <= hits;
         let matches = read && ids_match(previous, subject);
         hit += usize::from(!matches);
@@ -6459,7 +6458,8 @@ fn sorted_apart<'a>(
 /// report reads them after its `-sorthits` or `-sorthsps` sort, each the keys of the subjects that
 /// it shows, `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
 /// ids match, `report::db_subject::joined_in_reports`, and they are not in one hit before it,
-/// `joins_in_hit`) where one subject's Bioseq handle is empty and the lookup of its Seq-align id
+/// `joins_in_hit` of copies of one record: a sequence found as a query is joined to any other by the
+/// ids, but `refuse_joined_hits` refuses it beside an empty handle there) where one subject's Bioseq handle is empty and the lookup of its Seq-align id
 /// gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject's
 /// records (by `subject` of its key) and the other's ordinal id. NCBI's sort
 /// of a pairwise report (`SortSeqalignForSortableFormat`) groups the Seq-aligns into hits
@@ -6478,18 +6478,19 @@ fn sorted_empty_handle_join<'a>(
     hits: &[Vec<usize>],
     subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
 ) -> Option<(ListedRecord<'a>, u32)> {
-    use crate::report::db_subject::{joined_in_reports, joins_in_hit};
+    use crate::report::db_subject::{copies_of_one_record, joined_in_reports, joins_in_hit};
     hits.iter().find_map(|hit| {
         let subjects = || hit.iter().filter_map(|&key| subject(key));
         subjects().enumerate().find_map(|(at, a)| {
             subjects().skip(at + 1).find_map(|b| {
                 if !joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
-                    || joins_in_hit(a.written, b.written)
+                    || (joins_in_hit(a.written, b.written)
+                        && copies_of_one_record(a.written, b.written))
                 {
                     None
-                } else if a.written.scope_finds_none_of_other() {
+                } else if a.empty_handle_of_other() {
                     Some((a, b.ordinal))
-                } else if b.written.scope_finds_none_of_other() {
+                } else if b.empty_handle_of_other() {
                     Some((b, a.ordinal))
                 } else {
                     None
@@ -6585,6 +6586,15 @@ pub(crate) struct ListedRecord<'a> {
     pub(crate) ordinal: u32,
     pub(crate) own: &'a crate::report::db_subject::ParsedSubject,
     pub(crate) written: &'a crate::report::db_subject::ParsedSubject,
+}
+
+impl ListedRecord<'_> {
+    /// Whether the reports find an empty Bioseq handle for the subject where the lookup of its
+    /// Seq-align id gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): not
+    /// for a sequence found as a query, whose id gives the query's Bioseq before any lookup.
+    fn empty_handle_of_other(self) -> bool {
+        self.written.scope_finds_none_of_other() && !self.own.is_found_as_query()
+    }
 }
 
 /// The ordinal ids of `previous` and `subject`, parsed subjects of a hit list, where their Seq-align

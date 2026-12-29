@@ -1417,6 +1417,30 @@ fn a_found_sequence_is_not_joined_to_one_whose_load_throws() {
     assert!(!covered(BY_PREVIOUS));
 }
 
+// A sequence found as a query is joined to any other by the ids (`joins_as_copy`), which does not
+// tell the hits of the search's order from those that the sort alone makes: beside an empty handle
+// that the sort puts next to it, the hit is refused as where no query is found. The found one's own
+// lookup is never made, so it has no empty handle.
+#[test]
+fn a_found_sequence_that_a_sort_puts_next_to_an_empty_handle_is_refused() {
+    let [chain, record, blank] = blank_chain_subjects(6);
+    let found = chain.found_as_query();
+    for chain in [&chain, &found] {
+        let hits = [(6u32, chain), (8, &record), (7, &blank)];
+        let (result, asked) = sorted_refusal(&hits, (Some(1), None));
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            empty_handle_refusal((7, &blank), 6, 6)
+        );
+        assert!(asked);
+    }
+    let found = blank.found_as_query();
+    let hits = [(6u32, &chain), (8, &record), (7, &found)];
+    let (result, asked) = sorted_refusal(&hits, (Some(1), None));
+    result.unwrap();
+    assert!(!asked);
+}
+
 // Outfmt 1 to 4 do not read `-sorthsps`, so a call of outfmt 0 and one of them has two sorts, and
 // each is checked for an empty handle's hit (.2's here), whichever format is first.
 #[test]

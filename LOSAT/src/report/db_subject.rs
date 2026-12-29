@@ -5728,6 +5728,11 @@ impl ParsedSubject {
         }
     }
 
+    /// Whether this is a sequence found as a query ([`ParsedSubject::found_as_query`]).
+    pub(crate) fn is_found_as_query(&self) -> bool {
+        self.origin == Origin::FoundAsQuery
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
     /// The subject of a Seq-align id `alignment_id` that no Bioseq of NCBI's scope holds and for
     /// which NCBI asks no server (a local or SRA Seq-id that neither the request nor the database
@@ -8451,9 +8456,10 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 /// (`pairwise::section_hsps`), so the ids alone decide, in the hits that LOSAT does not refuse
 /// ([`writes_hit_with_find`]).
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
     joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && (found(earlier) || found(later) || copies_of_one_record(earlier, later))
+        && (earlier.is_found_as_query()
+            || later.is_found_as_query()
+            || copies_of_one_record(earlier, later))
 }
 
 /// Whether two database sequences have the same definition lines but for their taxids (the rule of
@@ -8488,8 +8494,7 @@ pub fn writes_hit_with_find(
     hit: &[(u32, &ParsedSubject, &ParsedSubject)],
     throws: impl Fn(u32) -> bool,
 ) -> bool {
-    let found = |subject: &ParsedSubject| subject.origin == Origin::FoundAsQuery;
-    let mut others = hit.iter().filter(|(_, own, _)| !found(own));
+    let mut others = hit.iter().filter(|(_, own, _)| !own.is_found_as_query());
     let record = others.clone().next();
     others.clone().count() < hit.len()
         && others.all(|&(ordinal, _, written)| {

@@ -364,9 +364,9 @@ struct Opened {
 /// Opens the database `name` ([`open_database`]) and writes the lines of its opening
 /// ([`write_alias_cerr`]); the exit status where the run ends there.
 ///
-/// NCBI asks the date of the database after every request (`x_AddCmdOptions`), so where its
-/// volumes' dates differ and one does not read, each run ends with the exception, after what it
-/// wrote. LOSAT refuses such a database here, before any output, for every option (probes
+/// NCBI asks the date of the database after every request that did not fail (`x_AddCmdOptions`),
+/// so where its volumes' dates differ and one does not read, such a run ends with the exception,
+/// after what it wrote. LOSAT refuses such a database here, before any output, for every option (probes
 /// N525-N548 of line BDC).
 fn open(
     name: &[u8],

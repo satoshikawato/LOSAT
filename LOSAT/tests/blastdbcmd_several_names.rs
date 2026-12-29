@@ -210,8 +210,9 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 
 /// A damaged date in an index file, not UTF-8 text: the programs write its bytes, and a search of
 /// two names whose dates differ reads both, as NCBI BLAST+ 2.17.0 does (line SW15's probe of item
-/// db-date-bytes: the output of an intact database but for the date). NCBI's blastdbcmd ends on
-/// such a list with an exception that names its source files, which LOSAT refuses.
+/// db-date-bytes: the output of an intact database but for the date). NCBI's blastdbcmd ends a
+/// request that did not fail on such a list with an exception that names its source files; LOSAT
+/// refuses the list.
 #[test]
 fn a_date_that_is_not_utf_8_is_written_as_it_is() {
     let dir = TestDir::new("dates");
@@ -263,8 +264,11 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
     lines.sort();
     assert_eq!(lines, [&date[..], &date[..], &damaged[..]]);
 
-    let query = source.join("prot.faa");
-    let query = query.to_str().unwrap();
+    // One record: others of the file hold letters that blastp warns of.
+    let records = fs::read_to_string(source.join("prot.faa")).unwrap();
+    let query = name("query.faa");
+    fs::write(&query, &records[..records.find("\n>").unwrap() + 1]).unwrap();
+    let query = query.as_str();
     let blastp =
         |db: &str, format: &str| ok("blastp", &["-db", db, "-query", query, "-outfmt", format]);
     let report = blastp(&bad, "0");
@@ -300,6 +304,10 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
             );
         }
     }
+    // `-list` asks the date of each database alone, and ends at the one of both volumes.
+    let (_, stderr, code) = blastdbcmd(&["-list", directory, "-list_outfmt", "%d"], &dir.0);
+    assert_eq!(code, 255);
+    assert_ne!(replaced(&stderr, &damaged, b""), stderr);
     // One name of both volumes: NCBI's formatter asks its date, and the search ends there.
     let (stdout, stderr, code) = run("blastp", &["-db", &both, "-query", query, "-outfmt", "6"]);
     assert_eq!((stdout.as_slice(), code), (&b""[..], 255));

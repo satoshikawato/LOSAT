@@ -336,8 +336,9 @@ pub enum SeqDbError {
     Internal(String),
     /// An exception of NCBI's C++ Toolkit that is not a `CSeqDBException`: the
     /// `CStringException` of an alias file value that does not convert (`alias::walk_totals`,
-    /// `alias::compute_masks`). NCBI's programs report it as `Error: <what()>` with exit
-    /// status 255 ([`SeqDbError::ncbi_exception`]).
+    /// `alias::compute_masks`), or the `CTimeException` of a volume's date ([`SeqDb::date`]).
+    /// NCBI's programs report it as `Error: <what()>` with exit status 255
+    /// ([`SeqDbError::ncbi_exception`]).
     Ncbi(crate::ncbi_exception::NcbiException),
     /// A file of the taxonomy database (`taxdb.bti`, `taxdb.btd`) that does not open or whose
     /// first byte cannot be read (`taxdb::TaxDb::open`), with the system's text `reason`: NCBI's
@@ -2751,7 +2752,7 @@ impl SeqDb {
 
     /// What the reports read of this database under the name `name`, before any list; with
     /// `masks`, its filtering algorithms too ([`SeqDb::mask_algorithms`], a copy of the table).
-    /// `Err` where its date does not read ([`SeqDb::date`]).
+    /// `Err` where the dates of its volumes differ and one does not read ([`SeqDb::date`]).
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:385-391
     fn name_record(&self, name: &[u8], masks: bool) -> Result<NameRecord, SeqDbError> {
         Ok(NameRecord {
@@ -4244,8 +4245,9 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:999-1035
     /// Date of the database, the latest date of its volumes (`date`), in the bytes of the index
     /// files; the exception of NCBI's `GetDate` where the dates of two volumes differ and one does
-    /// not read as a time. It is worked out where it is asked, as NCBI's: a search that writes no
-    /// date of the whole list, and a retrieval, never meet the exception.
+    /// not read as a time. It is worked out where it is asked, as NCBI's, and not at the opening:
+    /// a search asks it of each name of its list alone, for every format
+    /// ([`SeqDb::read_name_records`]), blastdbcmd once of the whole list (`blastdbcmd::open`).
     pub fn date(&self) -> Result<&[u8], crate::ncbi_exception::NcbiException> {
         date::database_date(
             self.volumes

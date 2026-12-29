@@ -20,7 +20,7 @@
 //!   which `GetDate` does not catch: [`database_date`] returns it.
 //!
 //! A date is the bytes of the index file: one that is not UTF-8 is written, compared and quoted
-//! in a message as it is.
+//! in the message of NCBI's exception as it is.
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{is_space, string_to_int8};

@@ -539,33 +539,59 @@ fn a_call_after_a_panic_opens_the_database_again() {
     }
 }
 
-// What a call asks the file system: one `stat` for each file of the volumes that the searches read
-// and for each place where a name was looked for.
+// What a call asks the file system: one `stat` for each file that the opening or a search read and
+// for each place where a name was looked for and no file was; nothing for each sequence or call.
 #[test]
 fn a_call_asks_once_for_each_file_and_place() {
     let test = "a_call_asks_once_for_each_file_and_place";
-    if !in_child(module_path!(), test, &[]) {
+    if !in_child(module_path!(), test, &[("BLASTDB", "")]) {
         return;
     }
     let dir = TempDir::unique("session-count");
     let volumes = 12;
-    let mut names = String::new();
-    for volume in 0..volumes {
-        let name = format!("db.{volume:02}");
-        build(
-            &dir.join(&name),
-            &fasta(&[volume % 3], "volume", false),
-            false,
-        );
-        names += &format!(" {name}");
+    let volume_names: Vec<_> = (0..volumes).map(|at| format!("db.{at:02}")).collect();
+    for (at, name) in volume_names.iter().enumerate() {
+        build(&dir.join(name), &fasta(&[at % 3], "volume", false), false);
     }
-    std::fs::write(dir.join("db.pal"), format!("TITLE t\nDBLIST{names}\n")).unwrap();
+    let alias = format!("TITLE t\nDBLIST {}\n", volume_names.join(" "));
+    std::fs::write(dir.join("db.pal"), alias).unwrap();
+    let cwd = TempDir::unique("session-count-cwd");
+    std::env::set_current_dir(&*cwd).unwrap();
     let mut session = Compared::open(Program::Blastp, &[], text(&dir.join("db")));
-    let count = |session: &Compared| session.names().map(|names| names.len());
+    // The files' extensions with their number, those of the places in the database's folder and in
+    // the working directory, and the places that are of no volume.
+    let count = |session: &Compared| {
+        let [files, places, links] = session.names();
+        assert!(links.is_empty(), "{links:?}");
+        let mut counts = std::collections::BTreeMap::new();
+        for file in files.iter().chain(&places) {
+            let name = file.file_name().unwrap().to_str().unwrap();
+            let kind = match name.rsplit_once('.') {
+                Some((stem, kind)) if volume_names.iter().any(|name| name == stem) => kind,
+                _ => name,
+            };
+            let there = if files.contains(file) { "" } else { "no " };
+            let folder = if file.starts_with(&*dir) { "" } else { "cwd/" };
+            *counts.entry(format!("{there}{folder}{kind}")).or_insert(0) += 1;
+        }
+        counts
+    };
     let opened = count(&session);
+    let of_volumes = ["phr", "pin", "psq", "pdb", "no pal", "no cwd/pin"];
+    let mut expected: std::collections::BTreeMap<_, _> = of_volumes
+        .iter()
+        .map(|kind| (kind.to_string(), volumes))
+        .collect();
+    expected.insert("db.pal".to_string(), 1);
+    expected.insert("no index.alx".to_string(), 1);
+    assert_eq!(opened, expected);
     session.call(false).unwrap();
-    let called = count(&session);
+    expected.insert("no cwd/taxdb.bti".to_string(), 1);
+    assert_eq!(count(&session), expected);
     session.call(false).unwrap();
-    assert_eq!(called, count(&session), "a later call reads no other file");
-    assert_eq!([opened, called], [[1 + volumes, 0, 0]; 2]);
+    assert_eq!(
+        count(&session),
+        expected,
+        "a later call reads no other file"
+    );
 }

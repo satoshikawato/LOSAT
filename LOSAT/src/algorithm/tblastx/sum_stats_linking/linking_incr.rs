@@ -971,7 +971,6 @@ fn link_group<'g, K: LinkKey>(
             c,
             gap_prob,
             ignore_small_gaps,
-            msz,
             w,
             eff_query_len,
             eff_subject_len,
@@ -1043,7 +1042,6 @@ struct LinkRounds<'r, 'b, K> {
     c: [i32; 2],
     gap_prob: f64,
     ignore_small_gaps: bool,
-    msz: usize,
     w: i32,
     eff_query_len: f64,
     eff_subject_len: f64,
@@ -1113,7 +1111,6 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
             c,
             gap_prob,
             ignore_small_gaps,
-            msz,
             w,
             eff_query_len,
             eff_subject_len,
@@ -1184,8 +1181,6 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
         let queued = [&mut queued0[..], &mut queued1[..]];
         let [changed0, changed1] = sum_changed;
         let sum_changed = [&mut changed0[..], &mut changed1[..]];
-        // Its length in terms of `msz`, so that `f <= msz` is the bounds check of the sweep's loop.
-        let fen = &mut fen[..=msz];
 
         stats.rounds += 1;
         let mut best: [Option<usize>; 2] = [None, None];
@@ -1309,7 +1304,9 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                                 if alive[j] {
                                     let k = K::new(sum[1][j], j);
                                     let mut f = rr[j] as usize;
-                                    while f <= msz {
+                                    // `fen` ends at `msz`; its length as the limit is also the
+                                    // bounds check.
+                                    while f < fen.len() {
                                         if fen[f] >= k {
                                             break;
                                         }

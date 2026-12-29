@@ -2627,9 +2627,18 @@ impl SubjectFinds {
                 let holding = holders.holding(&held, 0..read.start);
                 listed_query(scopes, subject.alignment_id(), holding, &ids_of)
             });
+            // Of two types under one handle NCBI writes the one that was read first for both: such a
+            // find of a later batch's query, or in an archive, stays refused.
+            let types_apart = || {
+                let query = query.filter(|_| archive || item >= Some(read.start));
+                (scopes.zip(query)).is_some_and(|(scopes, query)| {
+                    scopes.has_types_apart((ids, subject.alignment_id()), query)
+                })
+            };
             let refused = unseen
                 || sam_other.is_some()
                 || read.start == 0
+                || types_apart()
                 || (own && item.is_some_and(|item| kept.is_none() && item >= read.start))
                 || (mapper
                     && query.is_some_and(|query| {
@@ -4240,6 +4249,22 @@ impl QueryScopes {
             self.refuse_unfollowed_ids()?;
         }
         Ok(())
+    }
+
+    /// Whether the ids of a `-subject` record, with its Seq-align id (`record`), and those of the
+    /// query `query` that the scope finds for it give one info two types of which the output writes
+    /// one (`unfollowed_ids` of the two alone).
+    fn has_types_apart(
+        &self,
+        record: (&[crate::seqid::ParsedSeqId], &crate::seqid::ParsedSeqId),
+        query: &BelievedIds,
+    ) -> bool {
+        let mut types = crate::seqid::mask_handle::InfoTypes::default();
+        types.note(record, self.types_written, (false, true));
+        let named = matches!(self.query_masks, QueryMasks::Reads { .. });
+        let query = (&query.ids[..], &query.best);
+        types.note(query, self.types_written, (named, true));
+        types.mixed().is_some()
     }
 
     fn lock_types(&self) -> std::sync::MutexGuard<'_, crate::seqid::mask_handle::InfoTypes> {

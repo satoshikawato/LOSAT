@@ -2522,7 +2522,8 @@ impl SpanHolders {
     /// the Bioseq found up again, by the accession with its version: where that is the query's Seq-loc
     /// id, which was found as the earlier query, it finds that one. Where the Seq-loc id is another
     /// (a GI, by which the query repeats the earlier one), nothing resolved the accession: SAM finds
-    /// the query's own Bioseq and writes its length. The organism report leaves a query out.
+    /// the query's own Bioseq and writes its length. The organism report leaves a query out, and a
+    /// table shows one accession of each (`id`: the reported one, which picks SAM's).
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,

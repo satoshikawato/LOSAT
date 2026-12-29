@@ -857,3 +857,31 @@ fn a_sequences_bioseq_has_the_ids_of_one_definition_line() {
     let loaded = super::sequence_ids(&subject, false);
     assert_eq!((&loaded.bioseq.ids, &loaded.other), (&first, &second));
 }
+
+// NCBI's data loader holds its last 1,000 ids and its last ten sequences: nine others with fewer
+// ids together leave no sequence held whose ids are gone.
+#[test]
+fn the_ids_of_nine_sequences_may_push_out_those_of_one_still_held() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::{model::ObjectId, ParsedSeqId};
+    let headers = |ids: &[usize]| -> Headers {
+        let subject = |ids: usize| {
+            let id = |at: usize| ParsedSeqId::Local(ObjectId::Str(format!("s{at}").into_bytes()));
+            let line = |at| BlastDefline {
+                ids: vec![id(at)],
+                ..BlastDefline::default()
+            };
+            let set = DeflineSet {
+                deflines: (0..ids).map(line).collect(),
+                ..DeflineSet::default()
+            };
+            ReportedHeader::Parsed(Arc::new(ParsedSubject::new(set).unwrap()))
+        };
+        let subjects = ids.iter().map(|&ids| subject(ids));
+        (0..).zip(subjects).collect()
+    };
+    let drops = |ids: &[usize]| super::drops_ids_of_held(&headers(ids));
+    assert!(!drops(&[111; 20]));
+    assert!(drops(&[1, 111, 111, 111, 111, 111, 111, 111, 111, 112]));
+    assert!(drops(&[1000]) && !drops(&[999]));
+}

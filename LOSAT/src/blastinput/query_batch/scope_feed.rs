@@ -156,9 +156,18 @@ fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject, found: bool)
     }
 }
 
-/// The ids of a sequence by which the loader may drop what it holds of one after fewer than ten
-/// others ([`give_loaded`]).
-const MANY_IDS: usize = 100;
+/// Whether nine sequences of `headers` have as many ids as NCBI's data loader keeps: it may then have
+/// dropped the ids of a sequence while that is still one of its last ten.
+fn drops_ids_of_held(headers: &Headers) -> bool {
+    use crate::report::db_subject::{BLOBS_KEPT, LOADER_IDS};
+    let ids = |&ordinal: &u32| {
+        let lines = sequence_of(headers, ordinal)?.deflines().iter();
+        Some(lines.map(|line| line.ids.len()).sum::<usize>())
+    };
+    let mut ids: Vec<usize> = headers.keys().filter_map(ids).collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.iter().take(BLOBS_KEPT - 1).sum::<usize>() >= LOADER_IDS
+}
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186, 271
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:93-95, 2326-2369
@@ -167,25 +176,14 @@ const MANY_IDS: usize = 100;
 /// query is that query's, which goes with the batch's queries. `kept`: whether the data loader
 /// still holds an id (`LoadsBefore::keeps`: its last 1,000), `None` where the run's one scope does.
 /// The loader's last ten sequences hold theirs too: those are among the last 1,000 ids but where
-/// one of the run's has more than [`MANY_IDS`].
+/// [`drops_ids_of_held`].
 pub(crate) fn give_loaded(
     headers: &Headers,
     seen: &crate::report::query_bioseq::FoundShown,
     kept: Option<&crate::report::db_subject::LoadsBefore>,
     give: &mut dyn FnMut(&ParsedSeqId, bool),
 ) {
-    let mut many = None;
-    let mut many_ids = || {
-        *many.get_or_insert_with(|| {
-            headers.keys().any(|&ordinal| {
-                let subject = sequence_of(headers, ordinal);
-                let ids = subject.map_or(0, |of| {
-                    of.deflines().iter().map(|line| line.ids.len()).sum()
-                });
-                ids > MANY_IDS
-            })
-        })
-    };
+    let mut unsure = None;
     for &ordinal in headers.keys() {
         let Some(subject) = sequence_of(headers, ordinal) else {
             continue;
@@ -197,7 +195,9 @@ pub(crate) fn give_loaded(
             match kept.map(|kept| kept.keeps(id)) {
                 None | Some(Some(true)) => give(id, true),
                 Some(None) => give(id, false),
-                Some(Some(false)) if many_ids() => give(id, false),
+                Some(Some(false)) if *unsure.get_or_insert_with(|| drops_ids_of_held(headers)) => {
+                    give(id, false);
+                }
                 Some(Some(false)) => {}
             }
         }

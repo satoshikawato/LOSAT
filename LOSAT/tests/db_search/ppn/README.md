@@ -234,3 +234,10 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   with letters that DUST masks, and `gb|KCW91004.1|KCNA|ref|NP_000111.1|`. `listedname` (`qn_listedname.fna`) `ref||KCNA` and
   `gb|KCW99999.1|`, for the record `gb|KCW99999.1|KCNA` of `sn_listedname.fna`; `listedtwo` (`qp_listedtwo.faa`)
   `gb|KCW99999.1|` and `gb|KCW99999|`, for `emb|KCW99999|NAMEA` of `sp_listedtwo.faa`.
+- Added 2026-12-29 (random letters, Python `random.Random('ST3K lastids')`), the database `lastids` (`lastids.fna`, NCBI
+  BLAST+ 2.17.0 `makeblastdb -in lastids.fna -dbtype nucl -parse_seqids -blastdb_version 4 -title "ppn lastids" -out lastids`):
+  `gb|KCW77777|`, twelve sequences of one text with 90 local ids each, one with 101, and `gb|KCW91004|`. `lastids`
+  (`qn_lastids.fna`) the first text and the twelve's, each with 60 letters more, then `gb|KCW91004.1|` and `gb|KCW91004.2|`, the halves of the last sequence,
+  each with twenty-four `AT`; `lastidsmany` with the text of the sequence of 101 ids behind the first record. `typesfound`
+  (`qn_typesfound.fna`) `lcl|a` and `emb|KCW99999.2|`, for the record `gi|7|gb|KCW99999.2|` of `sn_typesfound.fna` and
+  `gb|KCW99999.2|` of `sn_typesarch.fna`.

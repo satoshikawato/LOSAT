@@ -1140,7 +1140,7 @@ enum Held {
 }
 
 /// The size of the loader's `m_Ids` (bdbloader.cpp:186).
-const LOADER_IDS: usize = 1000;
+pub(crate) const LOADER_IDS: usize = 1000;
 
 impl LoaderIds {
     /// Increments the count for timestamp `time` in `counts`.
@@ -2169,7 +2169,7 @@ fn one_line(mut lines: impl Iterator<Item = u32>) -> u32 {
 // (`LoaderIds::maybe_use`); with 10 or fewer, nothing is ever dropped.
 /// The number of blobs that NCBI's data source keeps unlocked (`OBJMGR_BLOB_CACHE`'s default):
 /// with no more blob ids in the run, no blob is dropped and loaded again.
-const BLOBS_KEPT: usize = 10;
+pub(crate) const BLOBS_KEPT: usize = 10;
 
 /// One recorded scope (`ScopeRecord`'s latest batch, or the whole run when the run keeps one
 /// scope): its loads (`places`), Seq-align id resolutions (`by_id`), and unresolved handles

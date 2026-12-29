@@ -191,6 +191,10 @@ pub struct Diagonals {
     /// (`search_db_masked.rs`), made at its first masked sequence; a search without them keeps
     /// `None` (one word in the table).
     pub(crate) x_db_masks: Option<Box<crate::algorithm::common::db_mask_search::SubjectMasks>>,
+    /// The worker's interval tree and DP memory of the gapped stage (`preliminary::XGapped`), made
+    /// at its first subject with an initial hit. The loops of this file do not touch it; it is here
+    /// because the table is what each worker of every subject loop has for its own.
+    pub(crate) x_gapped: Option<Box<super::preliminary::XGapped>>,
 }
 impl Diagonals {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
@@ -201,6 +205,7 @@ impl Diagonals {
             window,
             wide_offset: i64::from(window),
             x_db_masks: None,
+            x_gapped: None,
         })
     }
     /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
@@ -246,6 +251,7 @@ impl Diagonals {
         self.window = window;
         self.wide_offset = i64::from(window);
         self.x_db_masks = None;
+        self.x_gapped = None;
         Ok(())
     }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The same

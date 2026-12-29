@@ -167,7 +167,7 @@ fn database_numbers_come_from_the_index_files() {
     assert_eq!(database.total_letters(), 801);
     let shown = database.pairwise_database();
     assert_eq!(shown.definition, b"protein in volumes");
-    assert_eq!(shown.databases[0].date, "Oct 12, 2026  4:12 PM");
+    assert_eq!(shown.databases[0].date, b"Oct 12, 2026  4:12 PM");
     assert_eq!((shown.num_sequences, shown.total_letters), (10, 801));
     // The name is the `-db` value as given.
     assert_eq!(database.name(), fixture("prot_mv").as_bytes());

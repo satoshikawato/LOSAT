@@ -1,0 +1,3 @@
+# Row wkfl3_WG1 (item WKF-L3, line RG-F3, ad-RG-F3-140, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, run eight times (twice in each of four glibc malloc settings) with identical bytes (cell r23_d3 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s140/rows/rowsG.py), blastp, -subject Bioseqs, three objects.
+# In XML2 and JSON the last report of an object is written when a later object starts another query, and only then does NCBI make the title of that report's query: here a query location, whose untitled Bioseq the title binds to its other Seq-id, which object 3 names. The hit limit leaves that Bioseq out of the report's own hits. LOSAT takes the title as made at that flush.
+wkfl3_WG1	-archive in/wkfl3_WG1.asn -outfmt 15 -max_target_seqs 1

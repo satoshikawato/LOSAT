@@ -1643,28 +1643,27 @@ impl FoundShown {
         let holders = &self.span_holders(span, known, held).ok()?.holders;
         let mut handles = rustc_hash::FxHashSet::default();
         let mut found = Vec::new();
-        let mut searched = crate::seqid::relation::QueryIndex::default();
+        let mut searched = SpanHolders::new(start);
         for &holder in holders {
             let query = holder_record(holder, start, held.0, held.1)?;
+            if holder < SKIPPED_HOLDER {
+                searched.add(holder, query);
+            }
             for of_query in query
                 .bioseq_ids()
                 .iter()
                 .filter(|held| scope_finds(held, id))
             {
-                if holder < SKIPPED_HOLDER {
-                    searched.add(holder, of_query);
-                }
                 if exact_handle_key(of_query).is_none_or(|handle| handles.insert(handle)) {
                     found.push((of_query, holder));
                 }
             }
         }
-        match searched.display_found(keys)? {
-            Found::Query { item, .. } => {
-                (weak_match_ends(&found).contains(&Some(item))).then_some(item)
-            }
-            _ => None,
-        }
+        let Found::Query { item, .. } = searched.index.display_found(keys)? else {
+            return None;
+        };
+        let shown = searched.holder(item);
+        (weak_match_ends(&found).contains(&Some(shown))).then_some(shown)
     }
 
     /// Whether one of the queries of `span` that the id `id` finds is a Bioseq apart from the first of

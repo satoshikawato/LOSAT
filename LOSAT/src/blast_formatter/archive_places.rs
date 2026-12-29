@@ -9,7 +9,7 @@ use super::refusals::ARCHIVE_FORMATS;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
 use crate::seqid::mask_handle::mask_handle_key;
-use crate::seqid::relation::{asks_name_blockers, AddedHandles, Finds, NameBlockers};
+use crate::seqid::relation::{finds_name, AddedHandles, Finds, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
 /// What LOSAT refuses where NCBI's choice of a Bioseq follows memory addresses.
@@ -31,13 +31,13 @@ pub(super) struct SharedIds {
 
 impl SharedIds {
     /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike and none has
-    /// a `giim` id or an accession that finds another id's name (`asks_name_blockers`): every id then finds its own Bioseq (an ordinary archive).
+    /// a `giim` id or an accession that finds another id's name (`finds_name`): every id then finds its own Bioseq (an ordinary archive).
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
         let mut more = false;
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
-                more |= matches!(id, ParsedSeqId::Giim(_)) || asks_name_blockers(id);
+                more |= matches!(id, ParsedSeqId::Giim(_)) || finds_name(id);
                 super::archive::alike_key(id, |key| keys.push((key, at as u32)));
             }
         }

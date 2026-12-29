@@ -465,6 +465,29 @@ impl SeedOut for FoldedList<'_> {
         self.list.push(seed);
     }
 
+    /// As `push` takes them one by one (the same folds), with the list's end in registers.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let list = &mut self.list;
+        let (mut at, mut len, mut cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.list.set_len(len) };
+                self.make_room();
+                let list = &mut self.list;
+                (at, len, cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+                debug_assert!(len < cap);
+            }
+            // SAFETY: `len < cap` (`make_room` empties a full list or makes it longer), so slot
+            // `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.list.set_len(len) };
+    }
+
     #[inline(always)]
     fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
         if run.len() <= self.list.capacity() - self.list.len() {

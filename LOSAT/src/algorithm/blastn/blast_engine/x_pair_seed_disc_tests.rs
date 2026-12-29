@@ -7,6 +7,7 @@ use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
     diag_hash_insert_window, QueryContext, QueryContextIndex, OFFSET_ARRAY_SIZE,
 };
+use super::super::SeedRun;
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;
 use crate::algorithm::blastn::lookup::x_dc_csr::RING;
@@ -2027,51 +2028,77 @@ fn a_strip_with_more_seeds_than_the_list_gives_the_hits_of_the_reference() {
     }
 }
 
+// The seeds of a slice as one run (`SeedOut::x_push_all`).
+struct SliceRun<'a>(&'a [Seed]);
+
+impl SeedRun for SliceRun<'_> {
+    fn each(self, push: &mut impl FnMut(Seed)) {
+        self.0.iter().for_each(|&seed| push(seed));
+    }
+}
+
 // `FoldedList`: the fold gets the seeds of random runs and single pushes in order, never more than
-// `OFFSET_ARRAY_SIZE` at once, and the list never has room for more.
+// `OFFSET_ARRAY_SIZE` at once, and the list never has room for more. The runs of `x_push_all` and
+// `x_push_run` are up to three times as long as the list, and every way of adding seeds cuts them
+// at the same places (a list is handed over only when it is full and another seed comes).
 #[test]
 fn the_bounded_list_hands_every_seed_to_the_fold_in_order() {
-    let mut rng = Lcg(0xF01D);
     let of = |q: u32| Seed {
         context: q & 1,
         q,
         s: q / 3,
         s_range: 9,
     };
-    let (mut folded, mut longest) = (Vec::new(), 0usize);
-    let mut fold = |seeds: &[Seed]| {
-        longest = longest.max(seeds.len());
-        folded.extend_from_slice(seeds);
-    };
-    let mut out = FoldedList {
-        list: Vec::new(),
-        fold: &mut fold,
-        fold_ns: None,
-    };
-    let mut want = Vec::new();
-    let mut q = 0u32;
-    for round in 0..3000 {
-        let len = match rng.below(40) {
-            0 => rng.below(3 * OFFSET_ARRAY_SIZE as u64) as u32,
-            _ => rng.below(9) as u32,
+    // ways: 0 `push`, 1 `x_push_run`, 2 `x_push_all`, 3 one of them at random for each run
+    let mut cuts_of_way: Vec<Vec<usize>> = Vec::new();
+    for way in 0..4u64 {
+        let (mut lens, mut ways) = (Lcg(0xF01D), Lcg(0x3A7));
+        let (mut folded, mut cuts) = (Vec::new(), Vec::new());
+        let mut fold = |seeds: &[Seed]| {
+            cuts.push(seeds.len());
+            folded.extend_from_slice(seeds);
         };
-        let run: Vec<u32> = (q..q + len).collect();
-        q += len;
-        // (every seventh pair gives no seed)
-        let seed = |q: u32| (!q.is_multiple_of(7)).then(|| of(q));
-        want.extend(run.iter().filter_map(|&q| seed(q)));
-        if rng.below(3) == 0 {
-            run.iter()
-                .filter_map(|&q| seed(q))
-                .for_each(|s| out.push(s));
-        } else {
-            out.x_push_run(&run, seed);
+        let mut out = FoldedList {
+            list: Vec::new(),
+            fold: &mut fold,
+            fold_ns: None,
+        };
+        let (mut want, mut cut_runs) = (Vec::new(), 0usize);
+        let mut q = 0u32;
+        for round in 0..3000 {
+            let len = match lens.below(40) {
+                0 => lens.below(3 * OFFSET_ARRAY_SIZE as u64) as u32,
+                _ => lens.below(9) as u32,
+            };
+            let run: Vec<u32> = (q..q + len).collect();
+            q += len;
+            // (every seventh pair gives no seed)
+            let seed = |q: u32| (!q.is_multiple_of(7)).then(|| of(q));
+            let seeds: Vec<Seed> = run.iter().filter_map(|&q| seed(q)).collect();
+            cut_runs += usize::from(seeds.len() > OFFSET_ARRAY_SIZE - out.list.len());
+            match if way == 3 { ways.below(3) } else { way } {
+                0 => seeds.iter().for_each(|&s| out.push(s)),
+                1 => out.x_push_run(&run, seed),
+                _ => out.x_push_all(SliceRun(&seeds)),
+            }
+            want.extend(seeds);
+            assert!(
+                out.list.capacity() <= OFFSET_ARRAY_SIZE,
+                "way {way} round {round}"
+            );
         }
-        assert!(out.list.capacity() <= OFFSET_ARRAY_SIZE, "round {round}");
+        out.hand_over();
+        assert!(
+            cut_runs > 50,
+            "way {way}: {cut_runs} runs longer than the room"
+        );
+        assert!(folded == want, "way {way}: the seeds and their order");
+        assert_eq!(cuts.iter().max(), Some(&OFFSET_ARRAY_SIZE), "way {way}");
+        cuts_of_way.push(cuts);
     }
-    out.hand_over();
-    assert!(folded == want, "the seeds and their order");
-    assert_eq!(longest, OFFSET_ARRAY_SIZE);
+    for (way, cuts) in cuts_of_way.iter().enumerate() {
+        assert!(*cuts == cuts_of_way[0], "way {way}: the places of the cuts");
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_DCFOLDREG): what one fold call on a map did: its trace (`latest::Event`:

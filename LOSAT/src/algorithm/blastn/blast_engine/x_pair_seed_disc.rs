@@ -322,7 +322,17 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
             EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(csr) = disc.x_csr() {
-            return emit::scan::<_, O, PIECE>(x, disc, emit::CsrCells { offsets: csr.offsets(), qs: csr.qs() }, job, from, out);
+            return emit::scan::<_, O, PIECE>(
+                x,
+                disc,
+                emit::CsrCells {
+                    offsets: csr.offsets(),
+                    qs: csr.qs(),
+                },
+                job,
+                from,
+                out,
+            );
         }
         let (heads, next) = x.two_stage.x_disc_chains(disc);
         return if disc.two_templates {

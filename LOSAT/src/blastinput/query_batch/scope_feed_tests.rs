@@ -885,3 +885,97 @@ fn the_ids_of_nine_sequences_may_push_out_those_of_one_still_held() {
     assert!(drops(&[1, 111, 111, 111, 111, 111, 111, 111, 111, 112]));
     assert!(drops(&[1000]) && !drops(&[999]));
 }
+
+// NCBI reads a query whose Seq-id a report before resolved to a `-subject` record in that record's
+// letters: one past the record's end has no hit, of which the tables without comments and SAM show
+// nothing. The other reports show its record.
+#[test]
+fn a_query_past_the_end_of_the_record_that_it_is_is_searched_where_nothing_shows_it() {
+    let subjects = [titled("gb|KCW99999.1|", 70, &[])];
+    let refuses = |outfmts: &[i32], length: usize| {
+        let queries = two(
+            titled("lcl|a", 60, &[0]),
+            titled("gb|KCW99999.1|", length, &[]),
+        );
+        read_subject(outfmts, &queries, &subjects).refused.is_some()
+    };
+    for outfmts in [&[6][..], &[10], &[17], &[6, 10, 17]] {
+        assert!(!refuses(outfmts, 90) && refuses(outfmts, 60), "{outfmts:?}");
+    }
+    for outfmts in [&[0][..], &[5], &[7], &[15], &[6, 7]] {
+        assert!(refuses(outfmts, 90) && refuses(outfmts, 60), "{outfmts:?}");
+    }
+}
+
+/// The first queries as which a program that tells no report (BLASTP) reads `queries`, one a batch,
+/// in outfmt `outfmts` with the `-subject` records `subjects`; `iterative`: psiblast's reports.
+fn read_untold(
+    outfmts: &[i32],
+    iterative: bool,
+    queries: &[Case],
+    subjects: &[Case],
+) -> Vec<usize> {
+    let (queries, _, _) = inputs(queries, subjects, Some(false));
+    let outfmts = outfmts.iter().map(|outfmt| outfmt.to_string());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+        .with_untitled_queries(outfmts, (!iterative, iterative));
+    for (at, query) in queries.iter().enumerate() {
+        let added = scopes.add_batch(std::slice::from_ref(query), &[false], at);
+        added.unwrap();
+    }
+    let first = |at: usize| {
+        let repeat = QueryScopes::repeat(Some(&scopes), at);
+        repeat.map_or(at, |repeat| repeat.first_input)
+    };
+    (0..queries.len()).map(first).collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3205
+/// A program that tells the scope's log none of its reports reads the later `gb|X.1|` of an untitled
+/// `gb|X.1|KCNA` as that one, by the own keys of its ids, from the batch on that comes after its title:
+/// in outfmt 5 the next, in 13 to 16 the one after (psiblast's with a database too), in a report of
+/// the hits' titles where a `-subject` record is the query, never in a table. Every other pair of that
+/// key is two queries: with a title on the first, another name or another tree.
+#[test]
+fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_own_keys() {
+    let named = || untitled("gb|KCW99999.1|KCNA", 60, &[]);
+    let bare = || titled("gb|KCW99999.1|", 50, &[]);
+    let other = || titled("lcl|o", 55, &[]);
+    let subjects = [titled("lcl|s", 70, &[])];
+    let read = |outfmts: &[i32], queries: &[Case]| read_untold(outfmts, false, queries, &subjects);
+    let pair = two(named(), bare());
+    let spaced = [named(), other(), bare(), bare()];
+    for (outfmts, next, after) in [
+        (&[5][..], 0, 0),
+        (&[15], 1, 0),
+        (&[15, 6], 1, 0),
+        (&[15, 5], 0, 0),
+        (&[0], 1, 2),
+        (&[6], 1, 2),
+        (&[11], 1, 2),
+    ] {
+        assert_eq!(read(outfmts, &pair), [0, next], "{outfmts:?}");
+        assert_eq!(read(outfmts, &spaced), [0, 1, after, after], "{outfmts:?}");
+    }
+    assert_eq!(read_untold(&[15], true, &spaced, &subjects), [0, 1, 0, 0]);
+    // The record that is the first query is its hit.
+    let of_record = |outfmt| read_untold(&[outfmt], false, &pair, &[named()]);
+    assert_eq!(
+        [of_record(0), of_record(18), of_record(6)],
+        [[0, 0], [0, 0], [0, 1]]
+    );
+    // Two queries, whatever the key.
+    let named_other = || titled("gb|KCW99999.1|KCNB", 50, &[]);
+    for second in [named_other(), titled("ref|KCW99999.1|", 50, &[])] {
+        let ids = second.ids.clone();
+        assert_eq!(read(&[5], &two(named(), second)), [0, 1], "{ids}");
+    }
+    let with_title = two(titled("gb|KCW99999.1|KCNA", 60, &[]), bare());
+    assert_eq!(read(&[5], &with_title), [0, 1]);
+    // A `-subject` record made the handle of the other name before.
+    let queries = two(named(), named_other());
+    assert_eq!(read_untold(&[5], false, &queries, &[named_other()]), [0, 0]);
+    // The first repeats a query with a title: that one's is written.
+    let first = titled("gb|KCW99999.1|KCNA", 60, &[]);
+    assert_eq!(read(&[5], &[first, named(), bare()]), [0, 0, 2]);
+}

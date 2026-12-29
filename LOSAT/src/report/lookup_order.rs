@@ -76,12 +76,15 @@ pub(crate) struct Lookups {
     order: Order,
     prefetch: PrefetchFormat,
     sorted: bool,
+    /// Whether the reports show a query without a hit.
+    shows_hitless: bool,
 }
 
 impl PartialEq for Lookups {
     fn eq(&self, other: &Self) -> bool {
         let reads = |of: &Self| of.prefetch.reads_at(None);
-        (self.order, self.sorted, reads(self)) == (other.order, other.sorted, reads(other))
+        let shown = |of: &Self| (of.order, of.sorted, of.shows_hitless);
+        (shown(self), reads(self)) == (shown(other), reads(other))
     }
 }
 
@@ -89,7 +92,8 @@ impl Lookups {
     /// Those of the `-outfmt` number `outfmt`.
     pub(crate) fn of(outfmt: i32, call: CallShape) -> Self {
         use ReportFormat::*;
-        let order = match ReportFormat::from_number(outfmt) {
+        let format = ReportFormat::from_number(outfmt);
+        let order = match format {
             Some(Pairwise) => Order::Pairwise { headings: true },
             Some(
                 QueryAnchoredIdentities
@@ -113,6 +117,7 @@ impl Lookups {
             order,
             prefetch: PrefetchFormat::of(outfmt, call.archive_after_prefetch),
             sorted: call.sorted,
+            shows_hitless: !matches!(format, Some(Tabular | CommaSeparatedValues | Sam)),
         }
     }
 
@@ -141,6 +146,11 @@ impl Lookups {
             Order::Structured { held } => Some(held),
             _ => None,
         }
+    }
+
+    /// Whether the reports show a query without a hit: the tables without comments and SAM do not.
+    pub(crate) fn shows_hitless(self) -> bool {
+        self.shows_hitless
     }
 
     /// Whether the reports write the title of a hit that they show.

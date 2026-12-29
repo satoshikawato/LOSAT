@@ -519,9 +519,7 @@ pub(crate) struct SubjectPairs {
 
 impl SubjectPairs {
     /// The pairs among `subjects`: the ids of each record and whether it has a title.
-    pub(crate) fn of<'a>(
-        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
-    ) -> Self {
+    pub(crate) fn of<'a>(subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone) -> Self {
         let mut pairs = Self::default();
         let (mut all, mut untitled) = (SeenIdSet::default(), SeenIdSet::default());
         for (ids, titled) in subjects.clone() {
@@ -564,11 +562,7 @@ impl SubjectPairs {
 
     /// LOSAT's refusal of the untitled query of the ids `ids`, where one is weakly or exactly one
     /// with an id of a record of a pair.
-    pub(crate) fn query_refusal(
-        &self,
-        ids: &[ParsedSeqId],
-        program: &str,
-    ) -> Option<anyhow::Error> {
+    pub(crate) fn query_refusal(&self, ids: &[ParsedSeqId], program: &str) -> Option<anyhow::Error> {
         let mut keys = Vec::new();
         let id = ids.iter().find(|&id| {
             keys.clear();

@@ -1,24 +1,21 @@
-//! The 256-bit kernels against the scalar transliteration of the NCBI loops and against the
-//! 128-bit kernels: random problems (forward and reversed rows and columns, both lane widths,
-//! traceback and score-only, fences, scale 1 and 32, bands wider than 256 cells), and the
-//! replay of captured problems (`LOSAT_X_DPREPLAY`).
-use super::super::kernel;
-use super::super::tests::{random_problem, reference, Problem, Rng};
+//! The 256-bit kernels against the scalar transliteration of the NCBI loops, next to the 128-bit
+//! kernels of `x_xdrop_w128.rs`, which run what they decline: random problems (forward and reversed
+//! rows and columns, both lane widths, traceback and score-only, fences, scale 1 and 32, bands
+//! wider than 256 cells), and the replay of captured problems (`LOSAT_X_DPREPLAY`).
+use super::super::tests::{assert_scalar, random_problem, reference, Problem, Rng};
 use super::super::x_capture::load_dir;
-// EXPERIMENT: the 128-bit kernels with per-row savings (`x_xdrop_w128.rs`), compared and timed in
-// the replay next to the 128-bit and the 256-bit kernels.
 use super::super::x_w128 as w128;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kern {
-    V128,
     /// the default instances (`EM` of the 8-bit lanes, LOSAT_X_DPEMASK)
     V256,
     /// LOSAT_X_DPEMASK=0: the 8-bit lanes' row end of before (16-bit lanes: the same kernel)
     V256Z,
     /// LOSAT_X_DPEDGE=0: the 8-bit lanes' lane mask in every block (16-bit lanes: the same kernel)
     V256L,
+    /// the 128-bit kernels (`x_xdrop_w128.rs`)
     W128,
 }
 
@@ -42,18 +39,6 @@ unsafe fn run(
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
     match (k, tb, m8) {
-        (Kern::V128, true, Some(m)) => {
-            kernel::align8_avx::<true>(q, s, scores, m, len1, len2, go, ge, x, cf, sc)
-        }
-        (Kern::V128, false, Some(m)) => {
-            kernel::align8_avx::<false>(q, s, scores, m, len1, len2, go, ge, x, cf, sc)
-        }
-        (Kern::V128, true, None) => {
-            kernel::align_avx::<true>(q, s, scores, len1, len2, go, ge, x, cf, sc)
-        }
-        (Kern::V128, false, None) => {
-            kernel::align_avx::<false>(q, s, scores, len1, len2, go, ge, x, cf, sc)
-        }
         (Kern::V256, true, Some(m)) => {
             if sc.x_nib {
                 align8::<true, true, true, true>(q, s, scores, m, len1, len2, go, ge, x, cf, sc)
@@ -214,11 +199,12 @@ fn junk(rng: &mut Rng, k: usize) -> Vec<u8> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:541-557
-// Random problems run through the scalar loops (`reference`), the 128-bit kernels and the
-// 256-bit kernels, with the rows and columns given forward and reversed (as the call sites
-// pass them for the left extension), on 16-bit lanes and, where the problem fits, 8-bit lanes,
-// with and without traceback. Offsets, score, fence flag, edit script and cell count must be
-// equal. `LOSAT_FUZZ_CASES` sets the number of problems.
+// Random problems run through the scalar loops (`reference`), the 128-bit and the 256-bit kernels,
+// with the rows and columns given forward and reversed (as the call sites pass them for the left
+// extension), on 16-bit lanes and, where the problem fits, 8-bit lanes, with and without
+// traceback. Offsets, score, fence flag, edit script and cell count must be equal; the 256-bit
+// kernels decline only 8-bit calls with gap_extend > 4, the 128-bit ones none.
+// `LOSAT_FUZZ_CASES` sets the number of problems.
 #[test]
 fn avx2_kernels_match_scalar_loops_on_random_problems() {
     if !available() {
@@ -230,7 +216,7 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
     let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-    let (mut sc128, mut sc256, mut sc256z) = (
+    let (mut scw, mut sc256, mut sc256z) = (
         XdropScratch::new(),
         XdropScratch::new(),
         XdropScratch::new(),
@@ -239,18 +225,18 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
     // [width 8 / 16][tb][reverse]
     let mut handled = [[[0usize; 2]; 2]; 2];
     let (mut fences, mut ops_total, mut declined, mut wide) = (0usize, 0usize, 0usize, 0usize);
-    // calls whose rows were moved: [width 8 / 16][128-bit / 256-bit / 256-bit without EM]
+    // calls whose rows were moved: [width 8 / 16][w128 / 256-bit / 256-bit without EM]
     let mut moved = [[0usize; 3]; 2];
     for case in 0..cases {
         // rows over the band (`x_room`): 128 or 320 lanes to start with, or every column
         let lanes = [Some(128), Some(320), None][case % 3];
-        sc128.x_test_rows(lanes);
+        scw.x_test_rows(lanes);
         sc256.x_test_rows(lanes);
         sc256z.x_test_rows(lanes);
         sc256l.x_test_rows(lanes);
         // trace layout (LOSAT_X_DPNIBBLE): four-bit codes or one byte per cell
         let nib = case % 2 == 0;
-        (sc128.x_nib, sc256.x_nib, sc256z.x_nib) = (nib, nib, nib);
+        (scw.x_nib, sc256.x_nib, sc256z.x_nib) = (nib, nib, nib);
         sc256l.x_nib = nib;
         let n = if rng.below(2) == 0 { 16 } else { 28 };
         let scale = if rng.below(3) == 0 { 32 } else { 1 };
@@ -279,7 +265,8 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
                 scale,
                 (150 + rng.below(450) as i32) * scale,
             ),
-            // small costs for the 8-bit lanes, gap_extend up to 5 (5 is left to 128 bits)
+            // small costs for the 8-bit lanes, gap_extend up to 5 (5 is left to the 128-bit
+            // kernels)
             _ => (
                 rng.below(8) as i32,
                 1 + rng.below(5) as i32,
@@ -381,9 +368,9 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
                              go={go} ge={ge} x={x} len1={len1} len2={len2} rep={repeats}"
                     );
                     // SAFETY: AVX2 detected above.
-                    let r128 = unsafe {
+                    let rw = unsafe {
                         run(
-                            Kern::V128,
+                            Kern::W128,
                             m,
                             tb,
                             &rows,
@@ -395,7 +382,7 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
                             ge,
                             x,
                             tb,
-                            &mut sc128,
+                            &mut scw,
                         )
                     };
                     // SAFETY: AVX2 detected above.
@@ -470,31 +457,16 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
                             assert_eq!(sc256.ops, sc256l.ops, "{tag}: 256 vs 256l ops");
                         }
                     }
-                    match (r128, r256) {
-                        (Some(a), Some(b)) => {
-                            assert_eq!(a, b, "{tag}: 128 vs 256");
-                            assert_eq!(sc128.ops, sc256.ops, "{tag}: 128 vs 256 ops");
-                        }
-                        (None, None) => {}
-                        (Some(_), None) => declined += 1,
-                        (None, Some(_)) => {
-                            panic!("{tag}: 256-bit kernel handled a call the 128-bit declines")
-                        }
-                    }
+                    let rw = rw.unwrap_or_else(|| panic!("{tag}: w128 declined"));
+                    assert_scalar(&format!("{tag}: w128"), &rw, &scw.ops, &expected);
                     let Some(r) = r256 else {
+                        assert!(wide8 && ge > 4, "{tag}: 256-bit kernel declined");
+                        declined += 1;
                         continue;
                     };
-                    assert_eq!(
-                        (r.a_offset, r.b_offset, r.score, r.fence_hit),
-                        (expected.0, expected.1, expected.2, expected.3),
-                        "{tag}: 256 vs scalar"
-                    );
-                    assert_eq!(sc256.ops, expected.4, "{tag}: 256 vs scalar ops");
-                    if !r.fence_hit {
-                        assert_eq!(r.cells, expected.5, "{tag}: cells");
-                    }
+                    assert_scalar(&tag, &r, &sc256.ops, &expected);
                     handled[usize::from(!wide8)][usize::from(tb)][usize::from(reverse)] += 1;
-                    moved[usize::from(!wide8)][0] += usize::from(sc128.x_sh > 0);
+                    moved[usize::from(!wide8)][0] += usize::from(scw.x_sh > 0);
                     moved[usize::from(!wide8)][1] += usize::from(sc256.x_sh > 0);
                     // on 16-bit lanes V256Z is the `align16` call of `sc256`
                     let z = if wide8 { &sc256z } else { &sc256 };
@@ -510,7 +482,7 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
     }
     eprintln!(
         "avx2 fuzz: cases={cases} handled[w8/w16][so/tb][fwd/rev]={handled:?} fences={fences} \
-             wide={wide} declined={declined} moved[w8/w16][128/256/256z]={moved:?}"
+             wide={wide} declined={declined} moved[w8/w16][w128/256/256z]={moved:?}"
     );
     if cases >= 200 {
         for (w, by_tb) in handled.iter().enumerate() {
@@ -523,7 +495,7 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
                 }
             }
         }
-        assert!(fences > 0 && ops_total > 0 && wide > 0);
+        assert!(fences > 0 && ops_total > 0 && wide > 0 && declined > 0);
         assert!(
             moved.iter().flatten().all(|&n| n > 0),
             "moved rows {moved:?}"
@@ -532,11 +504,10 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
 }
 
 /// Replay of captured problems (`LOSAT_X_DPCAPTURE` output): every problem through the scalar
-/// loops, the 128-bit and the 256-bit kernels, the 128-bit kernels with per-row savings
-/// (`x_xdrop_w128.rs`, "w128") and the `xdrop_align` dispatch, all compared with the recorded
-/// result; then the 128-bit, w128 and 256-bit kernels timed over all problems
-/// (`LOSAT_X_DPREPLAY_REPS` repetitions, default 7, median), per lane width and traceback /
-/// score-only. `LOSAT_X_DPREPLAY_OUT=<file>` appends the table to a file.
+/// loops, the 128-bit kernels (`x_xdrop_w128.rs`, "w128"), the 256-bit kernels and the
+/// `xdrop_align` dispatch, all compared with the recorded result; then the w128 and 256-bit kernels
+/// timed over all problems (`LOSAT_X_DPREPLAY_REPS` repetitions, default 7, median), per lane width
+/// and traceback / score-only. `LOSAT_X_DPREPLAY_OUT=<file>` appends the table to a file.
 #[test]
 #[ignore = "needs LOSAT_X_DPREPLAY=<capture directory>"]
 fn replay_captured_problems() {
@@ -553,8 +524,7 @@ fn replay_captured_problems() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(7)
         .max(1);
-    let (mut sa, mut sb, mut sd, mut sw) = (
-        XdropScratch::new(),
+    let (mut sb, mut sd, mut sw) = (
         XdropScratch::new(),
         XdropScratch::new(),
         XdropScratch::new(),
@@ -564,7 +534,7 @@ fn replay_captured_problems() {
     // [tb][8-bit]: rows and lanes the 256-bit kernel processes (a traceback run of the problem
     // records them; the band evolves the same way without traceback)
     let mut shape = [[(0u64, 0u64); 2]; 2];
-    let (mut unhandled, mut declined, mut declined_w) = (0usize, 0usize, 0usize);
+    let (mut unhandled, mut declined) = (0usize, 0usize);
     let mut m8s = Vec::with_capacity(probs.len());
     for (i, p) in probs.iter().enumerate() {
         let (q, s, scores) = (p.row_seq(), p.col_seq(), p.scores());
@@ -576,26 +546,6 @@ fn replay_captured_problems() {
         };
         assert_eq!(p.check_fence, p.tb, "problem {i}: check_fence != tb");
         let args = (p.len1, p.len2, p.gap_open, p.gap_extend, p.x_drop);
-        // SAFETY: AVX2 checked above.
-        let r128 = unsafe {
-            run(
-                Kern::V128,
-                m8,
-                p.tb,
-                &q,
-                &s,
-                &scores,
-                args.0,
-                args.1,
-                args.2,
-                args.3,
-                args.4,
-                p.check_fence,
-                &mut sa,
-            )
-        };
-        assert_eq!(r128, Some(want), "problem {i}: 128-bit vs recorded");
-        assert_eq!(sa.ops, p.ops, "problem {i}: 128-bit ops vs recorded");
         // SAFETY: AVX2 checked above.
         let r256 = unsafe {
             run(
@@ -692,13 +642,8 @@ fn replay_captured_problems() {
                 &mut sw,
             )
         };
-        match rw {
-            Some(r) => {
-                assert_eq!(r, want, "problem {i}: w128 vs recorded");
-                assert_eq!(sw.ops, p.ops, "problem {i}: w128 ops vs recorded");
-            }
-            None => declined_w += 1,
-        }
+        assert_eq!(rw, Some(want), "problem {i}: w128 vs recorded");
+        assert_eq!(sw.ops, p.ops, "problem {i}: w128 ops vs recorded");
         assert_eq!(p.replay(&mut sd), Some(want), "problem {i}: dispatch");
         assert_eq!(sd.ops, p.ops, "problem {i}: dispatch ops");
         let prob = Problem {
@@ -723,14 +668,12 @@ fn replay_captured_problems() {
     }
     let checked: usize = cats.iter().flatten().map(|c| c.0.len()).sum();
     let mut report = format!(
-        "replay {}: problems={} checked={checked} (scalar, 128-bit, 256-bit, w128, dispatch: 0 \
-             mismatches) unhandled={unhandled} declined_by_256={declined} \
-             declined_by_w128={declined_w} reps={reps}\n",
+        "replay {}: problems={} checked={checked} (scalar, w128, 256-bit, dispatch: 0 \
+             mismatches) unhandled={unhandled} declined_by_256={declined} reps={reps}\n",
         dir.display(),
         probs.len()
     );
-    // One call as `xdrop_align` makes it: a call the 256-bit or the w128 kernel declines goes to
-    // the 128-bit kernel.
+    // One call as `xdrop_align` makes it: a call the 256-bit kernel declines goes to w128.
     let call = |k: Kern, i: usize, sc: &mut XdropScratch| {
         let p = &probs[i];
         let (q, s, scores) = (p.row_seq(), p.col_seq(), p.scores());
@@ -755,8 +698,8 @@ fn replay_captured_problems() {
             }
         };
         let r = go(k, sc);
-        if r.is_none() && k != Kern::V128 {
-            go(Kern::V128, sc)
+        if r.is_none() && k != Kern::W128 {
+            go(Kern::W128, sc)
         } else {
             r
         }
@@ -798,7 +741,7 @@ fn replay_captured_problems() {
              residues and matrix were read (timer cost {timer_ns:.1} ns/call subtracted)\n"
     );
     // kernels in report order; index into `times` / `best`
-    const KERNS: [Kern; 3] = [Kern::V128, Kern::W128, Kern::V256];
+    const KERNS: [Kern; 2] = [Kern::W128, Kern::V256];
     let kidx = |k: Kern| KERNS.iter().position(|&x| x == k).unwrap();
     for (tb, by_w) in cats.iter().enumerate() {
         for (w8, (list, cells)) in by_w.iter().enumerate() {
@@ -819,19 +762,14 @@ fn replay_captured_problems() {
                 lanes as f64 / *cells as f64
             );
             for warm in [false, true] {
-                let mut times = [Vec::new(), Vec::new(), Vec::new()];
+                let mut times = [Vec::new(), Vec::new()];
                 // warm: fastest time of each call over the repetitions
-                let mut best = [
-                    vec![f64::MAX; list.len()],
-                    vec![f64::MAX; list.len()],
-                    vec![f64::MAX; list.len()],
-                ];
+                let mut best = [vec![f64::MAX; list.len()], vec![f64::MAX; list.len()]];
                 for rep in 0..reps {
                     // the order of the kernels rotates from one repetition to the next
                     for slot in 0..KERNS.len() {
                         let k = KERNS[(slot + rep) % KERNS.len()];
                         let sc = match k {
-                            Kern::V128 => &mut sa,
                             Kern::W128 => &mut sw,
                             Kern::V256 | Kern::V256Z | Kern::V256L => &mut sb,
                         };
@@ -865,17 +803,14 @@ fn replay_captured_problems() {
                 if warm {
                     let b: Vec<f64> = best.iter().map(|v| v.iter().sum()).collect();
                     report += &format!(
-                        "  {cat} warm-min (fastest of {reps} per call, summed): 128-bit \
-                             ns/cell={:.3} ns/call={:.0} | w128 ns/cell={:.3} ns/call={:.0} | \
-                             256-bit ns/cell={:.3} ns/call={:.0} | 128/w128={:.2} 128/256={:.2}\n",
+                        "  {cat} warm-min (fastest of {reps} per call, summed): w128 \
+                             ns/cell={:.3} ns/call={:.0} | 256-bit ns/cell={:.3} \
+                             ns/call={:.0} | w128/256={:.2}\n",
                         b[0] / nc,
                         b[0] / nl,
                         b[1] / nc,
                         b[1] / nl,
-                        b[2] / nc,
-                        b[2] / nl,
-                        b[0] / b[1],
-                        b[0] / b[2]
+                        b[0] / b[1]
                     );
                 }
                 let st: Vec<(f64, f64, f64)> = times.iter_mut().map(stat).collect();
@@ -885,7 +820,7 @@ fn replay_captured_problems() {
                     list.len(),
                     cells
                 );
-                for (name, &(m, lo, hi)) in ["128-bit", "w128", "256-bit"].iter().zip(&st) {
+                for (name, &(m, lo, hi)) in ["w128", "256-bit"].iter().zip(&st) {
                     line += &format!(
                         " | {name} ns/cell={:.3} ns/call={:.0} (min {:.3} max {:.3})",
                         m / nc,
@@ -894,11 +829,7 @@ fn replay_captured_problems() {
                         hi / nc
                     );
                 }
-                line += &format!(
-                    " | 128/w128={:.2} 128/256={:.2}\n",
-                    st[0].0 / st[1].0,
-                    st[0].0 / st[2].0
-                );
+                line += &format!(" | w128/256={:.2}\n", st[0].0 / st[1].0);
                 report += &line;
             }
         }

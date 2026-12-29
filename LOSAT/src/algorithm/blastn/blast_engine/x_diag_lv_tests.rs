@@ -105,13 +105,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                     };
                     let cleared = on.offset >= i32::MAX / 4;
                     advance_diag_table_offset(
-                        &mut dt_on,
-                        window,
-                        len,
-                        false,
-                        &mut hl_on,
-                        &mut ln_on,
-                        std::slice::from_mut(&mut on),
+                        &mut dt_on, window, len, false, &mut hl_on, &mut ln_on, &mut on,
                     );
                     advance_diag_table_offset(
                         &mut dt_off,
@@ -120,7 +114,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                         false,
                         &mut hl_off,
                         &mut ln_off,
-                        std::slice::from_mut(&mut off),
+                        &mut off,
                     );
                     if cleared {
                         clears += 1;
@@ -273,8 +267,9 @@ fn check_memo(h: &DiagHashTable, at: &str) {
 // matched, taken over and appended), with offset advances between "subjects" and clears at
 // INT4_MAX / 4, at the template lengths of dc-megablast and `scan_range` 0 and 2, with runs
 // of the reference fold (no memo read or kept: `retrieve_below::<false>`, `insert_plain`)
-// between strips stages (each makes the memo again, `x_lv2_reset`): the memo holds (iv) and
-// (v) in every stage, the table is the table without a memo, a memo answer for the latest
+// between strips stages (the stage after one makes the memo again, `x_lv2_reset`; the others read
+// it as the stages before left it, also over the offset's moves): the memo holds (iv) and (v) in
+// every stage, the table is the table without a memo, a memo answer for the latest
 // insert's diagonal is the walk's cell, every answer makes the decisions of the walk, and the
 // memo answers (also for the latest insert's diagonal) where the bound does not skip.
 #[test]
@@ -325,13 +320,7 @@ fn the_memo_makes_the_decisions_of_retrieve() {
                 };
                 let cleared = h.offset >= i32::MAX / 4;
                 advance_diag_table_offset(
-                    &mut dt_on,
-                    window,
-                    len,
-                    false,
-                    &mut hl_on,
-                    &mut ln_on,
-                    std::slice::from_mut(&mut h),
+                    &mut dt_on, window, len, false, &mut hl_on, &mut ln_on, &mut h,
                 );
                 advance_diag_table_offset(
                     &mut dt_off,
@@ -340,7 +329,7 @@ fn the_memo_makes_the_decisions_of_retrieve() {
                     false,
                     &mut hl_off,
                     &mut ln_off,
-                    std::slice::from_mut(&mut plain),
+                    &mut plain,
                 );
                 if cleared {
                     clears += 1;

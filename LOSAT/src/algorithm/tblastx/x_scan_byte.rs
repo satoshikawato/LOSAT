@@ -81,8 +81,8 @@
 //! two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has: the AVX2 forms
 //! run where the CPU has both (`avx2_detected`). The candidates and their order are those of `list`
 //! (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
-//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, other
-//! x86-64 CPUs) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
+//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (every other CPU) keep
+//! `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
 //! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
 //! each (`list_steps`); one protein x the human genome (`-db`, one core, ws A/B against dev
 //! a46dc6c07b) takes cycles x0.979 (instructions x0.951) of that form by masks.
@@ -112,7 +112,7 @@
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
 //! `list_forms_equal_the_presence_bytes_at_every_density`, which run both list entries in one
-//! build). The plain loops (WebAssembly, x86-64 CPUs without AVX2 or POPCNT) keep the positions and
+//! build). The plain loops (every CPU without AVX2 or POPCNT) keep the positions and
 //! the copy before. `LOSAT_X_COPYHOLD=0` takes the copy before with the AVX2 forms too. The list
 //! entry is chosen where a held block is made (`x_list_offsets`): once per unit in the tblastn
 //! unit path (`search_seed.rs` `x_scan_unit_of`), once per call of `x_scan_one_range_byte`. The
@@ -122,7 +122,8 @@
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
-//! first thread that asks for a table builds it once and every thread reads it (`presence_bytes`).
+//! first thread that asks for a table decides whether the scan takes it, builds it once if so, and
+//! every thread reads it (`presence_bytes`).
 //!
 //! Probe and source of the form: line F s3 P3 V2 (candidates) and s5 P3b arm 7 (copy),
 //! `exp/f2-tbn-scan` ff918e61: HsG_p1 x hsap_dna `-db` n1 whole-run cycles x0.703 of dev, with
@@ -136,19 +137,19 @@
 //! the time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's
 //! hits costs more than the copy before. So by default the switch takes the AVX2 forms where the
 //! CPU has AVX2 and POPCNT, and elsewhere the plain loops for sparse tables only: those where at
-//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence
-//! bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
+//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; decided from
+//! `pv` before any presence bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
 //! the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64
 //! at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and
 //! x0.99-1.00 at 0.42-0.46.
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
 //! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
-//! POPCNT, the plain loops for sparse tables on other x86-64 CPUs and in WebAssembly, and changes
-//! nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU
-//! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
-//! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
-//! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
+//! POPCNT and the plain loops for sparse tables on every other CPU (on aarch64, Neoverse-N2, one
+//! protein x the fly genome `-db` took x0.84 of the cycles). `LOSAT_X_TBNSCANBYTE=2` takes the plain
+//! loops on any CPU for every table, `=3` the plain loops for sparse tables on any CPU. A table of
+//! another shape, and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the
+//! branch-free scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` (the units scanned this way,
 //! their scan calls, whether the AVX2 forms ran, and the calls that wrote chains as runs,
 //! LOSAT_X_CHAINRUN, listed by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on
@@ -159,7 +160,9 @@
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
 
-use crate::algorithm::tblastx::blast_aascan::{assert_scan_range_bounds, BlastOffsetPair};
+use crate::algorithm::tblastx::blast_aascan::{
+    assert_scan_range_bounds, BlastOffsetPair, XNoBase, XScanBase,
+};
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
@@ -189,11 +192,6 @@ const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
 /// A table is sparse when at most `X_SPARSE_TENTHS` tenths of its backbone cells have hits
 /// (presence bytes of 1): the plain loops then win (`XScanByte::Sparse`).
 const X_SPARSE_TENTHS: usize = 3;
-
-/// Whether CPUs without the AVX2 forms (no AVX2 or no POPCNT) take the plain loops for sparse
-/// tables by default: on the targets they were timed on (x86-64 without AVX2, WebAssembly);
-/// elsewhere (aarch64) only with `=3`.
-const X_SPARSE_DEFAULT: bool = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"));
 
 // No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a word's subject offset as the entry of a block's candidate list
@@ -424,8 +422,8 @@ impl XScanByte {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
 /// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
 /// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
-/// words are candidates, see the module text; on aarch64 nothing); `2` takes the plain loops on any
-/// CPU and table, `3` the plain loops for sparse tables on any CPU.
+/// words are candidates, see the module text); `2` takes the plain loops on any CPU and table, `3`
+/// the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| x_mode("LOSAT_X_TBNSCANBYTE"))
@@ -433,14 +431,15 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 
 // No NCBI counterpart: reads a switch and detects AVX2 and POPCNT; it does not change any value
 // NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE): the scan that the strict-set switch `name`
-/// (one of these two) asks for on this CPU, read now (the callers keep it): `x_scan_byte`'s values.
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
+/// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
+/// it): `x_scan_byte`'s values.
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let avx2 = !matches!(value, Some(2 | 3)) && avx2_detected();
     if value == Some(2) || (value.is_some() && avx2) {
         XScanByte::On { avx2 }
-    } else if value == Some(3) || (value == Some(1) && X_SPARSE_DEFAULT) {
+    } else if value.is_some() {
         XScanByte::Sparse
     } else {
         XScanByte::Off
@@ -513,9 +512,14 @@ fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     }
 }
 
-/// A table, its presence bytes and whether it is sparse. The `Weak` keeps the table's allocation,
-/// so no other table can have its address while the entry is kept.
-type PresenceEntry = (std::sync::Weak<BlastAaLookupTable>, XPresence, bool);
+/// A table, the mode that asked, and the table's presence bytes, `None` for a table that the mode
+/// leaves to the scan before (`x_table_takes`; no bytes are built for it). The `Weak` keeps the
+/// table's allocation, so no other table can have its address while the entry is kept.
+type PresenceEntry = (
+    std::sync::Weak<BlastAaLookupTable>,
+    XScanByte,
+    Option<XPresence>,
+);
 
 /// The entry `presence_bytes` gave last on this thread (its bytes are those of `SHARED`).
 type KeptPresence = Option<PresenceEntry>;
@@ -534,56 +538,51 @@ static SHARED: std::sync::Mutex<Vec<PresenceEntry>> = std::sync::Mutex::new(Vec:
 
 // No NCBI counterpart: the presence vector in another layout, made once per table; it does not
 // change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of `lookup` (see `build_presence`) and
-/// whether it is sparse, built by the first thread that asks for this table and read by every
-/// thread after it (`SHARED`); a thread asks again only when it saw another table last. The table
-/// must `fit`.
-pub(super) fn presence_bytes(lookup: &Arc<BlastAaLookupTable>) -> (XPresence, bool) {
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of `lookup` (see `build_presence`) if
+/// `mode` scans it on them (`x_table_takes`), decided and built by the first thread that asks for
+/// this table and read by every thread after it (`SHARED`); a thread asks again only when it saw
+/// another table last.
+pub(super) fn presence_bytes(
+    mode: XScanByte,
+    lookup: &Arc<BlastAaLookupTable>,
+) -> Option<XPresence> {
     PRESENCE.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if let Some((table, bytes, sparse)) = &*kept {
-            if table.as_ptr() == Arc::as_ptr(lookup) {
-                return (bytes.clone(), *sparse);
+        if let Some((table, asked, bytes)) = &*kept {
+            if table.as_ptr() == Arc::as_ptr(lookup) && *asked == mode {
+                return bytes.clone();
             }
         }
-        let (bytes, sparse) = shared_presence(lookup);
-        *kept = Some((Arc::downgrade(lookup), bytes.clone(), sparse));
-        (bytes, sparse)
+        let bytes = shared_presence(mode, lookup);
+        *kept = Some((Arc::downgrade(lookup), mode, bytes.clone()));
+        bytes
     })
 }
 
 // No NCBI counterpart: finds or makes the entry of `SHARED`; it does not change any value NCBI
 // computes.
-/// The `SHARED` entry of `lookup`, made now if there is none; the entries of tables that are gone
-/// go first.
-fn shared_presence(lookup: &Arc<BlastAaLookupTable>) -> (XPresence, bool) {
+/// The `SHARED` entry of `lookup` for `mode`, made now if there is none; the entries of tables that
+/// are gone go first.
+fn shared_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<XPresence> {
     let mut shared = SHARED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     shared.retain(|(table, _, _)| table.strong_count() > 0);
-    if let Some((_, bytes, sparse)) = shared
+    if let Some((_, _, bytes)) = shared
         .iter()
-        .find(|(table, _, _)| table.as_ptr() == Arc::as_ptr(lookup))
+        .find(|(table, asked, _)| table.as_ptr() == Arc::as_ptr(lookup) && *asked == mode)
     {
-        return (bytes.clone(), *sparse);
+        return bytes.clone();
     }
-    let bytes = build_presence(lookup);
-    let sparse = sparse(&bytes, lookup);
-    shared.push((Arc::downgrade(lookup), bytes.clone(), sparse));
-    (bytes, sparse)
+    let bytes = x_table_presence(mode, lookup);
+    shared.push((Arc::downgrade(lookup), mode, bytes.clone()));
+    bytes
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// Whether at most `X_SPARSE_TENTHS` tenths of the backbone cells of `lookup` have hits.
-fn sparse(presence: &[u8; X_MASK + 1], lookup: &BlastAaLookupTable) -> bool {
-    let ones = presence.iter().filter(|&&b| b == 1).count();
-    sparse_ones(ones, lookup)
-}
-
-// No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// `sparse` for a table whose presence bytes hold `ones` ones.
-fn sparse_ones(ones: usize, lookup: &BlastAaLookupTable) -> bool {
-    ones * 10 <= lookup.backbone.len() * X_SPARSE_TENTHS
+fn sparse(lookup: &BlastAaLookupTable) -> bool {
+    presence_ones(lookup) * 10 <= lookup.backbone.len() * X_SPARSE_TENTHS
 }
 
 // No NCBI counterpart: counts the presence bits of `lookup`; it does not change any value NCBI
@@ -610,14 +609,12 @@ fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): whether `mode` scans `lookup` on presence bytes (it is on, the
-/// table `fits`, and it is sparse if `mode` asks), decided from `pv` without the bytes: the
-/// same answer as `x_kept_presence(mode, &x_table_presence(lookup)).is_some()`, for a caller that
-/// builds the bytes when a scan first needs them (`x_build_presence`; tblastx's unit-group tables).
+/// Whether `mode` scans `lookup` on presence bytes (it is on, the table `fits`, and it is sparse if
+/// `mode` asks), decided from `pv`, so that no bytes are built for a table that keeps the scan
+/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes once
+/// the query batch's tables are made (`x_build_presence`).
 pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
-    mode.on()
-        && fits(lookup)
-        && (mode != XScanByte::Sparse || sparse_ones(presence_ones(lookup), lookup))
+    mode.on() && fits(lookup) && (mode != XScanByte::Sparse || sparse(lookup))
 }
 
 // No NCBI counterpart: the presence vector in another layout; it does not change any value NCBI
@@ -637,35 +634,16 @@ pub(crate) fn x_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> O
     if !mode.on() || !fits(lookup) {
         return None;
     }
-    let (bytes, sparse) = presence_bytes(lookup);
-    (mode != XScanByte::Sparse || sparse).then_some(bytes)
+    presence_bytes(mode, lookup)
 }
 
 // No NCBI counterpart: the presence vector in another layout, made once per table; it does not
 // change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the presence bytes of `lookup` (see `build_presence`) and
-/// whether it is sparse, for a caller that keeps them with the table (blastx's `Lookup`); `None`
-/// for a table that does not `fit`.
-pub(crate) fn x_table_presence(lookup: &BlastAaLookupTable) -> Option<(XPresence, bool)> {
-    fits(lookup).then(|| {
-        let bytes = build_presence(lookup);
-        let sparse = sparse(&bytes, lookup);
-        (bytes, sparse)
-    })
-}
-
-// No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the bytes of `kept` (from `x_table_presence`) when `mode`
-/// scans that table on presence bytes (it is on, and the table is sparse if `mode` asks), else
-/// `None` (the scan before).
-pub(crate) fn x_kept_presence(
-    mode: XScanByte,
-    kept: &Option<(XPresence, bool)>,
-) -> Option<&XPresence> {
-    match kept {
-        Some((bytes, sparse)) if mode.on() && (mode != XScanByte::Sparse || *sparse) => Some(bytes),
-        _ => None,
-    }
+/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the presence bytes of `lookup` (see `build_presence`) if `mode`
+/// scans it on them (`x_table_takes`), else `None` (the scan before; no bytes are built), for a
+/// caller that keeps them with the table (blastx's `Lookup`).
+pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> Option<XPresence> {
+    x_table_takes(mode, lookup).then(|| build_presence(lookup))
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -721,11 +699,12 @@ fn x_scan_byte_if_read() -> Option<XScanByte> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): `s_blast_aa_scan_subject_one_range` for a table that `fits`
 /// (see the module text). Same arguments, same result, same `s_range`; `presence` is
-/// `presence_bytes(lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
-/// Not inlined: the switch-off scan of `x_scan_unit` keeps its code. Blastx's direct loop calls it
+/// `presence_bytes(mode, lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// Its body, `x_scan_one_range_byte_at`, is not inlined: the switch-off scan of `x_scan_unit` keeps
+/// its code. Blastx's direct loop calls it
 /// too (LOSAT_X_BXSCANBYTE). The call's held block is made in place, in a variable of its list
 /// entry's type (`x_list_offsets`), and is not moved.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn x_scan_one_range_byte(
     mode: XScanByte,
     lookup: &BlastAaLookupTable,
@@ -734,6 +713,33 @@ pub(crate) fn x_scan_one_range_byte(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+) -> i32 {
+    x_scan_one_range_byte_at(
+        mode,
+        lookup,
+        presence,
+        subject,
+        offset_pairs,
+        array_size,
+        s_range,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
+/// `x_scan_one_range_byte` with `base` added to every subject offset it writes (`XScanBase`; the
+/// scans of TBLASTX's unit path, `x_scan_bf.rs` `x_scan_subject_byte`).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn x_scan_one_range_byte_at<B: XScanBase>(
+    mode: XScanByte,
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
 ) -> i32 {
     let table = XByteTable::new(lookup, presence);
     let mut positions;
@@ -745,7 +751,7 @@ pub(crate) fn x_scan_one_range_byte(
         positions = XScanHeldOf::<u16>::new(table);
         XScanHeldRef::Positions(&mut positions)
     };
-    x_scan_one_range_held(mode, subject, offset_pairs, array_size, s_range, held)
+    x_scan_one_range_held_at(mode, subject, offset_pairs, array_size, s_range, held, base)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
@@ -757,7 +763,7 @@ pub(crate) fn x_scan_one_range_byte(
 /// block was made: `x_list_offsets`) chooses the code of the call, `scan::<u16>` or
 /// `scan::<XOff>`; both give the same values with every form (a `held` made for the AVX2 forms and
 /// scanned with the plain loops runs their code on its subject offsets).
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn x_scan_one_range_held(
     mode: XScanByte,
     subject: &[u8],
@@ -766,10 +772,36 @@ pub(crate) fn x_scan_one_range_held(
     s_range: &mut [i32; 3],
     held: &mut XScanHeldRef<'_, '_>,
 ) -> i32 {
+    x_scan_one_range_held_at(
+        mode,
+        subject,
+        offset_pairs,
+        array_size,
+        s_range,
+        held,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
+/// `x_scan_one_range_held` with `base` added to every subject offset it writes (`XScanBase`). A held
+/// block's list names its words with the base of the call that listed them, so a `held` that goes
+/// from call to call is scanned with one base (`XNoBase`; `x_scan_one_range_byte_at` makes a new
+/// one for each call).
+#[inline(never)]
+fn x_scan_one_range_held_at<B: XScanBase>(
+    mode: XScanByte,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    held: &mut XScanHeldRef<'_, '_>,
+    base: B,
+) -> i32 {
     let avx2 = mode == XScanByte::On { avx2: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
-        (_, XScanHeldRef::Positions(held)) => scan::<u16>(
+        (_, XScanHeldRef::Positions(held)) => scan::<u16, B>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -778,8 +810,9 @@ pub(crate) fn x_scan_one_range_held(
             array_size,
             s_range,
             held,
+            base,
         ),
-        (_, XScanHeldRef::Offsets(held)) => scan::<XOff>(
+        (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -788,6 +821,7 @@ pub(crate) fn x_scan_one_range_held(
             array_size,
             s_range,
             held,
+            base,
         ),
     }
 }
@@ -938,9 +972,10 @@ fn x_copy_hold() -> bool {
 /// `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
 /// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
 /// copied on from there when this call resumes it. `T` is the list entry (`XCand`;
-/// LOSAT_X_COPYHOLD).
+/// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
+/// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]
-fn scan<T: XCand>(
+fn scan<T: XCand, B: XScanBase>(
     avx2: bool,
     run: bool,
     step: bool,
@@ -949,6 +984,7 @@ fn scan<T: XCand>(
     array_size: i32,
     s_range: &mut [i32; 3],
     held: &mut XScanHeldOf<'_, T>,
+    base: B,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
@@ -989,6 +1025,8 @@ fn scan<T: XCand>(
     }
     while block_first <= s_last {
         let block_last = s_last.min(block_first + X_BLOCK - 1);
+        // The block's first word as the list and the pairs name it.
+        let block_named = block_first + base.get() as usize;
         if first == 0 {
             let letters = &subject[block_first..block_last + 3];
             held.n = candidates_any(
@@ -998,7 +1036,7 @@ fn scan<T: XCand>(
                 presence,
                 &mut held.index,
                 &mut held.cand,
-                block_first,
+                block_named,
             );
         }
         // SAFETY: every candidate copied is an index whose byte is 1 in `presence`, the presence
@@ -1017,19 +1055,19 @@ fn scan<T: XCand>(
                 dest,
                 held,
                 first,
-                block_first,
+                block_named,
                 totalhits,
                 array_size,
             )
         };
         if let Some(s_off) = stop {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-            s_range[1] = s_off as i32;
+            s_range[1] = (s_off - base.get()) as i32;
             // The word's place among the block's candidates (which ascend), for the next call.
             // SAFETY: `cand[..n]` was written by the candidate stage.
             let cand = unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<T>] as *const [T]) };
             held.next =
-                cand.partition_point(|&c| c.word(block_first) < s_off as usize - block_first);
+                cand.partition_point(|&c| c.word(block_named) < s_off as usize - block_named);
             held.block_first = block_first;
             held.at = held_at(subject, s_range);
             return total;

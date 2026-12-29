@@ -373,38 +373,41 @@ fn the_same_record_with_other_taxids_is_shown_apart_by_the_reports_of_taxids_onl
 
 #[test]
 fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
-    // tests/db_search/ids/make_look_fasta.py (line DBID N2b): `None`, NCBI's formatters find the
-    // sequence itself; else the text of the refusal.
+    // tests/db_search/ids/make_look_fasta.py (line DBID N2b): `Ok(None)`, NCBI's formatters find
+    // the sequence itself; `Ok(Some(n))`, the lookup gives database sequence n first, which NCBI's
+    // data loader does not keep for the id: the Bioseq handle is empty and every report writes
+    // it (line DBID item pdbblank, which supersedes the refusal of line RG-KB item 12i); else
+    // the text of the refusal.
     let cwd = empty_cwd("any_kind");
     let other = |n: u32| format!("lookup gives database sequence {n} first");
     let none = "formatters do not find the sequence".to_string();
     for (name, ordinal, want) in [
-        ("ids/plook_v5", 1, None),
-        ("ids/plook_v5", 2, None),
-        ("ids/plook_v5", 3, None),
-        ("ids/plook_v5", 4, Some(none.clone())),
-        ("ids/plook_v5", 5, None),
-        ("ids/plook_v5", 6, Some(other(5))),
-        ("ids/plook_v5", 8, Some(other(7))),
-        ("ids/plook_v5", 9, None),
-        ("ids/plook_v5", 10, None),
-        ("ids/plook_v5", 11, Some(other(4))),
-        ("ids/plook_v5", 12, Some(none.clone())),
-        ("ids/plook_v5", 13, None),
-        ("ids/plook_v4", 1, Some(none.clone())),
-        ("ids/plook_v4", 2, Some(none.clone())),
-        ("ids/plook_v4", 3, None),
-        ("ids/plook_v4", 4, Some(none.clone())),
-        ("ids/plook_v4", 5, Some(other(6))),
-        ("ids/plook_v4", 9, None),
-        ("ids/plook_v4", 11, Some(other(4))),
-        ("ids/plook_v4", 12, Some(none.clone())),
-        ("ids/plook_vz", 16, None),
-        ("ids/pshare_v5", 1, None),
+        ("ids/plook_v5", 1, Ok(None)),
+        ("ids/plook_v5", 2, Ok(None)),
+        ("ids/plook_v5", 3, Ok(None)),
+        ("ids/plook_v5", 4, Err(none.clone())),
+        ("ids/plook_v5", 5, Ok(None)),
+        ("ids/plook_v5", 6, Ok(Some(5))),
+        ("ids/plook_v5", 8, Ok(Some(7))),
+        ("ids/plook_v5", 9, Ok(None)),
+        ("ids/plook_v5", 10, Ok(None)),
+        ("ids/plook_v5", 11, Ok(Some(4))),
+        ("ids/plook_v5", 12, Err(none.clone())),
+        ("ids/plook_v5", 13, Ok(None)),
+        ("ids/plook_v4", 1, Err(none.clone())),
+        ("ids/plook_v4", 2, Err(none.clone())),
+        ("ids/plook_v4", 3, Ok(None)),
+        ("ids/plook_v4", 4, Err(none.clone())),
+        ("ids/plook_v4", 5, Ok(Some(6))),
+        ("ids/plook_v4", 9, Ok(None)),
+        ("ids/plook_v4", 11, Ok(Some(4))),
+        ("ids/plook_v4", 12, Err(none.clone())),
+        ("ids/plook_vz", 16, Ok(None)),
+        ("ids/pshare_v5", 1, Ok(None)),
         (
             "ids/pshare_v5",
             2,
-            Some("whose lookup in the database throws on the id itself".to_string()),
+            Err("whose lookup in the database throws on the id itself".to_string()),
         ),
     ] {
         let db = db_search(name, None, &cwd);
@@ -418,11 +421,17 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
             subject.fetched(false, crate::report::db_subject::HitLoad::Loaded),
             want,
         ) {
-            (Ok(()), None) => {}
-            (Err(error), Some(text)) => {
+            (Ok(()), Ok(None)) => assert!(!subject.empty_handle(), "{name} {ordinal}"),
+            (Ok(()), Ok(Some(n))) => assert!(
+                subject.scope_finds_none_of_other()
+                    && subject.empty_handle_cause().contains(&other(n)),
+                "{name} {ordinal}: {}",
+                subject.empty_handle_cause()
+            ),
+            (Err(error), Err(text)) => {
                 assert!(error.contains(&text), "{name} {ordinal}: {error}")
             }
-            (got, _) => panic!("{name} {ordinal}: {got:?}"),
+            (got, want) => panic!("{name} {ordinal}: {got:?}, want {want:?}"),
         }
     }
     // Another sequence holds the Seq-align id (review 1 of N2b; ids that differ in case alone,
@@ -2247,18 +2256,21 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
     // find no sequence or another one.
     let cwd = empty_cwd("stored_ordinal_id");
     // `Ok(true)`: read as a sequence without parsed Seq-ids; `Ok(false)`: a parsed subject
-    // that the reports fetch; `Err(id)`: refused, with its Seq-align id.
+    // that the reports fetch; `Err((id, false))`: refused, with its Seq-align id; `Err((id,
+    // true))`: the lookup of its Seq-align id gives another sequence first, which NCBI's data
+    // loader does not keep for the id (`pord_v5` 4: sequence 1, `gb|FFF00007.1|`), an empty
+    // Bioseq handle that the reports write (line DBID item pdbblank).
     for (name, ordinal, want) in [
         ("ids/pord_v5", 0, Ok(false)),
         ("ids/pord_v5", 2, Ok(true)),
-        ("ids/pord_v5", 3, Err("gnl|BL_ORD_ID|6")),
-        ("ids/pord_v5", 4, Err("gnl|BL_ORD_ID|1")),
+        ("ids/pord_v5", 3, Err(("gnl|BL_ORD_ID|6", false))),
+        ("ids/pord_v5", 4, Err(("gnl|BL_ORD_ID|1", true))),
         ("ids/pord_v4", 2, Ok(true)),
-        ("ids/pord_v4", 3, Err("gnl|BL_ORD_ID|6")),
-        ("ids/pord_vx", 3, Err("gnl|BL_ORD_ID|6")),
+        ("ids/pord_v4", 3, Err(("gnl|BL_ORD_ID|6", false))),
+        ("ids/pord_vx", 3, Err(("gnl|BL_ORD_ID|6", false))),
         ("ids/pord_vx", 5, Ok(false)),
         ("ids/pord_vx", 6, Ok(true)),
-        ("ids/pord_vx", 7, Err("gnl|BL_ORD_ID|12")),
+        ("ids/pord_vx", 7, Err(("gnl|BL_ORD_ID|12", false))),
     ] {
         let db = db_search(name, None, &cwd);
         let headers = HeaderReader::new(&db, false);
@@ -2272,7 +2284,18 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
                     "{name} {ordinal}"
                 )
             }
-            (ReportedHeader::Parsed(subject), Err(id)) => {
+            (ReportedHeader::Parsed(subject), Err((id, true))) => {
+                assert!(
+                    subject
+                        .fetched(false, crate::report::db_subject::HitLoad::Loaded)
+                        .is_ok()
+                        && subject.scope_finds_none_of_other()
+                        && subject.alignment_fasta() == id.as_bytes(),
+                    "{name} {ordinal}: {}",
+                    subject.empty_handle_cause()
+                )
+            }
+            (ReportedHeader::Parsed(subject), Err((id, false))) => {
                 let error = subject
                     .fetched(false, crate::report::db_subject::HitLoad::Loaded)
                     .unwrap_err();
@@ -2487,7 +2510,7 @@ fn a_missing_or_damaged_taxdb_that_ncbi_survives_does_not_hold() {
 
 #[test]
 fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
-    use crate::seqdb::taxdb::LazyTaxDb;
+    use crate::seqdb::taxdb::TaxDbFiles;
     for (taxonomy, expected) in [
         ("good", Some(false)),
         ("high_bytes_latin1", Some(false)),
@@ -2505,7 +2528,7 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
     ] {
         for name in ["sprot", "sprot_tax", "sprot_mixtax"] {
             let db = database(name, Some(&variant(taxonomy)));
-            let taxdb = LazyTaxDb::new(db.search_path().unwrap().clone());
+            let taxdb = TaxDbFiles::new(db.search_path().unwrap().clone());
             let side = taxdb_side(&taxdb);
             if let Some(side) = side {
                 // The taxonomy side is a superset of the database side.
@@ -2519,7 +2542,7 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
                 assert_eq!(side, expected, "{taxonomy}");
             }
             // The database side alone and the dispatch give one answer.
-            let alone = LazyTaxDb::new(db.search_path().unwrap().clone());
+            let alone = TaxDbFiles::new(db.search_path().unwrap().clone());
             assert_eq!(
                 taxdb_may_refuse(&db),
                 database_side(&db, &alone),
@@ -2535,13 +2558,13 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
 #[test]
 #[ignore]
 fn real_ncbi_taxdb_walk() {
-    use crate::seqdb::taxdb::LazyTaxDb;
+    use crate::seqdb::taxdb::TaxDbFiles;
     let Some(dir) = std::env::var_os("LOSAT_TEST_NCBI_TAXDB") else {
         return;
     };
     let cwd = crate::utils::test_dir::temp_dir();
     let search = SearchPath::new(&cwd, Some(&dir), None);
-    let taxdb = LazyTaxDb::new(search);
+    let taxdb = TaxDbFiles::new(search);
     let entries = taxdb.entry_count().unwrap();
     for _ in 0..3 {
         let start = std::time::Instant::now();
@@ -3486,6 +3509,55 @@ fn the_scope_holds_the_line_of_a_load_and_the_loader_every_line() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// Line DBID pig-rps-range (rows db.dlz.rtpig.two.qxyz.mts1): NCBI's scope finds a query of the
+// batch that holds a subject's Seq-align id before it asks the BLAST database's data loader, so an
+// id whose lookup would throw is not looked up: no warning, and the reports load nothing one by one.
+#[test]
+fn a_prefetch_does_not_fail_at_an_id_that_the_batch_scope_finds_as_a_query() {
+    let cwd = empty_cwd("prefetch_throws_query");
+    let db = db_search("nz_pc", None, &cwd);
+    let parsed = parsed_subjects(&db);
+    let throws =
+        parsed[1]
+            .clone()
+            .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::isam::OBJECT_ID_GET_ID,
+                    "Invalid choice selection",
+                ),
+            )));
+    assert!(throws.prefetch_fails());
+    let own = || crate::seqid::relation::QueryIndex::of_shown([(0, throws.alignment_id())]);
+    let other = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed[0].alignment_id())]);
+    let posts = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
+        batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(1, Some(&throws))],
+            "RPSTBLASTN",
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+        .map(|posts| String::from_utf8(posts.text()).unwrap())
+        .unwrap()
+    };
+    assert_eq!(posts(&own), "");
+    assert_eq!(
+        posts(&other),
+        "Warning: [rpstblastn] Error pre-fetching sequence data\n"
+    );
+    let fails = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
+        BatchPrefetch::prefetch_fails_in(
+            [(1, Some(&throws))],
+            std::convert::identity,
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+    };
+    assert!(!fails(&own));
+    assert!(fails(&other));
+}
+
 #[test]
 fn a_prefetch_with_a_failed_lookup_takes_a_load_of_the_cache_slot_as_made_or_not() {
     // Line NP item O4b2-3, review 1 F1: NCBI's prefetch ends its loads at a Seq-align id whose
@@ -4225,7 +4297,7 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     // A query read with -parse_deflines holds the dual record's Seq-align id.
     let held = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed.alignment_id())]);
     let scope = held();
-    assert!(parsed.hidden_by_query(|| &scope));
+    assert!(parsed.hidden_by_query(|keys| scope.surely_finds(keys)));
     let hiding = PrefetchQueries::new(0, Some(0), &held);
     // `gnl|BL_ORD_ID|4` and on (sequences without parsed Seq-ids: their ordinal ids, packed 4 and
     // more; the map does not read them).
@@ -4287,7 +4359,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     let plain = PrefetchQueries::new(1, Some(1), &none);
     assert!(!plain.finds(ordinal));
     let empty = none();
-    assert!(!parsed.hidden_by_query(|| &empty));
+    assert!(!parsed.hidden_by_query(|keys| empty.surely_finds(keys)));
     // The batch of the run's queries 1 and 2 finds it; the batch of query 0 does not.
     let finding = plain.finding(seen.numbered_from(0), 1..3);
     assert!(finding.finds(ordinal));
@@ -4590,6 +4662,61 @@ fn a_load_that_may_not_be_made_is_refused_where_it_would_post_the_utf8_warning()
         "BLASTN"
     )
     .is_ok());
+}
+
+/// `asks_first` (line DBID item pdbblank, review 10 S1): which load of unknown place may write a
+/// text of the taxonomy database, by what the loads surely before it asked. The states are those of
+/// tests/db_search/kb12i/make_pv9.py, whose rows `db.kb12i.blastp.pv9*` hold n0, o and o2.
+#[test]
+fn a_load_asks_first_what_no_load_before_it_asked() {
+    use crate::report::query_warnings::ReadLoad;
+    let run = TaxdbRun::default();
+    // A load in `volume` that looks a positive taxid up or not, and the offset error's or not.
+    let load = |volume: u32, looks_up: bool, offset: bool| ReadLoad {
+        volume,
+        looks_up,
+        offset,
+        scope_utf8: false,
+        ..ReadLoad::of_scope_utf8(run.ledger())
+    };
+    let nothing = load(0, false, false);
+    let (taxid, taxid_1) = (load(0, true, false), load(1, true, false));
+    let (last, last_1) = (load(0, true, true), load(1, true, true));
+    let cwd = empty_cwd("asks_first");
+    // tm_cache151: no volume where another taxid takes the slot of the offset error's taxid.
+    let taxdb = variant("offset_last_past_end");
+    let db = db_search("tm_cache151", Some(&taxdb), &cwd);
+    assert!(run.cache_collision(&db).is_none());
+    for (state, load, before, want) in [
+        ("a load without a taxid", &nothing, &[][..], false),
+        ("nothing before", &taxid, &[], true),
+        (
+            "n0: the load before asks nothing",
+            &taxid,
+            &[&nothing],
+            true,
+        ),
+        (
+            "n: the database is open",
+            &taxid,
+            &[&nothing, &taxid],
+            false,
+        ),
+        ("open by another volume's load", &taxid_1, &[&taxid], false),
+        ("o1: the offset taxid first", &last, &[&taxid], true),
+        ("o: the offset taxid again", &last, &[&last], false),
+        ("o2: in another volume", &last_1, &[&last], true),
+        ("in both volumes before", &last_1, &[&last, &last_1], false),
+    ] {
+        assert_eq!(asks_first(&db, &run, load, before), want, "{state}");
+    }
+    // tm_cache150: the volume holds taxid 150 of the same slot, so a load before does not answer
+    // for the offset error's taxid; it does for the opening.
+    let db = db_search("tm_cache150", Some(&taxdb), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    assert!(asks_first(&db, &run, &last, &[&last]));
+    assert!(!asks_first(&db, &run, &taxid, &[&last]));
 }
 
 /// NCBI's `CATCH_ALL` takes the `CEofException` of a record that ends before its read enters
@@ -5199,18 +5326,18 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     // XML2/JSON (`joins_copies = true`, `ends_on_throw = true`): collapses adjacent copy 1 and
     // stops at throwing rank 2 without a phantom read of rank 3.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, true),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, true),
         vec![0, 2]
     );
     // BLAST XML (`joins_copies = true`, `ends_on_throw = false`): collapses adjacent copy 1 and
     // continues to rank 3.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, false),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, false),
         vec![0, 2, 3]
     );
     // Tabular (`joins_copies = false`, `ends_on_throw = false`): reads every reached entry.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, false, false),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), false, false),
         vec![0, 1, 2, 3]
     );
 }
@@ -6145,4 +6272,259 @@ fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none
     // An unnumbered Shown answer passes `of_batch(None)` (slots `None`).
     let unnumbered = [PrefetchAnswer::for_test(None, s1)];
     assert_eq!(collect(after, &unnumbered), vec![(Some(s1), None)]);
+}
+
+/// Line LIB-SESSION: `TaxdbRun::begin_search` and `TaxdbRun::restart` of a held database whose
+/// taxonomy database has a wrong magic number. The search of a later query batch goes on where the
+/// batches before left the texts of opening: its loads do not write them, and what `restart` goes
+/// back to (BLASTP's search of the batches before a failed one again) is that state, not a run
+/// that has looked nothing up. A search that stands for a run of its own writes them again, as
+/// the restart of a run's first search does. Red with a `restart` that starts the handle again
+/// whatever the batches before did (the only one until then): the text comes in the later batch.
+#[test]
+fn a_later_batchs_restart_keeps_the_opening_texts_with_the_batches_before() {
+    let cwd = empty_cwd("later_batch_restart");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let texts = |run: &TaxdbRun, query: usize| {
+        let posts = batch_prefetch(
+            &db,
+            run,
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(0, None)],
+            "BLASTP",
+            &stop_queries(query),
+        )
+        .unwrap();
+        String::from_utf8(posts.text())
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    assert_eq!(texts(&run, 0), 1, "the run's first load");
+    assert!(run.looked_up(SlotsAt::Now));
+    run.restart();
+    assert!(!run.looked_up(SlotsAt::Now));
+    assert_eq!(texts(&run, 0), 1, "the first search again");
+    // Two later batches, each searched again.
+    for query in [1, 2] {
+        run.begin_search(true);
+        for pass in ["the batch", "the batch again"] {
+            assert!(run.looked_up(SlotsAt::Now), "{pass} {query}");
+            assert_eq!(texts(&run, query), 0, "{pass} {query}");
+            run.restart();
+        }
+    }
+    // The search of another format, a run of its own, and that search again.
+    run.begin_search(false);
+    for pass in ["another format", "another format again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 0), 1, "{pass}");
+        assert_eq!(texts(&run, 1), 0, "{pass}: once");
+        run.restart();
+    }
+    // A later batch after one that looked nothing up: the first load of the run is its own, and
+    // it writes the texts again where it is searched again.
+    let mut run = TaxdbRun::default();
+    run.begin_search(true);
+    for pass in ["the batch", "the batch again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 1), 1, "{pass}");
+        run.restart();
+    }
+}
+
+/// Line LIB-SESSION: the texts of opening kept for the rows (`TaxdbRun::open_for_rows`) that no
+/// row of the batches before wrote stay for a later batch's, and come back where that batch is
+/// searched again (`TaxdbRun::restart`), whether or not its rows took them; those that a batch
+/// before wrote do not. Red before: a later search dropped them with the run's other records, and
+/// `restart` cleared them.
+#[test]
+fn the_opening_texts_that_no_row_wrote_come_back_at_a_later_batchs_restart() {
+    let cwd = empty_cwd("later_batch_rows");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let taken = |run: &TaxdbRun| {
+        let posts = run.take_rows_opening("BLASTP");
+        String::from_utf8(posts)
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.begin_search(true);
+    // The handle gives them no more: the rows' texts are the only ones.
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.restart();
+    for pass in ["the batch", "the batch again"] {
+        assert_eq!(taken(&run), 1, "{pass}");
+        assert_eq!(taken(&run), 0, "{pass}: once");
+        run.restart();
+    }
+    // Taken by the batch: the next batch has none, also searched again.
+    assert_eq!(taken(&run), 1);
+    run.begin_search(true);
+    for pass in ["the next batch", "the next batch again"] {
+        run.open_for_rows(&db, "BLASTP").unwrap();
+        assert_eq!(taken(&run), 0, "{pass}");
+        run.restart();
+    }
+    // A run of its own opens for its rows again.
+    run.begin_search(false);
+    assert_eq!(taken(&run), 0);
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    assert_eq!(taken(&run), 1);
+}
+
+#[test]
+fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() {
+    // `TaxdbRun::as_answer_run` (line WQA's walk F2, piece (d), open point 2): the model of the
+    // prefetches of the formats of another throw answer runs in the state of NCBI's run alone of
+    // those formats, a process of its own, kept per answer across calls; the call's state is
+    // given back as it was.
+    let db = database("sprot", Some(&variant("bad_magic")));
+    let mut run = TaxdbRun::default();
+    run.set_keeps_scope(true);
+    let lazy = run.taxdb(&db).unwrap();
+    let opening = || {
+        let mut messages = Vec::new();
+        assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
+        messages
+    };
+    let wrong_magic = vec![crate::seqdb::taxdb::MSG_WRONG_MAGIC.to_string()];
+    // Before the handle opens, no run has handed the texts: the first lookup, in an answer's run,
+    // hands them to that run; the call's run, a process of its own, gets them at its own first.
+    assert_eq!(run.as_answer_run(&db, (1, true), opening), wrong_magic);
+    assert_eq!(opening(), wrong_magic);
+    assert!(opening().is_empty());
+    assert!(run.as_answer_run(&db, (1, true), opening).is_empty());
+    assert_eq!(run.as_answer_run(&db, (2, true), opening), wrong_magic);
+    assert!(opening().is_empty());
+    // The volume lookups of an answer's run are its own, with the run's settings: a load of the
+    // sequence 0 meets a blob of a lookup before only in the same run.
+    let lookups_of = || {
+        let mut lookups = run.volume_lookups.lock().unwrap();
+        assert!(lookups.keeps_scope);
+        let read = lookups.blob_read(0, &by(0));
+        let _ = lookups.offset_slot(0, 0, &by(0), &[99990, 150], 99990);
+        read
+    };
+    assert_eq!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
+    assert_ne!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
+    assert_eq!(
+        run.as_answer_run(&db, (2, true), lookups_of),
+        BlobRead::Fresh
+    );
+    assert_eq!(lookups_of(), BlobRead::Fresh);
+    assert_ne!(lookups_of(), BlobRead::Fresh);
+    // NCBI's warning of a UTF8String header, once per process: a load of an answer's run that
+    // claims it leaves the call's run to post it at its own read, and the reverse.
+    db.note_scope_utf8();
+    assert!(run.as_answer_run(&db, (1, true), || db
+        .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
+        && !db.take_utf8_post()));
+    assert!(!db.utf8_posted());
+    assert!(run.as_answer_run(&db, (1, true), || db.utf8_posted()
+        && !db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
+    assert!(run.as_answer_run(&db, (2, true), || {
+        db.end_scope_utf8_loads();
+        !db.scope_utf8_loads()
+    }));
+    assert!(db.scope_utf8_loads());
+    assert!(db.take_utf8_post() && !db.take_utf8_post());
+    assert!(run.as_answer_run(&db, (3, true), || db.scope_utf8_seen()
+        && db.take_utf8_post()));
+    assert!(run.as_answer_run(&db, (2, true), || !db.utf8_posted()
+        && !db.scope_utf8_loads()));
+    assert!(db.utf8_posted());
+    // `TaxdbRun::restart`: the answers' runs start again with the run's.
+    run.restart();
+    assert_eq!(run.as_answer_run(&db, (1, true), opening), wrong_magic);
+    assert!(run.as_answer_run(&db, (1, true), || db
+        .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
+    assert_eq!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
+    // Another run of the database, with answers' runs of its own, over the same files: each of the
+    // four states takes the texts of opening once, and the files open once for all of them.
+    let files = db.taxdb().unwrap();
+    let opened = files.database().unwrap();
+    let second = TaxdbRun::default();
+    let second_lazy = second.taxdb(&db).unwrap();
+    let second_opening = || second_lazy.open().unwrap();
+    for texts in [&wrong_magic[..], &[]] {
+        assert_eq!(second.as_answer_run(&db, (1, true), second_opening), texts);
+        assert_eq!(second_opening(), texts);
+    }
+    assert_eq!(opening(), wrong_magic);
+    assert!(run.as_answer_run(&db, (1, true), opening).is_empty());
+    assert!(std::ptr::eq(opened, files.database().unwrap()));
+}
+
+/// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_answer_run`) of a held
+/// database: a later search that stands for a run of its own (`TaxdbRun::begin_search`,
+/// `SeqDb::begin_search`) has looked nothing up and posted no UTF8String warning there either. Red
+/// where the answers that posted stay noted, or where `begin_search` keeps their runs.
+#[test]
+fn an_other_answers_run_starts_again_at_a_held_databases_later_search() {
+    let mut db = database("sprot", Some(&variant("bad_magic")));
+    let state = db.search_state();
+    let mut run = TaxdbRun::default();
+    for search in ["the first search", "a later search"] {
+        assert!(db.utf8_answers().is_empty(), "{search}");
+        db.note_scope_utf8();
+        let lazy = run.taxdb(&db).unwrap();
+        for texts in [1, 0] {
+            let mut messages = Vec::new();
+            let claimed = run.as_answer_run(&db, (1, true), || {
+                assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
+                db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
+            });
+            assert_eq!((messages.len(), claimed), (texts, texts == 1), "{search}");
+        }
+        assert_eq!(db.utf8_answers(), [1], "{search}");
+        db.db.begin_search(&state, false);
+        run.begin_search(false);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+#[test]
+fn an_other_answers_run_resets_its_scope_by_its_own_formatters_rule() {
+    // `TaxdbRun::as_answer_run`'s `keeps_scope` is that of the answer's formats, not of the call's
+    // first (BLAST XML keeps its scope, the others reset it after each batch), and the end of a
+    // batch (`TaxdbRun::reset_scope`) resets the parked runs too, each by that rule.
+    const L: i32 = 99990;
+    let cwd = empty_cwd("answer_scope");
+    let taxdb = variant("offset_last_past_end");
+    let db = db_search("tm_gi21", Some(&taxdb), &cwd);
+    for call_keeps in [true, false] {
+        let mut run = TaxdbRun::default();
+        run.set_keeps_scope(call_keeps);
+        assert_eq!(run.prefetch_texts(&db).offset_error_taxid, Some(L));
+        let load = || {
+            let mut lookups = run.volume_lookups.lock().unwrap();
+            lookups.offset_slot(0, 0, &by(0), &[L], L).unwrap();
+            lookups.keeps_scope
+        };
+        let in_scope = || run.volume_lookups.lock().unwrap().slot_blobs[&0][0].in_scope;
+        // The call's run, one that keeps its scope and one that resets it, each with a load.
+        assert_eq!(load(), call_keeps);
+        assert!(run.as_answer_run(&db, (1, true), load));
+        assert!(!run.as_answer_run(&db, (2, false), load));
+        assert!(in_scope());
+        assert!(run.as_answer_run(&db, (1, true), in_scope));
+        assert!(run.as_answer_run(&db, (2, false), in_scope));
+        run.reset_scope();
+        assert_eq!(in_scope(), call_keeps);
+        assert!(run.as_answer_run(&db, (1, true), in_scope));
+        assert!(!run.as_answer_run(&db, (2, false), in_scope));
+    }
 }

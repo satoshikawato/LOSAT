@@ -19,6 +19,7 @@ use super::lookup::{
     build_db_word_counts, build_disc_mb_lookup_kept, build_na_lookup, build_pv_direct_lookup,
     build_two_stage_lookup_kept, x_mb_lut_keep, NaLookupTable, PvDirectLookup, TwoStageLookup,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::{FastaRecord, InputRecord};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -514,6 +515,13 @@ fn choose_na_lookup_table(
     (lut_kind, lut_width)
 }
 
+/// The narrowest lookup word that a query batch of the word size `word_size` (at least 4, no
+/// discontiguous template) can get: `choose_na_lookup_table`'s width never falls as the table's
+/// entries grow.
+pub(crate) fn narrowest_lookup_word(word_size: usize) -> usize {
+    choose_na_lookup_table(word_size, 0, 0, false).1
+}
+
 /// The lookup table of a query batch: NCBI's kind and width for the batch's queries, and what
 /// follows from them (a two-stage or direct table, the scan step). The batch's set-up makes it
 /// once (`BatchShape::of`) and writes it into the task configuration (`apply`).
@@ -805,6 +813,8 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
 
 /// Build lookup tables based on configuration. `x_keep`: the batch loop's keep of
 /// LOSAT_X_MBLUTKEEP for the megablast table (`lookup::x_mb_lut_keep`), `None` elsewhere.
+/// `x_kept_later`: a later build of the loop may take the megablast table from `x_keep` (no advice
+/// in its prefault round, `build_two_stage_lookup_kept`).
 pub(crate) fn build_lookup_tables<R: InputRecord>(
     config: &TaskConfig,
     args: &BlastnArgs,
@@ -812,9 +822,10 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
     query_masks: &[Vec<MaskedInterval>],
     query_offsets: &[i32],
     subjects: &[R],
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
     approx_table_entries: usize,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> (LookupTables, usize) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1231-1344
@@ -875,6 +886,7 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
             approx_table_entries,
             !config.mb_lookup,
             x_keep,
+            x_kept_later,
             x_scan_letters,
         ))
     } else {

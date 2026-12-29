@@ -21,8 +21,9 @@
 //! first finds no `qs` kept, the second has fewer words (and positions) than the first and takes
 //! its `qs`. At one thread the serial build (`x_dc_csr::build`, room for the words) runs, at four
 //! the pool's (`x_disc_lookup_par`, room for the positions; `parallel=` of `[TIMING]
-//! disc_lookup_csr`). A third record of 720 kb has more and allocates its own `qs`, which, in the
-//! loop's last batch, it frees with its table (`qs_last=1`). A third record of 100,000 letters
+//! disc_lookup_csr`). A third record of 720 kb has more and allocates its own `qs` (the kept one,
+//! too small, is freed first: the keep's growth, with no copy), which, in the loop's last batch,
+//! it frees with its table (`qs_last=1`). A third record of 100,000 letters
 //! instead (the middle of LC738871) is below the size rule: the last batch builds chains, and the
 //! keep frees the `qs` kept from the second batch once that table is built (`qs_idle=1`).
 //! Megablast, the reference side: four pieces of 100,000 letters from the middles of LC738869,

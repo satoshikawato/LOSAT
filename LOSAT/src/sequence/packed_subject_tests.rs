@@ -144,6 +144,12 @@ fn every_form_is_the_one_made_from_the_letters() {
         for (from, to) in windows {
             store.letters_into(from, to, &mut out);
             assert_eq!(out, &upper[from..to], "letters [{from}, {to})");
+            // the runs that meet the window hold NCBI4na 0 where its letters hold `-`
+            assert_eq!(
+                store.holds_gap_code_in(from, to),
+                out.contains(&b'-'),
+                "gap code in [{from}, {to})"
+            );
             let letters = SubjectNt::Letters(&seq);
             let packed = SubjectNt::Packed(&store);
             assert_eq!((letters.len(), packed.len()), (n, n));
@@ -175,6 +181,29 @@ fn every_form_is_the_one_made_from_the_letters() {
             .map(|interval| (interval.start, interval.end))
             .collect();
         assert_eq!(held, lower);
+    }
+}
+
+/// `ascii_into` writes the letters of the record alone into a buffer that held those of another one:
+/// longer records after shorter ones and the reverse, with and without capacity to spare, over the
+/// lengths around the blocks that are unpacked at once (8 and 32 letters).
+#[test]
+fn a_reused_buffer_holds_the_letters_of_the_last_record() {
+    let mut out = Vec::new();
+    for (seed, length) in [
+        5, 300, 0, 31, 32, 33, 7, 1027, 64, 1, 4000, 40, 8, 129, 4001, 3, 0, 2,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for seq in [
+            random_bases(length, seed as u64 + 1),
+            random_letters(length, seed as u64 + 1, 30),
+        ] {
+            let store = PackedNucleotide::from_subject_letters(&seq).expect("IUPAC letters");
+            store.ascii_into(&mut out);
+            assert_eq!(out, seq, "length {length}");
+        }
     }
 }
 

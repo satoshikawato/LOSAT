@@ -1,5 +1,6 @@
 use super::super::super::super::alignment::build_blastna_matrix;
 use super::super::super::super::extension::build_nucl_score_table;
+use super::super::diag_spec::{take_back, HandOver};
 use super::*;
 use crate::api::local_blast::{
     run_local_blastn, FormatObserver, FormatOutput, FormatRefusal, HspIndex, OutputSink,
@@ -66,9 +67,8 @@ fn a_hit_beside_another_batch_extends_as_in_its_own_batch() {
     query.extend(blastna(after));
     let start = before.len() + 1;
     let contexts = [context(0, before.len()), context(start, after.len())];
-    let batches = QueryBatches::new(&contexts, &[1, 2], query.len());
-    let mut hashes = BatchHashes::new(0, 2);
-    let tables = PairTables::<_, true>::new(&mut hashes.tables, &batches, &query);
+    let batches = TableBatches::new(&contexts, &[1, 2], query.len());
+    let own = |context| BatchQuery::of::<true>(&batches, &query, context);
     let alone = BatchQuery {
         letters: &blastna(after),
         start: 0,
@@ -80,7 +80,7 @@ fn a_hit_beside_another_batch_extends_as_in_its_own_batch() {
     let subject = "GTACTTGACCGGTTAATTAA";
     let mut expected = approx(alone, subject, 0, 6, 8);
     expected.0 += start;
-    assert_eq!(approx(tables.query(1), subject, start, 6, 8), expected);
+    assert_eq!(approx(own(1), subject, start, 6, 8), expected);
     assert_ne!(approx(whole, subject, start, 6, 8), expected);
 
     // The end of the first batch, 1 to 3 letters after the last block of four.
@@ -92,9 +92,8 @@ fn a_hit_beside_another_batch_extends_as_in_its_own_batch() {
         query.extend(blastna(next));
         let start = first.len() + 1;
         let contexts = [context(0, first.len()), context(start, next.len())];
-        let batches = QueryBatches::new(&contexts, &[1, 2], query.len());
-        let mut hashes = BatchHashes::new(0, 2);
-        let tables = PairTables::<_, true>::new(&mut hashes.tables, &batches, &query);
+        let batches = TableBatches::new(&contexts, &[1, 2], query.len());
+        let own = |context| BatchQuery::of::<true>(&batches, &query, context);
         let subject = format!("{first}TTTTTTTT");
         let alone = BatchQuery {
             letters: &blastna(&first),
@@ -105,7 +104,7 @@ fn a_hit_beside_another_batch_extends_as_in_its_own_batch() {
             start: 0,
         };
         let expected = approx(alone, &subject, 0, 0, 8);
-        assert_eq!(approx(tables.query(0), &subject, 0, 0, 8), expected);
+        assert_eq!(approx(own(0), &subject, 0, 0, 8), expected);
         assert_ne!(approx(whole, &subject, 0, 0, 8), expected, "{left} left");
     }
 }
@@ -129,8 +128,8 @@ impl Letters {
 
 #[derive(Default)]
 struct Counts {
-    batches: usize,
-    queries: Vec<u64>,
+    tables: usize,
+    batches: Vec<i32>,
 }
 
 impl FormatObserver for Counts {
@@ -138,23 +137,23 @@ impl FormatObserver for Counts {
 
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
 
-    fn batch_extensions(&mut self, _extensions: i32) {
-        self.batches += 1;
+    fn batch_extensions(&mut self, extensions: i32) {
+        self.batches.push(extensions);
     }
 
-    fn query_extensions(&mut self, extensions: &[u64]) {
-        self.queries.extend(extensions);
+    fn batch_shape(&mut self, _shape: &super::super::BatchShape) {
+        self.tables += 1;
     }
 }
 
-/// The rows and each query's saved initial hits of a one-thread search of `queries`, one NCBI batch
-/// each when `each_a_batch`, in one lookup table.
+/// The rows and each NCBI batch's saved initial hits of a one-thread search of `queries` in one
+/// lookup table, each query a batch of its own when `each_a_batch`, else all of them one.
 fn search(
     queries: &[(&str, &[u8])],
     subjects: &[Vec<u8>],
     options: &[&str],
     each_a_batch: bool,
-) -> (String, Vec<u64>) {
+) -> (String, Vec<i32>) {
     let fasta = |records: &mut dyn Iterator<Item = (String, &[u8])>| -> Vec<u8> {
         records
             .flat_map(|(id, letters)| [b">", id.as_bytes(), b"\n", letters, b"\n"].concat())
@@ -197,8 +196,8 @@ fn search(
     );
     EACH_QUERY_A_BATCH.with(|split| split.set(false));
     result.unwrap();
-    assert_eq!(counts.batches, 1, "one lookup table: {options:?}");
-    (String::from_utf8(report).unwrap(), counts.queries)
+    assert_eq!(counts.tables, 1, "one lookup table: {options:?}");
+    (String::from_utf8(report).unwrap(), counts.batches)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
@@ -275,9 +274,53 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
         assert_eq!(counts, [count_a[0], count_b[0]], "{options:?}");
         assert_eq!(rows, rows_a + &rows_b, "{options:?}");
         if options == megablast {
-            // One batch of both queries, NCBI's search of the two: `a` has more saved hits.
+            // One batch of both queries, NCBI's search of the two: more saved hits.
             let (_, one_hash) = search(both, &subjects, options, false);
-            assert!(one_hash[0] > count_a[0], "{one_hash:?} {count_a:?}");
+            assert!(
+                one_hash[0] > counts[0] + counts[1],
+                "{one_hash:?} {counts:?}"
+            );
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689
+// The hits a chunk saved count for the batch of their context, whose hash keeps the number: what one
+// batch's search takes back leaves the other batch's count.
+#[test]
+fn a_chunks_saved_hits_are_counted_and_taken_back_per_batch() {
+    let contexts = [context(0, 50), context(51, 50), context(102, 50)];
+    let batches = TableBatches::new(&contexts, &[2, 3], 152);
+    let hit = |context_idx| UngappedHit {
+        k1: 0,
+        k2: 0,
+        ordinal: 0,
+        context_idx,
+        seed_q_off: 0,
+        seed_s_off: 0,
+    };
+    let hits: Vec<UngappedHit> = [2, 0, 1, 2, 2, 1, 2, 2].map(hit).to_vec();
+    let extensions = BatchExtensions::new();
+    // What an earlier chunk, whose search stands, counted.
+    extensions.add(&[100, 200, 0, 0]);
+    let mut hashes = BatchHashes::new(0, 2);
+    hashes.first.begin_spec();
+    hashes.rest[0].begin_spec();
+    extensions.add_chunk(&hits, &batches, &mut hashes);
+    assert_eq!(extensions.counts(), [103, 205, 0, 0]);
+    let take_back = |batch: usize, table: &mut DiagHashTable| {
+        table.spec_chunk_end(1_000);
+        let HandOver::Searched(found) = table.hand_over(false) else {
+            panic!("a chunk with saved hits")
+        };
+        take_back(found.counts(), extensions.of(batch), None);
+        extensions.counts()
+    };
+    assert_eq!(take_back(1, &mut hashes.rest[0]), [103, 200, 0, 0]);
+    assert_eq!(take_back(0, &mut hashes.first), [100, 200, 0, 0]);
+
+    // One batch: all hits are its own.
+    let one = TableBatches::new(&contexts, &[3], 152);
+    extensions.add_chunk(&hits, &one, &mut BatchHashes::new(0, 1));
+    assert_eq!(extensions.counts(), [108, 200, 0, 0]);
 }

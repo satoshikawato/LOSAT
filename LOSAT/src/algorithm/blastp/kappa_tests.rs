@@ -289,7 +289,7 @@ fn adjust_test_context(q_idx: u32, aa_len: usize, is_valid: bool) -> QueryContex
     QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: Vec::new(),
+        aa_seq: Vec::new().into(),
         aa_seq_nomask: None,
         aa_len,
         orig_len: aa_len,
@@ -484,8 +484,9 @@ fn test_evaluate_and_purge_uses_spouge_for_gapped_blastp() {
         hsps: vec![BlastpHsp::from_hit(make_hit(1062, 1, 10, 1, 10))],
         best_evalue: f64::MAX,
     };
+    let block = query_block(&[1u8; 100]);
     let query_workspace =
-        build_query_workspace(&[1u8; 100], 100, 0, 100000.0, own_context(100, 0, 100000.0));
+        build_query_workspace(&block, 100, 0, 100000.0, own_context(100, 0, 100000.0));
 
     let (_best_score, best_evalue) = evaluate_and_purge(
         &mut hsp_list,
@@ -535,8 +536,9 @@ fn test_evaluate_and_purge_uses_scaled_lambda_for_spouge() {
         hsps: vec![BlastpHsp::from_hit(make_hit(1062, 1, 10, 1, 10))],
         best_evalue: f64::MAX,
     };
+    let block = query_block(&[1u8; 100]);
     let query_workspace =
-        build_query_workspace(&[1u8; 100], 100, 0, 100000.0, own_context(100, 0, 100000.0));
+        build_query_workspace(&block, 100, 0, 100000.0, own_context(100, 0, 100000.0));
 
     let (_best_score, best_evalue) = evaluate_and_purge(
         &mut hsp_list,
@@ -565,8 +567,8 @@ fn test_evaluate_and_purge_uses_scaled_lambda_for_spouge() {
 
 #[test]
 fn test_redo_preliminary_blastp_hit_preserves_internal_offsets_with_ranges() {
-    let full_query = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 12]);
-    let full_subject = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 11]);
+    let full_query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 12]);
+    let full_subject: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 11]);
     let query_range = BlastCompoSequenceRange {
         begin: 4,
         end: 12,
@@ -1195,4 +1197,22 @@ fn test_blastp_fence_signed_caller_matches_pinned_ncbi() {
         )
         .unwrap();
     }
+}
+
+/// A query context's block (`QueryContext::aa_seq`, what `build_query_workspace` shares): the
+/// letters between two sentinel bytes.
+fn query_block(letters: &[u8]) -> SharedLetters {
+    [&[0u8][..], letters, &[0u8][..]].concat().into()
+}
+
+/// The workspace points at the context's letters (NCBI's `s_GetQueryInfo`) and reads as the
+/// sequence data that a copy of the letters makes.
+#[test]
+fn test_query_workspace_shares_the_context_letters() {
+    let letters = [1u8, 24, 21, 3, 12];
+    let block = query_block(&letters);
+    let workspace = build_query_workspace(&block, 5, 0, 100000.0, own_context(5, 0, 100000.0));
+    let seq = &workspace.redo_query_info.seq;
+    assert_eq!(seq.data().as_ptr(), block[1..].as_ptr());
+    assert_eq!(*seq, BlastCompoSequenceData::from_ncbistdaa(&letters));
 }

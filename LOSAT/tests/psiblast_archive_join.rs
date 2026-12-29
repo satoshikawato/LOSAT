@@ -1,15 +1,15 @@
 //! `LOSAT_X_PSIARCH` (`BlastpApp::search_cuts` and `BlastpArgs::archive_joins`,
 //! `src/algorithm/blastp/args.rs`) through the library API (`run_collect`) and the grouping that
-//! the Web adapter reads (`web_adapter::psiblast_search_cuts`). With the switch on (the default),
+//! the Web adapter reads (`web_adapter::search_groups`). With the switch on (the default),
 //! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
 //! round's PSSM joins that format's search, which keeps the lists before the cut for it
-//! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no PSSM file,
-//! no `-phi_pattern`, not `-subject` with a PSSM query; after a pairwise first format too, with the
-//! formatting options whose handler warnings differ by format, as the archive saves those of
-//! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
-//! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::alone`,
-//! `blast_engine::archive_reads`; `ROUNDS`).
+//! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no
+//! `-phi_pattern`, not `-subject` with a PSSM query, not one round that saves its PSSM; after a
+//! pairwise first format too, with the formatting options whose handler warnings differ by format,
+//! as the archive saves those of `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the
+//! rule does not hold, the archive has a search of its own. After the first round the joined
+//! archive stops where its own run may differ from the shared search, and runs alone from there
+//! (`api::alone`, `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
 //! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
@@ -26,9 +26,10 @@ use std::path::Path;
 use std::process::Command;
 
 use losat::api::{
-    read_fasta, read_inputs, run, run_collect, validate, Inputs, Outcome, Program, Role, Search,
+    read_fasta, read_inputs, run, run_collect, run_collect_written, validate, Inputs, Outcome,
+    Program, Role, Search,
 };
-use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
+use losat::web_adapter::{search_groups, try_parse_cli, Commands};
 
 mod reach_support;
 mod temp_support;
@@ -63,7 +64,7 @@ const CASE_OPTIONS: [(&[&str], &[&[&str]]); 4] = [
     (&["-sorthsps", "1"], &[&["4", "6", "11"]]),
 ];
 const ITERATIONS: [&str; 3] = ["1", "2", "3"];
-/// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
+/// The options whose grouping each child writes, with `CUT_LISTS` (`groups<o>-<n>`).
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: outfmt 6 and the archive at one round and at three, where the rule
@@ -103,8 +104,8 @@ struct Rounds {
     last_query: &'static str,
     /// The PHI-BLAST pattern file (`Inputs::phi_pattern`).
     pattern: Option<&'static str>,
-    /// The alignment file searched against the subject file in place of the query files
-    /// (`Inputs::msa`).
+    /// The alignment file searched against the database or the subject file in place of the query
+    /// files (`Inputs::msa_database`, `Inputs::msa`).
     msa: Option<&'static str>,
     options: &'static [&'static str],
     formats: &'static [&'static str],
@@ -127,6 +128,14 @@ struct Rounds {
     /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
     /// format alone (`pssm_files`).
     pssm_files: &'static [&'static str],
+}
+
+impl Rounds {
+    /// Whether `LOSAT_X_PSIARCH=0` refuses the call: its formats would take two searches, each of
+    /// which would write the PSSM files (the archive after the organism report is one search).
+    fn refused_apart(&self) -> bool {
+        !self.pssm_files.is_empty() && self.formats[0] != "18"
+    }
 }
 
 /// What most cases of `ROUNDS` share: outfmt 6 and the archive at two rounds in one search.
@@ -244,6 +253,54 @@ const HELD_PRF: Rounds = Rounds {
     ..HELD_ID
 };
 
+/// Two databases, the second of which holds an id of the first's (`gb|SSS00001.1|`), and three
+/// queries (`tests/db_search/psiblast_line_apart`): the prefetch of the first format reads the
+/// first query's subject, over the inclusion threshold, that holds the id which the second query's
+/// next PSSM reads; the archive's own run prefetches nothing and reads that id's own sequence.
+const APART: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/w0 tests/db_search/psiblast_line_apart/w1"),
+    query: &["tests/db_search/psiblast_line_apart/w_q.faa"],
+    options: &["-num_iterations", "2", "-inclusion_ethresh", "1e-60"],
+    reach: (true, true),
+    own_shares: true,
+    ..SHARED
+};
+
+/// `APART` with ids shared both ways and three rounds.
+const APART_IT3: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/x0 tests/db_search/psiblast_line_apart/x1"),
+    query: &["tests/db_search/psiblast_line_apart/x_q.faa"],
+    options: &["-num_iterations", "3", "-inclusion_ethresh", "1e-60"],
+    ..APART
+};
+
+/// `APART` with a query whose title holds the byte 0xE9, which the ASN.1 file of each round's PSSM
+/// posts (`Bad char [0xE9]`).
+const APART_POSTS: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/v0 tests/db_search/psiblast_line_apart/v1"),
+    query: &["tests/db_search/psiblast_line_apart/v_q.faa"],
+    pssm_files: &["-out_pssm"],
+    ..APART
+};
+
+/// A query found as a subject's Bioseq (`-parse_deflines`, `lcl|kcs1`), whose letters end before
+/// the Seq-align's subject range: the PSSM's read of them fails with a message, in the archive's
+/// own run too.
+const FOUND_QUERY: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/kcm"),
+    query: &["tests/db_search/x7d/qs1.faa"],
+    options: &[
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ],
+    own_shares: true,
+    pssm_files: &["-out_pssm"],
+    ..SHARED
+};
+
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
 /// at round 1's boundary (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
 /// read to check) or is whole where round 1 finds nothing; a search that fails after the archive
@@ -253,7 +310,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 51] = [
+static ROUNDS: [Rounds; 74] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -577,7 +634,7 @@ const ROUNDS: [Rounds; 51] = [
         ..WEAK
     },
     // Where the rule refuses the archive a search that another format's reads decide (PHI-BLAST;
-    // `-subject` with `-in_msa`; a PSSM file), the archive after the organism report stops before
+    // `-subject` with `-in_msa`), the archive after the organism report stops before
     // round 1 of the report's search and runs alone: the report's reads of the taxonomy database
     // take its message from the archive, and the archive's error at round 2 does not cut the
     // report.
@@ -611,7 +668,7 @@ const ROUNDS: [Rounds; 51] = [
         name: "organisms_weak_out_pssm",
         formats: &["18", "11"],
         envs: &["pf1000"],
-        reach: (false, true),
+        reach: (true, true),
         own_shares: true,
         pssm_files: &["-out_pssm"],
         ..WEAK
@@ -627,10 +684,239 @@ const ROUNDS: [Rounds; 51] = [
         ],
         formats: &["18", "11"],
         envs: &["pf1000"],
-        reach: (false, true),
+        reach: (true, true),
         own_shares: true,
         pssm_files: &["-out_ascii_pssm"],
         ..WEAK
+    },
+    // The boundary after the last round alone, where the PSSM is saved: one round of an alignment
+    // query (`WEAK`'s twice, `-in_msa`), whose check says "may differ" there and nowhere before,
+    // so the archive runs alone again; without the saved PSSM that boundary is no matter.
+    Rounds {
+        name: "files_weak_msa_last_boundary",
+        msa: Some("tests/fixtures/msa/pweak_r_q3.aln"),
+        options: &["-max_target_seqs", "1", "-save_pssm_after_last_round"],
+        envs: &["pf1000"],
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_msa_unsaved",
+        msa: Some("tests/fixtures/msa/pweak_r_q3.aln"),
+        options: &["-max_target_seqs", "1"],
+        envs: &["pf1000"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm"],
+        ..WEAK
+    },
+    // The PSSM files of a table or a pairwise report and the archive in one search: written once,
+    // where the check says "same" at every boundary and where the archive runs alone again.
+    Rounds {
+        name: "files_6_11",
+        options: &["-num_iterations", "2"],
+        formats: &["6", "11"],
+        envs: &["plain"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "files_0_11_it3",
+        options: &["-num_iterations", "3"],
+        formats: &["0", "11"],
+        envs: &["plain"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_ascii_pssm"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "files_18_11_last",
+        options: &["-num_iterations", "2", "-save_pssm_after_last_round"],
+        formats: &["18", "11"],
+        envs: &["taxdb"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "files_6_11_11_it3_each",
+        options: &["-num_iterations", "3", "-save_each_pssm"],
+        formats: &["6", "11", "11"],
+        envs: &["plain"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "files_6_11_it3_last",
+        options: &["-num_iterations", "3", "-save_pssm_after_last_round"],
+        formats: &["6", "11"],
+        envs: &["plain"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..TAXIDS
+    },
+    Rounds {
+        name: "files_weak_6_11",
+        options: &["-num_iterations", "2", "-max_target_seqs", "1"],
+        formats: &["6", "11"],
+        envs: &["pf1000"],
+        reach: (true, true),
+        own_shares: true,
+        pssm_files: &["-out_ascii_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_0_11_it3_each",
+        options: &[
+            "-num_iterations",
+            "3",
+            "-max_target_seqs",
+            "1",
+            "-save_each_pssm",
+        ],
+        formats: &["0", "11"],
+        envs: &["pf1000"],
+        reach: (true, true),
+        own_shares: true,
+        pssm_files: &["-out_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_6_11_11_it3_last",
+        options: &[
+            "-num_iterations",
+            "3",
+            "-max_target_seqs",
+            "1",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["6", "11", "11"],
+        envs: &["pf1000"],
+        reach: (true, true),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_6_11_each_last",
+        options: &[
+            "-num_iterations",
+            "2",
+            "-max_target_seqs",
+            "1",
+            "-save_each_pssm",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["6", "11"],
+        envs: &["pf1000"],
+        reach: (true, true),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_18_11_it3_each",
+        options: &[
+            "-num_iterations",
+            "3",
+            "-max_target_seqs",
+            "1",
+            "-save_each_pssm",
+        ],
+        formats: &["18", "11"],
+        envs: &["pf1000"],
+        reach: (true, true),
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..WEAK
+    },
+    // The archive's own run makes a next PSSM of other reads than the first format's, so its later
+    // rounds would be apart (`APART`): it stops at that boundary, before the first format's PSSM
+    // messages and files, whose posts are not its own, and runs alone. Where it went on it took
+    // them, and a later stop then cut it at the wrong byte.
+    Rounds {
+        name: "apart_6_11",
+        formats: &["6", "11"],
+        ..APART
+    },
+    Rounds {
+        name: "files_apart_6_11",
+        formats: &["6", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        ..APART
+    },
+    Rounds {
+        name: "files_apart_18_11",
+        formats: &["18", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        ..APART
+    },
+    Rounds {
+        name: "apart_it3_6_11",
+        formats: &["6", "11"],
+        ..APART_IT3
+    },
+    Rounds {
+        name: "apart_it3_18_11",
+        formats: &["18", "11"],
+        ..APART_IT3
+    },
+    Rounds {
+        name: "files_apart_posts_18_11_it3",
+        options: &["-num_iterations", "3", "-inclusion_ethresh", "1e-60"],
+        formats: &["18", "11"],
+        ..APART_POSTS
+    },
+    Rounds {
+        name: "files_apart_posts_18_11_last",
+        options: &[
+            "-num_iterations",
+            "2",
+            "-inclusion_ethresh",
+            "1e-60",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["18", "11"],
+        ..APART_POSTS
+    },
+    // One round that saves its PSSM, made of the organism report's reads: the archive runs alone
+    // (`ArchiveShare::Alone`).
+    Rounds {
+        name: "files_one_round_18_11_last",
+        options: &[
+            "-num_iterations",
+            "1",
+            "-inclusion_ethresh",
+            "1e-60",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["18", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        reach: (false, true),
+        ..APART
+    },
+    Rounds {
+        name: "files_found_query_6_11",
+        formats: &["6", "11"],
+        ..FOUND_QUERY
+    },
+    Rounds {
+        name: "files_found_query_0_11",
+        formats: &["0", "11"],
+        ..FOUND_QUERY
+    },
+    Rounds {
+        name: "files_found_query_18_11",
+        formats: &["18", "11"],
+        ..FOUND_QUERY
     },
     // The archive's run alone again after the shared search has none of the call's other
     // formats: with them, its PSSM reads would walk the subjects out of their order and refuse
@@ -891,7 +1177,7 @@ fn child_test_name(test: &str) -> String {
 }
 
 /// The calls of one child process (`CHILD` holds the directory to write to): the grouping of each
-/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`cuts<o>-<n>`), and of each case (`case<n>-`) the
+/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`groups<o>-<n>`), and of each case (`case<n>-`) the
 /// reports (`report<i>`), the diagnostics and the rest of the outcome (`rest`, its `Debug` text);
 /// without `CHILD` it does nothing.
 #[test]
@@ -905,8 +1191,8 @@ fn child_outcomes() {
         let command = command(options);
         for (index, numbers) in CUT_LISTS.into_iter().enumerate() {
             write(
-                &format!("cuts{option_index}-{index}"),
-                format!("{:?}", psiblast_search_cuts(&command, numbers)).as_bytes(),
+                &format!("groups{option_index}-{index}"),
+                format!("{:?}", search_groups(&command, numbers, None)).as_bytes(),
             );
         }
     }
@@ -971,7 +1257,12 @@ fn with_inputs<R>(case: &Rounds, dir: &Path, call: impl FnOnce(&Search, Inputs<'
     };
     let pattern = case.pattern.map(|path| std::fs::read(path).unwrap());
     let inputs = match (case.database, case.msa) {
-        (Some(database), _) => Inputs::database(&records, database).named(case.query[0], "ignored"),
+        (Some(database), None) => {
+            Inputs::database(&records, database).named(case.query[0], "ignored")
+        }
+        (Some(database), Some(msa)) => {
+            Inputs::msa_database(Path::new(msa), database).named("ignored", "ignored")
+        }
         (None, Some(msa)) => {
             Inputs::msa(Path::new(msa), &subjects).named("ignored", case.subject.unwrap())
         }
@@ -1028,6 +1319,12 @@ fn rounds_call(dir: &Path, case: &Rounds) {
     };
     with_inputs(case, dir, |search, inputs| {
         let reports_of = |formats: &[&str]| reports_of(search, inputs, formats);
+        if case.refused_apart() && std::env::var_os(SWITCH).is_some() {
+            let (_, _, result) = reports_of(case.formats);
+            let error = result.expect_err(case.name).to_string();
+            assert!(error.contains("two searches"), "{}: {error}", case.name);
+            return;
+        }
         let (writers, diagnostics, result) = reports_of(case.formats);
         keep_pssm_files("run");
         match (&result, case.end) {
@@ -1050,8 +1347,9 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         if case.own_shares {
             // Each format of a call of it alone.
             for (index, outfmt) in case.formats.iter().enumerate() {
-                let (alone, _, _) = reports_of(&[outfmt]);
+                let (alone, diagnostics, _) = reports_of(&[outfmt]);
                 write(&format!("alone{index}"), &alone[0]);
+                write(&format!("alone{index}-diagnostics"), &diagnostics);
                 keep_pssm_files(&format!("alone{index}"));
             }
         }
@@ -1132,47 +1430,45 @@ fn child_reach() {
 
 #[test]
 fn the_archive_joining_a_search_changes_no_output() {
-    use losat::web_adapter::ListCut::{AfterPssm as After, Uncut};
     let joined = Child::run("joined", "child_outcomes", None, &[]);
     let own = Child::run("own", "child_outcomes", Some("0"), &[]);
     // The default joins the archive to the search of the format before it where the options'
     // rule holds; `=0` does not.
-    let cuts =
-        |child: &Child, options: usize, list: usize| child.text(&format!("cuts{options}-{list}"));
-    let after_after = format!("{:?}", [After, After]);
-    let after_uncut = format!("{:?}", [After, Uncut]);
-    let uncut_after = format!("{:?}", [Uncut, After]);
-    let with_organisms = format!("{:?}", [After, Uncut, Uncut]);
+    let groups =
+        |child: &Child, options: usize, list: usize| child.text(&format!("groups{options}-{list}"));
+    let one_search = format!("{:?}", vec![vec![0usize, 1]]);
+    let apart = format!("{:?}", vec![vec![0usize], vec![1]]);
+    let with_organisms = format!("{:?}", vec![vec![0usize], vec![1, 2]]);
     for options in 0..CUT_OPTIONS.len() {
         assert_eq!(
-            cuts(&own, options, 0),
-            after_uncut,
+            groups(&own, options, 0),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         assert_eq!(
-            cuts(&own, options, 3),
-            after_uncut,
+            groups(&own, options, 3),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         // The archive first, or with the organism report: its own search either way.
         for child in [&joined, &own] {
-            assert_eq!(cuts(child, options, 1), uncut_after);
-            assert_eq!(cuts(child, options, 2), with_organisms);
+            assert_eq!(groups(child, options, 1), apart);
+            assert_eq!(groups(child, options, 2), with_organisms);
         }
     }
     // One round: joined after format 6 and after format 0.
-    assert_eq!(cuts(&joined, 0, 0), after_after);
-    assert_eq!(cuts(&joined, 0, 3), after_after);
+    assert_eq!(groups(&joined, 0, 0), one_search);
+    assert_eq!(groups(&joined, 0, 3), one_search);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
     // (Q-PSIARCH-ROUNDS=A, `api::alone`).
-    assert_eq!(cuts(&joined, 1, 0), after_after);
-    assert_eq!(cuts(&joined, 1, 3), after_after);
+    assert_eq!(groups(&joined, 1, 0), one_search);
+    assert_eq!(groups(&joined, 1, 3), one_search);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the
     // archive's (it saves those of `-outfmt 11` alone).
-    assert_eq!(cuts(&joined, 2, 0), after_after);
-    assert_eq!(cuts(&joined, 2, 3), after_after);
+    assert_eq!(groups(&joined, 2, 0), one_search);
+    assert_eq!(groups(&joined, 2, 3), one_search);
     for (index, case) in cases().into_iter().enumerate() {
         let context = &case.context;
         for (report_index, outfmt) in case.formats.iter().enumerate() {
@@ -1353,7 +1649,9 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                 assert!(case.own_shares, "{context}: each format alone");
                 let files =
                     |child: &Child, call: &str| child.files(&format!("{}-pssm-{call}", case.name));
-                for (child, setting) in [(&joined, "joined"), (&own, "own")] {
+                let settings = [(&joined, "joined"), (&own, "own")];
+                let written = if case.refused_apart() { 1 } else { 2 };
+                for (child, setting) in settings.into_iter().take(written) {
                     let first = files(child, "alone0");
                     assert!(!first.is_empty(), "{context}: {setting}: no PSSM file");
                     for call in ["run", "collect"] {
@@ -1363,13 +1661,31 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                         );
                     }
                 }
-                // The archive alone writes PSSM files of its own reads, so a run of it that wrote
-                // them after the search would change the call's files.
+                // Where the archive runs alone again, its own PSSM files are of its own reads, so a
+                // run of it that wrote them after the search would change the call's files.
                 let archive = files(&joined, "alone");
-                assert!(
-                    !archive.is_empty() && archive != files(&joined, "alone0"),
-                    "{context}: the archive's own run writes the first format's PSSM files"
+                assert!(!archive.is_empty(), "{context}: the archive's PSSM files");
+                assert_eq!(
+                    archive != files(&joined, "alone0"),
+                    case.reach.1,
+                    "{context}: the archive's own run writes other PSSM files"
                 );
+            }
+            if case.refused_apart() {
+                // `=0` writes nothing to compare with: `run`'s posts are the first format's.
+                let first = joined.text(&format!("{}-alone0-diagnostics", case.name));
+                for part in ["diagnostics", "collect-diagnostics"] {
+                    let name = format!("{}-{part}", case.name);
+                    assert_eq!(joined.text(&name), first, "{context}: {part}");
+                }
+                for index in 0..case.formats.len() {
+                    assert!(
+                        joined.file(&format!("{}-collect-report{index}", case.name))
+                            == joined.file(&format!("{}-report{index}", case.name)),
+                        "{context}: {index}: run and collected"
+                    );
+                }
+                continue;
             }
             for part in ["diagnostics", "error"] {
                 let name = format!("{}-{part}", case.name);
@@ -1508,5 +1824,70 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
             error.contains("the writer is full"),
             "[6, {first}, {second}]: the first's writer fails: {error}"
         );
+    }
+}
+
+// A PSSM file that cannot be written ends the call before its later searches: the archive that left
+// the shared search at a round's boundary keeps the first bytes of its own run, though the error of
+// an ASCII PSSM file comes after the other reports, which are whole. The same call
+// with a file that can be written has the whole archive (`files_apart_6_11`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_cannot_be_written_ends_the_call_before_the_archives_run_alone() {
+    let mut options = APART.options.to_vec();
+    options.extend(["-out_ascii_pssm", "/dev/full"]);
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let query = std::fs::read(APART.query[0]).unwrap();
+    let (records, _) = read_inputs(&search, &query, b"").unwrap();
+    let inputs = Inputs::database(&records, APART.database.unwrap());
+    let call = |formats: &[&str]| {
+        let (reports, _, result) = reports_of(&search, inputs, formats);
+        let error = result.expect_err("the file cannot be written").to_string();
+        assert!(
+            error.contains("BLAST failed to write output"),
+            "{formats:?}: {error}"
+        );
+        let collected = run_collect_written(&search, inputs, formats).expect_err("as `run`");
+        assert_eq!(collected.error.to_string(), error);
+        let written: Vec<Vec<u8>> = collected.reports.into_iter().map(|r| r.bytes).collect();
+        assert!(written == reports, "{formats:?}: `run_collect_written`");
+        reports
+    };
+    let (table, archive) = (call(&["6"]).remove(0), call(&["11"]).remove(0));
+    let joined = call(&["6", "11"]);
+    assert!(!table.is_empty() && joined[0] == table, "the table");
+    let cut = &joined[1];
+    assert!(!cut.is_empty() && cut.len() < archive.len(), "stopped");
+    assert!(archive.starts_with(cut), "the archive's first bytes");
+}
+
+// The diagnostics of a call are what the command line's run of its first format writes to standard
+// error, also where the archive that shares the search posts the byte of the query's title that
+// its stream replaces (`Error: (803.7)`), at one round and at several, in either order
+// (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
+#[test]
+fn the_archives_own_posts_are_not_in_the_diagnostics_of_the_first_format() {
+    let case = ROUNDS.iter().find(|case| case.name == "f1_6_11").unwrap();
+    let query = std::fs::read(case.query[0]).unwrap();
+    let residues = query.iter().position(|&byte| byte == b'\n').unwrap();
+    let query = [&b">q1 bad \xE9 title"[..], &query[residues..]].concat();
+    for rounds in ["1", "2"] {
+        let options = ["-num_iterations", rounds];
+        let search = validate(Program::Psiblast, &options).unwrap();
+        let (records, _) = read_inputs(&search, &query, b"").unwrap();
+        let inputs = Inputs::database(&records, case.database.unwrap());
+        let posts = |formats: &[&str]| {
+            let collected = run_collect(&search, inputs, formats).expect("searched");
+            let (reports, posts, result) = reports_of(&search, inputs, formats);
+            result.expect("searched");
+            assert!(reports.iter().all(|report| !report.is_empty()));
+            assert_eq!(posts, collected.diagnostics, "{formats:?}: `run_collect`");
+            String::from_utf8_lossy(&posts).into_owned()
+        };
+        let (table, archive) = (posts(&["6"]), posts(&["11"]));
+        assert!(archive.contains("Bad char [0xE9]"), "{rounds}: {archive}");
+        assert!(!table.contains("Bad char [0xE9]"), "{rounds}: {table}");
+        assert_eq!(posts(&["6", "11"]), table, "{rounds}");
+        assert_eq!(posts(&["11", "6"]), archive, "{rounds}");
     }
 }

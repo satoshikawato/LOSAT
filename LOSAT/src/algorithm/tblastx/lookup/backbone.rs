@@ -25,9 +25,6 @@ pub const AA_HITS_PER_CELL: usize = 3;
 // file's private builder pieces).
 #[path = "x_lut_direct.rs"]
 mod x_lut_direct;
-// EXPERIMENT (LOSAT_X_TBXLUT): TBLASTX's full table built in place
-// (x_lut_direct.rs); no NCBI counterpart for the re-export itself.
-pub(crate) use x_lut_direct::x_tbxlut_reach_stub;
 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): the spares of exact blastp's table built ahead of its block
 // (x_lut_direct.rs); no NCBI counterpart for the re-export itself.
 pub(crate) use x_lut_direct::XAaSpares;
@@ -216,7 +213,7 @@ pub trait XHit: Copy + Default + Send + Sync + 'static {
     unsafe fn x_copy(dst: *mut Self, src: &[i32]);
 
     /// The hit at `p` read with one volatile load (not taken out of a vector register by the
-    /// compiler, `x_cell_avx2_defer_masked`).
+    /// compiler, `x_pack_batch_avx2`).
     ///
     /// # Safety
     /// `p` must point to a hit.
@@ -526,8 +523,7 @@ impl XCell for BackboneCell {
         self.num_used as usize
     }
 
-    // The loop `x_bp_table_ratio` had before LOSAT_X_BPLK16, for the instance of the table of
-    // 32-bit hits to keep its code.
+    // On the field itself, so that the instance of the table of 32-bit hits keeps its code.
     fn x_hits_and_used(cells: &[Self]) -> (u64, u64) {
         let (mut hits, mut used) = (0u64, 0u64);
         for cell in cells {

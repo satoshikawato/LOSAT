@@ -10,6 +10,7 @@ export {
   discardSignal,
   DISCARD_STREAM,
   EngineAllocationError,
+  EngineAnswerError,
   EngineCallError,
   EngineStoppedError,
   FILE_REGISTRY,
@@ -34,7 +35,6 @@ export {
   type DiscardSignal,
   type FileInfo,
   type FileLoader,
-  type InputPieces,
   type RegistryFileInfo,
   type RegisteredInput,
   type StrategyFileInfo,
@@ -46,11 +46,13 @@ export { engineBuildName, type EngineAssets, type ReactorAsset } from './infra/r
 export { ReactorInputChecker } from './infra/reactor/checker.js';
 export { reactorControl, toProgramDescription, type EngineControl, type ToolControl } from './infra/reactor/control.js';
 export { ReactorInflater } from './infra/reactor/inflater.js';
+export type { LoadOptions } from './infra/reactor/download.js';
 export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
 export { ReactorLetterReader } from './infra/reactor/letters.js';
 export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
 export { ReactorScanner } from './infra/reactor/scanner.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
+export { pieceRanges } from './infra/engine-worker/input-pieces.js';
 export { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';
 export { RunOutputWriter } from './infra/run-output/writer.js';

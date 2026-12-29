@@ -71,6 +71,16 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
     Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
 }
 
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+/// Whether NCBI's `CSeq_id_Handle::GetHandle` gives the two ids one handle (`mask_handle_key`:
+/// `gb|X.1|` and `emb|X.1|` are one where the accession packs).
+pub(crate) fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    match (mask_handle_key(a), mask_handle_key(b)) {
+        (Ok(Some(a)), Ok(Some(b))) => a == b,
+        _ => a == b,
+    }
+}
+
 /// Key byte sink: writes into a stack buffer for typical Seq-ids (zero heap allocation) and spills
 /// to a `Vec<u8>` only when a key exceeds the inline capacity.
 enum StackKeyBuf {
@@ -577,6 +587,14 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
     }
     let acc = text.accession.as_deref()?;
     textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
+}
+
+/// Whether the handle of the accession of the text Seq-id `id` alone, of any version, is packed
+/// ([`mask_handle_packed`]), whatever else `id` holds.
+pub(crate) fn accession_packs(id: &ParsedSeqId) -> bool {
+    id.textseq()
+        .and_then(|text| text.accession.as_deref())
+        .is_some_and(|accession| textseq_packed_split(accession).is_some())
 }
 
 /// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an

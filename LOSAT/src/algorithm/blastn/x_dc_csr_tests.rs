@@ -166,13 +166,13 @@ fn csrs_through_the_keep_share_its_qs() {
         let mut pv = vec![0 as PvArrayType; pv_len];
         let mut helper = vec![0u32; cells >> 11];
         let fresh = build(&w, cells, &mut pv, bts, &mut helper, Vec::new(), None);
-        let (x_offsets, length, dirty) = keep.take_buffer(cells + 1);
+        let x_offsets = keep.take_buffer(cells + 1);
         let x_qs = keep.take_qs();
         assert_eq!(x_qs.is_some(), on, "round {round}");
         let mut pv = vec![0 as PvArrayType; pv_len];
         let mut helper = vec![0u32; cells >> 11];
-        let csr = build(&w, cells, &mut pv, bts, &mut helper, x_offsets, x_qs)
-            .x_kept_with_qs(&keep, (length, dirty));
+        let csr =
+            build(&w, cells, &mut pv, bts, &mut helper, x_offsets, x_qs).x_kept_with_qs(&keep);
         assert!(csr.x_same_arrays(&fresh), "round {round}");
         if let Some((ptr, room)) = kept {
             if room >= csr.words() {
@@ -228,15 +228,13 @@ fn a_csr_kept_without_its_qs_frees_it() {
     let w = words(&refs, &offsets, &masks, template_length, template_type);
     let mut pv = vec![0 as PvArrayType; pv_len];
     let mut helper = vec![0u32; cells >> 11];
-    let (x_offsets, length, dirty) = keep.take_buffer(cells + 1);
-    let csr =
-        build(&w, cells, &mut pv, bts, &mut helper, x_offsets, None).x_kept(&keep, (length, dirty));
+    let x_offsets = keep.take_buffer(cells + 1);
+    let ptr = x_offsets.as_ptr();
+    let csr = build(&w, cells, &mut pv, bts, &mut helper, x_offsets, None).x_kept(&keep);
     assert!(csr.words() > 0);
     drop(csr);
-    assert!(
-        keep.take_buffer(cells + 1).0.capacity() > cells,
-        "offsets back"
-    );
+    let back = keep.take_buffer(cells + 1);
+    assert_eq!(back.as_ptr(), ptr, "offsets back");
     assert!(
         keep.take_qs().is_none_or(|qs| qs.capacity() == 0),
         "no qs kept"
@@ -424,7 +422,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
         let mut ring: XRingPacked<'_, (u32, usize)> = packed.ring();
         let mut out = Vec::new();
-        // LOSAT_X_BNRANKONCE: the element handed over with a word is its run's.
+        // The element handed over with a word is its run's (`XHead::run_at`).
         let mut emit = |w: (u32, usize), e: usize| {
             assert_eq!(packed.run_at(e), packed.run(w.1), "word {}", w.0);
             out.push(w.0);
@@ -446,7 +444,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     };
     assert!(dense.x_packed().is_none());
     assert_eq!(dense.x_run_any(2), dense.run(2));
-    // LOSAT_X_BNRANKONCE: the ring of a head of one element per cell emits every word, with
+    // The ring of a head of one element per cell emits every word, with
     // its cell as the element.
     for n in [0usize, 1, 31, 32, 33, 100] {
         let mut ring = XHead::ring::<(u32, usize)>(&dense);

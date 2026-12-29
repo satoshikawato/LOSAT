@@ -34,9 +34,7 @@ pub mod writer;
 #[cfg(test)]
 mod option_walk_tests;
 
-use crate::wording::{
-    DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_ERROR, QUERY_OPTIONS_ERROR,
-};
+use crate::wording::{ERROR_PREFIXES, OUT_OF_MEMORY};
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::Write;
@@ -361,7 +359,9 @@ impl OptionsHandle {
     /// `rps_search::volumes::search_sets`), and `after_batch` after each batch (psiblast's reset of
     /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`, and
     /// deltablast's reset of modes 2 and 3 to 1, `delta_hooks::note_handle_sets`).
-    /// Set once per run, where the database is opened; a second setting is LOSAT's internal error.
+    /// Set once per run, where the database is opened (rpsblast and rpstblastn: after their
+    /// formatter has read the database, whose search units give the length: `make_formatter`,
+    /// `blastx::native`); a second setting is LOSAT's internal error.
     pub fn set_search_sets(
         &self,
         before_batches: Vec<options::Param>,
@@ -479,6 +479,9 @@ impl OptionsHandle {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
+
+/// A run's state between two archives (`ArchiveHandle::mark`).
+pub(crate) struct ArchiveMark(RunState);
 
 #[derive(Clone, Debug, Default)]
 struct RunState {
@@ -777,6 +780,17 @@ impl ArchiveHandle {
         });
     }
 
+    /// The run's state, for a run that starts again from here (`restore`; BLASTP's `x_hand_over`).
+    /// No NCBI counterpart.
+    pub(crate) fn mark(&self) -> ArchiveMark {
+        ArchiveMark(self.with_state(|state| state.clone()))
+    }
+
+    /// Back to the state of `mark` (`mark`).
+    pub(crate) fn restore(&self, mark: ArchiveMark) {
+        self.with_state(|state| *state = mark.0);
+    }
+
     /// Saves the lines that a write to the diagnostics stream completes.
     pub fn feed(&self, bytes: &[u8]) {
         self.with_state(|state| {
@@ -823,7 +837,7 @@ impl ArchiveHandle {
     /// query's batch (NCBI's application writes them before the batch's archive). Muted (the
     /// first format is another), what `write` saves is held under `query`; unmuted (the archive),
     /// the posts held of the queries up to `query` are saved first, where the archive alone saves
-    /// them. What `write` writes of the first format's own reads (`unheld`) is not held.
+    /// them. What `write` writes of the first format alone (`unsaved`) is not held.
     pub fn at_query<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
         let held = self.with_state(|state| {
             if state.muted {
@@ -840,17 +854,39 @@ impl ArchiveHandle {
         written
     }
 
-    /// Runs `write`, which writes posts that exist because the search's first format reads the
-    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its fetches
-    /// one by one, its batch prefetch where a run of the archive alone does not prefetch,
-    /// `query_warnings::query_posts`, the query's result warnings), with the hold of `at_query`
-    /// suspended: a run of the archive alone makes none of them, so they are not held for the
-    /// archive; they are saved only where the handle is not muted (the archive is the first
-    /// format), as any post.
-    pub fn unheld<R>(&self, write: impl FnOnce() -> R) -> R {
-        let holding = self.with_state(|state| state.holding.take());
+    /// Runs `write`, whose saved posts are held under `query` for the archives that reach it, as
+    /// `at_query` holds those of a muted format, whether the format written now is an archive or
+    /// not, in place of what is held of the query (a write that failed in its middle; the posts of
+    /// a search strategy request that such a write took are not made again).
+    pub(crate) fn hold<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let saving = self.with_state(|state| {
+            state.held.retain(|&(held, _)| held != query);
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.replace(query),
+            )
+        });
         let written = write();
-        self.with_state(|state| state.holding = holding);
+        self.with_state(|state| (state.muted, state.holding) = saving);
+        written
+    }
+
+    /// Runs `write` with the handle muted and holding nothing (`at_query`), so that no archive
+    /// saves what it writes: posts that a run of the archive alone does not make, because the
+    /// search's first format reads the subjects or its format alone writes them
+    /// (`diag_log::Posts::first_format`: its fetches one by one, its batch prefetch where a run
+    /// of the archive alone does not prefetch, `query_warnings::query_posts`, the query's result
+    /// warnings). The archive's turn may write them too, where the first format was refused
+    /// before it did.
+    pub fn unsaved<R>(&self, write: impl FnOnce() -> R) -> R {
+        let saving = self.with_state(|state| {
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.take(),
+            )
+        });
+        let written = write();
+        self.with_state(|state| (state.muted, state.holding) = saving);
         written
     }
 
@@ -911,23 +947,14 @@ impl ArchiveHandle {
         self.write_unsaved(diagnostics, text)
     }
 
-    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
-    /// that the diagnostics stream saves none of it (also the formatting handler's lines of a
-    /// format other than the archive, `HandlerLines::write`).
+    /// Writes `text` to `diagnostics`, whose stream saves none of it (`unsaved`; also the
+    /// formatting handler's lines of a format other than the archive, `HandlerLines::write`).
     pub(crate) fn write_unsaved(
         &self,
         diagnostics: &mut dyn Write,
         text: &[u8],
     ) -> std::io::Result<()> {
-        let saving = self.with_state(|state| {
-            (
-                std::mem::replace(&mut state.muted, true),
-                state.holding.take(),
-            )
-        });
-        let written = diagnostics.write_all(text);
-        self.with_state(|state| (state.muted, state.holding) = saving);
-        written
+        self.unsaved(|| diagnostics.write_all(text))
     }
 
     /// Whether messages are saved since the last archive: of the archive written now, where
@@ -1134,7 +1161,8 @@ pub(crate) fn pssm_unwritten(
 /// The error lines of a run that stopped with `error`, when NCBI writes an error archive for
 /// it (`PrintErrorArchive` after its `CATCH_ALL`): the errors of the application's `Run`,
 /// i.e. NCBI's own error texts, one message per diagnostic, severity `eDiag_Error`. LOSAT's own
-/// refusals (and the argument errors raised before the application runs) write none.
+/// refusals (and the argument errors raised before the application runs) write none, but for its
+/// report of a failed allocation (`NativeError::out_of_memory`), whose text is NCBI's.
 /// `subject_file` is whether the error came before the output was opened (the taxid or seqid
 /// list, opening the `-query` file, reading the `-subject` file); NCBI raises the "Command line
 /// argument error" of those files inside `Run`.
@@ -1142,22 +1170,17 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     let native = error.downcast_ref::<crate::cli::NativeError>()?;
     // The text in LOSAT's words, as the standard error has it (`cli::NativeError::text`).
     let message = native.text();
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // `Error: NCBI C++ Exception:` is that report of an exception of NCBI's C++ Toolkit
-    // (BLASTN's `-window_masker_db` file that cannot be opened).
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-220
-    // `BLAST options error:` is that report of an options error that the search raises inside
-    // `Run`: BLASTN's database mask that the database lacks (`DbMaskOption::validate_at_open`,
-    // review 1 F1 of M4a-2a) and PSIBLAST's PSSM options (`IPssmInputData`).
-    // (An exception report, `Error: ` and NCBI's `what()` in LOSAT's words, has exit status 255:
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:167-229
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
+    // Heads of texts that `CATCH_ALL` posts for the exceptions it names: the `... error:` prefixes
+    // that LOSAT rewords (`wording::ERROR_PREFIXES`) and a failed allocation's text. (An
+    // exception report, `Error: ` and NCBI's `what()` in LOSAT's words, has exit status 255:
     // `catch_all` below, `cli::NativeError::exception`.)
-    const PREFIXES: [&[u8]; 5] = [
-        QUERY_ERROR.as_bytes(),
-        DATABASE_ERROR.as_bytes(),
-        ENGINE_ERROR.as_bytes(),
-        OPTIONS_ERROR.as_bytes(),
-        QUERY_OPTIONS_ERROR.as_bytes(),
-    ];
+    let named = ERROR_PREFIXES
+        .iter()
+        .map(|(_, losat)| *losat)
+        .chain([OUT_OF_MEMORY])
+        .any(|head| message.starts_with(head.as_bytes()));
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     // The report stream's failure (`ostream::ReportStream::finish`): NCBI's handler saves the
     // posts of the exception's region (802.4 of `~CObjectOStream`) and that post, one message
@@ -1191,7 +1214,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
         native.exit == 6 && crate::ncbi_exception::main_diag_failbit();
     let known = catch_all
         || failed_write_after_failed_stream
-        || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        || named
         || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
         return None;

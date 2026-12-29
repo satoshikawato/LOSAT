@@ -1,6 +1,7 @@
 use super::*;
+use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 use crate::blastinput::seq_range::QueryInput;
-use crate::report::blast_xml::{BlastXmlWriter, REFERENCE_MEGABLAST};
+use crate::report::blast_xml::{BlastXmlWriter, FoundHits, REFERENCE_MEGABLAST};
 use crate::report::blast_xml2::framing::{prolog_bytes, TAIL15, TAIL16};
 use crate::report::blast_xml2::{Xml2Carry, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
 
@@ -88,7 +89,22 @@ fn call<W: StructuredXml>(
     out: &mut Vec<u8>,
     only_xml2: bool,
 ) -> Result<()> {
+    let hit_lists: Vec<Option<BlastnHitList>> = queries.iter().map(|_| None).collect();
     let subjects = records("Subject", &[b"subject"]);
+    let hits = (&subjects[..], Default::default(), &hit_lists[..]);
+    call_with_hits(document, queries, hits, (epilog, stops), out, only_xml2)
+}
+
+/// `call` against the records `subjects`, of which the scope finds those of `found` as queries,
+/// with the final hit lists `hit_lists` of the queries.
+fn call_with_hits<W: StructuredXml>(
+    document: &mut W,
+    queries: &[FastaRecord],
+    (subjects, found, hit_lists): (&[FastaRecord], FoundHits<'_>, &[Option<BlastnHitList>]),
+    (epilog, stops): (bool, bool),
+    out: &mut Vec<u8>,
+    only_xml2: bool,
+) -> Result<()> {
     let query_input = QueryInput::whole(queries);
     let lengths = vec![LETTERS.len(); queries.len()];
     let length = |_: usize| LETTERS.len();
@@ -108,22 +124,21 @@ fn call<W: StructuredXml>(
         masks: Vec::new(),
         searched: Vec::new(),
         subjects: XmlSubjects::Records {
-            records: &subjects,
+            records: subjects,
             length: &length,
             protein: false,
-            found: Default::default(),
+            found,
         },
         taxdb_notes: Default::default(),
-        letters: SubjectLetters::new(&subjects, None),
+        letters: SubjectLetters::new(subjects, None),
         ungapped: false,
         epilog,
         stops,
         only_xml2,
         query_scopes: None,
     };
-    let hit_lists: Vec<Option<BlastnHitList>> = queries.iter().map(|_| None).collect();
     let mut names = SubjectNameCache::new(&xml.subjects);
-    write_blastn_xml(&xml, document, &mut names, &hit_lists, out, None)
+    write_blastn_xml(&xml, document, &mut names, hit_lists, out, None)
 }
 
 /// The `-subject` XML2 or JSON document (`kind`) of queries titled `titles`, written by `calls`
@@ -451,5 +466,195 @@ fn blast_xml_refuses_a_batch_before_its_first_byte() {
         let (bytes, error) = xml5(&titles, calls);
         assert!(bytes.is_empty(), "{calls:?}");
         assert!(error.is_some_and(|error| error.contains(REFUSAL)));
+    }
+}
+
+/// A list of one HSP over all the letters of subject `s_idx`.
+fn whole_list(s_idx: u32) -> BlastnHspList {
+    let length = LETTERS.len();
+    BlastnHspList {
+        oid: s_idx,
+        query_index: 0,
+        hsps: vec![BlastnHsp {
+            identity: 100.0,
+            length,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: length,
+            s_start: 1,
+            s_end: length,
+            e_value: 1e-9,
+            bit_score: 45.0,
+            num_ident: length,
+            query_frame: 1,
+            query_length: length,
+            q_idx: 0,
+            s_idx,
+            raw_score: 24,
+            internal_q_offset_0: 0,
+            internal_q_end_0: length as i32,
+            internal_s_offset_0: 0,
+            internal_s_end_0: length,
+            internal_query_context_offset: 0,
+            gap_info: None,
+            num_positives: 0,
+        }],
+        best_evalue: 1e-9,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+// Two subjects shown in one `Hit` (`pdb|1ABC|A` and `pdb|1ABC|`, whose ids match), of which the
+// scope finds one as the query: each HSP is read by its own subject's id, in either order (NCBI
+// 2.17.0's outputs are `tests/fixtures/outfmt16/pd_join_*`, read by `parse_deflines_subject.rs`).
+#[test]
+fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::blastinput::fasta_reader::RecordSource;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let queries = records("Query", &[b"query"]);
+    let rows = |found_s_idx: u32| {
+        // The subjects' own letters differ from the query's: in the first letter, in the last.
+        let mut subjects = records("Subject", &[b"one", b"two"]);
+        subjects[0].sequence[0] = b'T';
+        subjects[1].sequence[LETTERS.len() - 1] = b'T';
+        for (s_idx, subject) in (0u32..).zip(&mut subjects) {
+            let id: &[u8] = if s_idx == found_s_idx {
+                b"pdb|1ABC|A"
+            } else {
+                b"pdb|1ABC|"
+            };
+            let ids = crate::seqid::parse::parse_ids(id, 0, &mut |_| {}).unwrap();
+            subject.source = Some(Box::new(RecordSource {
+                believed: Some(std::sync::Arc::new(BelievedIds::new(
+                    ids.into_iter().flatten().collect(),
+                    crate::report::archive::bioseq::SeqLocStrand::Unknown,
+                ))),
+                ..Default::default()
+            }));
+        }
+        let mut seen = FoundShown::default();
+        let query = QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"query",
+            length: LETTERS.len(),
+            letters: LETTERS,
+            source: None,
+        };
+        assert!(seen.note_generated((0, found_s_idx), Some(query), false));
+        let found = FoundHits {
+            query_bioseqs: seen.numbered_from(0),
+            protein: false,
+        };
+        let hit_lists = [Some(BlastnHitList {
+            hsplist_count: 2,
+            hsplist_max: 2,
+            worst_evalue: 1e-9,
+            low_score: 24,
+            heapified: false,
+            hsplist_array: vec![whole_list(0), whole_list(1)],
+            hsplist_current: 2,
+        })];
+        let mut out = Vec::new();
+        call_with_hits(
+            &mut BlastXmlWriter::new(0),
+            &queries,
+            (&subjects, found, &hit_lists),
+            (true, false),
+            &mut out,
+            false,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("<Hit>").count(), 1, "{text}");
+        text.split("<Hsp_hseq>")
+            .skip(1)
+            .map(|rest| rest.split('<').next().unwrap().as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let one = [b"T", &LETTERS[1..]].concat();
+    let two = [&LETTERS[..LETTERS.len() - 1], b"T"].concat();
+    assert_eq!(rows(0), [LETTERS, &two[..]]);
+    assert_eq!(rows(1), [&one[..], LETTERS]);
+}
+
+/// A query, a sequence that lacks one of its letters, on both strands, and the query row that NCBI
+/// BLAST+ 2.17.0 writes for either (outfmt 15 and 16, `-task blastn`).
+struct MaskedRow {
+    options: &'static [&'static str],
+    query: &'static str,
+    plus: &'static str,
+    minus: &'static str,
+    ncbi: &'static str,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:200-210
+// The query row of a hit on the minus strand is masked over the reversed Dense-seg, as on the plus
+// strand: a mask that starts at the letter opposite the subject's one-letter gap, a segment of its
+// own, leaves that letter unmasked. With `-lcase_masking`, and with default options, whose DUST
+// masks two regions one letter apart there.
+#[test]
+fn a_minus_strand_hit_masks_the_query_row_by_the_segments_of_its_columns() {
+    use crate::api::{read_fasta, run, validate, Inputs, Program, Role};
+    let cases = [
+        MaskedRow {
+            options: &["-dust", "no", "-lcase_masking"],
+            query: "gggcatgggtgggggtgctggcccgtgatctggacctcctAcgtacagctcaTTGTACCG\
+                    AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+            plus: "GGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCTAGTACAGCTCATTGTACCGA\
+                   GTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+            minus: "CGATTAGCACCTACACCGAAACAGAAACGCTATCTGGAAGGACAAGCCCCTCTCTACACT\
+                    CGGTACAATGAGCTGTACTAGGAGGTCCAGATCACGGGCCAGCACCCCCACCCATGCCC",
+            ncbi: "gggcatgggtgggggtgctggcccgtgatctggacctcctACgtacagctcaTTGTACCG\
+                   AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+        },
+        MaskedRow {
+            options: &[],
+            query: "AAATTTTGGTGAGCAAAAGGTTGAACGGTCGGTCGGTCGGTCGGTCGGGCTCCCAGAGAG\
+                    AGAGAGAGAGAGAGAGACTTTTTTTTTTTTTTTTTTTTTTTGCATAGACTATCTAATTTG\
+                    AGAAGGGCAGATGATTAAGG",
+            plus: "AAATTTTGGTGAGCAAAAGGTTGAACGGTCGGTCGGTCGGTCGGTCGGGCTCCCAGAGAG\
+                   AGAGAGAGAGAGAGAGACTTTTTTTTTTTTTTTTTTTTTTGCATAGACTATCTAATTTGA\
+                   GAAGGGCAGATGATTAAGG",
+            minus: "CCTTAATCATCTGCCCTTCTCAAATTAGATAGTCTATGCAAAAAAAAAAAAAAAAAAAAA\
+                    AGTCTCTCTCTCTCTCTCTCTCTCTGGGAGCCCGACCGACCGACCGACCGACCGTTCAAC\
+                    CTTTTGCTCACCAAAATTT",
+            ncbi: "AAATTTTGGTGAGCAAAAGGTTGAAcggtcggtcggtcggtcggtcggGCTCCCagagag\
+                   agagagagagagagagaCTttttttttttttttttttttttGCATAGACTATCTAATTTG\
+                   AGAAGGGCAGATGATTAAGG",
+        },
+    ];
+    let record = |role, letters: &str| {
+        let fasta = format!(">id\n{letters}\n");
+        read_fasta(Program::Blastn, role, fasta.as_bytes()).unwrap()
+    };
+    for case in &cases {
+        let options = [&["-task", "blastn"][..], case.options].concat();
+        let search = validate(Program::Blastn, &options).unwrap();
+        let query = record(Role::Query, case.query);
+        for (strand, letters) in [("plus", case.plus), ("minus", case.minus)] {
+            let subject = record(Role::Subject, letters);
+            for (format, before) in [("15", "\"qseq\": \""), ("16", "<qseq>")] {
+                let mut report = Vec::new();
+                run(
+                    &search,
+                    Inputs::new(&query, &subject),
+                    &mut [(format, &mut report)],
+                    &mut Vec::new(),
+                )
+                .unwrap();
+                let report = String::from_utf8(report).unwrap();
+                let row = report.split(before).nth(1).unwrap_or(&report);
+                let row = row.split(['"', '<']).next();
+                assert_eq!(
+                    row,
+                    Some(case.ncbi),
+                    "{options:?}, {strand}, outfmt {format}"
+                );
+            }
+        }
     }
 }

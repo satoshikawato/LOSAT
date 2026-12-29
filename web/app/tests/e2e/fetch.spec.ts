@@ -385,7 +385,7 @@ test("a first line that NCBI BLAST+ would fetch as a Seq-id gets '>' before it b
 });
 
 // Review FOCUSDEV (line WPUB-COLTITLE, step CLEAR4A, 2026-12-25): Fetch and a group's Fetch were made disabled as they
-// were pressed, and the browser took the focus from them to the page's body (WA2-AX-04); a screen reader said nothing.
+// were pressed, and the browser took the focus from them to the page's body (WA2-AX-04), where no control had it.
 // While they fetch they now stay, unavailable (aria-disabled), with the focus, and a press does nothing; a group's
 // "Fetched" gives it to the Fetch of a group that is left, and the records that fill the box give it to the box. Each
 // Fetch is reached by keys, and where the focus is after its press shows the keyboard's ring.

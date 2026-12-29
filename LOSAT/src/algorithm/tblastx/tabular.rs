@@ -33,8 +33,8 @@ use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularField, TabularHsp, TabularKind,
-    TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularField, TabularHsp,
+    TabularKind, TabularQuery, TabularRows, TabularSpec, TabularWriter,
 };
 use crate::utils::genetic_code::GeneticCode;
 
@@ -137,11 +137,10 @@ pub(super) fn write_tblastx_tabular(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // `slen` is the length of the subject's Bioseq: the whole record with `-subject_loc` (the
     // XML's `Hit_len`), a database sequence's stored length.
-    let record_length = |s_idx: usize| {
-        run.ranges
-            .subject_placements
-            .length(s_idx, run.subject_letters.length(s_idx))
-    };
+    // The pieces of the run that the lengths read, not the run (which is not `Sync`): the
+    // subjects' lengths are shared (`TabularSubjects::Records`).
+    let (placements, letters) = (&run.ranges.subject_placements, &run.subject_letters);
+    let record_length = move |s_idx: usize| placements.length(s_idx, letters.length(s_idx));
     let lengths: Vec<usize> = match &run.database {
         Some(database) if spec.has(TabularField::SubjectLength) => {
             (0..database.reported.records.len())
@@ -335,16 +334,10 @@ pub(super) fn write_tblastx_tabular(
         let subject_of =
             |list: &std::ops::Range<usize>| hits[query_hits[list.start]].hit.s_idx as usize;
         let coverage = if needs.qcovs {
-            let parsed = subjects.parsed();
             crate::report::tabular::subject_coverage(
                 &lists,
                 |list| Some(subject_of(list)),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
+                subjects.parsed(),
             )
         } else {
             Vec::new()
@@ -369,7 +362,8 @@ pub(super) fn write_tblastx_tabular(
                                 )
                             }),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,

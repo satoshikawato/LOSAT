@@ -100,13 +100,138 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
     let records = read(b">rq:10-40 t\nACGT\n", false).unwrap();
     assert_eq!(&*records[0].query_line(), b"Query_1 t");
     assert_eq!(records[0].title, b"t");
-    // The record keeps that its first word had a range, which the archive refuses
-    // (`BelievedIds::ranged`, `api::input::archive_records_refusal`).
-    assert!(records[0]
-        .believed()
-        .is_some_and(|believed| believed.ranged));
-    let plain = read(b">rq t\nACGT\n", false).unwrap();
-    assert!(plain[0].believed().is_some_and(|believed| !believed.ranged));
+}
+
+// NCBI BLAST+ 2.17.0 (`blastn -query <file> -subject <file> -outfmt 11`, with and without
+// `-parse_deflines`, probe U11I of line RG-XT 2026-12-24, rows `db.pd.blastn.range.tab.*`): the
+// Bioseq of a record holds the Seq-hist alignment where the reader read its first word as Seq-ids
+// with a range, and only there. A first word that a tab, `\v` or `\f` ends, with a title that
+// repeats it, gives the same title to both readers (`rq:10-40`), so the reader marks the record as
+// it reads it (`BelievedIds::hist`; review RVU11C F3: the archive's writer told the two apart by
+// the line and the title, and wrote the alignment without the option too). A reader that keeps no
+// defline marks nothing.
+#[test]
+fn the_reader_marks_a_record_read_from_a_first_word_with_a_range() {
+    use crate::api::input::RecordFiles;
+    for (defline, read_with_ids, read_without) in [
+        (&b">rq:10-40 t"[..], &b"t"[..], &b"rq:10-40 t"[..]),
+        (b">rq:10-40\trq:10-40", b"rq:10-40", b"rq:10-40"),
+        (b">rv:c30-5\x0brv:c30-5", b"rv:c30-5", b"rv:c30-5"),
+        (b">rf:5-30\x0crf:5-30", b"rf:5-30", b"rf:5-30"),
+        (b">rt:3-20\tother words", b"other words", b"rt:3-20"),
+        (b">rq t", b"t", b"rq t"),
+    ] {
+        let fasta = [defline, &b"\nACGT\n"[..]].concat();
+        for parse_deflines in [true, false] {
+            for keep in [true, false] {
+                let mut config =
+                    ReaderConfig::query("BLASTN", false, false).with_parse_deflines(parse_deflines);
+                if keep {
+                    config = config.with_record_files(RecordFiles::new(true, false));
+                }
+                let mut source = FastaInputSource::from_bytes(&fasta[..], config);
+                let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+                let case = (String::from_utf8_lossy(defline), parse_deflines, keep);
+                let title = if parse_deflines {
+                    read_with_ids
+                } else {
+                    read_without
+                };
+                assert_eq!(records[0].title, title, "{case:?}");
+                let ranged = defline.contains(&b'-');
+                assert_eq!(
+                    records[0].archive_hist(),
+                    ranged && parse_deflines && keep,
+                    "{case:?}"
+                );
+                if keep {
+                    assert_eq!(records[0].archive_defline(), Some(defline), "{case:?}");
+                }
+            }
+        }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (`blastn -parse_deflines -outfmt 11`, line RG-XT unit U11, probe
+// `lead111/U11/probe/edge.asn`): the second row of the Seq-hist alignment is the best of the
+// defline's ids (`gi 5` of `gi|5|ref|NM_000002.1`), and its start and end are `ParseRange`'s, 0-based
+// in 32 bits (`z:0-5` starts at 2^32 - 1; `c` puts the start above the end).
+#[test]
+fn the_range_hist_is_the_best_defline_id_and_the_parsed_range() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let local = |name: &[u8]| ParsedSeqId::Local(ObjectId::Str(name.to_vec()));
+    let hist = |defline: &[u8]| range_hist(defline, false);
+    assert_eq!(
+        hist(b">rq:10-40 t"),
+        Some(RangeHist {
+            old_id: local(b"rq"),
+            start: 9,
+            end: 39
+        })
+    );
+    assert_eq!(
+        hist(b">neg:c40-10 n"),
+        Some(RangeHist {
+            old_id: local(b"neg"),
+            start: 39,
+            end: 9
+        })
+    );
+    assert_eq!(
+        hist(b">gi|5|ref|NM_000002.1:10-40 g").map(|range| range.old_id),
+        Some(ParsedSeqId::Gi(5))
+    );
+    let other = hist(b">ref|NM_000001.1:10-40 r").map(|range| range.old_id);
+    assert!(
+        matches!(&other, Some(ParsedSeqId::Other(TextseqId { accession: Some(accession), version: Some(1), .. })) if accession.as_slice() == b"NM_000001"),
+        "{other:?}"
+    );
+    assert_eq!(
+        hist(b">z:0-5 z"),
+        Some(RangeHist {
+            old_id: local(b"z"),
+            start: u32::MAX,
+            end: 4
+        })
+    );
+    assert_eq!(
+        hist(b">h:1-99999999999 h").map(|range| (range.start, range.end)),
+        Some((0, 1_215_752_190))
+    );
+    assert_eq!(hist(b">rq t"), None);
+    assert_eq!(hist(b">rq:40-10 t"), None);
+    assert_eq!(hist(b">"), None);
+    // Without a title, and a first word that spaces or a tab end: the line gives the alignment
+    // whatever the title; whether a Bioseq holds it is the reader's mark (`BelievedIds::hist`).
+    assert_eq!(hist(b">rq:10-40").map(|range| range.start), Some(9));
+    assert_eq!(hist(b">rq:10-40  t u ").map(|range| range.end), Some(39));
+    assert_eq!(
+        hist(b">rq:10-40\trq:10-40").map(|range| (range.start, range.end)),
+        Some((9, 39))
+    );
+}
+
+// Line RG-XT unit U11: the reader of a run that writes the archive (or a search strategy) reads a
+// record whose first word has a range, as NCBI BLAST+ 2.17.0 does (its archive holds the record's
+// Seq-hist alignment), where it refused it before.
+#[test]
+fn the_archive_s_reader_reads_a_record_with_a_range() {
+    use crate::api::input::RecordFiles;
+    for files in [RecordFiles::new(true, false), RecordFiles::new(false, true)] {
+        for role in ["query", "subject"] {
+            let config = match role {
+                "query" => ReaderConfig::query("BLASTN", false, false),
+                _ => ReaderConfig::subject("BLASTN", false, false),
+            }
+            .with_parse_deflines(true)
+            .with_record_files(files);
+            let mut source = FastaInputSource::from_bytes(&b">rq:10-40 t\nACGT\n"[..], config);
+            let records = read_all(&mut source, &mut |_| Ok(()))
+                .unwrap_or_else(|error| panic!("{role} {files:?}: {error:#}"));
+            assert_eq!(records[0].archive_defline(), Some(&b">rq:10-40 t"[..]));
+            assert!(records[0].archive_hist(), "{role} {files:?}");
+        }
+    }
 }
 
 /// The scope of the query records `fasta` of `program` (`QueryScopes`), read as one batch.
@@ -127,17 +252,31 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 // second reads past its earlier record's letters, `follows_repeats`), two batches do not (NCBI
 // empties its scope after a batch) but with `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
 // Where NCBI's search goes on (BLASTP, the second read within the earlier record's letters), the
-// batch is searched (`RepeatQuery`, line RG-KB item 7d).
+// batch is searched (`RepeatQuery`, line RG-KB item 7d). The subject reader refuses two records
+// of one id; one name with and without an accession is a weak family, which it reads
+// (`subjects_of_a_weak_family_are_left_to_the_report`).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
     one_scope(b">dup1 a\nACGT\n>dup1 b\nACGT\n", "BLASTP").unwrap();
-    for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGTACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
+    for (fasta, weak) in [
+        (&b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..], false),
+        (b">abc a\nACGT\n>ABC b\nACGTACGT\n", false),
+        (
+            b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
+            false,
+        ),
+        (
+            b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
+            false,
+        ),
+        (
+            b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
+            true,
+        ),
+        (
+            b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
+            true,
+        ),
     ] {
         let records = read(fasta, false).unwrap();
         let error = one_scope(fasta, "PSIBLAST").unwrap_err();
@@ -155,10 +294,10 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
         assert!(error.contains("two query records"), "{error}");
         let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
         let mut source = FastaInputSource::from_bytes(fasta, config);
-        let error = read_all(&mut source, &mut |_| Ok(()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("two subject records"), "{error}");
+        match read_all(&mut source, &mut |_| Ok(())) {
+            Ok(records) => assert!(weak && records.len() == 2, "{fasta:?}"),
+            Err(error) => assert!(!weak && error.to_string().contains("two subject records")),
+        }
     }
 }
 
@@ -184,41 +323,37 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
-// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
-// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
-// and without a version, or of one name with and without an accession (either order), are
-// refused, but in a run that writes the archive, whose list answers them
-// (`report::db_subject::archive_listed`), BLASTN's too.
+// Line DBID items s7wk-a11 (NCBI BLAST+ 2.17.0's archives: rows db.x7.s7.bp.v3.f11, .bp.v4.f11,
+// .bn.v4.f11, .bp.nv.f11, .bp.nr.f11) and s7v (its tables: rows db.x7.s7.v.*, such as
+// db.x7.s7.v.bp.sn3.f7 and .tn.sn3.f6): two subjects of one accession with and without a
+// version, or of one name with and without an accession (either order), are read, BLASTN's too:
+// every report shows each as NCBI's scope reads it, or refuses the pair (`SubjectPairs`).
 #[test]
-fn subjects_of_a_weak_family_are_left_to_the_archive() {
-    for (fasta, refusal) in [
-        (
-            &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
-            "with and without a version",
-        ),
-        (
-            b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
-            "with and without an accession",
-        ),
-        (
-            b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
-            "with and without an accession",
-        ),
+fn subjects_of_a_weak_family_are_left_to_the_report() {
+    for fasta in [
+        &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+        b">gb|AAA00001| a\nACGT\n>gb|AAA00001.1| b\nACGT\n",
+        b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
+        b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
     ] {
         for program in ["BLASTP", "BLASTN"] {
-            let read = |archive: bool| {
-                let config = ReaderConfig::subject(program, program == "BLASTP", false)
-                    .with_parse_deflines(true)
-                    .with_defline(archive)
-                    .with_archive(archive);
-                let mut source = FastaInputSource::from_bytes(fasta, config);
-                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
-            };
-            let error = read(false).unwrap_err();
-            assert!(error.contains(refusal), "{error}");
-            assert_eq!(read(true).unwrap().len(), 2);
+            let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                .with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta, config);
+            assert_eq!(read_all(&mut source, &mut |_| Ok(())).unwrap().len(), 2);
+            // Noted in the search's scope for its resolution.
+            let scope = std::sync::Arc::new(IdScope::default());
+            read_in(&scope, "subject", program, program == "BLASTP", fasta).unwrap();
+            assert!(scope.resolves() && !scope.differs());
         }
     }
+    // Two versions, or two queries of one family, are no pair.
+    let scope = std::sync::Arc::new(IdScope::default());
+    let versions = b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV.2| b\nACGT\n";
+    read_in(&scope, "subject", "BLASTP", true, versions).unwrap();
+    let queries = b">gb|LOCUSW.1| a\nACGT\n>gb|LOCUSW| b\nACGT\n";
+    read_in(&scope, "query", "BLASTP", true, queries).unwrap();
+    assert!(!scope.resolves());
 }
 
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.

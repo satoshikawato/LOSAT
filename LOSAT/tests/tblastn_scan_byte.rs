@@ -6,8 +6,8 @@
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares the calls of both forms), so a search
 //! with it gives the report of the scan before it (`LOSAT_X_TBNSCANBYTE=0`) and takes as many scan
 //! calls. The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain
-//! loops for sparse tables (at most three tenths of the cells with hits) on other x86-64 CPUs and
-//! in WebAssembly, as before on aarch64; `=2` takes the plain loops on any CPU for every table and
+//! loops for sparse tables (at most three tenths of the cells with hits) on every other
+//! CPU; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` line (`LOSAT_X_STATS=1`), the
@@ -47,11 +47,10 @@ fn queries() -> &'static [PathBuf; 2] {
     })
 }
 
-/// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables`
-/// and `LOSAT_X_STATS` as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a build
-/// with the worker probe (`--all-features`) writes to that file as soon as a pool starts, so the
-/// caller's value is kept, or a file of the tests is named. Returns the report and the standard
-/// error.
+/// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
+/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except the caller's `LOSAT_BLASTX_WORKER_LOG`,
+/// which names the log of a build with the worker probe (`--all-features`). Returns the report and
+/// the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
     const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
@@ -60,12 +59,6 @@ fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>
         if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
             command.env_remove(name);
         }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(
-            WORKER_LOG,
-            query.with_file_name(format!("worker.{}.log", std::process::id())),
-        );
     }
     let output = command
         .arg("tblastn")
@@ -120,12 +113,6 @@ fn earlier_scans(stderr: &str) -> Option<[u64; 2]> {
     line_fields(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
-/// Whether the default (and `=1`) takes the plain loops for sparse tables: no AVX2 or no POPCNT, on
-/// the targets the rule was timed on.
-fn sparse_default() -> bool {
-    !avx2() && cfg!(any(target_arch = "x86_64", target_arch = "wasm32"))
-}
-
 /// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
 /// `avx2_detected`).
 fn avx2() -> bool {
@@ -170,8 +157,8 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
         }
 
         // The default scans this way where the CPU has AVX2 and POPCNT (with the AVX2 forms),
-        // with the plain loops for the sparse table of one protein without them (`=3` on any CPU),
-        // as before elsewhere; `=2` takes the plain loops on any CPU.
+        // with the plain loops for the sparse table of one protein without them (`=3` on any CPU);
+        // `=2` takes the plain loops on any CPU.
         let (report, stderr) = tblastn(query, 1, &[RESUME_OFF]);
         assert!(
             report == expected,
@@ -201,15 +188,8 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
             assert_eq!(counts, [units, calls], "{query:?}");
             assert!(ran_avx2, "{query:?}: the default takes the AVX2 forms");
             assert_eq!(earlier_scans(&stderr), None, "{query:?}");
-        } else if sparse_default() {
-            plain_sparse(&stderr, "default without AVX2 or POPCNT");
         } else {
-            assert_eq!(
-                byte_scans(&stderr),
-                None,
-                "{query:?}: aarch64, the scan before"
-            );
-            assert_eq!(earlier_scans(&stderr), Some([units, calls]), "{query:?}");
+            plain_sparse(&stderr, "default without AVX2 or POPCNT");
         }
         let (report, stderr) = tblastn(query, 1, &[SPARSE, RESUME_OFF]);
         assert!(report == expected, "{query:?}: =3 changed the report");
@@ -224,7 +204,7 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
         for variables in [&[][..], &[OFF]] {
             let (report, stderr) = tblastn(query, 4, variables);
             assert!(report == expected, "{query:?} {variables:?}: four threads");
-            let byte = variables.is_empty() && (avx2() || (sparse_default() && !many));
+            let byte = variables.is_empty() && (avx2() || !many);
             assert_eq!(
                 [
                     byte_scans(&stderr).is_some(),
@@ -449,8 +429,8 @@ fn the_offset_array_size_changes_only_the_scan_calls() {
         "LOSAT_X_TBNSCANRESUME changed the report"
     );
     let on = scan_calls(&stderr);
-    // Without the scan on presence bytes (aarch64; x86-64 without AVX2 or POPCNT, where this table
-    // is not sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
+    // Without the scan on presence bytes (a CPU without AVX2 or POPCNT: this table is not sparse)
+    // the array keeps LOSAT_X_TBNPAIRCAP's size.
     if byte_scans(&stderr).is_some() {
         assert!(
             on > cap,

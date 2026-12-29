@@ -14,7 +14,7 @@
 //!
 //! The pairs of one table keep the offsets in the whole concatenated query, also in the diagonals: a
 //! batch that starts at `b` has every diagonal moved by `-b`. The bucket of a diagonal is its product
-//! with an odd constant modulo 512 (na_ungapped.c:368, 404), so equal buckets stay equal and
+//! with an odd constant modulo 512 (na_ungapped.c:368, 403), so equal buckets stay equal and
 //! different ones different, and the chains hold the same cells in the same order: every decision is
 //! that of the batch's own offsets.
 //!
@@ -24,25 +24,27 @@
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
-use super::diag_spec::{ChunkEnd, OrdinalCheck};
-use super::{DiagHashTable, QueryContext};
+use super::{advance_diag_hash_offset, DiagHashTable, QueryContext, UngappedHit};
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_seed, SeedBound};
+use crate::algorithm::common::database::PASS_BATCHES;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The batches of one lookup table, in the order of their queries.
-pub(super) struct QueryBatches {
+pub(super) struct TableBatches {
     /// Each batch's letters in the concatenated query without its first sentinel: from its first
     /// context's first letter to its last context's last one.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:654
-    /// (`BlastSeqBlkSetSequence` with `buflen - 2`: neither sentinel is in `query->length`) and
+    /// (`BlastSeqBlkSetSequence`: the length has neither sentinel) and
     /// c++/src/algo/blast/core/blast_util.c:147-161 (`sequence` is the buffer after the first one)
     letters: Vec<Range<usize>>,
     /// The batch of each context.
     of_context: Vec<u32>,
 }
 
-impl QueryBatches {
+impl TableBatches {
     /// The batches that end before the contexts `context_ends` (each above the one before, the last
     /// one the number of contexts) in a concatenated query of `query_length` letters.
     pub(super) fn new(
@@ -50,6 +52,7 @@ impl QueryBatches {
         context_ends: &[usize],
         query_length: usize,
     ) -> Self {
+        assert!((1..=PASS_BATCHES).contains(&context_ends.len()));
         let mut letters = Vec::with_capacity(context_ends.len());
         let mut of_context = Vec::with_capacity(contexts.len());
         let mut start = 0;
@@ -97,7 +100,7 @@ thread_local! {
     static EACH_QUERY_A_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The letters the ungapped extensions of a batch's hits may read: NCBI's `query->sequence` of the
+/// The letters the ungapped extensions of a batch's hits may read: NCBI's query sequence of the
 /// batch, and where it starts in the table's concatenated query.
 #[derive(Clone, Copy)]
 pub(super) struct BatchQuery<'a> {
@@ -105,7 +108,80 @@ pub(super) struct BatchQuery<'a> {
     start: usize,
 }
 
-impl BatchQuery<'_> {
+impl<'a> BatchQuery<'a> {
+    /// The letters of the batch of `context` in `query`, the table's concatenated query; with one
+    /// batch (`SEVERAL` false) all of them.
+    #[inline(always)]
+    pub(super) fn of<const SEVERAL: bool>(
+        batches: &TableBatches,
+        query: &'a [u8],
+        context: usize,
+    ) -> Self {
+        if SEVERAL {
+            let letters = &batches.letters[batches.of_context[context] as usize];
+            Self {
+                letters: &query[letters.clone()],
+                start: letters.start,
+            }
+        } else {
+            Self {
+                letters: query,
+                start: 0,
+            }
+        }
+    }
+
+    /// `SeedBound::rejects` for a seed at `q_off`, an offset in the table's concatenated query.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn rejects(
+        &self,
+        bound: &SeedBound,
+        subject: &[u8],
+        q_off: usize,
+        s_off: usize,
+        s_len: usize,
+        x_dropoff: i32,
+        cutoff: i32,
+    ) -> bool {
+        bound.rejects(
+            self.letters,
+            subject,
+            q_off - self.start,
+            s_off,
+            s_len,
+            x_dropoff,
+            cutoff,
+        )
+    }
+
+    /// `extend_exact` of a seed (`x_ungap_count::extend_counted_seed`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn extend_counted_seed(
+        &self,
+        subject: &[u8],
+        q_off: usize,
+        s_off: usize,
+        s_len: usize,
+        x_dropoff: i32,
+        matrix: &BlastnaMatrix,
+        seed: Option<&SeedBound>,
+    ) -> UngappedData {
+        let mut hit = extend_counted_seed(
+            self.letters,
+            subject,
+            q_off - self.start,
+            s_off,
+            s_len,
+            x_dropoff,
+            matrix,
+            seed,
+        );
+        hit.q_start += self.start;
+        hit
+    }
+
     /// `s_NuclUngappedExtendExact` from `q_off`, an offset in the table's concatenated query (as is
     /// the start returned).
     ///
@@ -168,26 +244,35 @@ impl BatchQuery<'_> {
     }
 }
 
-/// The diagonal tables (`T`, one per batch) and the letters that a fold's pairs go to. `SEVERAL` is
-/// `false` for a table of one batch, whose fold then chooses nothing per pair.
+/// The diagonal tables (`T`, one per batch) that a fold's pairs go to. `SEVERAL` is `false` for a
+/// table of one batch, whose fold then chooses nothing per pair.
 pub(super) struct PairTables<'s, T, const SEVERAL: bool> {
     first: &'s mut T,
     rest: &'s mut [T],
-    batches: &'s QueryBatches,
-    query: &'s [u8],
+    batches: &'s TableBatches,
 }
 
 impl<'s, T, const SEVERAL: bool> PairTables<'s, T, SEVERAL> {
-    #[inline(always)]
-    pub(super) fn new(tables: &'s mut [T], batches: &'s QueryBatches, query: &'s [u8]) -> Self {
-        assert!(tables.len() == batches.len() && SEVERAL == (tables.len() > 1));
+    /// Of a slice of the tables.
+    pub(super) fn of(tables: &'s mut [T], batches: &'s TableBatches) -> Self {
         let (first, rest) = tables.split_first_mut().expect("a table for each batch");
+        Self::new(first, rest, batches)
+    }
+
+    #[inline(always)]
+    pub(super) fn new(first: &'s mut T, rest: &'s mut [T], batches: &'s TableBatches) -> Self {
+        debug_assert!(rest.len() + 1 == batches.len() && SEVERAL != rest.is_empty());
         Self {
             first,
             rest,
             batches,
-            query,
         }
+    }
+
+    /// The first batch's table, which has what a chunk notes once for all batches.
+    #[inline(always)]
+    pub(super) fn first(&mut self) -> &mut T {
+        &mut *self.first
     }
 
     /// The diagonal table of the batch of `context`.
@@ -201,125 +286,116 @@ impl<'s, T, const SEVERAL: bool> PairTables<'s, T, SEVERAL> {
         }
         &mut *self.first
     }
-
-    /// The letters of the batch of `context`.
-    #[inline(always)]
-    pub(super) fn query(&self, context: usize) -> BatchQuery<'s> {
-        if SEVERAL {
-            let letters = &self.batches.letters[self.batches.of_context[context] as usize];
-            BatchQuery {
-                letters: &self.query[letters.clone()],
-                start: letters.start,
-            }
-        } else {
-            BatchQuery {
-                letters: self.query,
-                start: 0,
-            }
-        }
-    }
 }
 
 /// A thread's diagonal hashes, one per batch of the lookup table. Every hash sees the same chunks, so
-/// all have one offset. What a chunk counts once for the whole table (its scan, its saved hits, its
-/// gapped extensions) is noted on the first.
+/// all have one offset. A chunk's scan and its gapped extensions, which are of the whole table, are
+/// noted on the first; its ungapped extensions and saved hits on the hash of their batch.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:97-106
 pub(super) struct BatchHashes {
-    pub(super) tables: Vec<DiagHashTable>,
+    pub(super) first: DiagHashTable,
+    pub(super) rest: Vec<DiagHashTable>,
 }
 
 impl BatchHashes {
     pub(super) fn new(window: i32, batches: usize) -> Self {
         Self {
-            tables: (0..batches).map(|_| DiagHashTable::new(window)).collect(),
+            first: DiagHashTable::new(window),
+            rest: (1..batches).map(|_| DiagHashTable::new(window)).collect(),
         }
     }
 
-    pub(super) fn first(&mut self) -> &mut DiagHashTable {
-        &mut self.tables[0]
+    /// The hash of a table of one batch. The hand-over in ordinal order (`diag_spec.rs`) takes the
+    /// chunks of one batch so far.
+    #[inline(always)]
+    pub(super) fn only(&mut self) -> &mut DiagHashTable {
+        assert!(self.rest.is_empty(), "the hand-over takes one batch");
+        &mut self.first
     }
 
-    /// `DiagHashTable::begin_spec` for every batch.
-    pub(super) fn begin_spec(&mut self) {
-        self.tables.iter_mut().for_each(DiagHashTable::begin_spec);
+    /// The end of a chunk of `subject_len` letters for the batches after the first
+    /// (`advance_diag_table_offset`).
+    #[inline(always)]
+    pub(super) fn advance_rest(&mut self, subject_len: usize) {
+        for table in &mut self.rest {
+            advance_diag_hash_offset(table, subject_len);
+        }
     }
 
-    /// `DiagHashTable::is_spec` (the hashes of a thread are searched one way).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) fn is_spec(&self) -> bool {
-        self.tables[0].is_spec()
-    }
-
-    /// `DiagHashTable::take_spec_chunks`, of the one batch.
-    pub(super) fn take_spec_chunks(&mut self) -> Vec<ChunkEnd> {
-        only(&mut self.tables).take_spec_chunks()
-    }
-
-    /// `DiagHashTable::append_spec_chunks`, of the one batch.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) fn append_spec_chunks(&mut self, chunks: Vec<ChunkEnd>) {
-        only(&mut self.tables).append_spec_chunks(chunks);
+    /// `DiagHashTable::begin_first` for every batch, on tables that are all searched one way.
+    pub(super) fn begin_first(&mut self) -> bool {
+        let first = self.first.begin_first();
+        for table in &mut self.rest {
+            let same = table.begin_first();
+            debug_assert_eq!(same, first);
+        }
+        first
     }
 }
 
-/// The checks in ordinal order of the chunks searched without the one-thread history
-/// (`OrdinalCheck`), one per batch of the lookup table: a batch's decisions depend on its own hash
-/// only. A sequence is handed over for one batch so far.
-pub(super) struct OrdinalChecks {
-    checks: Vec<OrdinalCheck>,
-}
+/// The initial hits that the word finder saved, per batch of the lookup table: NCBI's
+/// `good_init_extends` of each, which sizes the batch after it.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689
+pub(super) struct BatchExtensions([AtomicU64; PASS_BATCHES]);
 
-impl OrdinalChecks {
-    /// `OrdinalCheck::new` for every batch.
-    pub(super) fn new(window: i32, batches: usize) -> Self {
-        Self {
-            checks: (0..batches).map(|_| OrdinalCheck::new(window)).collect(),
+impl BatchExtensions {
+    pub(super) fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; PASS_BATCHES])
+    }
+
+    /// The count of batch `batch`.
+    #[inline(always)]
+    pub(super) fn of(&self, batch: usize) -> &AtomicU64 {
+        &self.0[batch]
+    }
+
+    /// Adds what a block's scan counted (`ScanEnd::counted`).
+    pub(super) fn add(&self, counted: &[u64; PASS_BATCHES]) {
+        for (count, &more) in self.0.iter().zip(counted) {
+            count.fetch_add(more, Ordering::Relaxed);
         }
     }
 
-    /// `OrdinalCheck::of_table` for every batch.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) fn of_tables(hashes: &BatchHashes) -> Self {
-        Self {
-            checks: hashes.tables.iter().map(OrdinalCheck::of_table).collect(),
+    pub(super) fn counts(&self) -> [u64; PASS_BATCHES] {
+        std::array::from_fn(|batch| self.0[batch].load(Ordering::Relaxed))
+    }
+
+    /// Counts the initial hits `hits` that a chunk saved, each for the batch of its context, here
+    /// and on the batch's hash (`DiagHashTable::note_saved`: a table searched without the one-thread
+    /// history keeps what the chunk adds, which a search of the sequence again takes back).
+    #[inline(always)]
+    pub(super) fn add_chunk(
+        &self,
+        hits: &[UngappedHit],
+        batches: &TableBatches,
+        hashes: &mut BatchHashes,
+    ) {
+        if hashes.rest.is_empty() {
+            hashes.first.note_saved(hits.len());
+            self.of(0).fetch_add(hits.len() as u64, Ordering::Relaxed);
+        } else {
+            self.add_chunk_of_several(hits, batches, hashes);
         }
     }
 
-    /// `OrdinalCheck::check`, of the one batch.
-    pub(super) fn check(&mut self, chunks: &[ChunkEnd]) -> bool {
-        only(&mut self.checks).check(chunks)
-    }
-
-    /// `OrdinalCheck::begin_again` for every batch: a sequence is searched again for all of them.
-    pub(super) fn begin_again(&self, hashes: &mut BatchHashes) {
-        for (check, table) in self.checks.iter().zip(&mut hashes.tables) {
-            check.begin_again(table);
+    #[inline(never)]
+    fn add_chunk_of_several(
+        &self,
+        hits: &[UngappedHit],
+        batches: &TableBatches,
+        hashes: &mut BatchHashes,
+    ) {
+        let mut saved = [0usize; PASS_BATCHES];
+        for hit in hits {
+            saved[batches.of_context[hit.context_idx as usize] as usize] += 1;
         }
-    }
-
-    /// `OrdinalCheck::searched_again` for every batch.
-    pub(super) fn searched_again(&mut self, hashes: &BatchHashes) {
-        for (check, table) in self.checks.iter_mut().zip(&hashes.tables) {
-            check.searched_again(table);
+        let tables = std::iter::once(&mut hashes.first).chain(&mut hashes.rest);
+        for ((table, count), saved) in tables.zip(&self.0).zip(saved) {
+            table.note_saved(saved);
+            count.fetch_add(saved as u64, Ordering::Relaxed);
         }
-    }
-}
-
-/// The one batch's item: the hand-over of a parallel stage takes the chunks of one batch.
-fn only<T>(items: &mut [T]) -> &mut T {
-    match items {
-        [item] => item,
-        _ => unreachable!("the hand-over in ordinal order takes a table of one batch"),
     }
 }
 

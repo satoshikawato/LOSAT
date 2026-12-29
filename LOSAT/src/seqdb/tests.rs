@@ -414,7 +414,7 @@ fn check_info(db: &SeqDb, name: &str) {
         info["longest"],
         "{name}: longest"
     );
-    assert_eq!(db.date(), info["date"], "{name}: date");
+    assert_eq!(db.date(), Ok(info["date"].as_bytes()), "{name}: date");
     for volume in db.volumes() {
         assert_eq!(volume.index().version.to_string(), info["version"]);
     }
@@ -550,7 +550,7 @@ fn alias_files_give_ncbis_volume_order_title_and_date() {
     assert_eq!(db.title(), b"the second TITLE line wins");
     assert_eq!(volume_names(&db), ["prot_old", "prot_v4"]);
     let old = SeqDb::open(&db_name("prot_old"), SeqType::Protein).unwrap();
-    assert_eq!(old.date(), "Jan 5, 2020  11:07 PM");
+    assert_eq!(old.date(), Ok(b"Jan 5, 2020  11:07 PM".as_slice()));
     assert_ne!(db.date(), old.date());
     check_against_ncbi("prot_old", SeqType::Protein);
 
@@ -1223,11 +1223,8 @@ fn alias_oid_lists_select_ncbis_oids() {
     // A missing file is the constructor's error when it scans. Its path is the directory of the
     // first volume, which NCBI names with its links followed (seqdbalias.cpp:851-862, 2001-2005).
     write("x.pal", b"DBLIST prot_v4\nOIDLIST none.msk\n");
-    let missing = ncbi_dir(&dir)
-        .join("none.msk")
-        .to_str()
-        .unwrap()
-        .to_string();
+    let missing = ncbi_dir(&dir).join("none.msk");
+    let missing = crate::utils::test_dir::ncbi_mapped_path(missing.to_str().unwrap());
     let text = format!("To be memory mapped the file must exist: '{missing}'");
     let error = open("x").unwrap_err();
     assert!(
@@ -1608,6 +1605,32 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     for ext in exts {
         let file = format!("{name}.{ext}");
         std::fs::copy(fixture_dir().join("db").join(&file), dir.join(&file)).unwrap();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
+/// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
+/// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without
+/// one has none.
+#[test]
+fn a_version_5_string_index_alone_is_an_index_of_seqids() {
+    let dir = temp_dir("pos");
+    let name = dir.join("psort_h2").to_str().unwrap().to_string();
+    let ids = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let index = || {
+        let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+        db.has_seqid_index()
+    };
+    for ext in ["pin", "psq", "phr", "pdb", "pot", "ptf", "pto"] {
+        let file = format!("psort_h2.{ext}");
+        std::fs::copy(ids.join(&file), dir.join(&file)).unwrap();
+    }
+    assert!(!index());
+    for ext in ["pos", "pog"] {
+        let file = dir.join(format!("psort_h2.{ext}"));
+        std::fs::copy(ids.join(format!("psort_h2.{ext}")), &file).unwrap();
+        assert!(index(), "{ext}");
+        std::fs::remove_file(&file).unwrap();
     }
 }
 
@@ -2122,8 +2145,9 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     copy_database("prot_v5", &["pin", "psq", "phr", "pdb"], &dir);
     let name = dir.join("keyed").to_str().unwrap().to_string();
-    // The id lists are read: a missing file is NCBI's memory map error, and a version 4
-    // database reads no TAXIDLIST (it still makes NCBI scan the totals).
+    // The id lists are read: a missing file is NCBI's memory map error (its path has `/` on
+    // Windows too, `oid_list::not_a_file`), and a version 4 database reads no TAXIDLIST (it
+    // still makes NCBI scan the totals).
     for key in ["GILIST", "TILIST", "SEQIDLIST"] {
         std::fs::write(
             dir.join("keyed.pal"),
@@ -2133,8 +2157,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "{key}: {error}"
         );
     }
@@ -2156,8 +2179,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "v5 {key}: {error}"
         );
     }
@@ -2169,10 +2191,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         .unwrap();
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
-            matches!(&error, SeqDbError::Ncbi(_))
-                && error
-                    .to_string()
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR)),
+            matches!(&error, SeqDbError::Ncbi(_)) && error.to_string().ends_with("/1'"),
             "v5 {key}: {error}"
         );
     }
@@ -2341,9 +2360,12 @@ fn one_name_is_not_a_list() {
 /// volumes beside the alias file, and notes the current directory's volume
 /// that NCBI takes (`OldDbFiles::local_copies`), which the removal keeps. A
 /// volume missing beside the alias file but there is NCBI's, found: the
-/// database is listed without it (D41OA-B4-MISS); one missing in both is not
-/// found, and nothing is removed. The current directory of the test process
-/// is not changed; the resolver takes the directory as an argument.
+/// database is listed without it (D41OA-B4-MISS); one missing in both is
+/// restarted along the search path: what that finds along `BLASTDB` is set
+/// apart, what it finds along the working directory joins the database;
+/// found nowhere, the database is not listed and nothing is removed. The
+/// current directory of the test process is not changed; the resolver takes
+/// the directory as an argument.
 #[test]
 fn volumes_to_remove_are_those_beside_the_alias_file() {
     let root = temp_dir("local-copy");
@@ -2435,6 +2457,64 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
         "{error}"
     );
+
+    // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
+    // NCBI's look-up restarts a name missing in both along the search path: what that finds
+    // along `BLASTDB` (another database's volume, or an alias file with its volumes) is set
+    // apart (`OldDbFiles::restarted`) and the database is listed without it; what it finds
+    // along the working directory joins the database, as NCBI's does.
+    let (cwd, x) = (root.join("cwd"), root.join("x"));
+    for dir in [&cwd, &x] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    std::fs::write(x.join("db.00.pin"), b"").unwrap();
+    let x_os = x.clone().into_os_string();
+    // The search path names its folders with their links followed (`SearchPath::new`), and so
+    // the restart's finds: as the reader names them (`ncbi_dir`).
+    let ncbi = |dir: &Path, name: &str| path(&ncbi_dir(dir), name).into_bytes();
+    let restart = |cwd: &Path| {
+        let search = || SearchPath::new(cwd, Some(x_os.as_os_str()), None);
+        super::alias::list_volume_paths(
+            name.as_bytes(),
+            SeqType::Protein,
+            super::alias::LocalCopy::NotedIn(here_bytes),
+            &search,
+            |_| (),
+        )
+        .expect("the alias file is there")
+        .1
+        .unwrap()
+    };
+    let beside = (
+        vec![path(&sub, "db.01").into_bytes()],
+        vec![path(&sub, "db.pal").into_bytes()],
+    );
+    let listed = restart(&cwd);
+    assert_eq!(listed.files, beside);
+    assert!(listed.local_copies.is_empty(), "{:?}", listed.local_copies);
+    assert_eq!(listed.restarted, (vec![ncbi(&x, "db.00")], Vec::new()));
+    // An alias file found so is set apart with its volumes.
+    std::fs::remove_file(x.join("db.00.pin")).unwrap();
+    std::fs::write(x.join("db.00.pal"), b"TITLE t\nDBLIST v\n").unwrap();
+    std::fs::write(x.join("v.pin"), b"").unwrap();
+    let listed = restart(&cwd);
+    assert_eq!(listed.files, beside);
+    assert_eq!(
+        listed.restarted,
+        (vec![ncbi(&x, "v")], vec![ncbi(&x, "db.00.pal")])
+    );
+    // Found along the working directory: the database's own volume.
+    std::fs::write(cwd.join("db.00.pin"), b"").unwrap();
+    let listed = restart(&cwd);
+    assert_eq!(
+        listed.files,
+        (
+            vec![ncbi(&cwd, "db.00"), path(&sub, "db.01").into_bytes()],
+            vec![path(&sub, "db.pal").into_bytes()]
+        )
+    );
+    assert_eq!(listed.restarted, Default::default());
 }
 
 #[test]
@@ -3095,17 +3175,65 @@ fn the_database_date_is_the_one_ncbi_reports() {
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
         assert_eq!(cols.len(), 3, "{line:?}");
-        let got = date::database_date(&[cols[0], cols[1]]);
+        let got = date::database_date([cols[0].as_bytes(), cols[1].as_bytes()]);
         match cols[2] {
             "ERROR" => {
                 assert!(got.is_err(), "{line:?}: NCBI fails, LOSAT gives {got:?}");
                 errors += 1;
             }
-            reported => assert_eq!(got.as_deref(), Ok(reported), "{line:?}"),
+            reported => assert_eq!(got, Ok(reported.as_bytes()), "{line:?}"),
         }
     }
     assert_eq!(text.lines().count(), 29);
     assert_eq!(errors, 14);
+}
+
+/// NCBI's `GetDate` runs where a caller asks for it: volumes whose dates differ, one of them not a
+/// time, open and are read, and only their common date is the exception.
+#[test]
+fn a_date_that_does_not_read_fails_where_it_is_asked() {
+    let dir = temp_dir("date-asked-late");
+    let whole = SeqDb::open(&db_name("prot_v4"), SeqType::Protein).unwrap();
+    let old = whole.date().unwrap();
+    let copy = |name: &str, date: &[u8]| {
+        copy_database("prot_v4", &["pin", "phr", "psq"], &dir);
+        for ext in ["pin", "phr", "psq"] {
+            std::fs::rename(
+                dir.join(format!("prot_v4.{ext}")),
+                dir.join(format!("{name}.{ext}")),
+            )
+            .unwrap();
+        }
+        let index = dir.join(format!("{name}.pin"));
+        let mut bytes = std::fs::read(&index).unwrap();
+        let at = bytes.windows(old.len()).position(|w| w == old).unwrap();
+        bytes[at..at + date.len()].copy_from_slice(date);
+        std::fs::write(&index, bytes).unwrap();
+        dir.join(name).to_str().unwrap().to_string()
+    };
+    let (good, bad) = (copy("good", b""), copy("bad", b"\xff\xc3"));
+    std::fs::write(dir.join("both.pal"), "TITLE both\nDBLIST good bad\n").unwrap();
+    let both = dir.join("both").to_str().unwrap().to_string();
+
+    let alone = SeqDb::open(&bad, SeqType::Protein).unwrap();
+    assert!(alone.date().unwrap().starts_with(b"\xff\xc3"));
+    for name in [format!("{good} {bad}"), both.clone()] {
+        let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+        assert_eq!(db.num_seqs(), 2 * alone.num_seqs(), "{name}");
+        let error = db.date().unwrap_err();
+        assert!(
+            error.get_msg().starts_with(b"Time string '\xff\xc3"),
+            "{name}"
+        );
+        // The reports ask the date of each name alone: a name of both volumes fails there.
+        let records = db.read_name_records(name.as_bytes(), false);
+        if name == both {
+            assert!(matches!(records, Err(SeqDbError::Ncbi(_))), "{records:?}");
+        } else {
+            records.unwrap();
+            assert!(db.name_records()[1].date.starts_with(b"\xff\xc3"));
+        }
+    }
 }
 
 /// Compares whole databases outside the repository with their FASTA files.
@@ -3176,7 +3304,7 @@ fn full_databases_match_their_fasta() {
             blocks,
             ambiguous_sequences,
             String::from_utf8_lossy(db.title()),
-            db.date(),
+            db.date().map(String::from_utf8_lossy),
             parts[2]
         );
     }
@@ -3878,6 +4006,184 @@ fn has_parsed_seqids_leaves_an_unreadable_header_file_to_its_first_read() {
     assert!(error.is_unreadable());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:126-133 (cited at
+// `SeqDb::has_parsed_seqids`)
+/// The check of a database's Seq-ids leaves no header file of a volume open, whether the volumes
+/// store parsed Seq-ids or not, and a read of a header opens the file of its volume alone: NCBI
+/// opens a header file at the first read of a header of its volume, so a `-db` of many names or
+/// volumes holds the files of the volumes with hits. A second question opens nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn has_parsed_seqids_leaves_no_header_file_open() {
+    let dir = temp_dir("parsed-open-files");
+    copy_database("prot_mv", &["pal"], &dir);
+    for volume in 0..6 {
+        copy_database(
+            &format!("prot_mv.{volume:02}"),
+            &["pin", "psq", "phr"],
+            &dir,
+        );
+    }
+    copy_database("prot_ids_v4", &["pin", "psq", "phr"], &dir);
+    // The header files of `dir` that this process holds (the tests of other threads have
+    // folders of their own).
+    let open_headers = || {
+        let mut open: Vec<String> = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|file| file.starts_with(std::fs::canonicalize(&*dir).unwrap()))
+            .filter(|file| file.extension().is_some_and(|ext| ext == "phr"))
+            .map(|file| file.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        open.sort();
+        open
+    };
+    for (name, parsed) in [("prot_mv", false), ("prot_ids_v4", true)] {
+        let path = dir.join(name).to_str().unwrap().to_string();
+        let db = SeqDb::open(&path, SeqType::Protein).unwrap();
+        assert_eq!(db.has_parsed_seqids().unwrap(), parsed, "{name}");
+        assert_eq!(open_headers(), [""; 0], "{name}");
+        // A report's read of the last sequence's header: its volume's file, which stays open.
+        db.defline_set(db.num_seqs() - 1).unwrap();
+        let last = db.volumes().last().unwrap().base().file_name().unwrap();
+        let last = format!("{}.phr", last.to_str().unwrap());
+        assert_eq!(open_headers(), [last.as_str()], "{name}");
+        assert_eq!(db.has_parsed_seqids().unwrap(), parsed, "{name}");
+        assert_eq!(open_headers(), [last.as_str()], "{name}");
+    }
+    // The answer is kept: without its header file a volume counts as one without parsed Seq-ids
+    // where it is asked first, and a database that was asked before answers as before.
+    let path = dir.join("prot_ids_v4").to_str().unwrap().to_string();
+    let asked = SeqDb::open(&path, SeqType::Protein).unwrap();
+    assert!(asked.has_parsed_seqids().unwrap());
+    std::fs::remove_file(dir.join("prot_ids_v4.phr")).unwrap();
+    assert!(asked.has_parsed_seqids().unwrap());
+    let unasked = SeqDb::open(&path, SeqType::Protein).unwrap();
+    assert!(!unasked.has_parsed_seqids().unwrap());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+/// Threads that read a volume first at the same time open its header file once, and its sequence
+/// file once (`Volume::lazy_file`), as NCBI's do; before, such a search could fail at a limit of
+/// open files that holds each file once. With threads, NCBI and LOSAT open the sequence file of
+/// every volume of the range that a thread takes, also of one that a negative seqid list leaves out
+/// whole, so such a search can still need more open files than one with one thread.
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_that_read_a_volume_first_open_its_files_once() {
+    const THREADS: usize = 4;
+    let dir = temp_dir("open-once");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let name = dir.join("prot_v4").to_str().unwrap().to_string();
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let read_header = || db.deflines(0).map(|_| ());
+    let read_sequence = || db.volumes()[0].open_sequence_file();
+    let reads: [(&str, &(dyn Fn() -> Result<(), SeqDbError> + Sync)); 2] =
+        [("phr", &read_header), ("psq", &read_sequence)];
+    for (extension, read) in reads {
+        let file = ncbi_dir(&dir).join(format!("prot_v4.{extension}"));
+        file::refused_reads::watch(&file);
+        let start = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    start.wait();
+                    read().unwrap();
+                });
+            }
+        });
+        assert_eq!(file::refused_reads::openings(&file), Some(1), "{extension}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+/// The opening of a database of one name keeps nothing of what its LMDB files list: it reads the
+/// file of each run of volumes that names it, as NCBI makes an entry of each run (a file named by
+/// two runs is read twice). The opening of a list keeps it for the reports, whose openings of each
+/// name alone then read none of the files again.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_list_keeps_what_its_lmdb_files_list() {
+    let dir = temp_dir("lmdb-runs");
+    for (sub, volumes) in [
+        ("d1", ["nucl_mv.00", "nucl_mv.01"].as_slice()),
+        ("d2", ["nucl_mv.00"].as_slice()),
+    ] {
+        let into = dir.join(sub);
+        std::fs::create_dir(&into).unwrap();
+        for volume in volumes {
+            copy_database(volume, &["nin", "nsq", "nhr"], &into);
+        }
+        copy_database("nucl_mv", &["ndb"], &into);
+    }
+    // In NCBI's order of the volumes, d2/nucl_mv.00 comes between the two of d1.
+    std::fs::write(
+        dir.join("runs.nal"),
+        "DBLIST d1/nucl_mv.00 d2/nucl_mv.00 d1/nucl_mv.01\n",
+    )
+    .unwrap();
+    let lmdb = ncbi_dir(&dir).join("d1").join("nucl_mv.ndb");
+    file::refused_reads::watch(&lmdb);
+    let runs = dir.join("runs").to_str().unwrap().to_string();
+    let one = SeqDb::open(&runs, SeqType::Nucleotide).unwrap();
+    assert_eq!(one.volumes().len(), 3);
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(2));
+    let list = format!("{runs} {runs}");
+    let db = SeqDb::open(&list, SeqType::Nucleotide).unwrap();
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(3));
+    db.read_name_records(list.as_bytes(), false).unwrap();
+    assert_eq!(db.name_records().len(), 2);
+    assert_eq!(file::refused_reads::openings(&lmdb), Some(3));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+/// The record of a name of a `-db` list, opened alone, reads the header of its volume's index file
+/// that the list's opening read (`Volume::open_again`), and opens the file again only where the
+/// name's alias file makes it scan its totals (an id list), whose lengths the arrays of the file
+/// hold, as NCBI's opening of the name opens it again; held arrays are shared and read again from
+/// no file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_opened_alone_opens_its_index_file_again_only_for_its_scan() {
+    let idlist = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = temp_dir("names-alone-index");
+    for file in [
+        "g4.pin",
+        "g4.phr",
+        "g4.psq",
+        "g4.psd",
+        "g4.psi",
+        "g4_sqff.pal",
+        "sq_ff.txt",
+    ] {
+        std::fs::copy(idlist.join(file), dir.join(file)).unwrap();
+    }
+    let index = ncbi_dir(&dir).join("g4.pin");
+    file::refused_reads::watch(&index);
+    let name = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let mut openings = 0;
+    for (names, scans) in [(["g4", "g4"], false), (["g4", "g4_sqff"], true)] {
+        let list = names.map(name).join(" ");
+        let db = SeqDb::open(&list, SeqType::Protein).unwrap();
+        openings += 1;
+        assert_eq!(
+            file::refused_reads::openings(&index),
+            Some(openings),
+            "{list}: the list's opening"
+        );
+        if scans && !db.volumes()[0].index().holds_offsets() {
+            openings += 1;
+        }
+        db.read_name_records(list.as_bytes(), false).unwrap();
+        assert_eq!(db.name_records().len(), 2, "{list}");
+        assert_eq!(
+            file::refused_reads::openings(&index),
+            Some(openings),
+            "{list}: the records"
+        );
+    }
+}
+
 /// Opens a database as a search program would and prints what a program
 /// would report, for checks by hand against NCBI that need a property of the
 /// process (its current directory, `BLASTDB`, its limit of open files).
@@ -4116,15 +4422,89 @@ fn header_reads_go_through_256_slots_per_volume() {
         vol_oid,
         id: vol_oid,
     };
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // Another volume has its own slots.
-    assert!(db.read_header_record(at(1, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // OIDs 256 apart share a slot; the last read holds it.
-    assert!(db.read_header_record(at(0, 257)));
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(1, 1)));
-    assert!(db.read_header_record(at(0, 2)));
+    assert_eq!(db.read_header_record(at(0, 257)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(0, 2)), HeaderRead::Read);
+}
+
+// A load that NCBI may have made or not leaves its slot with what it held or with the load's record:
+// a read of either is open, with the other one named (none where the run's loads are not modelled),
+// a read of a third record is a sure read, and the slot is known after each.
+#[test]
+fn a_load_that_may_not_be_made_leaves_its_header_slot_open() {
+    let db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
+    let at = |vol_oid| SeqLocation {
+        volume: 0,
+        vol_oid,
+        id: vol_oid,
+    };
+    let after_load = |loaded, read, modelled| {
+        db.restart_header_reads();
+        assert_eq!(db.read_header_record(at(2)), HeaderRead::Read);
+        db.header_load_unsure(at(loaded), modelled);
+        let first = db.read_header_record(at(read));
+        assert_eq!(db.read_header_record(at(read)), HeaderRead::Cached);
+        first
+    };
+    assert_eq!(after_load(258, 2, true), HeaderRead::Unsure(Some(at(258))));
+    assert_eq!(after_load(258, 258, true), HeaderRead::Unsure(Some(at(2))));
+    assert_eq!(after_load(258, 2, false), HeaderRead::Unsure(None));
+    assert_eq!(after_load(258, 514, true), HeaderRead::Read);
+    // A load of the record that the slot holds changes nothing.
+    assert_eq!(after_load(2, 2, true), HeaderRead::Cached);
+    assert_eq!(after_load(2, 258, true), HeaderRead::Read);
+}
+
+// The loads that LOSAT does not model wait for the next read of a header record, which they come
+// before: until then the walk of their batch's reports leaves out those that no load reads.
+#[test]
+fn a_pending_load_opens_its_header_slot_unless_it_is_left_out() {
+    let db = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_big_p");
+    let db = SeqDb::open(db.to_str().unwrap(), SeqType::Protein).unwrap();
+    let read = |ordinal| db.read_header_record(db.location_of(ordinal).unwrap());
+    let pending = || {
+        let mut held = Vec::new();
+        db.narrow_header_loads(|loads| held.clone_from(loads));
+        held
+    };
+    // The next read of the sequence 2 after a batch that read it and 258, of one slot, with the
+    // loads of 2 and of the subject 3, whose lookup gives 258, pending, of which those of the
+    // subjects `kept` are left (all where the walk does not narrow them).
+    let by_lookup = HeaderLoad {
+        read: 258,
+        subject: 3,
+    };
+    let loads = [HeaderLoad::own(2), by_lookup];
+    let next = |kept: Option<&[u32]>| {
+        db.restart_header_reads();
+        assert!(pending().is_empty());
+        assert_eq!(read(2), HeaderRead::Read);
+        assert_eq!(read(258), HeaderRead::Read);
+        db.pend_header_loads(&loads);
+        assert_eq!(pending(), loads);
+        if let Some(kept) = kept {
+            db.narrow_header_loads(|loads| loads.retain(|load| kept.contains(&load.subject)));
+        }
+        let next = read(2);
+        assert!(pending().is_empty());
+        assert_eq!(read(2), HeaderRead::Cached);
+        next
+    };
+    assert_eq!(next(None), HeaderRead::Unsure(None));
+    assert_eq!(next(Some(&[2])), HeaderRead::Unsure(None));
+    // The load that reads 258 finds its record in the slot.
+    assert_eq!(next(Some(&[3])), HeaderRead::Read);
+    assert_eq!(next(Some(&[])), HeaderRead::Read);
+    // A run's start again forgets what is pending.
+    db.pend_header_loads(&[by_lookup]);
+    db.restart_header_reads();
+    assert!(pending().is_empty());
 }

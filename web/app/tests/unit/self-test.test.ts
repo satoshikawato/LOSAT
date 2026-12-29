@@ -15,7 +15,7 @@ import { smallExampleSearches } from '../../src/domain/small-examples';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 
 const MODES: readonly ProgramId[] = smallExampleSearches().map((search) => search.program);
@@ -90,6 +90,7 @@ function setup(options: { threads?: readonly number[]; unavailable?: string; loa
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -175,7 +176,7 @@ describe('the self-test', () => {
     );
     const { query, subject } = smallExampleSearches()[0]!;
     expect([engine.requests[0]!.query, engine.requests[0]!.subject].map((input) => decode(input!.bytes))).toEqual([query.text, subject.text]);
-    expect(engine.requests[0]!.subject!.records.length).toBeGreaterThan(1);
+    expect(engine.requests[0]!.subject!.records.count).toBeGreaterThan(1);
     expect(coordinator.isBusy()).toBe(false);
   });
 
@@ -300,7 +301,7 @@ describe('the self-test', () => {
     await selfTest.start();
     expect(selfTest.state.get().problem).toBeUndefined();
     expect(selfTest.state.get().summary).toBe(before.summary);
-    expect(problemSentence('in-use', true)).toContain('a search or a tool is running or waiting');
+    expect(problemSentence('in-use', { resultsHeld: true, candidatesHeld: false })).toContain('LOSAT is running or waiting for something else');
   });
 
   it('holds what is asked meanwhile in the queue until it ends, and ignores a second start', async () => {
@@ -458,13 +459,16 @@ describe('the self-test', () => {
   });
 
   it('names Start before a reload, and what a reload loses while runs hold results', () => {
-    expect(problemSentence('not-loaded', false)).toBe('The self-test could not be loaded. Press Start again. If that does not help, reload the page.');
-    expect(problemSentence('not-loaded', true)).toBe(
+    expect(problemSentence('not-loaded', { resultsHeld: false, candidatesHeld: false })).toBe('The self-test could not be loaded. Press Start again. If that does not help, reload the page.');
+    expect(problemSentence('not-loaded', { resultsHeld: true, candidatesHeld: false })).toBe(
       'The self-test could not be loaded. Press Start again. If that does not help, reload the page; the results of this session are then lost.',
     );
-    expect(problemSentence('in-use', true)).not.toMatch(/reload/i);
-    expect(adviceSentence(false, false)).toBe('In this browser, your own searches can fail too. Reload the page. After that, start the self-test again.');
-    expect(adviceSentence(true, true)).toBe(
+    expect(problemSentence('in-use', { resultsHeld: true, candidatesHeld: false })).not.toMatch(/reload/i);
+    // Candidates and their notes are lost by a reload too.
+    expect(problemSentence('not-loaded', { resultsHeld: false, candidatesHeld: true })).toContain('candidates');
+    expect(adviceSentence(true, { resultsHeld: true, candidatesHeld: true })).toContain('candidates');
+    expect(adviceSentence(false, { resultsHeld: false, candidatesHeld: false })).toBe('In this browser, your own searches can fail too. Reload the page. After that, start the self-test again.');
+    expect(adviceSentence(true, { resultsHeld: true, candidatesHeld: false })).toBe(
       'In this browser, the results of your own searches can differ from those of NCBI BLAST+ too. Reload the page; the results of this session are then lost. After that, start the self-test again.',
     );
   });

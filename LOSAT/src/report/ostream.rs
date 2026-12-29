@@ -3,7 +3,10 @@
 //! `cli/stdio_buffer.rs`), the stream that NCBI's formatter writes to (`NcbiOstream`) and the tie of
 //! standard error to standard output (`tie_standard_output`).
 
+use std::io::Write as _;
+
 use crate::cli::{NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
+use crate::report::left_out::{Journal, JournaledDevice, Journaling};
 use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
@@ -366,7 +369,7 @@ pub struct ReportStream(std::sync::Arc<std::sync::Mutex<Core>>);
 
 /// What `ReportStream` holds.
 struct Core {
-    device: Box<dyn std::io::Write + Send>,
+    device: JournaledDevice,
     /// The bytes inserted that NCBI's buffer holds (its count of them, `model`). After a failed
     /// write, what NCBI's buffer kept: nothing on standard output (C's `stdout` drops what its
     /// buffer held at a failed write), the bytes it held in the `-out` file's buffer (the C++ file
@@ -426,6 +429,16 @@ struct Core {
     /// write fault, or `Close`'s failed flush, after which NCBI's run goes on): a run that ends
     /// well or silently ends as a failed write (`end`).
     side_failed: bool,
+}
+
+// No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
+// search of all queries (`algorithm::blastp` `x_hand_over`), which writes the report from its start.
+/// A report stream before a report that may be written again (`ReportHandle::written_mark`).
+pub(crate) struct WrittenMark {
+    /// The stream's state, without its device and its posts' writer.
+    start: Core,
+    /// `badbit` of the `cerr` that takes NCBI's posts (`Core::cerr`).
+    cerr_bad: bool,
 }
 
 /// Where the object whose write failed started (`Core::undecided`): NCBI's buffer and the
@@ -716,6 +729,18 @@ fn fill_of(before: NcbiBuffer, written: usize) -> usize {
 }
 
 impl Core {
+    /// The stream's state (`WrittenMark`).
+    fn state(&self) -> Core {
+        Core {
+            device: JournaledDevice::new(Box::new(std::io::sink())),
+            diagnostics: None,
+            held: self.held.clone(),
+            failure: self.failure.clone(),
+            thrown_close: self.thrown_close.clone(),
+            ..*self
+        }
+    }
+
     /// One insertion (`NcbiBuffer::sputn`). One that NCBI's buffer takes without a write is held
     /// here; the others take `insert_slow`.
     #[inline]
@@ -1222,7 +1247,7 @@ impl Core {
             held,
             ..
         } = self;
-        match write_written(&mut **device, landed, held, insertion, written, false)
+        match write_written(device, landed, held, insertion, written, false)
             .and_then(|()| device.flush())
         {
             Ok(()) => Ok(()),
@@ -1240,9 +1265,9 @@ impl Core {
             ..
         } = self;
         let result = if gathered {
-            write_device_gathered(&mut **device, landed, held, extra)
+            write_device_gathered(device, landed, held, extra)
         } else {
-            write_device2(&mut **device, landed, held, extra)
+            write_device2(device, landed, held, extra)
         }
         .and_then(|()| device.flush());
         match result {
@@ -1398,9 +1423,9 @@ impl Core {
             let fits = after.held() == self.held.len() + bytes.len();
             let written = if fits {
                 self.held.extend_from_slice(bytes);
-                write_device2(&mut *self.device, &mut landed, &self.held, &[])
+                write_device2(&mut self.device, &mut landed, &self.held, &[])
             } else {
-                write_device_gathered(&mut *self.device, &mut landed, &self.held, bytes)
+                write_device_gathered(&mut self.device, &mut landed, &self.held, bytes)
             }
             .and_then(|()| self.device.flush())
             .is_ok();
@@ -1419,7 +1444,7 @@ impl Core {
             .into_iter()
             .filter(|part| !part.is_empty())
             .all(|part| {
-                write_device(&mut *self.device, &mut landed, part)
+                write_device(&mut self.device, &mut landed, part)
                     .and_then(|()| self.device.flush())
                     .is_ok()
             })
@@ -1875,7 +1900,7 @@ impl ReportStream {
         };
         let room = buffer.map_or(0, |buffer| buffer.room());
         ReportStream(std::sync::Arc::new(std::sync::Mutex::new(Core {
-            device,
+            device: JournaledDevice::new(device),
             held,
             buffer,
             room,
@@ -2119,7 +2144,7 @@ impl ReportStream {
     /// its diagnostics fail): it takes no later post, and no post flushes the stream any more.
     pub(crate) fn note_cerr_failed(&self) {
         if let Some((_, cerr)) = &lock(&self.0).diagnostics {
-            cerr.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            cerr.bad.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -2221,6 +2246,69 @@ impl ReportStream {
         let mut core = lock(&self.0);
         let _ = core.sync();
         core.bad
+    }
+}
+
+impl ReportHandle {
+    /// The stream before a report that may be written again (`restart`): what its device, and the
+    /// `cerr` of its posts, do from here on is journaled, until `end_mark`.
+    pub(crate) fn written_mark(&self) -> WrittenMark {
+        let mut core = lock(&self.0);
+        core.device.journal = Some(Journal::default());
+        WrittenMark {
+            start: core.state(),
+            cerr_bad: core.cerr().mark(),
+        }
+    }
+
+    /// Whether the posts go to the process's standard error, as the run's other messages do
+    /// (`CliStderr`): its journal (`written_mark`) has both.
+    pub(crate) fn posts_to_process(&self) -> bool {
+        lock(&self.0).diagnostics.is_none()
+    }
+
+    /// The report is written again from `mark` (the last `written_mark`): the stream is as it was
+    /// there. The writes and the posts made since are made again without the device and `cerr`,
+    /// and end as they did (`left_out::Journal`); where they are others, they fail
+    /// (`left_out::DIFFERS`), and the stream writes nothing after them. What the stream holds goes
+    /// to the device first: it stays where the report written again ends before it. The journal
+    /// has a failure of that write.
+    pub(crate) fn restart(&self, mark: WrittenMark) {
+        let mut core = lock(&self.0);
+        if !core.bad {
+            let held = std::mem::take(&mut core.held);
+            let _ = core.device.write_all(&held);
+        }
+        let mut start = mark.start;
+        std::mem::swap(&mut start.device, &mut core.device);
+        std::mem::swap(&mut start.diagnostics, &mut core.diagnostics);
+        *core = start;
+        if let Some(journal) = &mut core.device.journal {
+            journal.restart();
+        }
+        core.cerr().restart(mark.cerr_bad);
+    }
+
+    /// The end of the report since the mark: the writes from here on are the device's again. Returns
+    /// what was not made again (`Journal::left`); the device took the first of the bytes held
+    /// before.
+    pub(crate) fn end_mark(&self) -> std::io::Result<u64> {
+        let mut core = lock(&self.0);
+        let posts = core.cerr().end_mark();
+        let mut journal = core.device.journal.take().unwrap_or_default();
+        let ended = journal
+            .take(&core.held)
+            .and_then(|taken| Ok((taken, journal.left()?)));
+        match ended {
+            Ok((taken, _)) => drop(core.held.drain(..taken)),
+            Err(_) => {
+                // The stream takes nothing more, and the run's end is this error.
+                core.bad = true;
+                core.failure = None;
+            }
+        }
+        core.update_room();
+        Ok(ended?.1 + posts?)
     }
 }
 
@@ -2984,6 +3072,28 @@ pub struct CutBuffer {
     write_ends: Option<WriteEnds>,
 }
 
+/// A place between two writes of a buffer of `CutBuffer::of_writes` without cuts
+/// (`CutBuffer::mark`): how many bytes it holds there, and how many bytes of the ends of its
+/// writes (`WriteEnds::deltas`). The default is the buffer's start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WriteMark {
+    bytes: usize,
+    ends: usize,
+}
+
+impl WriteMark {
+    /// The bytes that the buffer holds at the mark (tests of the posts of a pool's pieces; the
+    /// cfg is the one of `x_tab_par`'s tests, its one user).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn bytes(self) -> usize {
+        self.bytes
+    }
+}
+
 /// The ends of a buffer's writes in increasing order, each as its distance from the one before
 /// (the first from 0) in LEB128, 7 bits a byte: one byte for a write of fewer than 128 bytes,
 /// where a cut of `Cuts` takes 16, so that the many small writes of a pool's formatted rows (a
@@ -3109,19 +3219,23 @@ impl CutBuffer {
     /// `Cut::Insertion`, as each write into the report's stream is one insertion there
     /// (`ReportStream`'s `Write`). A part of the report that the serial writer's own functions
     /// format away from the stream (on a pool's thread) is then written (`write_to`,
-    /// `query_warnings::write_marked`) in the insertions those functions make when they write into
-    /// the stream, so that the stream's buffer writes where the serial writer's does. `insertion`,
-    /// `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a `CutBuffer::default()`
-    /// instead adds its writes to the insertion that the next cut ends (writers that cut their
-    /// insertions themselves). The ends of the writes are kept apart from `cuts`, in one byte for
-    /// most writes (`WriteEnds`), and join them in `into_parts` and `write_to`.
-    pub fn of_writes(capacity: usize) -> Self {
+    /// `write_between`, `query_warnings::write_marked`) in the insertions those functions make when
+    /// they write into the stream, so that the stream's buffer writes where the serial writer's
+    /// does. `insertion`, `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a
+    /// `CutBuffer::default()` instead adds its writes to the insertion that the next cut ends
+    /// (writers that cut their insertions themselves). The ends of the writes are kept apart from
+    /// `cuts`, in one byte for most writes (`WriteEnds`), and join them in `into_parts` and
+    /// `write_to`. `ends` reserves the bytes of the writes' ends, a byte for each write of fewer
+    /// than 128 bytes (for rows whose fields and delimiters are written one by one, as many as
+    /// their writes: 29 a row of the default tabular fields, `DEFAULT_ROW_WRITES` of
+    /// `report/outfmt6.rs`; two bytes a row for rows written whole); both reservations grow as any
+    /// `Vec`.
+    pub fn of_writes(capacity: usize, ends: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
             cuts: Cuts::default(),
             write_ends: Some(WriteEnds {
-                // About four bytes a write (a tabular row's fields and delimiters).
-                deltas: Vec::with_capacity(capacity / 4),
+                deltas: Vec::with_capacity(ends),
                 ..WriteEnds::default()
             }),
         }
@@ -3192,6 +3306,66 @@ impl CutBuffer {
         self.cuts.cuts.clear();
         self.cuts.objects = None;
         result
+    }
+
+    /// Where the buffer is now (`WriteMark`): its bytes and the ends of its writes so far, in a
+    /// buffer of `of_writes` without cuts each of whose bytes came in a write (`Write::write_all`;
+    /// the pieces of a pool's tabular report, `x_tab_par`), so that its last write ends here. A
+    /// writer of such a buffer keeps its flushes and the acts between its writes apart, each at
+    /// its mark (`x_tab_par::PieceLines::posts`), and writes the bytes between two marks with
+    /// `write_between`.
+    pub fn mark(&self) -> WriteMark {
+        debug_assert!(
+            self.cuts.cuts.is_empty() && self.cuts.objects.is_none(),
+            "a buffer of marks has no cuts"
+        );
+        let ends = self.write_ends.as_ref();
+        debug_assert!(
+            ends.is_some_and(|ends| ends.last == self.bytes.len()),
+            "a mark is at the end of a write of a buffer of `of_writes`"
+        );
+        WriteMark {
+            bytes: self.bytes.len(),
+            ends: ends.map_or(0, |ends| ends.deltas.len()),
+        }
+    }
+
+    /// Writes the bytes from mark `from` to mark `to` (`mark`; `from` first) to `writer` as NCBI
+    /// inserts them: each write between them one insertion (`ReportWrite::insert_write_ends`, as
+    /// `write_to` writes a buffer without cuts, whose writes these are in order), nothing between
+    /// equal marks. The ends of the writes after a mark are counted from it (the deltas from the
+    /// end of the write before), so the bytes from `from` take them as they are.
+    pub fn write_between(
+        &self,
+        writer: &mut dyn ReportWrite,
+        from: WriteMark,
+        to: WriteMark,
+    ) -> std::io::Result<()> {
+        if to.bytes == from.bytes {
+            return Ok(());
+        }
+        let deltas = self
+            .write_ends
+            .as_ref()
+            .map_or(&[][..], |ends| &ends.deltas[from.ends..to.ends]);
+        writer.insert_write_ends(&self.bytes[from.bytes..to.bytes], deltas)
+    }
+
+    /// The bytes of the buffer's blocks, by their capacities: its bytes, its cuts (without the
+    /// writes recorded for objects) and the ends of its writes (tests of the memory of a pool's
+    /// pieces; the cfg is the one of `x_tab_par`'s tests, its one user).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.bytes.capacity()
+            + self.cuts.cuts.capacity() * std::mem::size_of::<(usize, Cut)>()
+            + self
+                .write_ends
+                .as_ref()
+                .map_or(0, |ends| ends.deltas.capacity())
     }
 }
 
@@ -4376,7 +4550,7 @@ pub(crate) fn emit_strategy_posts(
 /// (`CBlastFormat` sets the mask of the `-out` stream only), and `cerr`'s tie, by which a post
 /// makes `cout` write what it holds first.
 pub struct StrategyStream {
-    device: Box<dyn std::io::Write + Send>,
+    device: JournaledDevice,
     bad: bool,
     program: &'static str,
     /// NCBI's buffer of the stream, which every request's `Close` flushes (standard output's is
@@ -4385,6 +4559,9 @@ pub struct StrategyStream {
     /// The stream is `cout`, to which `cerr` is tied.
     tied: bool,
 }
+
+/// `StrategyStream::mark`: whether the stream was bad, and its buffer.
+pub(crate) struct StrategyStreamMark(bool, NcbiBuffer);
 
 impl StrategyStream {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:781-797
@@ -4395,7 +4572,7 @@ impl StrategyStream {
         program: &'static str,
     ) -> Self {
         Self {
-            device,
+            device: JournaledDevice::new(device),
             bad: false,
             program,
             buffer: NcbiBuffer::new(stdio),
@@ -4409,7 +4586,7 @@ impl StrategyStream {
     /// output (`-out`): `cout` of the process (`standard_output_device`), apart from the report.
     pub(crate) fn cout(program: &'static str) -> Self {
         Self {
-            device: standard_output_device(),
+            device: JournaledDevice::new(standard_output_device()),
             bad: false,
             program,
             buffer: NcbiBuffer::new(NcbiStdio::cout()),
@@ -4423,6 +4600,26 @@ impl StrategyStream {
         self.bad
     }
 
+    /// The stream before requests that may be made again (`restart`; `ReportHandle::written_mark`).
+    pub(crate) fn mark(&mut self) -> StrategyStreamMark {
+        self.device.journal = Some(Journal::default());
+        StrategyStreamMark(self.bad, self.buffer)
+    }
+
+    /// The requests are made again from `mark` (`ReportHandle::restart`): the last ones may come
+    /// after the search (`strategy::end_run`).
+    pub(crate) fn restart(&mut self, mark: StrategyStreamMark) {
+        StrategyStreamMark(self.bad, self.buffer) = mark;
+        if let Some(journal) = &mut self.device.journal {
+            journal.restart();
+        }
+    }
+
+    /// The requests since the mark are not made again.
+    pub(crate) fn end_mark(&mut self) {
+        self.device.journal = None;
+    }
+
     /// `cerr`'s tie before a post (`tied`): `cout` writes what it holds (`held`). A failed write
     /// makes the stream bad without an exception (no mask), and its next piece is a write fault; a
     /// failed write of standard output leaves nothing held (`Core::thrown`'s note, line RG T6 D3).
@@ -4431,7 +4628,7 @@ impl StrategyStream {
             return;
         }
         let mut landed = 0u64;
-        if write_device(&mut *self.device, &mut landed, held)
+        if write_device(&mut self.device, &mut landed, held)
             .and_then(|()| self.device.flush())
             .is_err()
         {
@@ -4508,7 +4705,7 @@ impl StrategyStream {
         // `Close`'s flush: the buffer holds nothing after it.
         self.buffer.flush();
         if !held.is_empty() && !self.bad {
-            let flushed = write_device(&mut *self.device, &mut landed, &held)
+            let flushed = write_device(&mut self.device, &mut landed, &held)
                 .and_then(|()| self.device.flush());
             if flushed.is_err() {
                 self.bad = true;
@@ -4578,7 +4775,7 @@ impl StrategyStream {
         // (none for Linux's file buffer; standard output's keeps what passes its last block), or,
         // macOS's file buffer after a flush, a block of what it held, keeping the rest and the
         // piece (`NcbiBuffer::written`).
-        let failed = write_written(&mut *self.device, landed, held, chunk, written, false)
+        let failed = write_written(&mut self.device, landed, held, chunk, written, false)
             .and_then(|()| self.device.flush())
             .is_err();
         if failed {
@@ -4645,7 +4842,7 @@ impl StrategyStream {
         self.buffer.flush();
         if !self.bad
             && !held.is_empty()
-            && write_device(&mut *self.device, &mut landed, &held)
+            && write_device(&mut self.device, &mut landed, &held)
                 .and_then(|()| self.device.flush())
                 .is_err()
         {
@@ -4709,6 +4906,14 @@ impl CoutStrategy {
         match &self.object {
             CoutObject::Own(stream) => stream.failed(),
             CoutObject::Unattached | CoutObject::Report(_) => false,
+        }
+    }
+
+    /// `cout` of its own.
+    pub(crate) fn stream(&mut self) -> Option<&mut StrategyStream> {
+        match &mut self.object {
+            CoutObject::Own(stream) => Some(stream),
+            CoutObject::Unattached | CoutObject::Report(_) => None,
         }
     }
 
@@ -4967,29 +5172,61 @@ pub fn before_read(from_cin: bool) -> std::io::Result<bool> {
 /// writes its report; line WQA's D11 round 2, 2026-11-20); the run notes it, and a run that ends
 /// without an error then ends as a failed write, exit status 6 where NCBI's is 0
 /// (`ncbi_environment::note_log_write_failed`; line RG's RGCUT-1, line RG-T item W2i).
-pub(crate) struct Cerr(std::sync::atomic::AtomicBool);
+pub(crate) struct Cerr {
+    bad: std::sync::atomic::AtomicBool,
+    /// Its writes since `ReportHandle::written_mark`.
+    journal: std::sync::Mutex<Option<Journal>>,
+}
 
 /// The command line's `cerr`: the process's standard error.
 static PROCESS_CERR: Cerr = Cerr::new();
 
 impl Cerr {
     const fn new() -> Self {
-        Cerr(std::sync::atomic::AtomicBool::new(false))
+        Cerr {
+            bad: std::sync::atomic::AtomicBool::new(false),
+            journal: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// `ReportHandle::written_mark`: whether a write failed before.
+    fn mark(&self) -> bool {
+        *lock(&self.journal) = Some(Journal::default());
+        self.failed()
+    }
+
+    /// `ReportHandle::restart`: `bad`, what `mark` gave.
+    fn restart(&self, bad: bool) {
+        self.bad.store(bad, std::sync::atomic::Ordering::Relaxed);
+        if let Some(journal) = &mut *lock(&self.journal) {
+            journal.restart();
+        }
+    }
+
+    /// `ReportHandle::end_mark`.
+    fn end_mark(&self) -> std::io::Result<u64> {
+        (lock(&self.journal).take()).map_or(Ok(0), |journal| journal.left())
+    }
+
+    /// Writes `text` to `device`.
+    fn write_whole(&self, device: &mut dyn std::io::Write, text: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut journal = lock(&self.journal);
+        let journal = journal.as_mut();
+        let mut device = Journaling { device, journal };
+        device.write_all(text)?;
+        device.flush()
     }
 
     /// Whether a write failed (`badbit`).
     fn failed(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.bad.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Writes `text` to `device`; a failed write makes the stream bad.
     fn write(&self, device: &mut dyn std::io::Write, text: &[u8]) {
-        if device
-            .write_all(text)
-            .and_then(|()| device.flush())
-            .is_err()
-        {
-            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        if self.write_whole(device, text).is_err() {
+            self.bad.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -4998,13 +5235,7 @@ impl Cerr {
     /// (`ncbi_environment::note_log_write_failed`; line RG-T item W2i).
     fn write_process(&self, text: &[u8]) {
         if crate::blastinput::ncbi_environment::terminal_stderr().is_some() {
-            use std::io::Write;
-            let mut stderr = std::io::stderr();
-            if stderr
-                .write_all(text)
-                .and_then(|()| stderr.flush())
-                .is_err()
-            {
+            if self.write_whole(&mut std::io::stderr(), text).is_err() {
                 crate::blastinput::ncbi_environment::note_log_write_failed();
             }
             return;
@@ -5035,9 +5266,10 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
 
 /// No NCBI counterpart: a text of LOSAT's own on standard error, which NCBI does not write: its
 /// diagnostics (the variables of `utils::xdiag`, `LOSAT_TIMING`, `LOSAT_DIAGNOSTICS`,
-/// `LOSAT_WASI_THREADS_DEBUG`, a `verbose` path), the notice of a diagnostic variable that the
-/// build ignores and `--install-shims`'s usage and error (`cli::main_entry`), written on
-/// the process's standard error with one `write_all`, which `std::io::Stderr` makes under one lock
+/// `LOSAT_WASI_THREADS_DEBUG`, a `verbose` path), the notices of a diagnostic variable that the
+/// build ignores and of a `LOSAT_BLASTX_WORKER_LOG` that cannot be written, and
+/// `--install-shims`'s usage and error (`cli::main_entry`), written on the process's standard
+/// error with one `write_all`, which `std::io::Stderr` makes under one lock
 /// of standard error, so that no other thread's line comes inside it; the device is the one
 /// `eprintln!` wrote to (the `-logfile` file where it replaced standard error, nowhere on
 /// wasm32-unknown-unknown, where the standard library's standard error takes and drops every

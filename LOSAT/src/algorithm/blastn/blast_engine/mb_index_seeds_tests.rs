@@ -165,3 +165,205 @@ fn a_hard_chunk_finds_its_seeds() {
         }][..]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+/// The refusal of the first sequence is kept whatever the order of the threads, and where a negative
+/// length stopped the scan of the database only one of a sequence before that place counts; a
+/// refused volume comes before its sequences.
+#[test]
+fn a_refusal_of_a_sequence_after_the_scans_stop_does_not_count() {
+    let noted = |order: &[(u32, usize, &str)], stopped_at: Option<u32>| {
+        let mut refusals = Refusals::default();
+        for &(ordinal, at, what) in order {
+            refusals.note_sequence(ordinal, at, what.to_string());
+        }
+        refusals.stopped_at = stopped_at;
+        refusals
+    };
+    let orders = [
+        [(70, 1, "c"), (7, 0, "b"), (7, 0, "a")],
+        [(7, 0, "a"), (70, 1, "c"), (7, 0, "b")],
+    ];
+    for order in &orders {
+        for (end, first) in [
+            (None, Some("a")),
+            (Some(6), None),
+            (Some(7), None),
+            (Some(8), Some("a")),
+        ] {
+            let refusals = noted(order, end);
+            assert_eq!(refusals.first(None).as_deref(), first, "stopped at {end:?}");
+        }
+    }
+    for (volume, first) in [(0, "volume"), (1, "volume"), (2, "c")] {
+        let volume = Some((volume, "volume".to_string()));
+        let refusals = noted(&[(70, 1, "c")], None);
+        assert_eq!(refusals.first(volume.clone()).as_deref(), Some(first));
+        let refusals = noted(&[(70, 1, "c")], Some(70));
+        assert_eq!(refusals.first(volume).as_deref(), Some("volume"));
+    }
+}
+
+/// An index of `volumes` (path and number of sequences), each with an index.
+fn loaded(old_style: bool, volumes: &[(&std::path::Path, u32)]) -> LoadedIndex {
+    let mut start_oid = 0;
+    let volumes = volumes
+        .iter()
+        .map(|&(path, n_oids)| {
+            let volume = crate::dbindex::search::IndexedVolume {
+                path: crate::utils::os_bytes::path_bytes(path).into_owned(),
+                start_oid,
+                n_oids,
+                has_index: true,
+            };
+            start_oid += n_oids;
+            volume
+        })
+        .collect();
+    LoadedIndex::new(old_style, volumes)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:413-433
+/// The search of a new-style index ends before the first sequence of the volume whose load throws
+/// (volume 1: version 7, a header's Nmer length word of 16), and no later volume is read (volume
+/// 2: no file).
+#[test]
+fn a_new_style_volume_that_does_not_load_ends_the_search_at_its_first_sequence() {
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let letters = crate::dbindex::test_letters(300, 7);
+    let fasta = format!(
+        ">s1\n{letters}\n>s2\n{}\n",
+        crate::dbindex::test_letters(120, 11)
+    );
+    let (_dir, good) = crate::dbindex::test_volume("nidx", &fasta, &options);
+    let bad = good.with_file_name("bad.idx");
+    let missing = good.with_file_name("missing.idx");
+    let query: Vec<u8> = letters
+        .bytes()
+        .map(|letter| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8)
+        .collect();
+    let contexts = [QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: query.len(),
+        masks: Vec::new(),
+    }];
+    let search_options = SearchOptions {
+        word_size: 28,
+        two_hits: 0,
+    };
+    for (at, word, what) in [
+        (0, 7u32, b"wrong index version".as_slice()),
+        (16, 16, b"index header validation failed"),
+    ] {
+        let mut bytes = std::fs::read(&good).unwrap();
+        bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        std::fs::write(&bad, bytes).unwrap();
+        let index = loaded(false, &[(&good, 2), (&bad, 2), (&missing, 2)]);
+        let mut seeds = IndexSeeds::new(
+            &index,
+            OidMap::unrestricted(),
+            &query,
+            &contexts,
+            &[true],
+            search_options,
+            None,
+            index.next_search(),
+            6,
+        );
+        assert_eq!(seeds.end(), u32::MAX);
+        seeds.search_volumes(&SearchPool::x_serial());
+        assert_eq!(seeds.end(), 2);
+        let thrown = seeds.failure().expect("volume 1 does not load");
+        assert!(thrown.get_msg().starts_with(what));
+        assert!(seeds.has_seeds(0));
+        assert!((2..6).all(|ordinal| !seeds.has_seeds(ordinal)));
+        assert!(seeds.check("BLASTN").is_ok());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1059-1065
+/// A later search of an old-style index of fewer sequences than the database throws at the first
+/// sequence past the index; a first one, one of a whole index and one of a new-style index do not.
+#[test]
+fn a_later_search_of_a_short_old_style_index_throws_past_its_sequences() {
+    let path = std::path::Path::new("o.00.idx");
+    let end = |old_style: bool, sequences: u32, search: u32, num_seqs: u32| {
+        let index = loaded(old_style, &[(path, sequences)]);
+        null_results(&index, OidMap::unrestricted(), search, num_seqs).map(|(end, _)| end)
+    };
+    assert_eq!(end(true, 3, 2, 6), Some(3));
+    assert_eq!(end(true, 3, u32::MAX, 6), Some(3));
+    for (old_style, sequences, search) in [(true, 3, 0), (true, 3, 1), (true, 6, 2), (false, 3, 2)]
+    {
+        assert_eq!(end(old_style, sequences, search, 6), None);
+    }
+    let index = loaded(true, &[(path, 3)]);
+    assert_eq!([index.next_search(), index.next_search()], [1, 2]);
+}
+
+/// LOSAT refuses a new-style volume that ends inside its sections where the search reaches it, before
+/// the exception of a later volume (version 7); a search with no sequence of the volume does not
+/// read it.
+#[test]
+fn a_new_style_volume_that_losat_does_not_read_is_refused_where_the_search_reaches_it() {
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let letters = crate::dbindex::test_letters(300, 7);
+    let fasta = format!(">s1\n{letters}\n>s2\n{letters}\n");
+    let (_dir, good) = crate::dbindex::test_volume("nrefused", &fasta, &options);
+    let [cut, bad] = ["cut.idx", "bad.idx"].map(|name| good.with_file_name(name));
+    let mut bytes = std::fs::read(&good).unwrap();
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    bytes[..4].copy_from_slice(&7u32.to_le_bytes());
+    std::fs::write(&bad, bytes).unwrap();
+    let index = loaded(false, &[(&cut, 2), (&bad, 2)]);
+    let query: Vec<u8> = letters
+        .bytes()
+        .map(|letter| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8)
+        .collect();
+    let contexts = [QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: query.len(),
+        masks: Vec::new(),
+    }];
+    let search_options = SearchOptions {
+        word_size: 28,
+        two_hits: 0,
+    };
+    let second_volume = crate::seqdb::filter::OidFilter::new(vec![0b1100], 4);
+    for (oids, num_seqs, end) in [
+        (OidMap::unrestricted(), 4, 2),
+        (OidMap::restricted(&second_volume), 2, 0),
+    ] {
+        let mut seeds = IndexSeeds::new(
+            &index,
+            oids,
+            &query,
+            &contexts,
+            &[true],
+            search_options,
+            None,
+            index.next_search(),
+            num_seqs,
+        );
+        seeds.search_volumes(&SearchPool::x_serial());
+        assert_eq!(seeds.end(), end);
+        assert!((0..num_seqs).all(|ordinal| !seeds.has_seeds(ordinal)));
+        let refusal = seeds.check("BLASTN").err().map(|error| error.to_string());
+        assert_eq!(refusal.is_some(), end == 2, "{refusal:?}");
+        if let Some(refusal) = refusal {
+            assert!(
+                refusal.contains(&format!(
+                    "a MegaBLAST index volume that LOSAT does not read ({}: ",
+                    cut.display()
+                )),
+                "{refusal}"
+            );
+        }
+    }
+}

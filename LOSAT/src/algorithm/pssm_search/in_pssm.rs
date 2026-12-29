@@ -226,6 +226,16 @@ pub(crate) fn read_in_pssm(
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<(PsiSearch, InPssmFile)> {
     let bytes = read_input_argument("in_pssm", path)?;
+    read_in_pssm_bytes(&bytes, path, reader, diagnostics)
+}
+
+/// [`read_in_pssm`] of the file's bytes; `path` names the file in the messages.
+pub(super) fn read_in_pssm_bytes(
+    bytes: &[u8],
+    path: &Path,
+    reader: PssmReader<'_>,
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<(PsiSearch, InPssmFile)> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-263 (the clauses of
     // `CATCH_ALL` that an error of the reader other than its `CSerialException` reaches)
     // NCBI's reader posts its messages as it reads (`Post`), before its error when it stops. Its
@@ -250,7 +260,7 @@ pub(crate) fn read_in_pssm(
     // LOSAT's reader and the object manager's step keep the values they are in on the heap, so
     // every depth is read, and the output is NCBI's with a stack large enough
     // (PD-LOSAT-NCBI-DEFECTS exception 15).
-    let read = match guess_format(&bytes) {
+    let read = match guess_format(bytes) {
         PssmFileFormat::TextAsn { start } => {
             crate::blastinput::pssm_text::read_pssm(&bytes[start..])
         }
@@ -830,13 +840,13 @@ pub(crate) fn psi_search_and_object_of(
     // frequency ratios only) and psiblast's ASCII PSSM file reads them. Letters in a nucleotide
     // coding are NCBI's set-up error first (`query_error`, above); this refusal stays for
     // psiblast's ASCII PSSM of them (NCBI writes part of it, then ends with `Unknown conversion.`,
-    // status 255: LOSAT refuses the file before any output, line WQA D48 review r4), for empty
-    // letters or a `length` of 0 (NCBI converts nothing and goes on), and for psiblast's ASCII
-    // PSSM of a coding that NCBI's query source does not convert at all (`SeqData::Other`, whose
-    // query NCBI's set-up stops, `query_error`), but ncbi8aa: the ASCII PSSM converts its codes
-    // (`SeqData::ncbi8aa`; NCBI BLAST+ 2.17.0, line WQA D48 probe I-D48w6b1 `wa.8aa`: the file,
-    // then the set-up's error) where ncbi8na, ncbipna and ncbipaa end in NCBI's own error and gap
-    // reads past NCBI's table (no ASCII PSSM of theirs).
+    // status 255: LOSAT refuses the file after the prolog, before it writes any of it, line WQA D48
+    // review r4), for empty letters or a `length` of 0 (NCBI converts nothing and goes on), and for
+    // psiblast's ASCII PSSM of a coding that NCBI's query source does not convert at all
+    // (`SeqData::Other`, whose query NCBI's set-up stops, `query_error`), but ncbi8aa: the ASCII
+    // PSSM converts its codes (`SeqData::ncbi8aa`; NCBI BLAST+ 2.17.0, line WQA D48 probe
+    // I-D48w6b1 `wa.8aa`: the file, then the set-up's error) where ncbi8na, ncbipna and ncbipaa end
+    // in NCBI's own error and gap reads past NCBI's table (no ASCII PSSM of theirs).
     if let Some(
         data
         @ (SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_)),

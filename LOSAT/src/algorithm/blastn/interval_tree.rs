@@ -201,14 +201,15 @@ struct XCellEntry {
 // they do not change any value NCBI computes. Past a limit the index is dropped and the
 // tree walk answers.
 /// Grid cells at most (the per-cell heads take four bytes each).
-const X_MAX_CELLS: usize = 1 << 16;
+pub(crate) const X_MAX_CELLS: usize = 1 << 16;
 /// An HSP whose box overlaps more cells than this is kept in `overflow`.
 const X_MAX_CELLS_PER_HSP: usize = 1024;
 /// With more HSPs than this in `overflow` the index is abandoned.
 const X_MAX_OVERFLOW: usize = 512;
 
 // No NCBI counterpart: grid cells per HSP of a tree made for a known number of HSPs and the most
-// cells such a tree gets (`x_grid_cells`); time and memory of the grid index only.
+// cells such a tree gets (`x_grid_cells`; `x_group_grid_cells` has `X_MAX_CELLS`); time and
+// memory of the grid index only.
 const X_GRID_CELLS_PER_HSP: usize = 64;
 const X_GRID_MAX_CELLS_FOR_HSPS: usize = 1 << 12;
 const _: () = assert!(X_GRID_MAX_CELLS_FOR_HSPS <= X_MAX_CELLS);
@@ -217,14 +218,27 @@ const _: () = assert!(X_GRID_MAX_CELLS_FOR_HSPS <= X_MAX_CELLS);
 /// No NCBI counterpart: the grid limit (`BlastIntervalTree::reset_with_bounds_cells`) of a tree
 /// that holds at most one HSP per initial HSP, as the tree NCBI makes for each subject (BLASTX) or
 /// unit (TBLASTN) does: `X_GRID_CELLS_PER_HSP` cells per initial HSP, at most
-/// `X_GRID_MAX_CELLS_FOR_HSPS` (four bytes per cell, zeroed on the first HSP). Such a tree is made
-/// and dropped by each thread for each subject or unit; a grid of up to 256 KiB each time set how
-/// far each thread's glibc arena grew. The count only sizes the grid: a smaller grid lists more
-/// leaves per cell and answers the same, whatever the tree holds.
+/// `X_GRID_MAX_CELLS_FOR_HSPS` (four bytes per cell, zeroed on the first HSP). TBLASTN makes and
+/// drops such a tree for each unit, and BLASTX keeps one per worker (`blastx::preliminary::XGapped`);
+/// a grid of up to 256 KiB each time set how far each thread's glibc arena grew. The count only
+/// sizes the grid: a smaller grid lists more leaves per cell and answers the same, whatever the
+/// tree holds.
 pub(crate) fn x_grid_cells(initial_hsps: usize) -> usize {
-    initial_hsps
-        .saturating_mul(X_GRID_CELLS_PER_HSP)
-        .clamp(X_GRID_CELLS_PER_HSP, X_GRID_MAX_CELLS_FOR_HSPS)
+    x_group_grid_cells(initial_hsps).min(X_GRID_MAX_CELLS_FOR_HSPS)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
+/// No NCBI counterpart: the grid limit (`BlastIntervalTree::reset_with_bounds_cells`) of the tree
+/// of a blastn query group task (LOSAT_X_QGROUPPAR), which has the ranges of the tree it
+/// stands in for and holds at most one HSP per hit of its query: `X_GRID_CELLS_PER_HSP` cells per
+/// hit, at most `X_MAX_CELLS`, the batch tree's limit. A task whose hits need at least the cells of
+/// the batch tree's grid gets that grid (so from `X_MAX_CELLS / X_GRID_CELLS_PER_HSP` hits on,
+/// whatever the ranges); a task with fewer hits gets a coarser grid of at most that many cells per
+/// hit, whose cells list no more leaves than the tree's HSPs, and zeroes that grid, not the batch
+/// tree's. The count only sizes the grid: the grid answers the same, whatever its size.
+pub(crate) fn x_group_grid_cells(hits: usize) -> usize {
+    hits.saturating_mul(X_GRID_CELLS_PER_HSP)
+        .clamp(X_GRID_CELLS_PER_HSP, X_MAX_CELLS)
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:440-443,452-461

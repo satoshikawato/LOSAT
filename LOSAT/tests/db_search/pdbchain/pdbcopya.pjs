@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pdbcopya",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pdbcopya",
+  "number-of-letters": 510,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-28T13:36:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50034,
+  "bytes-to-cache": 625,
+  "files": [
+    "pdbcopya.pdb",
+    "pdbcopya.phr",
+    "pdbcopya.pin",
+    "pdbcopya.pog",
+    "pdbcopya.pos",
+    "pdbcopya.pot",
+    "pdbcopya.psq",
+    "pdbcopya.ptf",
+    "pdbcopya.pto"
+  ]
+}

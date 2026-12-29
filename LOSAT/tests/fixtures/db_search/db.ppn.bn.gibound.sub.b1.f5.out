@@ -6,7 +6,7 @@
   <BlastOutput_reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</BlastOutput_reference>
   <BlastOutput_db></BlastOutput_db>
   <BlastOutput_query-ID>KCW99999.1</BlastOutput_query-ID>
-  <BlastOutput_query-def>ppn gititle 1</BlastOutput_query-def>
+  <BlastOutput_query-def>ppn gibound 1</BlastOutput_query-def>
   <BlastOutput_query-len>270</BlastOutput_query-len>
   <BlastOutput_param>
     <Parameters>
@@ -22,13 +22,13 @@
 <Iteration>
   <Iteration_iter-num>1</Iteration_iter-num>
   <Iteration_query-ID>KCW99999.1</Iteration_query-ID>
-  <Iteration_query-def>ppn gititle 1</Iteration_query-def>
+  <Iteration_query-def>ppn gibound 1</Iteration_query-def>
   <Iteration_query-len>270</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>s</Hit_id>
-  <Hit_def>ppn gititle s</Hit_def>
+  <Hit_def>ppn gibound s</Hit_def>
   <Hit_accession>s</Hit_accession>
   <Hit_len>450</Hit_len>
   <Hit_hsps>
@@ -75,7 +75,7 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>s</Hit_id>
-  <Hit_def>ppn gititle s</Hit_def>
+  <Hit_def>ppn gibound s</Hit_def>
   <Hit_accession>s</Hit_accession>
   <Hit_len>450</Hit_len>
   <Hit_hsps>
@@ -116,13 +116,13 @@
 <Iteration>
   <Iteration_iter-num>3</Iteration_iter-num>
   <Iteration_query-ID>m</Iteration_query-ID>
-  <Iteration_query-def>ppn gititle 3</Iteration_query-def>
+  <Iteration_query-def>ppn gibound 3</Iteration_query-def>
   <Iteration_query-len>180</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>s</Hit_id>
-  <Hit_def>ppn gititle s</Hit_def>
+  <Hit_def>ppn gibound s</Hit_def>
   <Hit_accession>s</Hit_accession>
   <Hit_len>450</Hit_len>
   <Hit_hsps>
@@ -169,7 +169,7 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>s</Hit_id>
-  <Hit_def>ppn gititle s</Hit_def>
+  <Hit_def>ppn gibound s</Hit_def>
   <Hit_accession>s</Hit_accession>
   <Hit_len>450</Hit_len>
   <Hit_hsps>

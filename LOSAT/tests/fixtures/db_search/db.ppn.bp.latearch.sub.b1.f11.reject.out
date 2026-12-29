@@ -1,0 +1,134 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "m"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|m ppn latearch 1"
+                  }
+                }
+              },
+              title "ppn latearch 1"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 60,
+              seq-data ncbieaa "DNPGRLMNYMHIDANWLCLTFDTAGWWPCTTFFFSELLPWHRLWRT
+MEGHSSFNSDWKCG"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999.1|KCNA ppn latearch 3"
+                }
+              }
+            },
+            title "ppn latearch 3"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 100,
+            seq-data ncbieaa "NVYKPKRMGKIPPCSELRMQYFGMKERYYVNCNLQTKNWRAPTPMQEM
+ISHFICMQYVHACEKFGKNNHEMRMIETGIKHALAMKIIEKVHSLIMQRQDD"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 4929
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 327192324004333, 10, -15 },
+        k { 140003451468387, 10, -15 },
+        h { 571839581814683, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 4929",
+      "Effective search space used: 4929",
+      "Length adjustment: 7"
+    }
+  }
+}

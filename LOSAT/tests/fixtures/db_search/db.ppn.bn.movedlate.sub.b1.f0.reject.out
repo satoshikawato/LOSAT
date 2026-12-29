@@ -1,0 +1,93 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_submoved.fna).
+           1 sequences; 180 total letters
+
+
+
+Query= a ppn movedlate 1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91014.1 ppn submoved 1                                             333     2e-96
+
+
+>KCW91014.1 ppn submoved 1
+Length=240
+
+ Score = 333 bits (180),  Expect = 2e-96
+ Identities = 180/180 (100%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  31   TGTACTCTGCATTTTCGTGTTGTTTTTCCGTCTGCTAAATATACTTATACTGAAAAATCT  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  31   TGTACTCTGCATTTTCGTGTTGTTTTTCCGTCTGCTAAATATACTTATACTGAAAAATCT  90
+
+Query  91   TGTATGTTTGCTATGCATTATCTGTTTGCTTATCATTATGGTATTTTTTGTGGTTTTATT  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  91   TGTATGTTTGCTATGCATTATCTGTTTGCTTATCATTATGGTATTTTTTGTGGTTTTATT  150
+
+Query  151  CCGATTGTTGAAGGTTATTGTATGTGGAAACATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  CCGATTGTTGAAGGTTATTGTATGTGGAAACATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 49761
+
+
+Query= KCW91014.1 ppn submoved 1
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91014.1 ppn submoved 1                                             333     2e-96
+
+
+>KCW91014.1 ppn submoved 1
+Length=240
+
+ Score = 333 bits (180),  Expect = 2e-96
+ Identities = 180/180 (100%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  31   TGTACTCTGCATTTTCGTGTTGTTTTTCCGTCTGCTAAATATACTTATACTGAAAAATCT  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  31   TGTACTCTGCATTTTCGTGTTGTTTTTCCGTCTGCTAAATATACTTATACTGAAAAATCT  90
+
+Query  91   TGTATGTTTGCTATGCATTATCTGTTTGCTTATCATTATGGTATTTTTTGTGGTTTTATT  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  91   TGTATGTTTGCTATGCATTATCTGTTTGCTTATCATTATGGTATTTTTTGTGGTTTTATT  150
+
+Query  151  CCGATTGTTGAAGGTTATTGTATGTGGAAACATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  CCGATTGTTGAAGGTTATTGTATGTGGAAACATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 39501

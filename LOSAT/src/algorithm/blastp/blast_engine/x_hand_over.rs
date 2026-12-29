@@ -7,17 +7,19 @@
 //! goes back to that before its first block (`XRunStart::restart`) and the search of all queries
 //! runs: a run refuses only what that search refuses. The bytes that the blocks wrote are the first
 //! ones of that search's report and messages, which it leaves out (`XWrittenAgain`; the command
-//! line's stream itself, `ReportHandle::leave_out`).
+//! line's stream itself, `ReportHandle::leave_out`). A hash compares them with those left out
+//! (`report::left_out`): where they differ, the output takes nothing more and the run ends as a
+//! LOSAT internal error (X-170-1).
 //!
 //! Such a run has one output and neither hit records nor an observer (`x_query_block_plan`). Its
 //! search strategy (`-export_search_strategy`) keeps the requests that the blocks wrote
-//! (`StrategyExport::restart`). Not handed over: a failure that NCBI makes and a failed write
-//! (`hands_over`).
+//! (`StrategyExport::restart`). Not handed over: a failure that NCBI makes and a run with a failed
+//! write (`hands_over`), which ends as that failed write (`ends_as_failed_write`).
 //! No NCBI counterpart.
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 
@@ -29,31 +31,30 @@ use crate::cli::NativeError;
 use crate::report::archive::strategy::{StrategyExport, StrategyMark};
 use crate::report::archive::{ArchiveHandle, ArchiveMark};
 use crate::report::blast_xml2::SideFileSink;
+use crate::report::left_out::{self, LeavingOut, WrittenBytes};
 use crate::report::ostream::{ReportHandle, WrittenMark};
 
 /// What the blocks wrote to one of the run's writers.
 #[derive(Default)]
 pub(in crate::algorithm::blastp) struct XWritten {
-    bytes: AtomicU64,
+    bytes: Mutex<WrittenBytes>,
     /// Whether a write or a flush of the writer failed.
     failed: AtomicBool,
-    /// The bytes, which those left out must equal.
-    #[cfg(debug_assertions)]
-    kept: std::sync::Mutex<Vec<u8>>,
 }
 
 impl XWritten {
     /// The result of a write of `buf`, counted.
     pub(in crate::algorithm::blastp) fn count(
         &self,
-        _buf: &[u8],
+        buf: &[u8],
         written: io::Result<usize>,
     ) -> io::Result<usize> {
         match written {
             Ok(accepted) => {
-                self.bytes.fetch_add(accepted as u64, Ordering::Relaxed);
-                #[cfg(debug_assertions)]
-                self.kept.lock().unwrap().extend(&_buf[..accepted]);
+                self.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .add(&buf[..accepted]);
                 Ok(accepted)
             }
             Err(error) => self.note(Err(error)),
@@ -88,12 +89,10 @@ impl Write for XCounted<'_> {
 }
 
 /// A writer of the run in the search of all queries after a hand-over: the first bytes, those that
-/// the blocks wrote (`written`), are left out.
+/// the blocks wrote, are left out (`LeavingOut`: where they differ, every write fails from there on).
 struct XWrittenAgain<'a> {
     inner: &'a mut (dyn Write + Send),
-    #[cfg(debug_assertions)]
-    written: &'a XWritten,
-    left: u64,
+    leaving: LeavingOut,
     /// The archive that saves what `inner` writes (outfmt 11's diagnostics, `archive::DiagTee`):
     /// its messages hold the bytes left out too.
     archive: Option<&'a ArchiveHandle>,
@@ -102,14 +101,14 @@ struct XWrittenAgain<'a> {
 impl<'a> XWrittenAgain<'a> {
     fn new(
         inner: &'a mut (dyn Write + Send),
-        written: &'a XWritten,
+        written: &XWritten,
         archive: Option<&'a ArchiveHandle>,
     ) -> Self {
         Self {
             inner,
-            #[cfg(debug_assertions)]
-            written,
-            left: written.bytes.load(Ordering::Relaxed),
+            leaving: LeavingOut::new(std::mem::take(
+                &mut *written.bytes.lock().unwrap_or_else(PoisonError::into_inner),
+            )),
             archive,
         }
     }
@@ -117,23 +116,10 @@ impl<'a> XWrittenAgain<'a> {
 
 impl Write for XWrittenAgain<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.left == 0 {
+        if !self.leaving.drops_next() {
             return self.inner.write(buf);
         }
-        let out = buf
-            .len()
-            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
-        #[cfg(debug_assertions)]
-        {
-            let kept = self.written.kept.lock().unwrap();
-            let at = kept.len() - self.left as usize;
-            assert_eq!(
-                String::from_utf8_lossy(&kept[at..at + out]),
-                String::from_utf8_lossy(&buf[..out]),
-                "the search of all queries writes what the blocks wrote"
-            );
-        }
-        self.left -= out as u64;
+        let out = buf.len() - self.leaving.take(buf)?.len();
         if let Some(archive) = self.archive {
             archive.feed(&buf[..out]);
         }
@@ -141,7 +127,7 @@ impl Write for XWrittenAgain<'_> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.left > 0 {
+        if self.leaving.drops_next() {
             return Ok(());
         }
         self.inner.flush()
@@ -178,7 +164,7 @@ impl XRunWritten {
 /// The state of a run before its first block, to which a hand-over goes back.
 pub(super) struct XRunStart {
     database: database::RunStart,
-    /// The output's stream and its place; `None`: another writer, or an `-out` not made yet.
+    /// The output's stream and its place; `None`: another writer.
     report: Option<(ReportHandle, WrittenMark)>,
     archive: Option<ArchiveMark>,
     strategy: Option<StrategyMark>,
@@ -214,7 +200,39 @@ impl XRunStart {
 
     /// Whether the blocks' end `error` is a refusal of LOSAT, which the search of all queries need
     /// not make: neither a failure of NCBI's (`NativeError`, `ErrorAfterBatchReports`,
-    /// `XBlockFailure`) nor a failed write.
+    /// `XBlockFailure`) nor one of the report's writes.
+    fn is_refusal(error: &anyhow::Error) -> bool {
+        debug_assert!(
+            !format!("{error:#}").contains("LOSAT internal error"),
+            "a block's internal error is no refusal: {error:#}"
+        );
+        !(error.is::<XBlockFailure>()
+            || error.is::<ErrorAfterBatchReports>()
+            || NativeError::caught(error).is_some()
+            || crate::report::ostream::ends_at_report_failure(error))
+    }
+
+    /// Whether a write of the report's stream, of a side file or of the strategy file failed, after
+    /// which NCBI's run and the search of all queries go on to the end of the queries.
+    fn write_failed(args: &ResolvedBlastpArgs, outputs: &ReportOutputs<'_>) -> bool {
+        (outputs.formats[0].sink.report_handle()).is_some_and(|handle| handle.failed())
+            || (args.strategy.as_ref()).is_some_and(StrategyExport::write_failed)
+    }
+
+    /// Whether the blocks' end `error` is a refusal after such a failed write. The search of all
+    /// queries meets that failure too and ends well where it does not refuse, so the blocks' run
+    /// ends well here: the end of the stream or of the strategy file makes the failed write of it
+    /// (`ReportStream::end`, `strategy::end_run`: "BLAST failed to write output", exit status 6).
+    pub(super) fn ends_as_failed_write(
+        error: &anyhow::Error,
+        args: &ResolvedBlastpArgs,
+        outputs: &ReportOutputs<'_>,
+    ) -> bool {
+        Self::is_refusal(error) && Self::write_failed(args, outputs)
+    }
+
+    /// Whether the search of all queries takes the run over after the blocks' end `error`: a
+    /// refusal, where no write failed.
     pub(super) fn hands_over(
         &self,
         error: &anyhow::Error,
@@ -222,22 +240,17 @@ impl XRunStart {
         args: &ResolvedBlastpArgs,
         outputs: &ReportOutputs<'_>,
     ) -> bool {
-        // The stream as it is now: an `-out` that the blocks made has none at the start.
-        let report = outputs.formats[0].sink.report_handle();
-        !(error.is::<XBlockFailure>()
-            || error.is::<ErrorAfterBatchReports>()
-            || NativeError::caught(error).is_some()
-            || crate::report::ostream::ends_at_report_failure(error)
-            || written.failed()
-            || report.is_some_and(|handle| handle.failed())
-            || (args.strategy.as_ref()).is_some_and(StrategyExport::write_failed))
+        // Each program makes its `-out` before its search (`ReportOutputs::open_out`): what the
+        // blocks wrote to a stream without a mark could not be left out.
+        let marked = self.report.is_some() || outputs.formats[0].sink.report_handle().is_none();
+        debug_assert!(marked, "the blocks made the report's stream");
+        Self::is_refusal(error) && marked && !written.failed() && !Self::write_failed(args, outputs)
     }
 
     /// The blocks wrote the whole run: nothing goes back.
     pub(super) fn done(self) {
-        #[cfg(debug_assertions)]
         if let Some((handle, _)) = self.report {
-            handle.drop_kept();
+            handle.end_mark();
         }
     }
 
@@ -270,11 +283,7 @@ impl XRunStart {
             html.registry.restore_reported(reported);
         }
         let format = &mut outputs.formats[0];
-        // An `-out` that the blocks made is left out from its first byte.
-        let report = self
-            .report
-            .or_else(|| Some((format.sink.report_handle()?, WrittenMark::default())));
-        if let Some((handle, mark)) = &report {
+        if let Some((handle, mark)) = &self.report {
             handle.leave_out(*mark);
         }
         let side = (format.sink.side_files())
@@ -321,15 +330,24 @@ impl XRunStart {
         drop(restarted);
         // What was still to be left out: none after a whole report. The writes after it (the
         // error's message) are the run's own again.
-        let mut left = diagnostics.left
-            + html_posts.map_or(0, |posts| posts.left)
-            + again.map_or(0, |again| again.left);
-        if let Some((handle, _)) = report {
-            left += handle.end_leaving_out();
+        let mut left = 0;
+        let mut differs = false;
+        for writer in [Some(diagnostics), html_posts, again].into_iter().flatten() {
+            left += writer.leaving.left();
+            differs |= writer.leaving.differs();
+        }
+        if let Some((handle, _)) = self.report {
+            match handle.end_leaving_out() {
+                Ok(bytes) => left += bytes,
+                Err(_) => differs = true,
+            }
         }
         let result = result.and_then(|()| Ok(output.flush()?));
         drop(output);
         outputs.formats[0].refusal = refusal.unwrap_or_default();
+        if differs {
+            anyhow::bail!(left_out::DIFFERS);
+        }
         result?;
         if left > 0 {
             anyhow::bail!(

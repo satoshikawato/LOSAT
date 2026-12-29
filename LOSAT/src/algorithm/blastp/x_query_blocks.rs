@@ -66,7 +66,12 @@
 //!   comes after the reports of the blocks before. With `-db` each block's call checks the
 //!   subjects it reports itself, before its own first byte (`ListedTitles::check_shown_titles`),
 //!   so that a refusal in a later block comes after the reports of the blocks before (decision
-//!   X-98-1: the form the Owner chose for every refusal, Q-F1-REFUSAL = A). The other refusals
+//!   X-98-1: the form the Owner chose for every refusal, Q-F1-REFUSAL = A). A `-db` block that
+//!   LOSAT refuses does not end the run (X-166-1, X-168-1): the blocks end, the run goes back to
+//!   its start and the search of all queries writes the output, without the bytes that the blocks
+//!   wrote (`blast_engine/x_hand_over.rs`), so that only what that search refuses is refused. The
+//!   bytes left out must be those written, or the run ends there as a LOSAT internal error, and a
+//!   refusal after a failed write ends the run as that write (X-170-1). The other refusals
 //!   are those of outfmt 6 above. One refusal of a query's record is made per block in the same
 //!   way, in the call of the block that holds the query, before that block's first byte and after
 //!   the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal of the section of a

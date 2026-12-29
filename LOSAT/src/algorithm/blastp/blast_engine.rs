@@ -8851,11 +8851,16 @@ fn search_after_formatter(
                 ));
             }
             Err(error) => {
-                let handed_over =
-                    run_start.filter(|start| start.hands_over(&error, &written, &args, outputs));
-                let Some(start) = handed_over else {
+                let Some(start) = run_start else {
                     return Err(error);
                 };
+                if x_hand_over::XRunStart::ends_as_failed_write(&error, &args, outputs) {
+                    start.done();
+                    return Ok(());
+                }
+                if !start.hands_over(&error, &written, &args, outputs) {
+                    return Err(error);
+                }
                 // The blocks' state goes before the search of all queries.
                 drop((x_xml2_carries, x_records, x_scores));
                 super::x_query_blocks::x_reach_block_search(false);

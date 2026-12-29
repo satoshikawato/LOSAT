@@ -4,6 +4,7 @@
 //! standard error to standard output (`tie_standard_output`).
 
 use crate::cli::{NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
+use crate::report::left_out::{LeavingOut, WrittenBytes};
 use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
@@ -426,18 +427,19 @@ struct Core {
     /// write fault, or `Close`'s failed flush, after which NCBI's run goes on): a run that ends
     /// well or silently ends as a failed write (`end`).
     side_failed: bool,
+    /// What the device was given of the report since `ReportHandle::written_mark` (`note_written`;
+    /// the buffer holds the rest), where a mark was taken.
+    written: Option<WrittenBytes>,
     /// The bytes of the insertions from here on that the stream took already and leaves out
-    /// (`ReportStream::leave_out`): while there are any, `room` is 0, so that every insertion takes
-    /// `insert_slow`.
-    skip: u64,
-    /// The report's bytes since `ReportStream::written_mark`, which those left out must equal.
-    #[cfg(debug_assertions)]
-    kept: Option<Vec<u8>>,
+    /// (`ReportHandle::leave_out`): while there are any, `room` is 0, so that every insertion takes
+    /// `insert_slow`. It stays where they are not the bytes taken before: every later insertion
+    /// fails.
+    leaving: Option<LeavingOut>,
 }
 
 // No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
 // search of all queries (`algorithm::blastp` `x_hand_over`), which writes the report from its start.
-/// Where a report stream is (`ReportStream::written_mark`): the bytes that it has inserted.
+/// Where a report stream is (`ReportHandle::written_mark`): the bytes that it has inserted.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WrittenMark {
     inserted: u64,
@@ -740,7 +742,6 @@ impl Core {
             self.room -= n;
             self.inserted += n as u64;
             self.held.extend_from_slice(buf);
-            self.keep(buf);
             return Ok(());
         }
         self.insert_slow(buf, false)
@@ -755,43 +756,34 @@ impl Core {
             self.room -= 1;
             self.inserted += 1;
             self.held.extend_from_slice(buf);
-            self.keep(buf);
             return Ok(());
         }
         self.insert_slow(buf, true)
     }
 
-    /// Debug builds: the inserted bytes `bytes` with those since the mark (`kept`).
-    #[inline(always)]
-    fn keep(&mut self, _bytes: &[u8]) {
-        #[cfg(debug_assertions)]
-        if let Some(kept) = self.kept.as_mut() {
-            kept.extend_from_slice(_bytes);
+    /// NCBI's write of the bytes `held` and `extra`, one of the writes that the stream may leave out
+    /// (`written`).
+    #[inline]
+    fn note_written(written: &mut Option<WrittenBytes>, held: &[u8], extra: &[u8]) {
+        if let Some(written) = written {
+            written.add(held);
+            written.add(extra);
         }
     }
 
-    /// The insertion `buf` (or a `put` of one byte) while bytes are left out (`skip`): the first of its bytes that
-    /// the stream took already go nowhere, the rest is inserted.
+    /// The insertion `buf` (or a `put` of one byte) while bytes are left out (`leaving`): the
+    /// first of its bytes that the stream took already go nowhere, the rest is inserted.
     #[cold]
     #[inline(never)]
     fn leave_out(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        let out = buf
-            .len()
-            .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
-        #[cfg(debug_assertions)]
-        if let Some(kept) = self.kept.as_ref() {
-            let at = kept.len() - self.skip as usize;
-            assert_eq!(
-                String::from_utf8_lossy(&kept[at..at + out]),
-                String::from_utf8_lossy(&buf[..out]),
-                "the report written again is the one written before"
-            );
-        }
-        self.skip -= out as u64;
-        if self.skip == 0 {
+        let Some(leaving) = &mut self.leaving else {
+            return self.insert(buf);
+        };
+        let rest = leaving.take(buf)?;
+        if !leaving.drops_next() {
             self.end_leaving_out();
         }
-        match &buf[out..] {
+        match rest {
             [] => Ok(()),
             rest => self.insert(rest),
         }
@@ -799,11 +791,7 @@ impl Core {
 
     /// The insertions from here on are the stream's again (`leave_out`).
     fn end_leaving_out(&mut self) {
-        self.skip = 0;
-        #[cfg(debug_assertions)]
-        {
-            self.kept = None;
-        }
+        self.leaving = None;
         self.update_room();
     }
 
@@ -819,7 +807,7 @@ impl Core {
     /// `room` after a change of NCBI's buffer or of the stream's state.
     fn update_room(&mut self) {
         self.room = match self.model() {
-            Some(buffer) if !self.bad && self.skip == 0 => buffer.room(),
+            Some(buffer) if !self.bad && self.leaving.is_none() => buffer.room(),
             _ => 0,
         };
     }
@@ -837,13 +825,12 @@ impl Core {
         if buf.is_empty() {
             return Ok(());
         }
-        if self.skip > 0 {
+        if self.leaving.is_some() {
             return self.leave_out(buf);
         }
         if self.bad {
             return self.insert_bad();
         }
-        self.keep(buf);
         let start = self.inserted;
         self.inserted += buf.len() as u64;
         let Some(before) = self.model() else {
@@ -1096,7 +1083,7 @@ impl Core {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.skip == 0) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.leaving.is_none()) else {
             let mut at = from;
             for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
                 let end = cut_end.max(at);
@@ -1109,7 +1096,6 @@ impl Core {
             }
             return Ok(());
         };
-        self.keep(&report[from..to]);
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
@@ -1158,7 +1144,7 @@ impl Core {
     /// (`CutBuffer::of_writes`), followed by any tail up to `report.len()`: identical to
     /// `insert_cut_run` of those `Cut::Insertion` ends, without building a `Cuts` vector.
     fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.skip == 0) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.leaving.is_none()) else {
             let mut at = 0;
             let mut i = 0;
             while i < deltas.len() {
@@ -1174,7 +1160,6 @@ impl Core {
             }
             return Ok(());
         };
-        self.keep(report);
         let start = self.inserted;
         let mut at = 0;
         let mut chunk_start = 0;
@@ -1289,8 +1274,10 @@ impl Core {
             device,
             landed,
             held,
+            written: noted,
             ..
         } = self;
+        Self::note_written(noted, &held[..written.held], &insertion[..written.inserted]);
         match write_written(&mut **device, landed, held, insertion, written, false)
             .and_then(|()| device.flush())
         {
@@ -1306,8 +1293,10 @@ impl Core {
             device,
             landed,
             held,
+            written,
             ..
         } = self;
+        Self::note_written(written, held, extra);
         let result = if gathered {
             write_device_gathered(&mut **device, landed, held, extra)
         } else {
@@ -1420,7 +1409,7 @@ impl Core {
     /// flush's failure is undecided too.
     fn flush_buffer(&mut self, tie: Tie) -> std::io::Result<()> {
         // The flush was made when the bytes before it were written (`leave_out`).
-        if self.skip > 0 {
+        if self.leaving.is_some() {
             return Ok(());
         }
         // NCBI's buffer as the bytes held make it (`model`: insertions held within `room` are
@@ -1774,7 +1763,7 @@ impl Core {
         self.region_posted = false;
         self.site = site;
         // The object's place in the report, also where its first bytes are left out.
-        let inserted = self.inserted - self.skip;
+        let inserted = self.inserted - self.leaving.as_ref().map_or(0, LeavingOut::left);
         self.object_start = if site.object() {
             self.model().map(|buffer| (buffer, inserted))
         } else {
@@ -1971,9 +1960,8 @@ impl ReportStream {
             closed: false,
             untied_posts: false,
             side_failed: false,
-            skip: 0,
-            #[cfg(debug_assertions)]
-            kept: None,
+            written: None,
+            leaving: None,
         })))
     }
 
@@ -2302,15 +2290,13 @@ impl ReportStream {
 }
 
 impl ReportHandle {
-    /// Where the stream is before a report that may be written again (`leave_out`). Debug builds
-    /// keep the report's bytes from here on.
+    /// Where the stream is before a report that may be written again (`leave_out`): what the device
+    /// is given from here on is hashed, until `end_mark`.
     pub(crate) fn written_mark(&self) -> WrittenMark {
-        #[cfg(debug_assertions)]
-        {
-            lock(&self.0).kept = Some(Vec::new());
-        }
+        let mut core = lock(&self.0);
+        core.written = Some(WrittenBytes::after(core.held.len()));
         WrittenMark {
-            inserted: lock(&self.0).inserted,
+            inserted: core.inserted,
         }
     }
 
@@ -2320,33 +2306,41 @@ impl ReportHandle {
         core.bad || core.side_failed
     }
 
-    /// The report is written again from `mark` (`written_mark`): the bytes that it has inserted
-    /// since are left out of the insertions from here on, until `end_leaving_out`. The objects of
-    /// other streams among them (the requests of `-export_search_strategy -`) are inserted again
-    /// too.
+    /// The report is written again from `mark` (the last `written_mark`): the bytes that it has
+    /// inserted since are left out of the insertions from here on, until `end_leaving_out`. The
+    /// objects of other streams among them (the requests of `-export_search_strategy -`) are
+    /// inserted again too. Where the bytes left out are not those inserted before, the insertion
+    /// that ends them and every later one fail (`left_out::DIFFERS`), and the stream writes nothing
+    /// after them.
     pub(crate) fn leave_out(&self, mark: WrittenMark) {
         let mut core = lock(&self.0);
-        core.skip = core.inserted - mark.inserted;
-        if core.skip == 0 {
-            core.end_leaving_out();
-        } else {
-            core.update_room();
-        }
+        let mut written = core.written.take().unwrap_or_default();
+        written.add(&core.held);
+        debug_assert_eq!(
+            written.len(),
+            core.inserted - mark.inserted,
+            "the bytes written since the mark"
+        );
+        core.leaving = (written.len() > 0).then(|| LeavingOut::new(written));
+        core.update_room();
     }
 
     /// The end of the report that is written again: the insertions from here on are the stream's
-    /// again. Returns the bytes that were still to be left out: none after a whole report.
-    pub(crate) fn end_leaving_out(&self) -> u64 {
+    /// again. Returns the bytes that were still to be left out, none after a whole report; an error
+    /// where those left out are not the ones inserted before.
+    pub(crate) fn end_leaving_out(&self) -> std::io::Result<u64> {
         let mut core = lock(&self.0);
-        let left = core.skip;
+        let left = core.leaving.as_ref().map_or(0, LeavingOut::left);
+        if core.leaving.as_ref().is_some_and(LeavingOut::differs) {
+            return Err(std::io::Error::other(crate::report::left_out::DIFFERS));
+        }
         core.end_leaving_out();
-        left
+        Ok(left)
     }
 
     /// The report ended without being written again (`written_mark`).
-    #[cfg(debug_assertions)]
-    pub(crate) fn drop_kept(&self) {
-        lock(&self.0).kept = None;
+    pub(crate) fn end_mark(&self) {
+        lock(&self.0).written = None;
     }
 }
 
@@ -2603,10 +2597,6 @@ impl StreamInserter<'_> {
         core.held.reserve(max_bytes);
         f(&mut core.held);
         let n = core.held.len() - before;
-        #[cfg(debug_assertions)]
-        if let Some(kept) = core.kept.as_mut() {
-            kept.extend_from_slice(&core.held[before..]);
-        }
         debug_assert!(n <= max_bytes);
         core.room -= n;
         core.inserted += n as u64;

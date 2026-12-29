@@ -3217,19 +3217,74 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
                 handle.ncbi_flush().unwrap();
             }
         }
-        assert_eq!(handle.end_leaving_out(), 0, "{before} bytes before");
+        assert_eq!(
+            handle.end_leaving_out().unwrap(),
+            0,
+            "{before} bytes before"
+        );
         stream.write_all(b"end").unwrap();
         // A report that ends before what was written.
         let mark = handle.written_mark();
         stream.write_all(b"twelve bytes").unwrap();
         handle.leave_out(mark);
         stream.write_all(b"twelve").unwrap();
-        assert_eq!(handle.end_leaving_out(), 6);
+        assert_eq!(handle.end_leaving_out().unwrap(), 6);
         assert!(!handle.failed());
         assert!(stream.end(Ok(())).is_ok());
         assert!(
             *lock(&taken) == [b"prolog\n", &whole[..], b"endtwelve bytes"].concat(),
             "{before} bytes before"
         );
+    }
+}
+
+// A release build's comparison (`WrittenBytes::drop_kept`): where the report written again has
+// another byte than the one before, the insertion that ends the bytes left out fails and so does
+// every later one, and the device is given nothing after those bytes.
+#[test]
+fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
+    use std::io::Write;
+    let whole: Vec<u8> = (0..20_000).map(|at| b'a' + (at % 26) as u8).collect();
+    for before in [1, 701, 4096, 9797, 18_000] {
+        for other in [0, before / 2, before - 1] {
+            let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut stream = ReportStream::new(
+                Box::new(Writes2(taken.clone())),
+                Some(NcbiBuffer::new(NcbiStdio::Cout {
+                    block: 4096,
+                    lines: false,
+                })),
+                true,
+                "blastp",
+                Site::Report,
+            );
+            stream.write_all(b"prolog\n").unwrap();
+            let handle = stream.handle();
+            let mark = handle.written_mark();
+            for part in whole[..before].chunks(1300) {
+                stream.write_all(part).unwrap();
+            }
+            handle.leave_out(mark);
+            lock(&handle.0).leaving.as_mut().unwrap().drop_kept();
+            let mut again = whole.clone();
+            again[other] ^= 1;
+            let mut end = 0;
+            for part in again.chunks(700) {
+                end += part.len();
+                let result = stream.write_all(part);
+                assert_eq!(result.is_err(), end >= before, "{before} {other} at {end}");
+            }
+            assert!(stream.write_all(b"").is_ok());
+            assert!(handle.ncbi_flush().is_ok());
+            let error = handle.end_leaving_out().unwrap_err();
+            assert_eq!(error.to_string(), crate::report::left_out::DIFFERS);
+            assert!(stream.write_all(b"more").is_err());
+            assert!(stream.finish(Err(error.into())).is_err());
+            drop((stream, handle));
+            assert!(
+                *lock(&taken) == [b"prolog\n", &whole[..before]].concat(),
+                "{before} bytes before, other at {other}"
+            );
+        }
     }
 }

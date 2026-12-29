@@ -316,7 +316,7 @@ pub(super) struct SubjectScope {
     /// refused).
     pick_shows: bool,
     /// Whether the prefetch of a [`Self::replay`] bound every subject id that it read to one
-    /// Bioseq, of the `-subject` ones or the queries'.
+    /// `-subject` Bioseq or to the queries', which answer it.
     prefetch_bound: bool,
 }
 
@@ -482,7 +482,8 @@ impl SubjectScope {
         Some(holder.map_or(found, |&at| Finds::One(at)))
     }
 
-    /// Whether every subject id that the prefetch read finds one Bioseq.
+    /// Whether every subject id that the prefetch read finds a Bioseq, and none finds several
+    /// `-subject` ones.
     pub(super) fn prefetch_bound(&self) -> bool {
         self.prefetch_bound
     }

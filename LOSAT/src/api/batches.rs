@@ -347,7 +347,6 @@ pub fn run_batches_written<'a>(
         });
     }
     let log = start.take_log();
-    let command = start.command_ref();
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
     // nor a query-anchored format, so the call makes no copies of the query records; the batches
     // hold the end and the scope that the call gives them (`CallQueries`). A refusal ends the

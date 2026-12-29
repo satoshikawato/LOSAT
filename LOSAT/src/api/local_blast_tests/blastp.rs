@@ -4021,6 +4021,109 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
     );
 }
 
+/// The reports of PSIBLAST's `-subject` search (`-parse_deflines`, `-num_descriptions` first of
+/// `options`) of the records of `query` against `subject`, in their order, one a round of a query:
+/// the query's title, whether it shows alignments of the subject record gb|AAQ00001|, and the
+/// titles that its description lines give that record.
+fn skipped_version_reports(
+    query: &str,
+    subject: &str,
+    options: &[&str],
+) -> Vec<(String, bool, Vec<String>)> {
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-subject", subject];
+    argv.extend(["-parse_deflines", "-num_descriptions"]);
+    argv.extend(options);
+    let (result, sinks, _) = search_refusing(&argv, &[("0", false)]);
+    result.expect("the report");
+    let text = String::from_utf8_lossy(&sinks[0]).into_owned();
+    let title = |line: &str| line.split_whitespace().nth(1).map(str::to_owned);
+    text.split("\nQuery= ")
+        .skip(1)
+        .map(|report| {
+            // The first line is the query's own title, which may be the accession too.
+            let lines = report
+                .lines()
+                .skip(1)
+                .filter(|line| line.starts_with("AAQ00001"))
+                .filter_map(title)
+                .collect();
+            let query = report.lines().next().and_then(title).unwrap_or_default();
+            (query, report.contains("\n>AAQ00001"), lines)
+        })
+        .collect()
+}
+
+// The first description line that a run writes for a `-subject` record settles the title of its
+// later ones, NCBI's scope keeping what that line's lookup of the display id found: a report that
+// lists the record's alignments but no line of it (`-num_descriptions`) looks nothing up. The first
+// searched query has another version of the accession, the record that `-query_loc` skips in the
+// second batch the version that the scope takes there (rows `db.x76.*.skip_ver.short.f0`).
+#[test]
+fn a_subject_line_left_out_settles_no_title_for_the_later_batches() {
+    let titles = |descriptions: &str| -> Vec<(String, bool, Vec<String>)> {
+        skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_decoy.faa",
+            "tests/db_search/x76/sp_skip_ver_decoy.fa",
+            &[descriptions, "-query_loc", "11-120", "-evalue", "1e-5"],
+        )
+    };
+    let report = |query: &str, lines: &[&str]| {
+        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+        (query.to_owned(), true, lines)
+    };
+    assert_eq!(
+        titles("1"),
+        [report("one", &[]), report("hits", &["skipped"])]
+    );
+    assert_eq!(
+        titles("2"),
+        [report("one", &["one"]), report("hits", &["one"])]
+    );
+}
+
+// As `a_subject_line_left_out_settles_no_title_for_the_later_batches`, in PSIBLAST's second round,
+// whose lines are of the first `-num_descriptions` HSPs, not subjects
+// (`x_pairwise_par::two_part_lines`): the decoy subject has two HSPs before those of the record,
+// which passes `-evalue` in both rounds, in the second alone or in none as `-evalue` falls. Two
+// descriptions hold no line of it in the second round, though the list is of two subjects (row
+// `db.x76.psiblast.skip_ver.round.f0`).
+#[test]
+fn a_subject_line_left_out_of_a_later_round_settles_no_title() {
+    let mut second_round_alone = 0;
+    let mut settled = 0;
+    for exponent in (5..=60).step_by(5) {
+        let evalue = format!("1e-{exponent}");
+        let reports = skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_round.faa",
+            "tests/db_search/x76/sp_skip_ver_round.fa",
+            &[
+                "2",
+                "-query_loc",
+                "11-250",
+                "-num_iterations",
+                "2",
+                "-evalue",
+                &evalue,
+            ],
+        );
+        let of_first = reports.iter().filter(|(query, _, _)| query == "one");
+        let (mut shown, mut listed) = (false, false);
+        for (_, shows, lines) in of_first {
+            shown |= shows;
+            listed |= !lines.is_empty();
+        }
+        let expected = if listed { "one" } else { "skipped" };
+        let titles: Vec<&String> = reports.iter().flat_map(|(_, _, lines)| lines).collect();
+        assert!(
+            !titles.is_empty() && titles.iter().all(|title| *title == expected),
+            "{evalue}: {reports:?}"
+        );
+        second_round_alone += usize::from(shown && !listed);
+        settled += usize::from(listed);
+    }
+    assert!(second_round_alone > 0 && settled > 0);
+}
+
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of
 /// `db` for a first query of `pdbnorm`'s 1AB8 letters (`pdbnorm_1ab8_letters`, whose description
 /// line `-show_gis` refuses), padded past the first query batch with 10,000 `X`, and the second

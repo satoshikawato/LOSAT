@@ -3246,7 +3246,7 @@ fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
         let scopes = read(finds);
         let resolved = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(0, false),
+            scopes.read_finds(0, false, false),
             [(0, subject)],
             &|item| records.get(item).map(QueryRecordRef::of),
             &writers,
@@ -5074,7 +5074,9 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     assert_eq!(one.named(3), None);
     // A record that a query repeats stays one there (`SubjectFinds::check_name`).
     use crate::report::query_bioseq::Named;
-    assert!(matches!(one.check_name(0), Some(Named::Twin(id)) if *id == local("s3")));
+    assert!(
+        matches!(one.check_name(0), Some(Named::Twin(id, twin)) if *id == local("s3") && twin.weak)
+    );
     assert!(matches!(
         set.of_one(1).check_name(0),
         Some(Named::Record(_))

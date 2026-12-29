@@ -213,6 +213,11 @@ impl Placements {
         !self.0.is_empty()
     }
 
+    /// Whether a record's interval starts past its first letter.
+    pub(crate) fn moves_records(&self) -> bool {
+        self.0.iter().any(|placement| placement.offset > 0)
+    }
+
     /// Where record `index`'s letters lie in the record, `None` without a range.
     pub fn get(&self, index: usize) -> Option<RecordPlacement> {
         self.0.get(index).copied()

@@ -2202,6 +2202,9 @@ pub(crate) struct ReadFinds<'q> {
     /// The scopes that tell a later batch's query of a record's own handle
     /// (`QueryScopes::later_own_handle`); `None` in a test whose queries are of one batch.
     pub(crate) scopes: Option<&'q QueryScopes>,
+    /// Whether the records' `-subject_loc` interval starts past their first letter
+    /// (`Placements::moves_records`).
+    pub(crate) moved: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -2228,10 +2231,14 @@ pub(crate) struct SubjectFinds {
     /// record's place (`queries`).
     queries: Vec<usize>,
     /// The records of `finds` that a query repeats, where another query matches the id weakly
-    /// (their subject indices, ascending; `report::query_bioseq::Named::Twin`).
+    /// (their subject indices, ascending; `report::query_bioseq::TwinOf::weak`).
     twins: Vec<u32>,
-    /// Whether a record of `finds` is found by its Seq-align id, or is one of `twins`, which the
-    /// reports of every format check (`asked_by`).
+    /// The records that a query repeats, those of `twins` too, in a run whose `-subject_loc`
+    /// interval starts past their first letter: their subject indices, ascending, each with its
+    /// Seq-align id (`report::query_bioseq::TwinOf::moved`).
+    moved: Vec<(u32, crate::seqid::ParsedSeqId)>,
+    /// Whether a record of `finds` is found by its Seq-align id, or is one of `twins`, or there is
+    /// one of `moved`, which the reports of every format check (`asked_by`).
     asks_always: bool,
     /// The finds whose query's Bioseq the run's `-subject` archive writes in the record's place
     /// (`archived`): the record's subject index (ascending) and the query's number, the finds of
@@ -2318,6 +2325,7 @@ impl SubjectFinds {
             read,
             scopes,
             from,
+            moved,
         }: ReadFinds<'_>,
         subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
@@ -2419,6 +2427,11 @@ impl SubjectFinds {
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
+                    if moved {
+                        let id = subject.alignment_id().clone();
+                        resolved.moved.push((index, id));
+                        resolved.asks_always = true;
+                    }
                     // By either id: the repeat holds both.
                     let weak = found.and_then(|_| {
                         let own = queries.found_weakly(keys).map(|found| (found, true));
@@ -2619,6 +2632,11 @@ impl SubjectFinds {
         &self.finds
     }
 
+    /// Whether the reports have no record to check.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.finds.is_empty() && self.moved.is_empty()
+    }
+
     /// Whether the reports `writers` have a pair of a found record to check
     /// (`report::query_bioseq::check`, `check_replaced_queries`): a record found by its display id
     /// alone is asked for by the writers that look that id up alone
@@ -2649,18 +2667,27 @@ impl SubjectFinds {
     }
 
     /// The found record `subject` (its subject index) as `report::query_bioseq::check` asks for
-    /// it: `Named::Twin` where a query repeats it (`twins`), else `Named::Record`, of the Seq-id
-    /// that LOSAT's refusals name (`named`); `None` for a record not found.
+    /// it: `Named::Twin` where a query repeats it (`twins`, `moved`), else `Named::Record`, of the
+    /// Seq-id that LOSAT's refusals name (`named`); `None` for a record not found.
     pub(crate) fn check_name(
         &self,
         subject: u32,
     ) -> Option<crate::report::query_bioseq::Named<'_>> {
-        use crate::report::query_bioseq::Named;
-        let named = self.named(subject)?;
-        Some(match self.twins.binary_search(&subject) {
-            Ok(_) => Named::Twin(named),
-            Err(_) => Named::Record(named),
-        })
+        use crate::report::query_bioseq::{Named, TwinOf};
+        let moved = self
+            .moved
+            .binary_search_by_key(&subject, |&(at, _)| at)
+            .ok();
+        let weak = self.twins.binary_search(&subject).is_ok();
+        let twin = TwinOf {
+            weak,
+            moved: moved.is_some(),
+        };
+        match (self.named(subject), moved) {
+            (Some(named), _) if weak => Some(Named::Twin(named, twin)),
+            (Some(named), _) => Some(Named::Record(named)),
+            (None, moved) => Some(Named::Twin(&self.moved[moved?].1, twin)),
+        }
     }
 
     /// The scope's numbers (input records) of the queries found for the records of `finds` whose
@@ -2714,6 +2741,10 @@ impl SubjectFinds {
         let named = u32::try_from(subject)
             .ok()
             .and_then(|subject| self.named(subject));
+        let moved = (self.moved.iter())
+            .filter(|&&(at, _)| at as usize == subject)
+            .map(|(_, id)| (0, id.clone()));
+        let moved: Vec<_> = moved.collect();
         match named {
             Some(named) => Self {
                 finds: vec![0],
@@ -2722,6 +2753,7 @@ impl SubjectFinds {
                     Ok(_) => vec![0],
                     Err(_) => Vec::new(),
                 },
+                moved,
                 asks_always: self.asks_always,
                 unshown: (self.unshown.iter())
                     .filter(|&&unshown| unshown as usize == subject)
@@ -2729,7 +2761,11 @@ impl SubjectFinds {
                     .collect(),
                 ..Self::default()
             },
-            None => Self::default(),
+            None => Self {
+                asks_always: !moved.is_empty(),
+                moved,
+                ..Self::default()
+            },
         }
     }
 }
@@ -5577,8 +5613,8 @@ impl QueryScopes {
     /// `read.start` (0 in a call after others of one run, `after_calls`), those of the batches added
     /// at `read.end`; `by_batch`: the batches before were resolved each as it was added
     /// (`ReadFinds::from`). The search adds its batches one by one also after a read of them all
-    /// (`read_ahead`), whose later ones are not read here.
-    pub(crate) fn read_finds(&self, query: usize, by_batch: bool) -> ReadFinds<'_> {
+    /// (`read_ahead`), whose later ones are not read here. `moved`: `ReadFinds::moved`.
+    pub(crate) fn read_finds(&self, query: usize, by_batch: bool, moved: bool) -> ReadFinds<'_> {
         let first_of = |batch: usize| self.batch_starts.get(batch).map(|&(_, first)| first);
         let last = self.added.checked_sub(1).filter(|_| by_batch);
         ReadFinds {
@@ -5586,6 +5622,7 @@ impl QueryScopes {
             read: self.first_end..first_of(self.added).unwrap_or(self.input_records),
             from: last.and_then(first_of).unwrap_or(0),
             scopes: Some(self),
+            moved,
         }
     }
 
@@ -6300,7 +6337,8 @@ impl QueryBatches {
     /// find stops the run at the batch of its found query, as the read's refusal of the record did
     /// there, after the reports of the batches before, which write the other records' finds
     /// (`stop_at_refused_find`; line RG-XT item X7-6): a record found as a query of a later batch
-    /// than the first is refused there, and shows as itself in the batches before.
+    /// than the first is refused there, and shows as itself in the batches before. `moved`:
+    /// `ReadFinds::moved`.
     ///
     /// Each format of the run is judged as its command line alone (`query_bioseq::per_format`,
     /// line RG item X7-2h; `refusals`, 1:1 with `writers.writers`): a refusal that the reports'
@@ -6319,7 +6357,7 @@ impl QueryBatches {
         parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
         input: &[FastaRecord],
         (writers, refusals): (&crate::report::query_bioseq::FoundWriters<'_>, &mut R),
-        program: &str,
+        (program, moved): (&str, bool),
     ) -> Option<SubjectFinds> {
         let &first = self.starts.first()?;
         let scopes = self.query_scopes.as_ref()?;
@@ -6348,7 +6386,7 @@ impl QueryBatches {
          -> anyhow::Result<(SubjectFinds, Option<(usize, anyhow::Error)>)> {
             match SubjectFinds::resolve(
                 scope,
-                scopes.read_finds(first.1, false),
+                scopes.read_finds(first.1, false, moved),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),
@@ -6381,7 +6419,7 @@ impl QueryBatches {
             self.stop_at_refused_find(query, error);
         }
         // No batch is reported before the stop: no find is read.
-        (!finds.finds().is_empty() && !self.starts.is_empty()).then_some(finds)
+        (!finds.is_empty() && !self.starts.is_empty()).then_some(finds)
     }
 
     /// Stops the run at the batch of its searched query `query` with `error`, LOSAT's refusal of a

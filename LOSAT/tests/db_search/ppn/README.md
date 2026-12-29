@@ -213,3 +213,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   first of the `-subject` records of `sn_subcount.fna`, `gb|KCW99999.2|`, 135 of its own, and `gb|KCW88888|`, 270; the other
   record is `gb|KCW88888.1|KCNA` without a title, which shares 135 bases with query 2. `subcountlong` (`qn_subcountlong.fna`)
   with 540 bases for the third query.
+- Added 2026-12-29 (review RVS3 N3; random letters, Python `random.Random('ST3H moved')`): `submoved` (`qn_submoved.fna`)
+  `gb|KCW91014.1|`, 240 bases, which is the one record of `sn_submoved.fna`, and `gb|KCW91014.1|KCNA`, those bases between 60
+  others on either side; `qp_submoved.faa` and `sp_submoved.faa` the proteins that the bases translate to.

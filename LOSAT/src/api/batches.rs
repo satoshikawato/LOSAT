@@ -164,7 +164,7 @@ struct BatchObserver {
     /// Where the run's own messages end in the diagnostics (`queries_begin`).
     queries_begin: Option<usize>,
     extensions: Option<i32>,
-    /// The statistics, database ranks and rounds of the batch's search calls.
+    /// The statistics, search messages, database ranks and rounds of the batch's search calls.
     parts: Parts,
 }
 
@@ -226,7 +226,8 @@ impl FormatObserver for BatchObserver {
     }
 }
 
-/// The messages of a batch whose first query record is `first` of the inputs, counted in the inputs.
+/// The messages of a batch whose first query record is `first` of the inputs, counted in the
+/// inputs.
 fn in_the_inputs(mut messages: Vec<QueryMessage>, first: usize) -> Vec<QueryMessage> {
     for message in &mut messages {
         message.q_idx += first;

@@ -73,10 +73,10 @@
 //!   `-searchsp` fix it across searches.
 //! - The search messages of each query (a query of no letters or of `N` only, an `O` replaced by
 //!   `X`) are [`Outcome::query_messages`] and [`Batch::query_messages`], one value per message
-//!   ([`QueryMessage`]), in the words of the query's warning in the diagnostics. A query that could
-//!   not be searched has a message ([`Outcome::messages_of`]) and no statistics
-//!   ([`Outcome::query_stats`]); one searched without a hit has statistics, and may have a message
-//!   too.
+//!   ([`QueryMessage`]), in the words of the query's warning in the diagnostics. A query that was
+//!   not searched has no statistics ([`Outcome::query_stats`]); its message
+//!   ([`Outcome::messages_of`]), where NCBI has one, says why. One searched without a hit has
+//!   statistics, and may have a message too.
 //! - A search writes nothing to the process's standard output or error and never ends the
 //!   process; the command line's warnings come back as `Outcome::diagnostics`, its errors as
 //!   [`Error`], whose message is made from the command line's text for the same failure by the

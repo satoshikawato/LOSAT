@@ -3748,6 +3748,14 @@ impl FoundWriters<'_> {
         })
     }
 
+    /// [`Self::refuses_subject_finds`] of a record that the scope finds by its display id alone, whose
+    /// description line has the query's title ([`Self::describes_found`]).
+    pub(crate) fn refuses_subject_titles(&self) -> bool {
+        (self.writers.iter())
+            .any(|writer| matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored))
+            && !(self.pairwise_reads_subject_finds() && self.describes_found())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) or
     /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
@@ -5549,6 +5557,12 @@ pub(crate) fn check(
     let Some((found, span, batch)) = seq_align else {
         if keys.versionless && matches!(named, Named::Database(_)) {
             seen.loaded.insert(ordinal);
+        }
+        if matches!(named, Named::Record(_))
+            && (run.writers).is_some_and(FoundWriters::refuses_subject_titles)
+            && finds.display_found(keys).is_some()
+        {
+            return Err(named.generated_refusal(subject, program, ""));
         }
         return check_display_find(
             seen,

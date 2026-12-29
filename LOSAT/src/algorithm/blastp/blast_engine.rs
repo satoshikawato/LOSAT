@@ -13408,8 +13408,10 @@ fn check_subject_finds(
             .collect()
     };
     let shown = (0..hit_lists.len()).flat_map(|query| {
-        let pairs = of_query(query).into_iter();
-        pairs.map(move |(record, ..)| (scopes.first() + query, record))
+        let looked_up = of_query(query).into_iter().map(|(record, ..)| record);
+        let listed = listed_hits(hit_lists.get(query).and_then(Option::as_ref)).iter();
+        let records = looked_up.chain(listed.map(|hsp_list| hsp_list.oid));
+        records.map(move |record| (scopes.first() + query, record))
     });
     if let Some(refusal) = finds.unfollowed(shown, |_| false, scopes.run(), args.app.name()) {
         return Err(refusal);

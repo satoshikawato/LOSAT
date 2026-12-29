@@ -3311,6 +3311,22 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     assert!(refuses(&[], &[3]));
     let none = SubjectFinds::default();
     assert!((none.unfollowed([(0, 0)], |_| true, scopes, "BLASTN")).is_none());
+    // A query whose id has another type in the Seq-aligns refuses each of its hits, no other's.
+    let retyped = SubjectFinds {
+        finds: vec![1],
+        named: vec![name.believed().unwrap().best.clone()],
+        retyped: vec![(2, name.believed().unwrap().best.clone())],
+        ..SubjectFinds::default()
+    };
+    for (finds, hit, refused) in [
+        (&retyped, (2, 7), true),
+        (&retyped, (1, 1), false),
+        (&retyped.of_one(1), (2, 0), true),
+        (&retyped.of_one(7), (2, 0), true),
+    ] {
+        let refusal = finds.unfollowed([hit], |_| false, scopes, "BLASTN");
+        assert_eq!(refusal.is_some(), refused, "{hit:?}");
+    }
     // A call of one record of the set (deltablast's round 1) refuses it alike.
     let set = SubjectFinds {
         finds: vec![1, 3],

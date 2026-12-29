@@ -833,6 +833,38 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
+// A `-subject` record that a later batch's query is, and that NCBI finds as a query of the first
+// batch until then (line RG-XT item pp-names-distinct-bioseq, rows `db.ppn.tx.repeatlater.*` and
+// `db.ppn.tx.repeatshown.*`; the first record padded past its query batch): outfmt 0 refuses it
+// only where the first batch's report shows it, and then alone: outfmt 6 beside it writes the
+// record as that query.
+#[test]
+fn a_pairwise_format_refuses_a_record_of_a_later_query_only_where_it_shows_it() {
+    for (name, refuses) in [("repeatlater", false), ("repeatshown", true)] {
+        let padded = super::support::with_padded_first_record(
+            &format!("tests/db_search/ppn/qn_{name}.fna"),
+            b'N',
+            10_002,
+        );
+        let subject = format!("tests/db_search/ppn/sn_{name}.fna");
+        let argv = [
+            "losat",
+            "tblastx",
+            "-query",
+            padded.0.to_str().expect("path"),
+            "-subject",
+            &subject,
+            "-evalue",
+            "1e-10",
+            "-seg",
+            "no",
+            "-parse_deflines",
+        ];
+        assert_formats_as_alone(&argv, &[("6", false), ("0", refuses)]);
+        assert_formats_as_alone(&argv, &[("0", refuses), ("6", false), ("7", false)]);
+    }
+}
+
 // The refusals of outfmt 0 to 4 that TBLASTX's writers make for a `-db` call
 // (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review RV2H-1
 // A-F5): a query whose own record is a reported database sequence, whose query-anchored section's

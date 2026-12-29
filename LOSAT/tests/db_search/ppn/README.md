@@ -267,3 +267,8 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   records of `sp_cutlater.faa`, and `gnl|DBX|5` twice with other letters, for the records `gnl|DBX|5` and `lcl|r`. `verlater`
   (`qn_verlater.fna`) `lcl|m`, `gb|KCW99999.1|` and `gb|KCW99999|KCNB`, the one record of `sn_verlater.fna`.
   `listagain` (`qp_listagain.faa`; `random.Random('ST3M again')`) `gb|KCW99999.1|` and `gb|KCW99999|` twice, the one record of `sp_listagain.faa`.
+- Added 2026-12-30 (random letters, Python `random.Random('ST3N later')`; the nucleotide files hold one codon a residue; five segments a to e of 60
+  residues): `repeatlater` queries `gb|KCW99999.1|` (a b), `lcl|m` (d) and `gb|KCW99999|` (c), records the last query and `lcl|s` (a); `repeatshown`
+  the same with b c for the last query. `heldlookup` queries `gb|KCW99999.2|KCNA` without a title (a b) and `gb|KCW99999.2|` (a c), records `lcl|r` (a),
+  `gb|KCW99999.2|` without a title (a d) and `lcl|q` (a). `typeshit`, `typesother`, `typesnamed` queries `dbj|KCW99999.1|` (`typesnamed`:
+  `dbj|KCW99999.1|KCNA`) (a b) and `lcl|m` (c d), records `gb|KCW99999.1|` (c, e, a) and `lcl|r` (e, a, c). A file that no row reads is not kept.

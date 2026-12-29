@@ -2509,7 +2509,7 @@ impl SubjectFinds {
     ///    whose title it does not write (`FoundWriters::describes_found`), and either in a program
     ///    whose pairwise report writes no `-subject` record's find
     ///    (`FoundWriters::pairwise_reads_subject_finds`). Where a query of a batch still to be read
-    ///    repeats the record, the first of these only in a report that shows the record
+    ///    repeats the record, these only in a report that shows the record
     ///    (`report::query_bioseq::check`): from that query's batch on the record is that query's.
     ///
     /// Before them, a record found by its Seq-align id as one query that is not in the run's first
@@ -2585,8 +2585,7 @@ impl SubjectFinds {
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         let refuses_own = writers.refuses_subject_finds();
-        let refuses_display = reports(&pairwise)
-            && !(writers.pairwise_reads_subject_finds() && writers.describes_found());
+        let refuses_display = writers.refuses_subject_titles();
         let sam = reports(&|writer| matches!(writer, FoundWriter::Sam { .. }));
         let sam_letters = reports(
             &|writer| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters),
@@ -2875,7 +2874,7 @@ impl SubjectFinds {
                 // Of a record that a query still to be read repeats, the reports' check decides: a
                 // batch that does not show it does not look it up.
                 || (own && refuses_own && !repeats_later)
-                || (!own && refuses_display);
+                || (!own && refuses_display && !repeats_later);
             if refused {
                 keep_earliest(&mut refusal, (item, named));
                 continue;
@@ -2888,7 +2887,7 @@ impl SubjectFinds {
             }
             resolved.finds.push(index);
             resolved.named.push(named);
-            resolved.asks_always |= own;
+            resolved.asks_always |= own || repeats_later;
             match (item, found) {
                 (Some(item), _) => resolved.queries.push(item),
                 // SAM writes the letters of the one of them that NCBI takes: of the queries of the

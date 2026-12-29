@@ -1146,6 +1146,24 @@ fn an_unshown_type_mixes_no_info_but_makes_one() {
     assert!(mixed(&[(ddbj, false), (other, true)]));
 }
 
+// Fuzz s3d 602 and s2d 1663 of line RG-XT item pp-names-distinct-bioseq: the handle of a Seq-id has
+// the type that made its info; one with a name has an info of its own.
+#[test]
+fn a_seq_id_has_the_type_that_made_its_info() {
+    let ddbj = |accession, name| P::Ddbj(tx(accession, Some(1), name, ""));
+    let genbank = P::Genbank(tx("KCW99999", Some(1), "", ""));
+    let mut types = super::InfoTypes::default();
+    for id in [&genbank, &ddbj("KCW99999", "")] {
+        let written = super::TypesWritten::SeqAlignIds;
+        types.note((std::slice::from_ref(id), id), written, (false, true));
+    }
+    assert!(!types.gives_other_type(&genbank));
+    assert!(types.gives_other_type(&ddbj("KCW99999", "")));
+    assert!(types.gives_other_type(&ddbj("KCW99998", "")));
+    assert!(!types.gives_other_type(&ddbj("KCW99999", "KCNA")));
+    assert!(!types.gives_other_type(&ddbj("AB999999", "")));
+}
+
 // Line RG-XT item pp-names-distinct-bioseq: an info with two types counts where the output writes one
 // of its Seq-ids, whichever of them, in either order.
 #[test]

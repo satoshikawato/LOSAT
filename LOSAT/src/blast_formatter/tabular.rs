@@ -3011,15 +3011,17 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// its own name, without the lookups that give the names: every Seq-id is an accession with a
     /// version, or one that at most one query Bioseq and one `-subject` Bioseq of the request can
     /// match, whatever was looked up before, and whose name each of them gives as itself.
-    pub(super) fn sam_named_alike(&self, aligns: &[ReadAlign<'_>]) -> bool {
+    /// `subjects` keeps the answers for the subject ids, which the result sets of an object share.
+    pub(super) fn sam_named_alike<'i>(
+        &self,
+        aligns: &[ReadAlign<'i>],
+        subjects: &mut FxHashMap<&'i ParsedSeqId, bool>,
+    ) -> bool {
         let itself = |id: &ParsedSeqId| {
-            if is_acc_ver(id) {
-                return true;
-            }
             if matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Giim(_)) || asks_name_blockers(id) {
                 return false;
             }
-            let own = OwnKeys::of(id);
+            let own = self.own_keys(id);
             let held = |index: &ScopeIndex| index.held_by_any_key(&own, id, NameBlockers::Unknown);
             let gives = |bioseq: Option<Bioseq<'_>>| {
                 bioseq.is_some_and(|bioseq| forced_accession(id, bioseq.ids()) == id)
@@ -3042,7 +3044,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
                     let Ok(id) = align.seq_id(row) else {
                         return false;
                     };
-                    last.replace(id) == Some(id) || itself(id)
+                    last.replace(id) == Some(id)
+                        || is_acc_ver(id)
+                        || match row {
+                            1 => *subjects.entry(id).or_insert_with(|| itself(id)),
+                            _ => itself(id),
+                        }
                 })
             })
     }

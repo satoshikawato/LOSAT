@@ -197,6 +197,8 @@ pub(crate) mod alone;
 mod batches;
 mod describe;
 pub(crate) mod error;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 mod id;
 pub(crate) mod input;
 // A prototype for a measurement (`packed.rs`), outside the public API.

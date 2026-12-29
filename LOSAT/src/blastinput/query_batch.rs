@@ -1373,8 +1373,9 @@ impl SubjectFinds {
     /// whose check follows the first lookup
     /// (`report::query_bioseq::FoundShown::describe_record`), so it passes here whatever the batch
     /// of its query. SAM writes a record that it names by a third id of its own that finds a query
-    /// as itself (`ParsedSubject::sam_lookup`; `ShownIds::note_otherwise`), under a range where no row
-    /// shows it (`report::query_bioseq::FoundShown::sam_shows_other`). What a report before a query's batch looked up may take that query's place in the search
+    /// as itself (`ParsedSubject::sam_lookup`; `ShownIds::note_otherwise`), under a range where no
+    /// row shows it (`report::query_bioseq::FoundShown::sam_shows_other`). What a report before a
+    /// query's batch looked up may take that query's place in the search
     /// (`report::query_bioseq::check_replaced_queries`).
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
     /// does not know what the calls before it read and looked up: there a record that the scope

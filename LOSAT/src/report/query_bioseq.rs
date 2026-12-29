@@ -1612,6 +1612,45 @@ impl FoundShown {
         first.map(|(holder, _)| holder)
     }
 
+    /// The searched query that a description line showed before for the display id `id`, where those of
+    /// `span` alone tell it, among the ends of NCBI's walk of every one that the id matches, which lie in
+    /// the order of memory addresses (`relation::weak_match_ends`): NCBI's own title moves then with its
+    /// allocator, and a run with this one is not refused for a record that the range skips.
+    fn searched_end<'r>(
+        &mut self,
+        id: &crate::seqid::model::ParsedSeqId,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        held: (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> Option<usize> {
+        use crate::seqid::relation::{exact_handle_key, scope_finds, weak_match_choice};
+        if !self.hidden.all_ids {
+            return None;
+        }
+        let start = span.start;
+        let holders = &self.span_holders(span, known, held).ok()?.holders;
+        let mut handles = rustc_hash::FxHashSet::default();
+        let mut found = Vec::new();
+        for &holder in holders {
+            let query = holder_record(holder, start, held.0, held.1)?;
+            for of_query in query
+                .bioseq_ids()
+                .iter()
+                .filter(|held| scope_finds(held, id))
+            {
+                if exact_handle_key(of_query).is_none_or(|handle| handles.insert(handle)) {
+                    found.push((of_query, holder));
+                }
+            }
+        }
+        let searched = found.iter().filter(|&&(_, holder)| holder < SKIPPED_HOLDER);
+        let shown = weak_match_choice(&searched.copied().collect::<Vec<_>>())?;
+        let ends = crate::seqid::relation::weak_match_ends(&found);
+        ends.contains(&Some(shown)).then_some(shown)
+    }
+
     /// Whether one of the queries of `span` that the id `id` finds is a Bioseq apart from the first of
     /// them without the mark of it ([`QueryRecordRef::is_apart`]): after the run's first batch BLASTN's
     /// `-outfmt 5` holds the run's queries as they were read, so nothing tells whether that query's own
@@ -2070,20 +2109,20 @@ impl FoundShown {
     /// [`Self::note_described`] of the `-subject` record `ordinal`, whose display id `display` (not
     /// its Seq-align id, `ParsedSubject::display_other_id`) finds `found` in the scope `scopes` of
     /// the searched query `query`, for the reports of `run` that look it up as `lookup`: NCBI keeps
-    /// the scope of a `-subject` search over the
-    /// run's batches in every format, so they write what the first of these lookups found
-    /// ([`FirstReports`]) among the queries that the scope held then
-    /// (`QueryScopes::read_span_of`): the first added of the records that hold the id, skipped or
-    /// searched, or where none did, the record itself, which every later lookup then gives too
+    /// the scope of a `-subject` search over the run's batches in every format, so they write what
+    /// the first of these lookups found ([`FirstReports`]) among the queries that the scope held
+    /// then (`QueryScopes::read_span_of`): the first added of the records that hold the id, skipped
+    /// or searched, or where none did, the record itself, which every later lookup then gives too
     /// (nothing is noted). Where BLASTN's DUST bound the id to another query before, that query
-    /// ([`FoundShown::dust_takes_other`]). Where the caller does not know which report
-    /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
-    /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
-    /// first lookup took another Bioseq for the id of a searched query of a later batch
+    /// ([`FoundShown::dust_takes_other`]). Where the caller does not know which report looked the
+    /// id up first ([`Described::Maybe`]), only what the first that may have and the first that
+    /// surely did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where
+    /// that first lookup took another Bioseq for the id of a searched query of a later batch
     /// ([`check_replaced_queries`]), or a find that LOSAT refused before ([`Self::wrote_before`])
-    /// in a run whose reports show an id another way than NCBI's (`QueryScopes::refuses_shown_line`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
-    /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
-    /// contents are the record's. Nothing where no report looked the id up
+    /// in a run whose reports show an id another way than NCBI's
+    /// (`QueryScopes::refuses_shown_line`). Where a query repeats the record (`twin`,
+    /// [`Named::Twin`]) and no lookup took another one (`QueryScopes::taken_at`), nothing is noted:
+    /// the repeat's contents are the record's. Nothing where no report looked the id up
     /// ([`Described::No`]).
     fn describe_record(
         &mut self,
@@ -2454,8 +2493,10 @@ impl FoundShown {
             }
         });
         if let Some(pick) = pick.as_mut().filter(|pick| pick.holder.is_err()) {
-            let alike = self.alike_holder(id, (span.clone(), run.known.clone()), held);
-            pick.holder = alike.ok_or(NotNoted::NoHolder);
+            let of = (span.clone(), run.known.clone());
+            let alike = self.alike_holder(id, of.clone(), held);
+            let searched = alike.or_else(|| self.searched_end(id, of, held));
+            pick.holder = searched.ok_or(NotNoted::NoHolder);
         }
         if !reads_on && !kept {
             self.holders.remove(&span);
@@ -5152,8 +5193,8 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     /// The number of letters of each reported sequence and the place of the searched ones in it
-    /// (`-subject_loc`), by its ordinal id, in a run that writes SAM under a `-query_loc` range
-    /// ([`FoundShown::sam_shows_other`]); `None` ([`NO_PLACEMENTS`]) in the others.
+    /// (`-subject_loc`), by its ordinal id, which SAM's rows under a `-query_loc` range ask
+    /// ([`FoundShown::sam_shows_other`]); `None` ([`NO_PLACEMENTS`]) in a program without SAM.
     pub placements: &'s dyn Fn(u32) -> Option<RecordPlacement>,
     /// By the first searched query of a span (`QueryScopes::span_of`) and the input records not
     /// yet read, the input records of the span's scope that a `-query_loc` range skips
@@ -5203,7 +5244,7 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub other_batches: Option<OtherBatches<'s, 'r>>,
 }
 
-/// [`SeenRun::placements`] of a run that writes no SAM.
+/// [`SeenRun::placements`] of a program that writes no SAM.
 pub(crate) const NO_PLACEMENTS: &dyn Fn(u32) -> Option<RecordPlacement> = &|_| None;
 
 /// What the reports of a walk decide alike for every found pair ([`SeenRun::shown`]).

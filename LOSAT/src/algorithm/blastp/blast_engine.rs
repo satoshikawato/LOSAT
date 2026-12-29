@@ -14294,15 +14294,12 @@ where
             (args, (shown_subjects, ranges.subject_placements)),
         );
         let rows = held.and_then(|held| {
-            let other_letters = held.reads_other_letters();
-            if other_letters {
-                held.recounted(
-                    &ranges.query_input.placements,
-                    set.own_lists(call),
-                    phi_call.as_mut(),
-                    (query_records, args, shown_subjects),
-                );
-            }
+            let other_letters = held.recounted(
+                &ranges.query_input.placements,
+                || set.own_lists(call),
+                phi_call.as_mut(),
+                (query_records, args, shown_subjects),
+            );
             set.held = held;
             let (hit_lists, engine_counts) = set.lists(call);
             let row_inputs = RowBuildInputs::of(
@@ -16054,8 +16051,7 @@ fn prefetch_call<'a>(
     }
     // The record sets of the call's formats (`call_record_sets`): the first set's records go in
     // the call's places, lists and counts below; each later set's (`SetWrites`) in its own copy of
-    // them, from their state before the first set's go in (the lists and counts copied where a
-    // set recounts them, below). None with one set.
+    // them, from their state before the first set's go in. None with one set.
     let apart = listed_titles
         .as_ref()
         .is_some_and(database::ListedTitles::keeps_scopes_apart);
@@ -16144,16 +16140,15 @@ fn prefetch_call<'a>(
         (&hit_lists, phi_call.as_mut()),
         (&args, (shown_subjects, ranges.subject_placements)),
     )?;
-    let other_letters = held.reads_other_letters();
-    if other_letters {
-        SetWrites::keep_lists(&mut set_writes, (&hit_lists, &engine_counts));
-        held.recounted(
-            &ranges.query_input.placements,
-            (&mut hit_lists, &mut engine_counts),
-            phi_call.as_mut(),
-            (query_records, &args, shown_subjects),
-        );
-    }
+    let other_letters = held.recounted(
+        &ranges.query_input.placements,
+        || {
+            SetWrites::keep_lists(&mut set_writes, (&hit_lists, &engine_counts));
+            (&mut hit_lists, &mut engine_counts)
+        },
+        phi_call.as_mut(),
+        (query_records, &args, shown_subjects),
+    );
     let row_inputs = RowBuildInputs::of(
         &held,
         (ranges, &report_contexts, subjects),

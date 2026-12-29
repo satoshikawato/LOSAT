@@ -6091,25 +6091,29 @@ impl HeldLetters {
             || (self.found.iter()).any(|(_, letters)| matches!(letters, PairLetters::Other(_)))
     }
 
-    /// The HSPs of the subjects that the reports read by these letters, in `hit_lists` (in the
-    /// records' coordinates; `query_offsets`: the starts of the queries' `-query_loc` intervals)
+    /// The HSPs of the subjects that the reports read by these letters, in the hit lists that `lists`
+    /// gives with their engine counts (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc` intervals)
     /// counted again on them (`recount_shown_identities`, with the rows' matrix,
     /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
     /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
-    /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`). Nothing to count where
-    /// the letters are the subjects' own ([`HeldLetters::reads_other_letters`]), whose counts the
-    /// call's recount made.
-    pub(super) fn recounted(
+    /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`); whether there are such
+    /// HSPs: nothing is counted, nor `lists` asked, where the letters are the subjects' own
+    /// ([`HeldLetters::reads_other_letters`]), whose counts the call's recount made.
+    pub(super) fn recounted<'l>(
         &self,
         query_offsets: &crate::blastinput::seq_range::Placements,
-        (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
+        lists: impl FnOnce() -> (&'l mut [Option<BlastpHitList>], &'l mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
         (query_records, args, subjects): (
             &[crate::blastinput::fasta_reader::FastaRecord],
             &ResolvedBlastpArgs,
             ShownSubjects<'_>,
         ),
-    ) {
+    ) -> bool {
+        if !self.reads_other_letters() {
+            return false;
+        }
+        let (hit_lists, engine_counts) = lists();
         let is_phi = phi.is_some();
         let (occurrences, phi_shown) = match phi {
             Some(phi) => phi.occurrences_mut(),
@@ -6127,6 +6131,7 @@ impl HeldLetters {
         for lists in occurrences {
             recount_of_call(true, lists, letters, counted, engine_counts);
         }
+        true
     }
 
     /// The holders' letters of the subjects `shown` (rank, ordinal; read from `database`, or the

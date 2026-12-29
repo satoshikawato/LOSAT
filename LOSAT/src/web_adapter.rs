@@ -1081,7 +1081,7 @@ pub fn input_id_scope(records: &crate::api::InputRecords) -> Option<std::sync::A
 }
 
 /// The text of the error `error` that ends the reading of a query, as a run's error has it (as
-/// `InputError::text`, that of `SearchReading`' error): with its line end where the command
+/// `InputError::text`, that of an error of `SearchReading`): with its line end where the command
 /// line writes it as it is, without one where it is LOSAT's own refusal.
 pub fn query_error_text(error: &crate::api::QueryError) -> Vec<u8> {
     crate::api::error::chain_bytes(&error.app_error())

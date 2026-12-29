@@ -717,7 +717,8 @@ fn strand_word(strand: Option<SeqLocStrand>) -> &'static str {
 /// query keeps the records read before its reader's error and the error (`QueryEnd`), which the
 /// search meets in its batch, as the command line's batches read the queries
 /// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
-/// `register_inputs` (`web/adapter`, docs/web/abi_v2.md §4).
+/// `register_inputs` (`web/adapter`, docs/web/abi_v2.md §4), which takes it in its parts
+/// ([`SearchReading`]).
 pub fn read_search_inputs<I: InputBytes + ?Sized>(
     program: Program,
     command: &Commands,

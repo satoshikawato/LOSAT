@@ -110,3 +110,38 @@ fn a_kept_scope_after_batches_before_the_model_leaves_a_new_title_that_does_not_
         vec![Held, Held, Unsure]
     );
 }
+
+/// A batch noted (`note`) leaves the model as the same batch asked about does: runs of batches of
+/// 0 to 14 subjects, some repeated, the batches before the last noted in one of the two models.
+#[test]
+fn a_noted_batch_leaves_the_caches_as_one_asked_about() {
+    let mut state = 1u32;
+    let mut random = |below: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) % below
+    };
+    let mut seen = [0; 3];
+    for _ in 0..2_000 {
+        let (mut asked, mut noted) = (BlobCache::default(), BlobCache::default());
+        for _ in 0..=random(5) {
+            let reads: Vec<u32> = (0..random(15)).map(|_| random(24)).collect();
+            let mut subjects: Vec<(u32, bool)> = Vec::new();
+            for &ordinal in &reads {
+                if !subjects.contains(&(ordinal, false)) {
+                    subjects.push((ordinal, false));
+                }
+            }
+            asked.batch(&subjects, false);
+            noted.note(reads);
+        }
+        // Batches after them, asked about in both, of every subject and of some again.
+        for last in [6..11, 0..24, 3..9] {
+            let states = batch(&mut asked, last.clone());
+            for state in &states {
+                seen[*state as usize] += 1;
+            }
+            assert_eq!(batch(&mut noted, last), states);
+        }
+    }
+    assert!(seen.iter().all(|&count| count > 500), "{seen:?}");
+}

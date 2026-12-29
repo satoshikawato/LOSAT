@@ -208,6 +208,36 @@ fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
 }
 
 #[test]
+fn a_forked_copy_of_an_ascii_file_writes_nothing() {
+    let dir = scratch("fork");
+    let copy_at = |path: &std::path::Path| {
+        let mut copy = linux_file(path);
+        copy.insert(&InsertedText::whole(vec![b'a'; 100]));
+        assert_eq!((len(path), copy.held.len()), (0, 100));
+        // As in a process forked from the one that opened the file.
+        copy.process = copy.process.wrapping_add(1);
+        copy
+    };
+    let path = dir.join("p.txt");
+    drop(copy_at(&path));
+    assert_eq!(len(&path), 0);
+    // The run's end in the forked process, and its next save (into a file of its own here).
+    let stream = AsciiStream::default();
+    stream.lock().ascii = Some(copy_at(&path));
+    stream.end().unwrap();
+    assert_eq!(len(&path), 0);
+    stream.lock().ascii = Some(copy_at(&path));
+    let next = PssmFile {
+        path: dir.join("next.txt"),
+        replaced: false,
+    };
+    save_ascii(&stream, &next, &InsertedText::whole(vec![b'b'; 100])).unwrap();
+    assert_eq!(len(&path), 0);
+    stream.end().unwrap();
+    assert_eq!(len(&next.path), 100);
+}
+
+#[test]
 fn ascii_file_that_did_not_open_takes_nothing() {
     let mut file = AsciiFile::new(None);
     file.insert(&InsertedText::whole(vec![b'a'; 9000]));

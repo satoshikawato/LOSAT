@@ -1007,6 +1007,68 @@ fn the_batches_one_after_the_other_are_the_whole_search() {
     }
 }
 
+/// The batches of one call at 2 threads, one after the other: the whole search's records
+/// (`check_batches`, several batches of each program), whose tabular report is the command line's
+/// of the same threads.
+#[test]
+fn the_batches_at_two_threads_are_the_whole_search_and_the_command_lines() {
+    let with_threads = |case: &Case| -> Case {
+        let mut options = case.options.to_vec();
+        if !options.contains(&"-num_threads") {
+            options.extend(["-num_threads", "2"]);
+        }
+        Case {
+            program: case.program,
+            query: case.query,
+            subject: case.subject,
+            options: Box::leak(options.into_boxed_slice()),
+            formats: &[],
+        }
+    };
+    let blastn = Case {
+        program: Program::Blastn,
+        query: "small_test.fasta",
+        subject: "small_test.fasta",
+        options: &["-task", "blastn"],
+        formats: &[],
+    };
+    let blastp = Case {
+        program: Program::Blastp,
+        query: "outfmt0/e2e_many_query.faa",
+        subject: "outfmt0/e2e_many_query.faa",
+        options: &[],
+        formats: &[],
+    };
+    for (case, copies) in [
+        (&blastn, 20),
+        (&blastp, 60),
+        (&CASES[3], 200),
+        (&CASES[4], 100),
+        (&CASES[5], 2),
+        (&CASES[ROUNDS_CASE], 2),
+    ] {
+        let case = with_threads(case);
+        let query_bytes = std::fs::read(fixture(case.query))
+            .expect("query fixture")
+            .repeat(copies);
+        let subject = fixture(case.subject);
+        let subject_bytes = std::fs::read(&subject).expect("subject fixture");
+        let count = check_batches(&case, &query_bytes, &subject_bytes);
+        assert!(count > 1, "{} batches of {}", count, case.program);
+        let query = temp_path("two_threads_query.fasta");
+        std::fs::write(&query, &query_bytes).expect("the query file");
+        let (cli_report, _) = cli(&case, &query, &subject, "6");
+        let _ = std::fs::remove_file(&query);
+        let whole = search_case(&case, &query_bytes, &subject_bytes, &["6"]);
+        assert!(
+            whole.reports[0].bytes == cli_report,
+            "{} {:?}: the command line's report",
+            case.program,
+            case.options
+        );
+    }
+}
+
 #[test]
 fn the_messages_of_the_run_come_once_with_the_first_batch() {
     // `-max_target_seqs 1` has a warning of the run, a subject without residues another.
@@ -3085,9 +3147,10 @@ impl BatchRun {
 fn a_failed_diagnostic_stream_is_its_own_runs() {
     let directory = temp_path("muted_streams");
     std::fs::create_dir_all(&directory).unwrap();
-    let muting = BatchRun::muting(&directory, "1");
-    let warning = BatchRun::warning("1");
-    let (muted_alone, warning_alone) = (muting.alone(), warning.alone());
+    let (muted_alone, warning_alone) = (
+        BatchRun::muting(&directory, "1").alone(),
+        BatchRun::warning("1").alone(),
+    );
     assert!(
         muted_alone.starts_with(b"Error: (1204.6) [psiblast] Failed to parse location of \n"),
         "{}",
@@ -3098,9 +3161,13 @@ fn a_failed_diagnostic_stream_is_its_own_runs() {
         "{}",
         String::from_utf8_lossy(&warning_alone)
     );
-    // One thread: both calls start, then the muting call's batch, then the other's; and the other
-    // way round.
-    for muting_first in [true, false] {
+    // One thread takes the batches: both calls start, then the muting call's batch, then the
+    // other's; and the other way round. With `-num_threads` 2 each batch has a pool of its own,
+    // whose worker posts to its call's stream.
+    for (threads, muting_first) in [("1", true), ("1", false), ("2", true), ("2", false)] {
+        let muting = BatchRun::muting(&directory, threads);
+        let warning = BatchRun::warning(threads);
+        let place = format!("-num_threads {threads}, muting first {muting_first}");
         let mut muted = run_batches(&muting.search, muting.inputs()).unwrap();
         let mut warned = run_batches(&warning.search, warning.inputs()).unwrap();
         let (mut muted_text, mut warned_text) = (Vec::new(), Vec::new());
@@ -3113,8 +3180,8 @@ fn a_failed_diagnostic_stream_is_its_own_runs() {
             muted_text.extend(BatchRun::diagnostics(muted));
             warned_text.extend(BatchRun::diagnostics(warned));
         }
-        assert_eq!(muted_text, muted_alone, "muting first {muting_first}");
-        assert_eq!(warned_text, warning_alone, "muting first {muting_first}");
+        assert_eq!(muted_text, muted_alone, "{place}");
+        assert_eq!(warned_text, warning_alone, "{place}");
     }
     // Two threads: both calls start, then each searches on its thread (the muting call first),
     // with pools of two threads. The threads hand over by channels, not barriers: a thread that
@@ -3666,6 +3733,68 @@ fn a_pssm_query_is_the_command_lines() {
         );
     }
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537
+/// A PSSM whose query's annotations fail the diagnostic stream (after the database is opened)
+/// mutes what the run posts later, not what a later search of the call posts for the database: the
+/// `-seqidlist` warning is whole in the archive of the call's second search, as in the command
+/// line's archive, and not its header alone. Until line LIB-SESSION PR A the second search opened
+/// the database again, with the stream failed, and its archive held the header alone. The archive
+/// is where a later search's messages show: the call's diagnostics are the first search's.
+#[test]
+fn a_later_search_of_a_muting_pssm_keeps_the_list_warning_as_the_command_line() {
+    let directory = temp_path("muted_list_warning");
+    std::fs::create_dir_all(&directory).unwrap();
+    let case = PssmCase {
+        program: Program::Psiblast,
+        pssm: "fixtures/pssm/d3om_k01_failed_then_alwarn.asn.gz",
+        subject: "db_search/taxfilter/tfp",
+        database: true,
+        options: &["-comp_based_stats", "0"],
+    };
+    let pssm = case.file(&directory);
+    let list = engine_tests("db_search/seqidlist/sl_tfp.txt");
+    let extra = ["-seqidlist", list.as_str()];
+    let database = engine_tests(case.subject);
+    let search = validate(case.program, &[case.options, &extra].concat()).unwrap();
+    let inputs = Inputs::pssm_database(&pssm, &database);
+    // The first format is the first search's: XML's lists are cut before the PSSM, the archive's
+    // are not cut, alone or in the search of outfmt 6 (`search_groups`).
+    for formats in [&["5", "11"][..], &["11", "5"], &["5", "6", "11"]] {
+        let outcome = run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len());
+        for (index, (report, outfmt)) in outcome.reports.iter().zip(formats).enumerate() {
+            let (stdout, stderr) = case.cli(&pssm, &extra, outfmt);
+            if index == 0 {
+                let text = String::from_utf8_lossy(&stderr);
+                assert!(
+                    text.starts_with("Warning: [psiblast] To obtain better run time performance"),
+                    "the list's warning, whole: {text}"
+                );
+                assert!(
+                    text.ends_with("\nWarning: (1207.4) [psiblast] \n"),
+                    "a post after the stream failed, its header alone: {text}"
+                );
+                assert_eq!(outcome.diagnostics, stderr, "{formats:?}: the diagnostics");
+            }
+            if *outfmt == "11" {
+                let archive = String::from_utf8_lossy(&stdout);
+                assert!(
+                    archive.contains("message \"Warning: [psiblast] To obtain better run time"),
+                    "the command line's archive holds the list's warning"
+                );
+            }
+            assert!(
+                report.bytes == stdout,
+                "{formats:?}: -outfmt {outfmt}\n--- call\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&stdout)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// Two `-subject` records of one weak id family under `-parse_deflines` (`gb|AAA00001|` and

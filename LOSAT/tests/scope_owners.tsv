@@ -76,6 +76,7 @@ not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothi
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	ScopeWalk::prune_blobs	frees the blobs of the sequences that the data loader's ids no longer hold, where ScopeRecord::take_walk (#2201, LOSAT_X_BPQBLOCK) takes a finished walk's state for the next block; asks nothing	#2201
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
 not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
 not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
@@ -112,6 +113,7 @@ not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the ta
 not-a-site	rows.found	the tabular report rows' own `found` (a row index)	-
 not-a-site	subject.found	ParsedSubject's record found instead, the walk's answer kept on the subject (the walk counts where it starts)	-
 not-a-site	seen.holds	SeenIds::holds, the FASTA readers' duplicate-id check (NCBI's reader refuses a repeated id before any scope); its query side's QueryIndex::holds counts in query_batch.rs	-
+not-a-site	paired.holds	SeenIds::holds of the subject records of one weak family (believed::SubjectPairs): LOSAT's refusal of an untitled query of such a pair, before SubjectFinds::resolve judges the finds; it decides no holder	#2247
 not-a-site	longer.holds	dustmasker's own `holds`	-
 not-a-site	window.holds	seqdb's volume window's own `holds`	-
 not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-

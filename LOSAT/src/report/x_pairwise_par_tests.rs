@@ -2272,3 +2272,103 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
 }
+
+// Line DBID item s7v: a search's hits are read again after the sort by the subjects of the HSPs
+// next to each other, also inside a hit that the grouping before the sort made (NCBI's
+// `previous_id`, showdefline.cpp:1096-1131): the chain `gb|X.1|` (0), `gb|X|` (1), `gb|X.2|` (2)
+// is one hit before it (0 matches 1, 1 matches 2), and two where the sort puts 2's HSP right
+// after 0's. Each hit is named by its first HSP's subject.
+#[test]
+fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
+    let read = |subjects: &[(u32, f64)], hits, hsps| -> Vec<(u32, Vec<HspIndex>)> {
+        let rows: Vec<PairwiseHit> = subjects
+            .iter()
+            .map(|&(s_idx, bits)| {
+                let mut row = hit(0, s_idx, 10);
+                row.hit.bit_score = bits;
+                row
+            })
+            .collect();
+        let indexed: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+        let chain: fn(u32, u32) -> bool = |a, b| a.abs_diff(b) == 1;
+        let sort = crate::report::hit_sort::ReportSort { hits, hsps };
+        let group = QueryGroup::sorted(
+            &indexed,
+            &[],
+            (chain, chain),
+            sort,
+            (
+                false,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
+        )
+        .unwrap();
+        let reading = crate::report::pairwise::PairwiseReading {
+            sort,
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 500,
+            },
+            joining_sorts: [None; 2],
+        };
+        let model = QueryGroup::read_order(
+            rows.iter().map(|row| (row.hit.s_idx, row)),
+            |row| crate::report::hit_sort::HspScores::of(row),
+            (chain, chain),
+            SortReread::BY_SUBJECTS,
+            reading,
+            false,
+            None,
+        );
+        assert_eq!(
+            model,
+            writer_reads(&rows, (chain, chain), reading, false, None)
+        );
+        group
+            .subject_order
+            .iter()
+            .map(|&key| {
+                (
+                    group.description_subject(key),
+                    group.subject_hit_indices[&key].clone(),
+                )
+            })
+            .collect()
+    };
+    let chain = [(0, 60.0), (1, 40.0), (2, 50.0)];
+    assert_eq!(read(&chain, None, None), [(0, vec![0, 1, 2])]);
+    // Split: 2 after 0 starts a hit, which 1 continues.
+    assert_eq!(read(&chain, None, Some(1)), [(0, vec![0]), (2, vec![2, 1])]);
+    // Lead: the sort puts another record's HSP first in the hit, which it names.
+    assert_eq!(
+        read(&[(0, 50.0), (1, 60.0)], None, Some(1)),
+        [(1, vec![1, 0])]
+    );
+    // Join: 3 kept the records apart; after the sort they follow each other.
+    assert_eq!(
+        read(&[(0, 50.0), (3, 40.0), (1, 60.0)], Some(1), None),
+        [(1, vec![2, 0]), (3, vec![1])]
+    );
+}
+
+// Line DBID item s7v (fix round 1, row db.x7.s7.v.dl.t1.it2.f0): deltablast
+// `-num_iterations 2` on `gb|X.1| A, gb|X.2| B, gb|X| M` (each Matches `gb|X|`, not each other):
+// round 2's Seq-aligns A (found before) then M (new) make the line A in the first part and the
+// line M in the new part, M's own (NCBI BLAST+ 2.17.0: `AAA00001 M`), though M joins A's hit in
+// the alignments; and two subjects found before around a new one that Matches both stay two
+// lines where they do not Match each other.
+#[test]
+fn a_part_groups_its_lines_by_its_own_hsps() {
+    let (a, b, m) = (0, 1, 2);
+    let joins = |previous: u32, s_idx: u32| previous == m || s_idx == m;
+    let found = [true, true, false];
+    let [repeated, new] = two_part_lines([(a, a), (a, m)], |&own| own, 500, &found, joins);
+    assert_eq!(repeated, [(a, vec![a])]);
+    assert_eq!(new, [(a, vec![m])]);
+    let [repeated, new] = two_part_lines([(a, a), (a, m), (a, b)], |&own| own, 500, &found, joins);
+    assert_eq!(repeated, [(a, vec![a]), (a, vec![b])]);
+    assert_eq!(new, [(a, vec![m])]);
+    let [repeated, _] = two_part_lines([(m, m), (m, a)], |&own| own, 500, &[true; 3], joins);
+    assert_eq!(repeated, [(m, vec![m, a])]);
+}

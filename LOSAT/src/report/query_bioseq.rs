@@ -1825,6 +1825,22 @@ pub(crate) enum FoundWriter<'s> {
     SubjectArchive,
 }
 
+impl FoundWriter<'_> {
+    /// Whether NCBI's report makes a title for a `-subject` record without one (outfmt 0 to 5, 13
+    /// to 16 and 18), which reads the records that its scope finds for the record's ids.
+    pub(crate) fn makes_titles(&self) -> bool {
+        match self {
+            Self::Pairwise | Self::Anchored | Self::Xml | Self::Structured | Self::TaxReport => {
+                true
+            }
+            Self::Table(spec) => spec.is_some_and(|spec| {
+                matches!(spec.kind, crate::report::tabular::TabularKind::TaxReport)
+            }),
+            Self::Sam { .. } | Self::Annots | Self::SubjectArchive => false,
+        }
+    }
+}
+
 /// Whether the call's round makes psiblast's or deltablast's next or saved PSSM
 /// (`FoundWriters::search_reads`), which reads the found query's letters by the Seq-align id in
 /// the notes of one batch's scope (line RG-XT item X7-2d,
@@ -2988,8 +3004,11 @@ where
 /// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
 /// that `FailsCall` gives (the first live format's alone, step 3 of [`per_format`]; with one live
 /// format or none, the walk's), and no format fails alone by it. A walk of more writers refuses
-/// what a walk of fewer refuses, so every format refuses it alone. Else [`per_format`]; the walk
-/// that finds no refusal is the one walk of the ordinary path.
+/// what a walk of fewer refuses, so every format refuses it alone; but for a refusal that some of
+/// the call's formats do not make (`query_batch::RefusedFormats`: the `-subject` archive shows a
+/// find of a later batch as itself), of which the walk of no writer returns no error, so that each
+/// format is walked alone. Else [`per_format`]; the walk that finds no refusal is the one walk of
+/// the ordinary path.
 pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,
@@ -5092,6 +5111,12 @@ pub(crate) struct DroppedQueries {
 }
 
 impl DroppedQueries {
+    /// The run searches its batches again from the first one (BLASTP's `x_hand_over`): no batch is
+    /// open (`batch_loads`). No NCBI counterpart.
+    pub(crate) fn restart_batch_loads(&self) {
+        *(self.batch_loads.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
     /// queries), and whether the run searches one query batch alone (`one_batch`); the searches of
     /// one call (`api::run`'s, of one query set) set the same ones, and the first stays.
@@ -6571,6 +6596,11 @@ impl EarlierQueries {
         crate::blastinput::query_batch::index_of_numbered_records(
             kept.chain(std::iter::once((first, batch))),
         )
+    }
+
+    /// The records kept, in the order read.
+    pub(crate) fn records(&self) -> &[crate::record::FastaRecord] {
+        &self.records
     }
 
     /// The record kept of the run's input record `number` and its input length.

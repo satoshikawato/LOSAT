@@ -233,7 +233,10 @@ that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to ea
 `nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` once and its first 150 nt once more, line WPUB SORT23);
 `psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32);
 `psort_h2.*`, `psort_hr.*` and `nsort_h2.*` (the first two of these alone: in this order, the second first, and with
-each other's letters), line WPUB S49.
+each other's letters), line WPUB S49;
+`psort_3p.*`, `psort_fl.*`, and `psort_w0.*` to `psort_w2.*`, `psort_v0.*`, `psort_v1.*`, `psort_y0.*`, `psort_y1.*` and
+`psort_z0.*` to `psort_z2.*`, `psort_e0.*`, `psort_e1.*`, `psort_c0.*`, `psort_c1.*` (one accession in two or three
+databases), line RG-X, #2201.
 `--sortjoin-only` builds only these.
 
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
@@ -563,11 +566,24 @@ def build_sortjoin(args: argparse.Namespace) -> None:
                                 ("nsort_rep", "nsort_rep.fna", "nucl"),
                                 ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl"),
                                 ("psort_h2", "psort_h2.faa", "prot"), ("nsort_h2", "nsort_h2.fna", "nucl"),
-                                ("psort_hr", "psort_hr.faa", "prot")):
+                                ("psort_hr", "psort_hr.faa", "prot"), ("psort_3p", "psort_3p.faa", "prot"),
+                                ("psort_fl", "psort_fl.faa", "prot"), ("psort_w0", "psort_w0.faa", "prot"),
+                                ("psort_w1", "psort_w1.faa", "prot"), ("psort_w2", "psort_w2.faa", "prot"),
+                                ("psort_v0", "psort_v0.faa", "prot"), ("psort_v1", "psort_v1.faa", "prot"),
+                                ("psort_y0", "psort_y0.faa", "prot"), ("psort_y1", "psort_y1.faa", "prot"),
+                                ("psort_z0", "psort_z0.faa", "prot"), ("psort_z1", "psort_z1.faa", "prot"),
+                                ("psort_z2", "psort_z2.faa", "prot"), ("psort_e0", "psort_e0.faa", "prot"),
+                                ("psort_e1", "psort_e1.faa", "prot"), ("psort_c0", "psort_c0.faa", "prot"),
+                                ("psort_c1", "psort_c1.faa", "prot")):
         subprocess.run(
             [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
              "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
             check=True, stdout=subprocess.DEVNULL)
+    # makeblastdb writes `#` for a title's byte outside ' ' to '~', so the byte is put into the headers after it.
+    headers = args.out / "psort_fl.phr"
+    raw = headers.read_bytes()
+    assert raw.count(b"record # one") == 1
+    headers.write_bytes(raw.replace(b"record # one", b"record \xe9 one"))
     for alias, names, extension in (("psort_ab", "psort_a psort_b", "pal"), ("nsort_ab", "nsort_a nsort_b", "nal")):
         (args.out / f"{alias}.{extension}").write_text(
             f"#\n# Alias file of line WPUB, SORT\n#\nTITLE {alias} (two databases, parsed Seq-ids)\n"

@@ -1,0 +1,153 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/ns_tpg.fa).
+           3 sequences; 690 total letters
+
+
+
+Query= qry
+
+Length=870
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+rnd m                                                                 156      156    10%    5e-42  98%       
+LOCUSY t                                                              654      932    69%    0.0    93%       
+
+
+
+qry     1    TCTGCTAACGACCACGGTGAAACCGTTCACAACGGTGTTATGGCTAACGACTGGAACGGT  60
+LOCUSY  1    ...............T.G.................................GCT......  60
+
+qry     61   CCGTGGGCTCGTACCGTTCCGCACGCTTGGCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+LOCUSY  61   ...........................GCT..............................  120
+
+qry     121  TGGTGGCACCCGCACTACGTTATCTTCGCTGACTGCCGTATCATCTCTAAATACTCTGGT  180
+LOCUSY  121  ...GCT.................................TGG..................  180
+
+qry     181  GCTATCAACGGTACCATGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTCTGTGGGTT  240
+LOCUSY  181  ...............TG..................................TG.......  240
+
+qry     241  TGGACCATCGCTAAAATCCACCAGAAAGTTTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+LOCUSY  241  ...........................TGG..............................  300
+
+qry     301  ACCCCGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACCAGAAACAGCGTCAGAACGAC  360
+LOCUSY  301  ...TG..................................TG...................  360
+
+qry     361  TCTTACATGCAGTACGCTATGGACTTCCTGATCGGTCGTGCTACCCACTCTGTTAACCAC  420
+LOCUSY  361  ...............TGG.................................TGG......  420
+
+qry     421  GACCAGATGGCTCCGCGTCACTACGGTGTTTCTCCGTGGATGTACACCATGAAATGGGCT  480
+rnd     1                                  ..............................  30
+LOCUSY  421  ...........................                                   447
+
+qry     481  CTGACCCCGTCTGACATCTTCAACGCTCCGAAATCTACCGGTCACCTGGGTAAAGACCTG  540
+rnd     31   TG..........................................................  90
+
+qry     541  CACATCAAACACATCTCTTGCGGTTTCTTCTGCTGCCGTCGTCGTGGTGTTGACCGTTTC  600
+
+qry     601  ATGGCTAAATGCCTGCTGTTCATCGACCTGCCGCCGACCTGGTCTATGTACGCTTGGGAA  660
+
+qry     661  TGCATCATCGCTCAGGGTGCTCTGATCGCTCCGGCTGAAACCTTCCTGGCTAACGTTATG  720
+
+qry     721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
+LOCUSY  1    ............................................................  60
+
+qry     781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
+LOCUSY  61   ............................................................  120
+
+qry     841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
+LOCUSY  121  ..............................  150
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 561132
+
+
+Query= qry2
+
+Length=870
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+rnd m                                                                 156      156    10%    5e-42  98%       
+LOCUSY t                                                              654      932    69%    0.0    93%       
+
+
+
+qry2    1    TCTGCTAACGACCACGGTGAAACCGTTCACAACGGTGTTATGGCTAACGACTGGAACGGT  60
+LOCUSY  1    ...............T.G.................................GCT......  60
+
+qry2    61   CCGTGGGCTCGTACCGTTCCGCACGCTTGGCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+LOCUSY  61   ...........................GCT..............................  120
+
+qry2    121  TGGTGGCACCCGCACTACGTTATCTTCGCTGACTGCCGTATCATCTCTAAATACTCTGGT  180
+LOCUSY  121  ...GCT.................................TGG..................  180
+
+qry2    181  GCTATCAACGGTACCATGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTCTGTGGGTT  240
+LOCUSY  181  ...............TG..................................TG.......  240
+
+qry2    241  TGGACCATCGCTAAAATCCACCAGAAAGTTTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+LOCUSY  241  ...........................TGG..............................  300
+
+qry2    301  ACCCCGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACCAGAAACAGCGTCAGAACGAC  360
+LOCUSY  301  ...TG..................................TG...................  360
+
+qry2    361  TCTTACATGCAGTACGCTATGGACTTCCTGATCGGTCGTGCTACCCACTCTGTTAACCAC  420
+LOCUSY  361  ...............TGG.................................TGG......  420
+
+qry2    421  GACCAGATGGCTCCGCGTCACTACGGTGTTTCTCCGTGGATGTACACCATGAAATGGGCT  480
+rnd     1                                  ..............................  30
+LOCUSY  421  ...........................                                   447
+
+qry2    481  CTGACCCCGTCTGACATCTTCAACGCTCCGAAATCTACCGGTCACCTGGGTAAAGACCTG  540
+rnd     31   TG..........................................................  90
+
+qry2    541  CACATCAAACACATCTCTTGCGGTTTCTTCTGCTGCCGTCGTCGTGGTGTTGACCGTTTC  600
+
+qry2    601  ATGGCTAAATGCCTGCTGTTCATCGACCTGCCGCCGACCTGGTCTATGTACGCTTGGGAA  660
+
+qry2    661  TGCATCATCGCTCAGGGTGCTCTGATCGCTCCGGCTGAAACCTTCCTGGCTAACGTTATG  720
+
+qry2    721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
+LOCUSY  1    ............................................................  60
+
+qry2    781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
+LOCUSY  61   ............................................................  120
+
+qry2    841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
+LOCUSY  121  ..............................  150
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 561132
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/ns_tpg.fa).
+    Posted date:  Unknown
+  Number of letters in database: 690
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

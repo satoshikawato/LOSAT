@@ -7869,10 +7869,11 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    // A record of several ids: the run notes its queries' ids (`ShownIds`), of which none is shown
+    // A record found as a query: the run notes its queries' ids (`ShownIds`), of which none is shown
     // another way here.
     let noted = crate::seqid::id_scope::IdScope::new();
     noted.add_record(subject("gi|91008|lcl|kcd8").bioseq_ids(), None, "subject");
+    noted.add_record(&believed("lcl|kcd8").ids, None, "query");
     let mut scopes =
         QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_subject_ids(Some(&noted));
     scopes.add_batch(&input, &[false; 5], 0).unwrap();
@@ -8352,6 +8353,9 @@ fn a_title_that_was_refused_stays_so_beside_queries_that_losat_shows_as_one() {
         // The first lookup took none, and the scope finds several of a later batch (V5).
         ("qr xu yu | .1s .2s qr", "=!"),
         ("qr xu yu | .1u .2u qr", "=!"),
+        // A later repeat of the record hid the query whose title the first lookup took.
+        (".1r | tr xu yu", "0!"),
+        (".1r | tr eu", "00"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
@@ -8753,13 +8757,14 @@ fn one_batch_run<'s, 'r>(
     }
 }
 
-/// The scope of a run that notes its ids, as every run does whose `-subject` records have a display
-/// id of their own (`QueryScopes::with_subject_ids`).
+/// The scope of a run that notes its ids, as every run does that finds a `-subject` record as a query
+/// (`QueryScopes::with_subject_ids`).
 fn noting_scopes(program: &'static str) -> crate::blastinput::query_batch::QueryScopes {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let subjects = crate::seqid::id_scope::IdScope::new();
     let ids = subject("gi|91011|gb|KCW91004|");
     subjects.add_record(ids.bioseq_ids(), None, "subject");
+    subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
     QueryScopes::new(QueryScopeSpan::Run, program).with_subject_ids(Some(&subjects))
 }
 
@@ -8870,15 +8875,20 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
 /// What the resolution of the finds of the `-subject` records `subjects` (ids, separated by a space)
 /// gives for the report `writer` alone after each batch of `batches` (separated by `|` between
 /// spaces, the ids of its queries by spaces) is read: `=` no find, `f` a find, `!` LOSAT's refusal,
-/// which ends the run. `ahead`: every batch is read before the one resolution. A query `=` and the
-/// first record's ids is that record itself; the scope of ids of such a run holds every query from
-/// the first batch on, as TBLASTX's read before the search leaves it.
-fn finds_by_batch(
+/// which ends the run, `l` one of the description lines alone. `ahead`: every batch is read before the one
+/// resolution. A query `=` and the first record's ids is that record itself; the scope of ids holds every
+/// query from the first batch on, as the read before the search leaves it.
+fn finds_by_batch(run: (&str, &str), writer: FoundWriter<'static>, ahead: bool) -> String {
+    finds_of_writers(run, vec![writer], ahead)
+}
+
+/// [`finds_by_batch`] of a call that writes the reports `writers`.
+fn finds_of_writers(
     (subjects, batches): (&str, &str),
-    writer: FoundWriter<'static>,
+    writers: Vec<FoundWriter<'static>>,
     ahead: bool,
 ) -> String {
-    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, ShownRefusal, SubjectFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     let sequences: Vec<ParsedSubject> = subjects.split(' ').map(subject).collect();
@@ -8894,33 +8904,32 @@ fn finds_by_batch(
         .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('=')))
         .collect();
     let read = parsed_queries(fasta.as_bytes());
-    let join = |queries: std::ops::Range<usize>| {
-        for query in queries {
-            let letters: &[u8] = if ids[query].starts_with('=') {
-                b"TTTT"
-            } else {
-                b"ACGTACGT"
-            };
-            let believed = read[query].believed().unwrap();
-            scope.add_record(&believed.ids, mark(letters), "query");
-        }
+    for (id, query) in ids.iter().zip(&read) {
+        let letters: &[u8] = if id.starts_with('=') {
+            b"TTTT"
+        } else {
+            b"ACGTACGT"
+        };
+        scope.add_record(&query.believed().unwrap().ids, mark(letters), "query");
+    }
+    let program = match ids.iter().any(|id| id.starts_with('=')) {
+        true => "TBLASTX",
+        false => "BLASTN",
     };
-    let (program, joined) = match ids.iter().any(|id| id.starts_with('=')) {
-        true => ("TBLASTX", ids.len()),
-        false => ("BLASTN", 0),
-    };
-    join(0..joined);
     let scopes = QueryScopes::new(QueryScopeSpan::Run, program);
     let mut scopes = scopes.with_subject_ids(Some(&scope));
-    let writers = blastn_writers(writer);
+    let writers = FoundWriters {
+        writers,
+        ..blastn_writers(FoundWriter::Pairwise)
+    };
     let (mut start, mut shown) = (0, String::new());
     for (batch, ids) in batches.iter().enumerate() {
         let records = &read[start..start + ids.len()];
-        if joined == 0 {
-            join(start..start + ids.len());
-        }
-        if (scopes.add_batch(records, &vec![false; records.len()], start)).is_err() {
-            return shown + "!";
+        let added = scopes.add_batch(records, &vec![false; records.len()], start);
+        match ShownRefusal::split(added) {
+            (Ok(()), None) => {}
+            (Ok(()), Some(refusal)) if !refusal.is_of(false) => return shown + "l",
+            _ => return shown + "!",
         }
         let first = if ahead { 0 } else { start };
         start += ids.len();
@@ -9046,13 +9055,13 @@ fn reads_by_batch(
             };
             scope.add_record(sequence.bioseq_ids(), mark(letters), "subject");
         }
+        for query in &read {
+            scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+        }
         scopes = scopes.with_subject_ids(Some(&scope));
         let mut start = 0;
         for batch in batches {
             let queries = &read[start..start + batch.len()];
-            for query in queries {
-                scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
-            }
             scopes
                 .add_batch(queries, &vec![false; queries.len()], start)
                 .unwrap();
@@ -9138,6 +9147,7 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
         "gb|KCW91004.2|",
         "lcl|s",
         "lcl|t",
+        "lcl|u",
     ];
     let fasta = ids.map(|id| format!(">{id} q\nACGTACGT\n")).concat();
     let read = parsed_queries(fasta.as_bytes());
@@ -9160,6 +9170,7 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
         minus: false,
     };
     let mut first_reports = FirstReports::default();
+    let mut reads = Vec::new();
     for query in 2..read.len() {
         reporting.set(query);
         let mut seen = FoundShown::default();
@@ -9188,15 +9199,99 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
             .unwrap();
             assert!(seen.described_query(query, 0).is_some());
             assert_eq!(seen.made.keys().copied().collect::<Vec<_>>(), [2]);
-            // The query whose title the line writes, and at the first lookup those read by then.
-            let reads = asked.get();
-            let wanted = match (query, walk) {
-                (2, 0) => reads > 2,
-                _ => reads == 1,
-            };
-            assert!(wanted, "{query} {walk}: {reads}");
+            // The query whose title the line writes, and those that the id finds by now, for what LOSAT
+            // showed before; at the first lookup and the first call after it those read by then.
+            reads.push(asked.get());
         }
         first_reports = seen.take_first_reports();
+    }
+    // By query, the first walk and the walk again: as many reads at every later call.
+    assert!(
+        reads[4..].chunks(2).all(|of| of == &reads[4..6]),
+        "{reads:?}"
+    );
+    assert_eq!(first_reports.displays.unwrap().read_picks.len(), 1);
+}
+
+// Line RG-XT item qloc-ownid, review RVQP P2: nothing that a report of a found record keeps or reads grows
+// with the batches of the run before it, whatever its display id finds: one query, one and its repeats, one
+// more in each batch, or two of which NCBI's walk ends at either.
+#[test]
+fn a_report_of_a_found_record_keeps_and_reads_as_much_in_every_batch() {
+    use crate::blastinput::query_batch::BatchQueries;
+    const BATCHES: usize = 24;
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let named = id("gb|KCW91004.1|");
+    let writers = blastn_writers(FoundWriter::Pairwise);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    for (first, each) in [
+        ("gb|KCW91004.1| lcl|r", "lcl|r"),
+        (
+            "gb|KCW91004.1| gb|KCW91004.2| gb|KCW91004.1| lcl|r",
+            "lcl|r",
+        ),
+        ("gb|KCW91004.1| gb|KCW91004.2| lcl|r", "gb|KCW91004.1|"),
+        ("ref|KCW91004| gb|KCW91004.1| lcl|r", "lcl|r"),
+        ("ref|KCW91004| gb|KCW91004.1| lcl|r", "gb|KCW91004.1|"),
+    ] {
+        for lines in [Described::Yes, Described::Maybe] {
+            let ids = first.split(' ').chain([each; BATCHES]);
+            let titled = ids.enumerate();
+            let fasta: String = titled
+                .map(|(n, id)| format!(">{id} q{n}\nACGT\n"))
+                .collect();
+            let read = parsed_queries(fasta.as_bytes());
+            let in_first = read.len() - BATCHES;
+            let mut scopes = noting_scopes("BLASTN");
+            let (asked, end) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let record = |h: usize| {
+                asked.set(asked.get() + 1);
+                read.get(h)
+                    .filter(|_| h < end.get())
+                    .map(QueryRecordRef::of)
+            };
+            let run = one_batch_run(&record, &writers);
+            let mut seen = FoundShown::default();
+            let mut kept = Vec::new();
+            for to in in_first..=read.len() {
+                let from = if to == in_first { 0 } else { to - 1 };
+                scopes
+                    .add_batch(&read[from..to], &vec![false; to - from], from)
+                    .unwrap();
+                end.set(to);
+                asked.set(0);
+                let keys = sequence.reported_keys();
+                let looked = Looked {
+                    lines,
+                    ..Looked::NONE
+                };
+                seen.first_reports.note_described(keys, to - 1, looked);
+                let checked = check(
+                    &mut seen,
+                    &sequence,
+                    Named::Record(&named),
+                    (to - 1, 0),
+                    &hsps,
+                    &BatchQueries::Shown(&scopes),
+                    &run,
+                    "BLASTN",
+                );
+                assert!(checked.is_ok(), "{first} {each} {lines:?} {to}");
+                let picks = &seen.first_reports.displays.as_ref().unwrap().read_picks;
+                kept.push((asked.get(), picks.len()));
+            }
+            // The first batch reads its queries into the holders, the second the first lookup's again.
+            let (late, last) = (&kept[2..], kept[BATCHES]);
+            assert!(last.1 <= 2, "{first} {each} {lines:?}: {kept:?}");
+            assert!(
+                late.iter().all(|&of| of == last),
+                "{first} {each} {lines:?}: {kept:?}"
+            );
+        }
     }
 }
 
@@ -9339,13 +9434,6 @@ fn a_find_of_a_later_batch_is_refused_beside_a_repeat_kept_apart() {
             assert_eq!(finds_by_batch(run, writer, false), wanted, "{run:?}");
         }
     }
-    // A later query is the record itself, which the read before the search met: no batch's find
-    // stopped such a run (review RVQLU V1, probe `k8.py`).
-    let run = (
-        own,
-        "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX | =gi|91011|gb|KCW91004|",
-    );
-    assert_eq!(finds_by_batch(run, table(), false), "=fff");
     // Read before the search, the batches are resolved at once.
     for (subjects, batches, wanted) in [
         (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f"),
@@ -9362,6 +9450,79 @@ fn a_find_of_a_later_batch_is_refused_beside_a_repeat_kept_apart() {
         let run = (subjects, batches);
         for writer in [table(), FoundWriter::Pairwise] {
             assert_eq!(finds_by_batch(run, writer, true), wanted, "{run:?}");
+        }
+    }
+}
+
+// Line RG-XT item qloc-ownid, review RVQP P1, P6: what #2498 refused in every run (`refused_with_2498`)
+// stays refused beside two queries that LOSAT shows as one, each format as its command line alone: beside a
+// record that a query repeats too, by either id, and of several later queries of the id itself. Without such
+// a pair, and where #2498 wrote the find, it is written.
+#[test]
+fn what_was_refused_in_every_run_stays_so_beside_a_pair() {
+    let (own, one) = ("gi|91011|gb|KCW91004|", "gb|KCW91004|");
+    for (subject, batches, in_table, in_lines, in_both) in [
+        // The repeat of the record follows a query that the id matches weakly: by the Seq-align id,
+        (one, "lcl|r | gb|KCW91004.1| | =gb|KCW91004|", "!", "!", "!"),
+        (one, "gb|KCW91004.1| | =gb|KCW91004|", "!", "!", "!"),
+        // by the display id, one of the run's first batch,
+        (
+            own,
+            "gb|KCW91004.1| | =gi|91011|gb|KCW91004|",
+            "f",
+            "l",
+            "l",
+        ),
+        // or of a later one, as which each format found it before the repeat was read.
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| | =gi|91011|gb|KCW91004|",
+            "!",
+            "!",
+            "!",
+        ),
+        // One other query, or several, of the id itself follow such a query.
+        (own, "gb|KCW91004.1| | gb|KCW91004|", "!", "!", "!"),
+        (
+            own,
+            "gb|KCW91004.1| | gb|KCW91004| gb|KCW91004|",
+            "f",
+            "l",
+            "l",
+        ),
+        // Several queries of a later batch: with the id itself by the Seq-align id, by the display id,
+        (one, "lcl|r | gb|KCW91004| gb|KCW91004|", "!", "!", "!"),
+        (own, "lcl|r | gb|KCW91004| gb|KCW91004|", "f", "l", "l"),
+        // and those that it matches weakly, which the reports' check asks.
+        (own, "lcl|r | gb|KCW91004.1| gb|KCW91004.2|", "f", "f", "f"),
+        // Of the run's first batch.
+        (one, "gb|KCW91004| gb|KCW91004|", "f", "f", "f"),
+        (one, "=gb|KCW91004| | gb|KCW91004.1|", "f", "f", "f"),
+    ] {
+        let calls = [
+            (vec![FoundWriter::Table(None)], in_table),
+            (vec![FoundWriter::Pairwise], in_lines),
+            (
+                vec![FoundWriter::Pairwise, FoundWriter::Table(None)],
+                in_both,
+            ),
+        ];
+        for (writers, wanted) in calls {
+            let shown = |pair: &str| {
+                let batches = format!("{batches} | {pair}");
+                finds_of_writers((subject, &batches), writers.clone(), false)
+            };
+            let context = format!("{subject} {batches} {writers:?}");
+            // A pair kept apart, or two of one series of accessions in other types, which no line shows.
+            let alone = shown("lcl|p lcl|q");
+            assert!(alone.ends_with('f'), "{context}: {alone}");
+            let apart = shown("gb|KCW91010.1|KCNA gb|KCW91010.1|");
+            assert_eq!(&apart[apart.len() - 1..], wanted, "{context}");
+            let types = shown("gb|KCW91010.1| emb|KCW91011.1|");
+            let wanted = if wanted == "l" { "f" } else { wanted };
+            if writers.len() == 1 {
+                assert_eq!(&types[types.len() - 1..], wanted, "{context}");
+            }
         }
     }
 }

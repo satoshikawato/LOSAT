@@ -163,7 +163,8 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         // The second after a record that the range skips, of the letters `skipped`.
         for (skipped, second, lines) in [
             ("MKV", "MKV", other),
-            ("MKV", "MKW", true),
+            // NCBI shows a later query of a handle as the first one of it.
+            ("MKV", "MKW", other),
             ("MKW", "MKV", true),
         ] {
             let shown = ShownIds::default();

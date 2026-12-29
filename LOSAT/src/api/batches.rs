@@ -780,7 +780,7 @@ impl Batches<'_> {
         let (finished, subject_rows) = match observer.parts.finish_with_rows(
             self.search.program(),
             inputs,
-            &collected,
+            collected,
             query_range,
             ordinals.as_deref(),
             self.hsps_before,

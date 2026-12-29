@@ -2507,52 +2507,48 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         seq_id_from_text(text.as_bytes(), flags, &mut |_| {}).unwrap()
     };
     // The words of the risk of the lookups `lookups` (the prefetch's or not), each with the title
-    // of the Bioseq found, and whether the object is refused where a pairwise report, `sorted` or
-    // not, shows them as one query's hits; the Bioseqs are `own` and `other` (ids, title).
-    let judge_of =
-        |prefetch: bool, own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
-            let values = [read(own.0, own.1), read(other.0, other.1)];
-            let subjects: Vec<Bioseq<'_>> = (values.iter())
-                .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
-                .collect();
-            let deflines = RefCell::default();
-            let held = ScopeHeld {
-                subjects: &subjects,
-                queries: &[],
-                queries_hold: None,
-                deflines: &deflines,
-            };
-            let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-            for lookup in lookups {
-                let missed = if prefetch {
-                    scope.find_by_source(held, &id(lookup))
-                } else {
-                    matches!(scope.find(held, &id(lookup)), Ok(None))
-                };
-                assert!(!missed, "{lookup}");
-            }
-            for lookup in lookups {
-                scope.hit_title(held, &id(lookup));
-            }
-            let why = scope.risk_of((&subjects, &[]));
-            scope.risk = why.map(|_| TitleRisk {
-                why,
-                hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
-                joins: HitJoins::Following { sorted },
-            });
-            let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
-            // What the Bioseqs' ids alone tell never misses a risk.
-            assert!(why.is_none() || of.binds_possible(), "{why:?}");
-            assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
-            let refused = of.refused_binds();
-            assert!(refused.is_none() || refused == why);
-            (why, refused.is_some())
+    // of the Bioseq found, and whether the object is refused where a pairwise report shows them as
+    // one query's hits; the Bioseqs are `own` and `other` (ids, title).
+    let judge_of = |prefetch: bool, own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
+        let values = [read(own.0, own.1), read(other.0, other.1)];
+        let subjects: Vec<Bioseq<'_>> = (values.iter())
+            .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+            .collect();
+        let deflines = RefCell::default();
+        let held = ScopeHeld {
+            subjects: &subjects,
+            queries: &[],
+            queries_hold: None,
+            deflines: &deflines,
         };
-    let judge = |own: (&str, &str), other: (&str, &str), lookups: &[&str], sorted: bool| {
-        judge_of(true, own, other, lookups, sorted)
+        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
+        for lookup in lookups {
+            let missed = if prefetch {
+                scope.find_by_source(held, &id(lookup))
+            } else {
+                matches!(scope.find(held, &id(lookup)), Ok(None))
+            };
+            assert!(!missed, "{lookup}");
+        }
+        for lookup in lookups {
+            scope.hit_title(held, &id(lookup));
+        }
+        let why = scope.risk_of((&subjects, &[]));
+        scope.risk = why.map(|_| TitleRisk {
+            why,
+            hits: vec![lookups.iter().map(|lookup| id(lookup)).collect()],
+            joins: HitJoins::Following,
+        });
+        let of = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        // What the Bioseqs' ids alone tell never misses a risk.
+        assert!(why.is_none() || of.binds_possible(), "{why:?}");
+        assert!(of.subject_scope.set(Arc::new(scope)).is_ok());
+        let refused = of.refused_binds();
+        assert!(refused.is_none() || refused == why);
+        (why, refused.is_some())
     };
     let judged = |own: (&str, &str), other: (&str, &str), lookups: &[&str]| {
-        judge(own, other, lookups, false)
+        judge_of(true, own, other, lookups)
     };
     let versioned = "genbank { accession \"ABCDE7\", version 1 }";
     let (bare, named) = (
@@ -2574,7 +2570,7 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
             ([first, second], None),
             ([second, first], Some(UNTITLED_BINDS)),
         ] {
-            assert_eq!(judge_of(false, own, (bare, "two"), &lookups, false).0, why);
+            assert_eq!(judge_of(false, own, (bare, "two"), &lookups).0, why);
         }
     }
     let own = (versioned, "");
@@ -2614,8 +2610,6 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
         judged(own, (&other, "two"), &hits),
         (Some(UNTITLED_BINDS), false)
     );
-    // One Bioseq in two hits, which a sort can join.
-    assert!(judge(own, (&other, "two"), &hits, true).1);
     // One Seq-id that both hold.
     let both = format!("{versioned}, local str \"L\"");
     let other = (format!("{bare}, local str \"L\""), "two");

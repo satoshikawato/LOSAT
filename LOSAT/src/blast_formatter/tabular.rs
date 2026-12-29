@@ -2965,8 +2965,8 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return true;
         }
         let joins_apart = match plan.rows.hit_joins() {
-            HitJoins::None | HitJoins::Following { sorted: false } => false,
-            HitJoins::Following { sorted: true } | HitJoins::Any => true,
+            HitJoins::None | HitJoins::Following => false,
+            HitJoins::Any => true,
         };
         let mut keys = FxHashSet::default();
         plan.sets.iter().any(|set| {
@@ -3122,14 +3122,16 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// `-subject` Bioseq that lost a row's subject lookup to an earlier added one, of this object
     /// or of an earlier one of an XML2/JSON document (`untitled_ties`,
     /// [`Self::row_subjects_holding`], [`Self::carry_untitled_ties`]), whose title NCBI makes of
-    /// its annotations with a warning that a Seq-id of it is resolved to another Bioseq.
+    /// its annotations ([`untitled`]: not one of a PDB id, which asks no other Seq-id) with a
+    /// warning that a Seq-id of it is resolved to another Bioseq.
     pub(super) fn made_titles(
         &self,
         bioseq: Bioseq<'_>,
         subject: Option<usize>,
         ids: &[ParsedSeqId],
     ) -> std::result::Result<BioseqTitles, &'static str> {
-        if subject.is_some_and(|at| self.untitled_ties.borrow().contains(&at)) {
+        let tied = |at: usize| self.untitled_ties.borrow().contains(&at);
+        if subject.is_some_and(tied) && untitled(bioseq) {
             return Err(UNTITLED_TIE_TITLE);
         }
         bioseq_titles(bioseq, ids)
@@ -3170,9 +3172,9 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// alike ([`Self::holders_alike`]), or a hit list of `risk` joins Seq-aligns by their ids
     /// otherwise than by the best ids of the Bioseqs found: in a pairwise report two hits that
     /// follow each other (an id that no Bioseq holds is a hit between them), of a query none of
-    /// whose hits shares a Bioseq with another, or under a sort or in a query-anchored report any
-    /// two hits that share one, also past the report's limits; in the organism report any two,
-    /// also those of one Bioseq under ids that do not match.
+    /// whose hits shares a Bioseq with another (two hits of one are the plan's question,
+    /// `pairwise::hits_of_one_subject`); in the organism report any two, also those of one Bioseq
+    /// under ids that do not match.
     fn finds_alike(&self, risk: &TitleRisk) -> bool {
         let several = Some(Finds::Several);
         let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
@@ -3196,7 +3198,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             }
             let differs = match risk.joins {
                 HitJoins::None => false,
-                HitJoins::Following { sorted } => {
+                HitJoins::Following => {
                     // Each Bioseq with the runs of ids that find it.
                     let mut hits: Vec<(usize, usize)> = Vec::with_capacity(found.len());
                     let (mut hit, mut next_joins) = (0, false);
@@ -3214,11 +3216,11 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
                     hits.sort_unstable();
                     hits.dedup();
                     let shared = hits.windows(2).any(|two| two[0].0 == two[1].0);
-                    // One Bioseq a hit, else the hits are the runs of ids, which a sort can join.
+                    // One Bioseq a hit, else the hits are the runs of ids.
                     let mut held: Vec<usize> = hits.iter().map(|&(_, hit)| hit).collect();
                     held.sort_unstable();
                     let joined = held.windows(2).any(|two| two[0] == two[1]);
-                    (sorted && shared) || (next_joins && !shared && !joined)
+                    next_joins && !shared && !joined
                 }
                 HitJoins::Any => {
                     let held: Vec<_> = (found.iter())
@@ -9631,9 +9633,8 @@ impl HandleState {
 enum HitJoins {
     /// By each Seq-align's own lookup.
     None,
-    /// Those that follow each other (the pairwise and query-anchored reports); `sorted` where two
-    /// hits of one Bioseq do not stay apart in it (`-sorthits`, `-sorthsps`, `-outfmt 1` to `4`).
-    Following { sorted: bool },
+    /// Those that follow each other (the pairwise and query-anchored reports).
+    Following,
     /// Each with the last one taken (the organism report).
     Any,
 }
@@ -9723,8 +9724,6 @@ pub(super) enum RowIds<'s> {
         descriptions: usize,
         alignments: usize,
         order: super::pairwise::ReportOrder,
-        /// Whether the report is a query-anchored one (`-outfmt 1` to `4`).
-        anchored: bool,
     },
 }
 
@@ -9732,11 +9731,7 @@ impl RowIds<'_> {
     /// How the report of these rows joins Seq-aligns into hits.
     fn hit_joins(self) -> HitJoins {
         match self {
-            RowIds::Pairwise {
-                order, anchored, ..
-            } => HitJoins::Following {
-                sorted: order.sort.sorts() || anchored,
-            },
+            RowIds::Pairwise { .. } => HitJoins::Following,
             RowIds::TaxSubjects(_) => HitJoins::Any,
             _ => HitJoins::None,
         }
@@ -11227,7 +11222,6 @@ impl SubjectScope {
             descriptions,
             alignments,
             order,
-            anchored: false,
         };
         let mut headings = HitTitles {
             headings: true,

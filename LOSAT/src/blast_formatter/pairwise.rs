@@ -1703,8 +1703,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
 /// The lookups of the report of the Seq-aligns `alignments` in the result sets `sets`, as the
 /// object's scope makes them before the report ([`ScopeBioseqs::replay_subjects`]) after the
 /// prefetch's: for each query the hits that the description table and the alignments show,
-/// at most `descriptions` and `shown` of them, in the order `order` in which the report reads them,
-/// a query-anchored one where `anchored`.
+/// at most `descriptions` and `shown` of them, in the order `order` in which the report reads them.
 fn report_aligns<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     (sets, alignments): (
@@ -1712,7 +1711,7 @@ fn report_aligns<'p, 'a>(
         &'p [crate::report::serial::asn_types::view::V<'a>],
     ),
     (descriptions, shown): (usize, usize),
-    (order, anchored): (ReportOrder, bool),
+    order: ReportOrder,
 ) -> super::tabular::PrefetchAligns<'p, 'a> {
     super::tabular::PrefetchAligns {
         sets,
@@ -1723,7 +1722,6 @@ fn report_aligns<'p, 'a>(
             descriptions,
             alignments: shown,
             order,
-            anchored,
         },
         cut: inputs.hitlist,
         headers: None,
@@ -1910,8 +1908,7 @@ pub(super) fn print_object(
     let counts = &formatting.counts;
     let descriptions = counts.num_descriptions * usize::from(!matrix_only);
     let shown = (descriptions, counts.num_alignments);
-    let read_order = (order, view != PairwiseView::Pairwise);
-    let aligns = report_aligns(inputs, (sets, alignments), shown, read_order);
+    let aligns = report_aligns(inputs, (sets, alignments), shown, order);
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,

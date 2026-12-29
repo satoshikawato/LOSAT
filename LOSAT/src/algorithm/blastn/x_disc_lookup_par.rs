@@ -1542,7 +1542,8 @@ fn csr_on_pool(
     };
     // `offsets` is written in full by its owners (zeroed, then counted, summed and placed) and
     // `offsets[cells]` below; `qs` gets one element per word (`total` positions bound them).
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs`, taken when it has room
     // for `total` elements, or `None`. No NCBI counterpart (memory only). The owners' place phase
@@ -1898,10 +1899,11 @@ fn csr_on_pool_steps(
         SharedBuckets::new(&mut set0, parts),
         SharedBuckets::new(&mut set1, parts),
     ];
-    // As `csr_on_pool`'s (EXPERIMENT LOSAT_X_MBLUTKEEP: `x_offsets` is the batch loop's kept table
-    // or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept `qs` or `None`, no NCBI
-    // counterpart: the place steps write each of the places `0 .. n_words` once, as there, and
-    // LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs no zeroing).
+    // As `csr_on_pool`'s (EXPERIMENT LOSAT_X_MBLUTKEEP: `x_offsets` is the batch loop's kept table,
+    // a fresh buffer of the keep or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept
+    // `qs` or `None`, no NCBI counterpart: the place steps write each of the places `0 .. n_words`
+    // once, as there, and LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs
+    // no zeroing).
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, total);
     let ob = Shared {

@@ -1385,7 +1385,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
     keys: HandleKeys<(u64, usize)>,
-    /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
+    /// Of the handles of text ids with each accession or name (`class_keys`), the first Bioseqs, in the
+    /// order added: a Bioseq that repeats an earlier one's handles is not read at every lookup.
     classes: FxHashMap<u64, Vec<usize>>,
 }
 
@@ -1608,10 +1609,11 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         for (item, id) in added {
-            with_handle_key(id, |handle| {
-                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+            // An id without a handle of its own is found by no other id.
+            let new = with_handle_key(id, |handle| {
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of)
             });
-            let Some(text) = id.textseq() else {
+            let Some(text) = id.textseq().filter(|_| new == Some(true)) else {
                 continue;
             };
             for key in class_keys(text) {
@@ -1625,14 +1627,16 @@ impl AddedHandles {
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
     /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
-    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
+    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it);
+    /// whether it is added.
     fn add_handle<'j, I>(
         &mut self,
         key: u64,
         item: usize,
         handle: &[u8],
         ids_of: &impl Fn(usize) -> I,
-    ) where
+    ) -> bool
+    where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let taken = self.keys.holder(key, |(other, at)| {
@@ -1642,6 +1646,7 @@ impl AddedHandles {
         if taken.is_none() {
             self.keys.add(key, (key, item), |(other, _)| other);
         }
+        taken.is_none()
     }
 
     /// The first Bioseq with the handle `handle` (its `mask_handle_key` bytes) of the key `key`:

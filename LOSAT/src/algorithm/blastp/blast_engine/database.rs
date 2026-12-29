@@ -7708,11 +7708,11 @@ impl ListedTitles<'_> {
         ),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
-        let mut seen = self.seen().in_scope(loads.loads().scope());
-        // Beside outfmt 5 the other formats' finds are one batch's (`keeps_scopes_apart`), and so
-        // is the question of the holder's own id, for which another batch's query answers in
-        // outfmt 5's scope alone (review RVG, cell 133).
-        if let Some(scope) = loads.scope().filter(|_| self.keeps_scopes_apart()) {
+        let kept = loads.loads().scope();
+        let mut seen = self.seen().in_scope(kept);
+        // The holder's own id is asked of the scope that loads it: another batch's query answers for it
+        // in outfmt 5's scope alone (review RVG, cell 133).
+        if let (QueryScopeSpan::Batch, Some(scope)) = (kept, loads.scope()) {
             seen = seen.narrow(loads.loads().scope_reports(scope));
         }
         holders.shown(loads, rank, (ordinal, subject), flags, seen)

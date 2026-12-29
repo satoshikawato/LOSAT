@@ -91,9 +91,8 @@ pub(crate) struct NamesIn {
     /// Outfmt 8, 9, 11 and 12, where the query spells the handle otherwise (`emb|X.1|` after
     /// `gb|X.1|`): the Seq-aligns are rebuilt by the handles, whose id is the first one read.
     pub(crate) aligns: bool,
-    /// SAM, where the query's name by its own ids is not that by the first one's (`gi|5|` after
-    /// `gi|5|gb|X.1|`, or a name or patent in other letters): the rows name the Bioseq that the
-    /// scope finds.
+    /// SAM, where the first query has no text id, by which SAM names both (`report::sam::fasta_sam_id`),
+    /// and the query spells the handle otherwise (`pat|us|..` after `pat|US|..`).
     pub(crate) sam: bool,
 }
 
@@ -253,10 +252,9 @@ impl Noted {
                     verdict.note(other, new || !alike);
                     verdict.names.aligns |= query.otherwise;
                     // An accession with its version names the query as it is; for another id SAM takes
-                    // the accession of the Bioseq that the scope finds for it, in NCBI the repeated
-                    // query's, else the id as its handle gives it back.
-                    let named = query.named_by_version
-                        || query.name == first.name && (query.name != 0 || !query.best_otherwise);
+                    // the text id of the Bioseq that the scope finds for it, the first query's, else the
+                    // id as its handle gives it back.
+                    let named = query.named_by_version || first.name != 0 || !query.best_otherwise;
                     verdict.names.sam |= !named;
                 }
                 first => {

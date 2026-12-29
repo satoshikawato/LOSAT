@@ -1656,11 +1656,49 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
     }
 }
 
+// The prefetch of a later outfmt 5 stops at no sequence that its scope, which keeps the first batch's
+// query, finds weakly by the id: beside a database without an accession table the lookup of the id fails
+// on a file. A later table's scope holds the second batch alone, whose prefetch stops, so the call ends
+// (`shared::later_stop_refusal`) and each format gets a run of its own.
+#[test]
+fn a_later_outfmt_5_stops_at_no_sequence_that_an_earlier_batchs_query_finds_weakly_in_tblastx() {
+    let test =
+        "a_later_outfmt_5_stops_at_no_sequence_that_an_earlier_batchs_query_finds_weakly_in_tblastx";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let whole = drawn(true, 11);
+    let queries = [
+        ("gb|AF123456.1| earlier", whole.clone()),
+        ("lcl|q plain", whole.clone()),
+    ];
+    let database = [("gb|AF123456| database sequence", whole)];
+    one_query_batches(
+        "tblastx",
+        &queries,
+        &[(&database[..], &[][..])],
+        &[],
+        |argv| {
+            let mut argv = argv.to_vec();
+            let at = argv.iter().position(|&word| word == "-db").unwrap() + 1;
+            let databases = format!("tests/db_search/multidb/ldan {}", argv[at]);
+            argv[at] = &databases;
+            let (result, sinks, _) = search_refusing(&argv, &[("8", false), ("5", false)]);
+            assert_eq!(result, Ok(()));
+            assert_eq!(sinks[1], search_refusing(&argv, &[("5", false)]).1[0]);
+            let (result, ..) = search_refusing(&argv, &[("8", false), ("6", false)]);
+            let refusal = result.expect_err("outfmt 6 stops");
+            let words = "in a call whose first format reads no subject before its report";
+            assert!(refusal.contains(words), "{refusal}");
+        },
+    );
+}
+
 // Line RG-XT item X7-2g-R3, review RVG's cell 133 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): two databases
 // hold `lcl|s1`, so the second one's sequence is written with the first one's record where a report
 // loads its subjects one by one (`PRE_FETCH_SEQS_LIMIT`). In outfmt 5's scope the first batch's query
 // of that id answers for both; the table's scope of the second batch holds no query of it. Both are
-// written in one call.
+// written, alone and in one call.
 #[test]
 fn a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_blastp() {
     let test = "a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_blastp";
@@ -1679,8 +1717,9 @@ fn a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_bl
     let second = [("lcl|s1 one title", other)];
     let databases = [(&first[..], &[][..]), (&second[..], &[][..])];
     one_query_batches("blastp", &queries, &databases, &["-seg", "no"], |argv| {
-        for formats in [["6 sacc", "5"], ["5", "6 sacc"]] {
-            let (result, sinks, _) = search_refusing(argv, &formats.map(|outfmt| (outfmt, false)));
+        for formats in [&["6 sacc"][..], &["6 sacc", "5"], &["5", "6 sacc"]] {
+            let call: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+            let (result, sinks, _) = search_refusing(argv, &call);
             assert_eq!(result, Ok(()), "{formats:?}");
             for (outfmt, sink) in formats.iter().zip(&sinks) {
                 let report = String::from_utf8_lossy(sink);

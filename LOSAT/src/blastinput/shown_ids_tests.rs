@@ -12,7 +12,6 @@ const SAM: NamesIn = NamesIn {
 const NONE: [bool; 3] = [false; 3];
 const ALL: [bool; 3] = [true; 3];
 const IN_ALIGNS: [bool; 3] = [false, true, false];
-const IN_SAM: [bool; 3] = [false, false, true];
 const IN_BOTH: [bool; 3] = [false, true, true];
 
 fn query(text: &str) -> BelievedIds {
@@ -170,20 +169,21 @@ fn a_run_shows_an_id_as_its_handle_was_first_read() {
     assert_eq!(refused(&database("a", 7), &database("a", 9)), NONE);
 }
 
-// Review RVR3H H1 (NCBI BLAST+ 2.17.0, 2026-12-28, blastn -outfmt 17): SAM names a query that
-// repeats an earlier one by the accession of that one's Bioseq, or by its spelling of the id.
+// Review RVR3H H1 (NCBI BLAST+ 2.17.0, 2026-12-28 and 2026-12-29, blastn -outfmt 17): SAM names a query
+// that repeats an earlier one by the accession of that one's Bioseq, as LOSAT does, or by its spelling of
+// the id.
 #[test]
 fn sam_names_a_repeat_by_the_first_ones_bioseq() {
     for (queries, wanted) in [
-        ("gi|5|gb|KCW91004.1| gi|5|", IN_SAM),
+        ("gi|5|gb|KCW91004.1| gi|5|", NONE),
         ("gi|5|gb|KCW91004.1| gi|5|gb|KCW91004.1|", NONE),
         ("gi|5|gb|KCW91004.1| gb|KCW91004.1|", NONE),
         ("gi|5|gb|kcw91004.1| gi|5|gb|KCW91004.1|", NONE),
-        ("gi|5|gb|KCW91004.1|NAMEA gi|5|", IN_SAM),
+        ("gi|5|gb|KCW91004.1|NAMEA gi|5|", NONE),
         ("gi|5| gi|5|", NONE),
         ("pat|US|RE33188|1 pat|US|RE33188|1", NONE),
         ("pat|US|RE33188|1 pat|us|RE33188|1", IN_BOTH),
-        ("pir||NAM12 pir||nam12", IN_BOTH),
+        ("pir||NAM12 pir||nam12", IN_ALIGNS),
         ("pir|AB1234|NAM12 pir|AB1234|nam12", IN_ALIGNS),
         ("lcl|abc lcl|ABC", NONE),
         ("gi|91014|lcl|kcd8 lcl|kcd8", NONE),

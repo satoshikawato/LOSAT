@@ -9108,9 +9108,9 @@ fn finds_by_batch(
 
 // Line RG-XT item qloc-ownid, P4 (review RVQLY B1): the find of a record as several queries names the
 // first of them, and SAM's letters are those of each of the batch. Every batch resolves the finds of
-// the run's records again, but reads a query for its keys once, then only the first query that a find
-// is of, and for the letters those of the batch: not the run's queries up to it, for each record at
-// each batch.
+// the run's records again, but reads only the first query that a find is of, and for the letters those of
+// the batch: the scope's index tells the queries of a key, not the run's queries up to it, for each record
+// at each batch.
 #[test]
 fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
@@ -9167,7 +9167,7 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
             assert_eq!(finds.queries(), held);
         }
         let found = BATCHES * (BATCHES + 1) / 2;
-        assert_eq!(asked.get(), (2 + letters) * BATCHES + found);
+        assert_eq!(asked.get(), letters * BATCHES + found);
     }
 }
 
@@ -9241,8 +9241,8 @@ fn reads_by_batch(
 
 // Line RG-XT item qloc-ownid, P4 (decision (i)(b) of the lead, 2026-12-27): a repeat of a query is
 // not read again for its find, also by a search whose queries a read before it has read (BLASTX's
-// outfmt 5 and 13 to 16): each resolution reads the queries that its finds name, and in the first
-// read the batch's own for their keys, not every query of the run at every batch.
+// outfmt 5 and 13 to 16): each resolution reads the queries that its finds name, not every query of the
+// run at every batch.
 #[test]
 fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     const BATCHES: usize = 12;
@@ -9255,9 +9255,8 @@ fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     let reads = reads_by_batch(&subjects, &batches, FoundWriter::Pairwise, true);
     assert_eq!(reads.len(), 2 * BATCHES);
     for (at, &(found, asked)) in reads.iter().enumerate() {
-        let (search, batch) = (at / BATCHES, at % BATCHES);
-        let of_keys = if search == 0 { 2 } else { 0 };
-        assert_eq!((found, asked), (batch + 1, batch + 1 + of_keys), "{at}");
+        let batch = at % BATCHES;
+        assert_eq!((found, asked), (batch + 1, batch + 1), "{at}");
     }
 }
 
@@ -9273,11 +9272,13 @@ fn a_query_that_a_find_does_not_name_is_passed_over_once() {
     let reads = reads_by_batch(&subjects, &batches, FoundWriter::Table(None), false);
     // Before the other query, every query is a record itself: nothing is found or read.
     assert_eq!(reads[..BEFORE], [(0, 0); BEFORE]);
-    // At its batch: every query for its keys, the others passed over, and it.
-    assert_eq!(reads[BEFORE], (1, (BEFORE + 1) + BEFORE + 1));
-    // Each later batch: its query for its keys, and the other query, from which the walk starts.
+    // At its batch: every query as one of those that the id finds, for its handles and for its name (the
+    // others passed over), each repeat's handle beside the first one's, and the first query of each handle.
+    assert_eq!(reads[BEFORE], (1, 3 * (BEFORE + 1) + (BEFORE - 1) + 2));
+    // Each later batch: its query twice, its handle beside the first one's, the first query of each handle,
+    // and the one that names the find: as many at every batch.
     assert!(
-        reads[BEFORE + 1..].iter().all(|&read| read == (1, 2)),
+        reads[BEFORE + 1..].iter().all(|&read| read == (1, 6)),
         "{reads:?}"
     );
 }

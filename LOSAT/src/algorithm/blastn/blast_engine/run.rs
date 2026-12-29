@@ -1270,7 +1270,8 @@ fn scan_subject_kmers_range_mb_any<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || !(9..=12).contains(&lut_word_length) {
+    // (as `scan_subject_kmers_range`: a masked subject's range can end past its length)
+    if (!subject_masked && subject_len < lut_word_length) || !(9..=12).contains(&lut_word_length) {
         return;
     }
 
@@ -2481,10 +2482,12 @@ fn scan_subject_kmers_range<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || lut_word_length == 0 {
+    // (a masked subject's range can end in the last packed byte's letters past its length; its
+    // caller gives ranges inside the packed letters)
+    if lut_word_length == 0 || start > end {
         return;
     }
-    if start > end || start + lut_word_length > subject_len {
+    if !subject_masked && start + lut_word_length > subject_len {
         return;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:165-176
@@ -6243,8 +6246,8 @@ fn post_process_hits_and_write(
             .as_deref_mut()
             .map(|observer| FormatProbe::new(observer, format_index));
         // The taxonomy database's messages of XML2 and JSON go to the format's standard error
-        // (`stderr`: the diagnostics, or a later format's receiver where the caller gives one) at
-        // every format.
+        // (`stderr`: the diagnostics, or a later format's receiver, or nowhere where the caller
+        // gives none) at every format.
         // So do those of the formatters of a tabular field list that shows a taxonomy name
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
@@ -6259,7 +6262,7 @@ fn post_process_hits_and_write(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 output_format == BlastnOutputFormat::Archive,
@@ -6300,7 +6303,8 @@ fn post_process_hits_and_write(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -6546,6 +6550,10 @@ fn post_process_hits_and_write(
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), format_warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
     }
     if let Some(formats) = search_formats {
         formats.end();
@@ -7152,6 +7160,12 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter.
+            .reading_tax_names(
+                !args.hits_only
+                    && crate::algorithm::common::database::TaxNameReads::NONE
+                        .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -8324,12 +8338,20 @@ fn search_after_formatter(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1625-1633
         // The words that the scan reads: the discontiguous template's, else the word size.
         let template_length = super::super::coordination::determine_template(&args).1;
-        let scanned_word = if template_length > 0 {
-            usize::from(template_length)
+        let (scanned_word, lead) = if template_length > 0 {
+            (usize::from(template_length), 0)
         } else {
-            super::super::coordination::determine_effective_word_size(&args)
+            let word = super::super::coordination::determine_effective_word_size(&args);
+            let narrowest = super::super::coordination::narrowest_lookup_word(word);
+            (word, word - narrowest)
         };
-        database.check_mask_limits(mask, scanned_word)?;
+        let scan = crate::blastinput::db_mask::HardScan::Nucleotide {
+            scanned_word,
+            lead,
+            ungapped: args.ungapped,
+            window: super::super::coordination::determine_window_size(&args),
+        };
+        database.check_mask_limits(mask, scan, args.megablast_index_loaded.as_deref())?;
     }
     app::check_search_environment(
         args.app().name(),
@@ -8545,7 +8567,9 @@ fn write_run_prolog<'s>(
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(args, source);
     let intro = blastn_intro(args);
-    write_pairwise_prologs(outputs, output_formats, intro, &shown, true)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, output_formats, intro, &shown, true)
+    })?;
     let (mut batching, overlap_error) = match batching {
         Ok(batching) => batching,
         Err(error) => {
@@ -8593,7 +8617,8 @@ fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
 /// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
 /// database search with an index: of the batch's concatenated query `query`, its contexts and
 /// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
-/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// algorithm of its masks, as search number `search` of the index (`index_pre_search`); `None`
+/// for other subjects or without an index. The one producer of a
 /// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
 /// old-style index volume did not load (`index_pre_search`).
 fn batch_index_seeds<'a>(
@@ -8603,6 +8628,7 @@ fn batch_index_seeds<'a>(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
+    search: u32,
 ) -> Option<mb_index_seeds::IndexSeeds<'a>> {
     let (SubjectSource::Database(database), Some(index)) =
         (subjects, args.megablast_index_loaded.as_deref())
@@ -8625,6 +8651,8 @@ fn batch_index_seeds<'a>(
             two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
         },
         hard_mask,
+        search,
+        database.db.num_seqs(),
     ))
 }
 
@@ -8633,7 +8661,8 @@ fn batch_index_seeds<'a>(
 /// search, which `context_statistics::context_statistics` places: with an old-style
 /// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
 /// (`batch_index_seeds`) read and search the volumes before it, then the run ends
-/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+/// (`IndexSeeds::pre_search`); otherwise only its number, which the search's own seeds take
+/// (`batch_index_seeds`; 0 without an index).
 fn index_pre_search(
     args: &BlastnArgs,
     subjects: SubjectSource<'_>,
@@ -8641,13 +8670,13 @@ fn index_pre_search(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
-) -> anyhow::Result<()> {
-    if args
-        .megablast_index_loaded
-        .as_deref()
-        .is_none_or(|index| index.load_failure.is_none())
-    {
-        return Ok(());
+) -> anyhow::Result<u32> {
+    let Some(index) = args.megablast_index_loaded.as_deref() else {
+        return Ok(0);
+    };
+    let search = index.next_search();
+    if index.load_failure.is_none() {
+        return Ok(search);
     }
     batch_index_seeds(
         args,
@@ -8656,8 +8685,10 @@ fn index_pre_search(
         query_contexts,
         context_valid,
         word_size,
+        search,
     )
-    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))?;
+    Ok(search)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -10002,6 +10033,7 @@ fn check_batch_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &found_record,
         letters: &other_letters,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -12199,7 +12231,9 @@ fn write_pairwise_prologs(
     shown: &ShownSubjects,
     before_search: bool,
 ) -> Result<()> {
-    for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    let formats = outputs.formats.iter_mut().zip(output_formats);
+    for (index, (format, &output_format)) in formats.enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -12210,7 +12244,11 @@ fn write_pairwise_prologs(
                 spec,
                 shown.tabular_taxdb_found,
                 shown.app,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
             crate::report::tabular::write_field_names(
                 spec,
@@ -13083,31 +13121,52 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
 // `SubjectScratch::db_masks`)
 /// The ranges of database sequence `s_idx` (length `s_len_full`) of a search with `-db_soft_mask`
-/// or `-db_hard_mask` (the algorithm `algo_id`, the kind `kind`): the complement of its stored
-/// masks, read with the masks of its block (`BlastnDatabase::seq_ranges_into`) into the worker's
-/// buffer, as its soft ranges (`-db_soft_mask`), or as its hard ranges in the worker's
-/// `db_hard_split` (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`,
-/// blast_engine.c:162-176: NCBI's are the full range, which only its "no chunking" branch reads
-/// and LOSAT's hard chunks never do, `next_hard_chunk`); the caller gives the soft ranges' buffer
-/// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error
-/// goes to `error_cell` at the sequence's ordinal id and offset 0
-/// (`prelim_subject::record_first_error`: the first, which the batch returns after the
-/// preliminary stage), and `None` ends the sequence's search. Out of line and cold: the
-/// per-sequence path of a search without the options only tests them.
+/// or `-db_hard_mask` (the masking `mask`): the complement of its stored masks, read with the masks
+/// of its block (`BlastnDatabase::seq_ranges_into`) into the worker's buffer, as its soft ranges
+/// (`-db_soft_mask`), or as its hard ranges in the worker's `db_hard_split`
+/// (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`, blast_engine.c:162-176: NCBI's
+/// are the full range, which only its "no chunking" branch reads and LOSAT's hard chunks never do,
+/// `next_hard_chunk`); the caller gives the soft ranges' buffer back after the sequence's chunks
+/// and ends the hard ones (`HardSplitState::end`). A read error goes to `error_cell` at the
+/// sequence's ordinal id and offset 0 (`prelim_subject::record_first_error`: the first, which the
+/// batch returns after the preliminary stage), and `None` ends the sequence's search. A sequence
+/// after the one at which the check before the search stopped (`ResolvedMask::unread`) is not
+/// searched, as its masks were not checked: the cell gets the read error of that one's masks at its
+/// ordinal id, so the run ends as NCBI's, which reads the masks in the order of the ids. Out of
+/// line and cold: the per-sequence path of a search without the options only tests them.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
-    algo_id: i32,
-    kind: crate::blastinput::db_mask::MaskKind,
+    mask: &crate::blastinput::db_mask::ResolvedMask,
     block: Option<&database::PrelimBlock>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
     error_cell: &prelim_subject::ErrorCell,
 ) -> Option<Vec<(i32, i32)>> {
-    let hard = kind == crate::blastinput::db_mask::MaskKind::Hard;
+    if let Some(&unread) = mask.unread.get().filter(|&&unread| s_idx as u32 > unread) {
+        let (at, error) = match database.sequence_masks(
+            unread,
+            mask.id,
+            &mut subject_scratch.db_masks,
+            crate::algorithm::common::database::search_read_error_of,
+        ) {
+            Err(error) => (unread, error),
+            // Its length did not read (its own search reports that first), or the file changed.
+            Ok(_) => (
+                s_idx as u32,
+                anyhow::anyhow!(
+                    "LOSAT did not search the database sequence of ordinal id {s_idx}: the masks \
+                     or the length of the one of ordinal id {unread} could not be read before the \
+                     search"
+                ),
+            ),
+        };
+        prelim_subject::record_first_error(error_cell, (at, 0), error);
+        return None;
+    }
+    let hard = mask.is_hard();
     let mut ranges = std::mem::take(if hard {
         &mut subject_scratch.db_hard_split.ranges
     } else {
@@ -13117,7 +13176,8 @@ fn read_db_seq_ranges(
         Some(block) => database.seq_ranges_into(
             block.range,
             s_idx as u32,
-            algo_id,
+            mask.id,
+            mask.kind,
             s_len_full,
             &mut subject_scratch.db_masks,
             &mut ranges,
@@ -13796,6 +13856,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     } = context_statistics::context_statistics::<UNGAPPED>(
         &context_statistics::ContextInputs {
             args,
@@ -13948,6 +14009,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )?,
         _ => None,
     };
+    // A soft range that starts before its sequence is searched where this batch's (or query
+    // chunk's) lookup word is short enough; the refusal comes after the reports of the batches
+    // before (`after_batch_reports`).
+    if any_valid_context && split_prelim_lists.is_none() {
+        if let Some(mask) = args.db_mask_resolved.as_ref() {
+            mask.check_batch_scan(
+                config.effective_word_size,
+                config.lut_word_length,
+                args.app().name(),
+            )
+            .map_err(after_batch_reports)?;
+        }
+    }
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.
@@ -14142,23 +14216,22 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
-    // the database, the algorithm whose masks every database sequence's preliminary search reads
-    // (`BlastnDatabase::seq_ranges_into`) and the kind, and the first error of those reads by
+    // the database, the masking whose masks every database sequence's preliminary search reads
+    // (`BlastnDatabase::seq_ranges_into`), and the first error of those reads by
     // ordinal id, which the batch returns after the preliminary stage (`search_subject` returns
     // nothing).
     let db_mask: Option<(
         &database::BlastnDatabase,
-        i32,
-        crate::blastinput::db_mask::MaskKind,
+        &crate::blastinput::db_mask::ResolvedMask,
     )> = match (subjects, args.db_mask_resolved.as_ref()) {
-        (SubjectSource::Database(database), Some(mask)) => Some((database, mask.id, mask.kind)),
+        (SubjectSource::Database(database), Some(mask)) => Some((database, mask)),
         _ => None,
     };
     // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
     // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
     let db_hard_mask: Option<i32> = db_mask
-        .filter(|&(_, _, kind)| kind == crate::blastinput::db_mask::MaskKind::Hard)
-        .map(|(_, algo_id, _)| algo_id);
+        .filter(|(_, mask)| mask.is_hard())
+        .map(|(_, mask)| mask.id);
     let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
@@ -14166,7 +14239,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
     // chunk searched its own above). An old-style index volume that does not load ended the run
     // at the batch's `PreSearch` (`index_pre_search`).
-    let index_seeds = if index_search {
+    let mut index_seeds = if index_search {
         batch_index_seeds(
             args,
             subjects,
@@ -14174,11 +14247,12 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &query_contexts,
             &context_valid,
             effective_word_size,
+            index_search_number,
         )
     } else {
         None
     };
-    if let Some(index) = &index_seeds {
+    if let Some(index) = &mut index_seeds {
         index.search_volumes(parallel_pool);
     }
     // What the preliminary search of a subject reads of the batch
@@ -14275,10 +14349,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let trace_batch = traceback_subject::TraceBatch {
         // A batch split into query chunks traces what its chunks' indexed searches kept. (With
         // an index of only some volumes this is 1 for every subject: the traceback sees only
-        // subjects with kept HSPs, and a scanned subject shorter than a word has none.)
+        // subjects with kept HSPs, and a scanned subject shorter than a word has none, but with a
+        // database mask.)
         shortest_subject: prelim_subject::shortest_subject(
             effective_word_size,
-            args.megablast_index_loaded.is_some(),
+            args.megablast_index_loaded.is_some() || args.db_mask_resolved.is_some(),
         ),
         encoded_queries_blastna: &encoded_queries_blastna,
         encoded_queries_nomask,
@@ -14404,6 +14479,18 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &shown,
         )
     })?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-256
+    // The index's exception ends the run after the sequences before it (`IndexSeeds::failure`).
+    if let Some(failure) = index_seeds.as_ref().and_then(|index| index.failure()) {
+        let error = crate::algorithm::common::database::PreliminaryReadError(failure.what().into());
+        return Err(database_search_error(
+            error.into(),
+            first_batch,
+            reborrow_outputs(&mut outputs),
+            intro,
+            &shown,
+        ));
+    }
     if let BatchStage::ChunkPrelim { .. } = stage {
         return Ok(batch_result(Vec::new(), prelim_lists));
     }
@@ -14513,7 +14600,11 @@ fn search_query_chunks(
     // failures, D13 negative-pair gap refusal, and post-loop traceback setup checks; BLASTN
     // disables the re-split stop (approved exception 1 of PD-LOSAT-NCBI-DEFECTS).
     let program = args.app().name();
-    let read_fails = context_statistics::split_read_fails(subjects);
+    let read_fails = context_statistics::split_search_read_fails(
+        args,
+        subjects,
+        batching.split.negative_chunk_size(),
+    );
     let setup_checks = context_statistics::gap_align_setup_checks(args, subjects, false);
     let mut steps = SplitBatchSteps::new(
         program,

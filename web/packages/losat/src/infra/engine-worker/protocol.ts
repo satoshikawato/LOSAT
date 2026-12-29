@@ -1,13 +1,13 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
 // thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
 // the module loader (module-loader.ts).
-// Every message of the Engine worker carries the runtime generation it belongs to; the main
-// thread drops messages of an older one.
+// Every message of the Engine worker but `unread` carries the runtime generation it belongs to; the
+// main thread drops messages of an older one.
 import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
 import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
-import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
+import type { EngineDownloadProgress, EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import type { ReactorAsset } from '../reactor/assets.js';
@@ -28,12 +28,13 @@ export interface LoaderCommand {
 }
 
 /**
- * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); and its
- * answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
+ * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); how much of
+ * the file came, while it downloads (`LoadOptions.onProgress`); and its answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
  * compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
  */
 export type LoaderAnswer =
   | { readonly type: 'started' }
+  | { readonly type: 'progress'; readonly progress: EngineDownloadProgress }
   | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly type: 'checked' }
   | { readonly type: 'failed'; readonly name: string; readonly message: string };
@@ -263,6 +264,8 @@ export interface WorkerError {
 }
 
 export type EngineEvent =
+  /** The worker could not read a command (isUnread, or its `messageerror`), whichever it was: also `init`, so it names no generation. */
+  | { readonly type: 'unread' }
   /**
    * The worker started: its script loaded and took `init`. An error before this is a worker that could not start (line
    * WQA's sweep, D1); an error after it, a worker that stopped.

@@ -484,7 +484,9 @@ export class SearchDraft {
   /** The argv of the latest validation that the engine accepted (the prepare hint's argv). */
   private validArgv: readonly string[] | undefined;
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
-  private validationTurn: Promise<void> = Promise.resolve();
+  private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
+  /** The validations that run or wait for their turn. */
+  private validationsOpen = 0;
   private nextKey = 1;
 
   constructor(private readonly deps: DraftDeps) {
@@ -1623,8 +1625,12 @@ export class SearchDraft {
     // The words shown now: their answer stays kept for the validation of the same argv (`ArgvAnswers.show`).
     this.answers.show(this, argv).then(
       (started) => this.noteStart(key, started.ok ? started.start.prints : null),
-      // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
-      () => this.noteStart(key, null),
+      // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make, also for words that
+      // changed meanwhile, which would ask for its download once more (the validation asks them, and so does the press).
+      () => {
+        const now = this.extraKey();
+        if (now !== undefined) this.noteStart(now, null);
+      },
     ).finally(() => {
       this.askingStart = false;
       this.askStart();
@@ -1705,26 +1711,25 @@ export class SearchDraft {
   }
 
   private async prepareAndEnqueue(): Promise<SubmitResult> {
+    const accessions = () => ROLES.map((role) => this.accessionProblem(role)).find((problem) => problem !== undefined);
+    // Without words of the user's own the run is a search (only they can ask for the help or the version), and accessions
+    // that are not fetched end the press before it waits for an engine file (the review of line WPUB's DLSTALL, R1).
+    const { program: shown, extra: words } = this.state.get();
+    const unfetched = words[shown].trim() === '' ? accessions() : undefined;
+    if (unfetched !== undefined) return { ok: false, message: unfetched };
+    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
+    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
+    // line WQA's D1 and D2, M1, 2026-11-19). What is still on its way at the press is waited for and not asked twice: a
+    // download asks three times itself before it fails, and the press then says so (line WPUB, 2026-12-29).
+    void this.askAgain();
     // Run never fetches, nor waits for a fetch that is running (fetchAccessions). A run that prints the command line's
     // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20): it is read once the
     // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before
     // Run, or taken out, decides as the engine's answer for the argv says (line WQA's D20 round 4, 2026-11-23).
     await this.validationSettled();
-    for (const role of ROLES) {
-      const problem = this.printsText() ? undefined : this.accessionProblem(role);
-      if (problem !== undefined) return { ok: false, message: problem };
-    }
-    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
-    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
-    // line WQA's D1 and D2, M1, 2026-11-19). A question still in flight at the press, which fails only after it, was not
-    // among those, and the next press then succeeded (its fourth review, L1): such a question is asked once more.
-    const failed = this.unavailableQuestions();
-    void this.askAgain();
+    const problem = this.printsText() ? undefined : accessions();
+    if (problem !== undefined) return { ok: false, message: problem };
     await this.idle();
-    if ([...this.unavailableQuestions()].some((question) => !failed.has(question))) {
-      void this.askAgain();
-      await this.idle();
-    }
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
@@ -2266,11 +2271,6 @@ export class SearchDraft {
     return [...formQuestions(state), ...sources];
   }
 
-  /** The questions that LOSAT could not answer and that are not asked again yet. */
-  private unavailableQuestions(): Set<string> {
-    return new Set(this.questions(this.state.get()).flatMap(({ key, unavailable }) => (unavailable === undefined ? [] : [key])));
-  }
-
   /**
    * Asks the engine for the options again if it could not answer them before. A validation that the engine answered
    * asks only this: a validation follows every index, also one that failed, which would otherwise be read again after
@@ -2400,6 +2400,7 @@ export class SearchDraft {
     const started = this.deps.now();
     // Kept for a source that cannot be read too: a byte order mark says why.
     let lead: InputLead | undefined;
+    let unavailable = false;
     try {
       // The source is added once: its other kind's index reads the same data (no second inflation of a .gz).
       // A compressed file is scanned while it is inflated; indexSource then answers at once.
@@ -2434,10 +2435,13 @@ export class SearchDraft {
       this.recheckReaderErrors(role, key);
       void this.askAgain();
     } catch (error) {
+      // Also of a read that a newer one took the place of: it schedules no check (`finally`).
+      unavailable = isUnavailable(error);
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
       const overLimit = isInputOverLimit(error);
-      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      // Nor is a source read again for another reader here: askAgain reads it with the reader then in force.
+      if (!overLimit && !unavailable && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
@@ -2449,7 +2453,7 @@ export class SearchDraft {
         ...source,
         status: 'failed',
         error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
-        ...(isUnavailable(error) ? { unavailable: true } : {}),
+        ...(unavailable ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
@@ -2457,7 +2461,9 @@ export class SearchDraft {
     } finally {
       if (this.reads.get(task) === stop) this.reads.delete(task);
       this.refs.release(holder);
-      this.scheduleValidation();
+      // Not after a source that LOSAT could not read: the check would download the engine file once more, and one follows the
+      // next index, without which no run starts.
+      if (!unavailable) this.scheduleValidation();
     }
   }
 
@@ -2639,11 +2645,21 @@ export class SearchDraft {
     }
   }
 
+  /**
+   * A validation that waited for one which a part of LOSAT was unavailable for ends as that one did, and asks nothing: the
+   * part would be downloaded once more, up to 90 s, for a question that waited for the download that failed.
+   */
   private validateInTurn(): Promise<void> {
     const generation = this.generations.get('validate');
-    const turn = this.validationTurn.then(() => (this.generations.get('validate') === generation ? this.validate() : undefined));
+    const waits = this.validationsOpen++ > 0;
+    const turn = this.validationTurn
+      .then((failed) => {
+        const before = waits ? failed : undefined;
+        return this.generations.get('validate') === generation ? this.validate(before) : before;
+      })
+      .finally(() => this.validationsOpen--);
     this.validationTurn = turn.catch(() => undefined);
-    return turn;
+    return turn.then(() => undefined);
   }
 
   /** The program and the words of the Additional options as one key; undefined where they cannot be read (an unclosed quote, a word that the form sets). */
@@ -2682,7 +2698,8 @@ export class SearchDraft {
     });
   }
 
-  private async validate(): Promise<void> {
+  /** Validates the draft; `failed`: why LOSAT could not answer the validation that this one waited for. Gives the same for the next one. */
+  private async validate(failed: UnavailableError | undefined): Promise<UnavailableError | undefined> {
     const generation = this.generations.get('validate');
     const extraKey = this.extraKey();
     const state = this.state.get();
@@ -2699,9 +2716,10 @@ export class SearchDraft {
       // No argv, so no start of one: the -conffile row goes with the words that named the file, and the words print nothing.
       if (extraKey !== undefined) this.noteStart(extraKey, null);
       this.set({ validation: { state: 'invalid', message: failureText(error).message }, start: undefined });
-      return;
+      return failed;
     }
     this.set({ validation: { state: 'checking' } });
+    let unavailable: UnavailableError | undefined;
     let validation: Validation;
     let start: StartInfo | undefined;
     let registry: ChosenRegistryFile | undefined;
@@ -2715,11 +2733,12 @@ export class SearchDraft {
       // reads, under which the chosen file is checked. An argv that it cannot start (a program that
       // ABI v2 does not run) has the engine's message, as validate gives it.
       // The answer that `askStart` asked for the same argv, if it did: one start of the engine per argv.
+      if (failed !== undefined) throw failed;
       const started = await this.answers.start(argv);
       answered = true;
       if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.
-      if (this.generations.get('validate') !== generation) return;
+      if (this.generations.get('validate') !== generation) return undefined;
       if (refusal !== undefined && !(started.ok && started.start.prints !== null)) {
         validation = { state: 'invalid', message: refusal };
       } else if (!started.ok) {
@@ -2739,14 +2758,16 @@ export class SearchDraft {
       const message =
         registry !== undefined && isFileReadError(error) ? unreadableConffile(registry.name, registry.file.name, error) : failureText(error).message;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
-      validation = isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message };
+      if (isUnavailable(error)) unavailable = error;
+      validation = unavailable !== undefined ? { state: 'unavailable', message } : { state: 'invalid', message };
     }
-    if (this.generations.get('validate') !== generation) return;
+    if (this.generations.get('validate') !== generation) return unavailable;
     this.validArgv = validation.state === 'ok' ? argv : undefined;
     this.set({ validation, start });
     this.setReaderSettings(dataLoaders, parseDeflines);
     this.prepareEngine();
     if (answered) void this.askOptionsAgain();
+    return unavailable;
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */

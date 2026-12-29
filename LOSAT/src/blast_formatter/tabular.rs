@@ -822,7 +822,6 @@ impl<'r> QueryEntry<'r> {
             location: Some(id.clone()),
             request_bioseq: false,
             of_subject: None,
-            of_subject: None,
         }
     }
 
@@ -1697,7 +1696,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let request = super::subject_scope::Request {
             subjects: self.subjects,
             queries: &queries,
-            locations: &[],
             queries_answer: &queries_answer,
             others_answer: &|id, blockers| {
                 found_alone(&self.subject_ids, self.subjects, id, blockers)
@@ -6799,7 +6797,6 @@ pub(super) fn located_queries<'r>(
             let request = super::subject_scope::Request {
                 subjects,
                 queries: &[],
-                locations: &plan.locations,
                 queries_answer: &|_, _| None,
                 others_answer: &|id, blockers| found_alone(&index, subjects, id, blockers),
             };

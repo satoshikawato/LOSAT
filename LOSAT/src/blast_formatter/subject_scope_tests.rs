@@ -131,7 +131,6 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
-        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -169,7 +168,6 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
-        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -187,7 +185,6 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
-        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -239,7 +236,6 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
-        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -268,7 +264,6 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
-        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -292,18 +287,41 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
         assert_eq!(scope.look(&request, &bare, Read::Prefetch), one(1));
         assert_eq!(scope.find_unsure(), !first);
     }
-    // The id of a query location has a handle from the start.
-    let located = Request {
-        locations: &[&bare],
-        ..request
+    // Accessions without a version that pack have one info: once `AB000009` has a handle, NCBI finds
+    // one of `AB000001` (archive `min` of review 1, NCBI BLAST+ 2.17.0, 2026-12-30). `ABCDE1` does
+    // not pack: its handle is there only where an id of the request is it.
+    let packed = ["1", "9"].map(|last| format!("embl {{ accession \"AB00000{last}\" }}"));
+    let [bare_1, bare_9] = packed.each_ref().map(String::as_str);
+    let plain = "genbank { accession \"ABCDE1\", version 1 }";
+    let bound_after = |first: &str, others: &[&str], asked: &str| {
+        let set = bioseq_set(&[&[first], others].concat());
+        let subjects = bioseqs(&set);
+        let request = Request {
+            subjects: &subjects,
+            ..request
+        };
+        let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
+        scope.title(&request, TitleSource::Subject(0), true);
+        scope.bound_to(&id(asked)).is_some()
     };
+    assert!(!bound_after(GB_1, &[], "gb|AB000001|"));
+    assert!(bound_after(GB_1, &[bare_9], "gb|AB000001|"));
+    assert!(bound_after(NAMED, &[bare_1], "dbj|AB000001|"));
+    assert!(!bound_after(GB_1, &[bare_9], "ref|AB000001|"));
+    assert!(!bound_after(plain, &[bare_9], "gb|ABCDE1|"));
+    assert!(bound_after(
+        plain,
+        &["embl { accession \"ABCDE1\" }"],
+        "emb|ABCDE1|"
+    ));
+    // So does an id looked up before.
     let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
-    scope.title(&located, TitleSource::Subject(0), true);
-    assert_eq!(scope.look(&located, &bare, Read::Handle), one(0));
-    assert!(!scope.find_unsure());
+    scope.look(&request, &id("gb|AB000009|"), Read::Handle);
+    scope.title(&request, TitleSource::Subject(0), true);
+    assert_eq!(scope.look(&request, &bare, Read::Handle), one(0));
     // A PDB id with a chain gives the title without the annotations.
     let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
-    scope.title(&located, TitleSource::Subject(2), true);
+    scope.title(&request, TitleSource::Subject(2), true);
     assert!(scope.titled.is_empty());
 }
 
@@ -318,7 +336,6 @@ fn a_title_of_a_query_takes_an_id_of_a_later_query() {
     let request = Request {
         subjects: &bioseqs[2..],
         queries: &queries,
-        locations: &[],
         queries_answer: &|asked, _| {
             let holds = |query: &Option<Bioseq<'_>>| query.unwrap().ids().any(|id| id == asked);
             queries.iter().position(holds).map(Finds::One)

@@ -3474,8 +3474,7 @@ fn table_query_lengths(
     let of_query = |pq: &PlannedQuery<'_>| {
         let mut lengths = pq.rows.iter().map(|&row| length_of(row));
         let first = lengths.next();
-        let table_runs = pq.sorted_table || pq.table_rows > 0;
-        if !table_runs || lengths.all(|length| Some(length) == first) {
+        if !pq.shows_table() || lengths.all(|length| Some(length) == first) {
             return Ok(first);
         }
         let first = match HitOrder::of(pq, (sort, tblastx)) {

@@ -24,7 +24,9 @@ use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::id_scope::Finds;
-use crate::seqid::mask_handle::{handle_tree, pdb_normalized, UnpackedAccessions};
+use crate::seqid::mask_handle::{
+    accession_packs, handle_tree, mask_info_key, pdb_normalized, textseq_packs, UnpackedAccessions,
+};
 use crate::seqid::model::PdbSeqId;
 use crate::seqid::relation::{
     weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces, ScopeIndex,
@@ -454,8 +456,6 @@ pub(super) struct Request<'h, 'r> {
     pub(super) subjects: &'h [Bioseq<'r>],
     /// The query Bioseqs of the request, by query (none for query locations).
     pub(super) queries: &'h [Option<Bioseq<'r>>],
-    /// The Seq-ids of the query locations ([`LookupPlan::locations`]).
-    pub(super) locations: &'h [&'r ParsedSeqId],
     /// The query Bioseqs, which NCBI's scope asks for first, that answer a Seq-id at the handles'
     /// unpacked accessions of the lookup.
     pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
@@ -517,9 +517,12 @@ pub(super) struct SubjectScope {
     prefetch_bound: bool,
     /// The Bioseqs whose titles the report has made of their annotations.
     titled: FxHashSet<TitleSource>,
-    /// The Seq-ids that have handles before the first lookup and that a title can bind, made by
-    /// the first title and taken as titles bind them.
+    /// The Seq-ids of the request's Bioseqs, which have handles before the first lookup, that are
+    /// not packed and that a title can bind, made by the first title and taken as titles bind them.
     unbound: Option<FxHashMap<AccessionKey, Vec<ParsedSeqId>>>,
+    /// The keys of the infos ([`mask_info_key`]) of the packed handles without a version made so
+    /// far, those of the request's Bioseqs from the first title on ([`unversioned_info`]).
+    unversioned: FxHashSet<Vec<u8>>,
     /// Of a later object: the first two of `titled` that hold an id which matches one of the key.
     titled_ids: FxHashMap<AccessionKey, [Option<TitleSource>; 2]>,
     /// What a title bound where the lookups of the report, which ask the queries first, give
@@ -559,6 +562,16 @@ fn accession_key(id: &ParsedSeqId) -> Option<AccessionKey> {
     let text = id.textseq()?;
     let accession = text.accession.as_ref()?.to_ascii_uppercase();
     Some((handle_tree(id), accession, text.version))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185, 1299-1321
+/// The key of the info ([`mask_info_key`]) of the handle of `id`, where it is a packed accession
+/// without a version: NCBI has one info for all of them that have the prefix and the number of
+/// digits, and once it has it, it finds the handle of any such accession in reverse, asked for
+/// before or not.
+fn unversioned_info(id: &ParsedSeqId) -> Option<Vec<u8>> {
+    (id.textseq()).filter(|text| text.version.is_none() && textseq_packs(text))?;
+    mask_info_key(id).ok().flatten()
 }
 
 /// The keys of the ids that `id` of the key `key` matches in reverse.
@@ -612,6 +625,7 @@ impl SubjectScope {
             prefetch_bound: false,
             titled: FxHashSet::default(),
             unbound: None,
+            unversioned: FxHashSet::default(),
             titled_ids: FxHashMap::default(),
             taken: FxHashMap::default(),
             unsure: FxHashMap::default(),
@@ -771,6 +785,8 @@ impl SubjectScope {
         if let Some(unpacked) = self.unpacked.as_mut().filter(|_| kept) {
             unpacked.add_ids([id]);
         }
+        self.unversioned
+            .extend(unversioned_info(id).filter(|_| kept));
         let found = if (request.queries_answer)(id, self.blockers()).is_some() {
             None
         } else {
@@ -1008,7 +1024,8 @@ impl SubjectScope {
     /// (`description`) or a heading. Where NCBI makes it of the annotations ([`title_asks`]) it
     /// asks the Bioseq's synonyms (`GetSynonyms`), which binds to the Bioseq each handle that is
     /// not bound yet and is one of its ids', or is of the tree and the accession of one, with its
-    /// version or none; and the accession and version alone of an id with a name or a release.
+    /// version or none; the accession alone also where nothing asked for it ([`unversioned_info`]);
+    /// and the accession and version alone of an id with a name or a release.
     fn title(&mut self, request: &Request<'_, '_>, source: TitleSource, description: bool) {
         let Some(bioseq) = source.bioseq(request) else {
             return;
@@ -1023,13 +1040,11 @@ impl SubjectScope {
         };
         let mut unbound = self.unbound.take().unwrap_or_else(|| {
             let mut unbound: FxHashMap<_, Vec<ParsedSeqId>> = FxHashMap::default();
-            let bioseqs = request
-                .subjects
-                .iter()
-                .chain(request.queries.iter().flatten());
-            let ids = bioseqs.flat_map(|bioseq| bioseq.ids());
-            for id in ids.chain(request.locations.iter().copied()) {
-                if let Some(key) = accession_key(id) {
+            let queries = request.queries.iter().flatten();
+            for id in (request.subjects.iter().chain(queries)).flat_map(|bioseq| bioseq.ids()) {
+                if id.textseq().is_some_and(textseq_packs) {
+                    self.unversioned.extend(unversioned_info(id));
+                } else if let Some(key) = accession_key(id) {
                     unbound.entry(key).or_default().push(id.clone());
                 }
             }
@@ -1056,11 +1071,20 @@ impl SubjectScope {
                 }
             }
             let mut alone = id.clone();
-            if let Some(text) = alone.textseq_mut().filter(|text| {
-                text.version.is_some() && (text.name.is_some() || text.release.is_some())
-            }) {
-                (text.name, text.release) = (None, None);
+            let Some(text) = alone.textseq_mut() else {
+                continue;
+            };
+            let more = text.name.take().is_some() | text.release.take().is_some();
+            if more && text.version.is_some() {
                 self.bind(request, &alone, source, sure);
+            }
+            if accession_packs(id) {
+                if let Some(text) = alone.textseq_mut() {
+                    text.version = None;
+                }
+                if unversioned_info(&alone).is_some_and(|info| self.unversioned.contains(&info)) {
+                    self.bind(request, &alone, source, sure);
+                }
             }
         }
         self.unbound = Some(unbound);

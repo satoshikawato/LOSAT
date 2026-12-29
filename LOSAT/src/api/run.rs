@@ -1098,12 +1098,9 @@ pub(super) fn check_inputs(
     // - without one (`Inputs::new` from the fields of `InputRecords`, or from the records of two
     //   readings): `left_reading`.
     // A strategy's records are those of its reading: none can join them (`Inputs::strategy`).
+    let of_strategy = inputs.strategy.is_some() && inputs.id_scope.is_some();
     let mut reading = CallReading::default();
-    if parse_deflines
-        && !inputs.database
-        && !inputs.subject.is_empty()
-        && !(inputs.strategy.is_some() && inputs.id_scope.is_some())
-    {
+    if parse_deflines && !inputs.database && !inputs.subject.is_empty() && !of_strategy {
         let program = search.program();
         let paired = super::input::subject_pair(program, inputs.subject)?;
         match inputs.id_scope {
@@ -1131,28 +1128,29 @@ pub(super) fn check_inputs(
 /// carry, the records and the scope as the call's reading of them gives them (`CallReading`), as one
 /// reading of both gives them.
 ///
-/// Where it refuses a query of records without the ids of a reading (`left_reading`) that the subjects find as a record with other contents
-/// (`input::subject_find_end`), the records before it, which end with that refusal as with a
-/// reader's error on it (`QueryEnd::Error`, the end of the records of `read_input_records` whose
-/// reader failed on a query). The search meets it where the command line's batches meet a query
-/// that the reader refuses: after the checks of the options and of the formats, which NCBI's
-/// application makes before it reads the first query (its refusal of `-outfmt 17` of a program
-/// other than BLASTN comes first, as on LOSAT's command line), and after the reports of the query
-/// batches before its batch, which is not searched (line RG-XT item lib-refusal-order-fmt).
+/// Where it refuses a query of records without the ids of a reading (`left_reading`) that the
+/// subjects find as a record with other contents (`input::subject_find_end`), the records before
+/// it, which end with that refusal as with a reader's error on it (`QueryEnd::Error`, the end of
+/// the records of `read_input_records` whose reader failed on a query). The search meets it where
+/// the command line's batches meet a query that the reader refuses: after the checks of the options
+/// and of the formats, which NCBI's application makes before it reads the first query (its refusal
+/// of `-outfmt 17` of a program other than BLASTN comes first, as on LOSAT's command line), and
+/// after the reports of the query batches before its batch, which is not searched (line RG-XT item
+/// lib-refusal-order-fmt).
 ///
 /// Where it finds a query (before such a refusal) that is one record with a subject which its own
 /// reading did not mark (one reading of the queries and another of the subjects: neither had
 /// records of the other role), or one that its reading marked and that is not one with a subject of
 /// the call (whose subject another replaced), copies of them with the call's mark
-/// (`BelievedIds::shared`), as one reading of both gives them (`reader::add_to_id_scope`). The mark changes only the reports of
-/// the query-anchored formats (outfmt 1 to 4, which stack the subject's rows on the query's or
-/// refuse the section that NCBI BLAST+ aborts on: `query_anchored::subject_is_query_record`,
-/// `query_anchored::subject_section_asked`; BLASTX's held records read it too, whose queries, of
-/// the other molecule type, are never one record with a subject), so the copies are made only for
-/// a call that asks one of them: one copy of the call's queries, dropped at the call's end (line
-/// RG-XT item lib-two-read-tx-anchored).
+/// (`BelievedIds::shared`), as one reading of both gives them (`reader::add_to_id_scope`). The mark
+/// changes only the reports of the query-anchored formats (outfmt 1 to 4, which stack the subject's
+/// rows on the query's or refuse the section that NCBI BLAST+ aborts on:
+/// `query_anchored::subject_is_query_record`, `query_anchored::subject_section_asked`; BLASTX's
+/// held records read it too, whose queries, of the other molecule type, are never one record with a
+/// subject), so the copies are made only for a call that asks one of them: one copy of the call's
+/// queries, dropped at the call's end (line RG-XT item lib-two-read-tx-anchored).
 ///
-/// None of either, and no allocation, in every other call.
+/// None of these, and no allocation, in every other call.
 #[derive(Debug, Default)]
 pub(super) struct CallQueries {
     /// The number of the queries before the refused query, and the end that the refusal gives

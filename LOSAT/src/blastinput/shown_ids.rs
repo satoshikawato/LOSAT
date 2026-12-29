@@ -123,10 +123,13 @@ impl Noted {
                     place.insert((id.written, id.contents));
                     (id.repeats, true)
                 }
-                Entry::Occupied(first) => {
-                    let (written, contents) = *first.get();
-                    let unlike = contents == 0 || contents != id.contents;
-                    (written != id.written, unlike)
+                Entry::Occupied(mut first) => {
+                    let (written, contents) = first.get_mut();
+                    // NCBI may read a later one as either of two unlike ones, a skipped one too.
+                    if *contents != id.contents {
+                        *contents = 0;
+                    }
+                    (*written != id.written, *contents == 0)
                 }
             };
             any |= id.searched && misread;

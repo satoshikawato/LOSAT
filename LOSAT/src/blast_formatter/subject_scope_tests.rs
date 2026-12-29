@@ -152,3 +152,28 @@ fn a_pick_that_no_row_shows_is_any_holder() {
     let later = SubjectScope::new(&copies, None, None);
     assert_eq!(later.finds(&copies, &gb), Some(Finds::One(1)));
 }
+
+// Archive `p1b` of review 2 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-29): the prefetch's pick among
+// several is found, so a later lookup that can find it too depends on the pick.
+#[test]
+fn a_lookup_after_a_pick_by_address_depends_on_it() {
+    let set = bioseq_set(&[GB_1, &format!("{GB_1}, {REF}"), NAMED]);
+    let subjects = bioseqs(&set);
+    let request = Request {
+        subjects: &subjects,
+        queries_answer: &|_, _| false,
+    };
+    let mut later = SubjectScope::new(&subjects, None, None);
+    let several = Some(Some(Finds::Several));
+    let gb = id("gb|AB000001.1|");
+    assert_eq!(later.look(&request, &gb, Read::Prefetch), several);
+    // `NAMED` is found by its own handle among all, but a picked Bioseq that it matches comes first.
+    let named = id("gb|AB000001.1|NAMEX");
+    assert_eq!(later.look(&request, &named, Read::Handle), several);
+    // Only Bioseq 1 holds this id, picked or not.
+    let xp = id("ref|XP_000002.1|");
+    assert_eq!(
+        later.look(&request, &xp, Read::Handle),
+        Some(Some(Finds::One(1)))
+    );
+}

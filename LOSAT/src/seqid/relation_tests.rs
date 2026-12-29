@@ -2170,4 +2170,9 @@ fn records_after_an_outgrown_list_can_lie_in_its_memory() {
         [2, 3, 4].map(of),
         [Some((2, 2)), Some((2, 3)), Some((4, 4))]
     );
+    // A packed accession's record has no place, and leaves the others theirs.
+    let ids = ["gb|AB000001.1|", "gb|AB000001.1|NAME"].map(id);
+    let places = RecordPlaces::of_request(std::iter::empty(), ids.iter().map(|id| [id]));
+    assert_eq!(places.of(&ids[0]), None);
+    assert_eq!(places.of(&ids[1]).map(|place| place.nth), Some(0));
 }

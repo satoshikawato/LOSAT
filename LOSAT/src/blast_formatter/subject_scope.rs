@@ -211,6 +211,8 @@ pub(super) struct SubjectScope {
     tied: FxHashMap<FoundKey, Vec<usize>>,
     /// The Bioseqs that a lookup found.
     found: Vec<bool>,
+    /// The Bioseqs of which one lookup or more found one by a pick that follows memory addresses.
+    may_be_found: Vec<usize>,
     /// What each handle is bound to: the `-subject` Bioseq found first for it, or several
     /// (`Finds::Several`: NCBI's pick follows memory addresses), or `None`, a query Bioseq.
     bound: FxHashMap<FoundKey, Option<Finds>>,
@@ -219,8 +221,9 @@ pub(super) struct SubjectScope {
     /// Of each row read, in order: the `-subject` Bioseq whose length `slen` reads by the Seq-id
     /// (`Read::Length`), `None` where it does not or a query Bioseq answers.
     lengths: Vec<Option<Finds>>,
-    /// Whether the report may show which of several Bioseqs a lookup found: no row and no header
-    /// reads one after a [`Self::replay`] that clears it.
+    /// Whether the report may show which of several Bioseqs a lookup found; cleared by a
+    /// [`Self::replay`] in which no row and no header found several (a query location that does is
+    /// refused).
     pick_shows: bool,
 }
 
@@ -258,6 +261,7 @@ impl SubjectScope {
             places,
             tied,
             found: vec![false; subjects.len()],
+            may_be_found: Vec::new(),
             bound: FxHashMap::default(),
             unpacked,
             lengths: Vec::new(),
@@ -307,21 +311,52 @@ impl SubjectScope {
             || weak_match_holds_with(id, held, self.blockers())
     }
 
+    /// What a lookup of `id`, whose handle is not bound, finds: among the Bioseqs found before, else
+    /// among all. Several where it changes with the Bioseqs that a pick by memory addresses may have
+    /// found (`may_be_found`).
+    fn finds_unbound(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
+        let before = self.finds_in(subjects, id, true);
+        let found = before.or_else(|| self.finds_in(subjects, id, false));
+        let picks: Vec<usize> = (self.may_be_found.iter().copied())
+            .filter(|&at| !self.found[at] && self.finds_one(subjects[at], id))
+            .collect();
+        let own = FoundKey::of(id);
+        let holds = |&at: &usize| subjects[at].ids().any(|held| FoundKey::of(held) == own);
+        let sure = match found {
+            // The id's own handle comes before the handles that it matches.
+            Some(Finds::One(at)) if before.is_some() => {
+                own.is_some() && holds(&at) && !picks.iter().any(holds)
+            }
+            Some(Finds::One(at)) => picks.iter().all(|&pick| pick == at),
+            _ => false,
+        };
+        if picks.is_empty() || sure {
+            found
+        } else {
+            Some(Finds::Several)
+        }
+    }
+
+    /// Whether `id` can find `bioseq`.
+    fn finds_one(&self, bioseq: Bioseq<'_>, id: &ParsedSeqId) -> bool {
+        bioseq.ids().any(|held| self.matches(id, held))
+    }
+
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq
     /// answers: what its handle is bound to, else among the Bioseqs found before, else among all.
     /// Of several, the first that `id` matches where the report does not show which.
     pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
         let found = match FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
             Some(bound) => *bound,
-            None => {
-                (self.finds_in(subjects, id, true)).or_else(|| self.finds_in(subjects, id, false))
-            }
+            None => self.finds_unbound(subjects, id),
         }?;
         if self.pick_shows || matches!(found, Finds::One(_)) {
             return Some(found);
         }
-        let holds = |bioseq: &Bioseq<'_>| bioseq.ids().any(|held| self.matches(id, held));
-        Some(subjects.iter().position(holds).map_or(found, Finds::One))
+        let holder = subjects
+            .iter()
+            .position(|&bioseq| self.finds_one(bioseq, id));
+        Some(holder.map_or(found, Finds::One))
     }
 
     /// The Bioseq whose length each row reads ([`Self::lengths`]).
@@ -347,13 +382,21 @@ impl SubjectScope {
         let found = if (request.queries_answer)(id, self.blockers()) {
             None
         } else {
-            let among = |before| self.finds_in(request.subjects, id, before);
-            let before = (read == Read::Handle).then(|| among(true)).flatten();
-            Some(before.or_else(|| among(false))?)
+            Some(match read {
+                Read::Handle => self.finds_unbound(request.subjects, id),
+                Read::Prefetch | Read::Length => self.finds_in(request.subjects, id, false),
+            }?)
         };
         if read != Read::Length {
-            if let Some(Finds::One(at)) = found {
-                self.found[at] = true;
+            match found {
+                Some(Finds::One(at)) => self.found[at] = true,
+                Some(Finds::Several) => {
+                    let picks: Vec<usize> = (0..request.subjects.len())
+                        .filter(|&at| self.finds_one(request.subjects[at], id))
+                        .collect();
+                    self.may_be_found.extend(picks);
+                }
+                None => {}
             }
             if let Some(key) = key {
                 self.bound.insert(key, found);

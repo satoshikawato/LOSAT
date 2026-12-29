@@ -35,8 +35,8 @@ use super::defline_set::{
     scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, mask_info_key, textseq_pack_prefix, with_handle_key,
-    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
+    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -732,90 +732,84 @@ pub(crate) struct RecordPlace {
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
-/// Where the records (`CSeq_id_Info`) of the text Seq-ids of a run's Bioseqs lie in memory, which
-/// orders the handles of one packed value in NCBI's set of matching handles
-/// ([`weak_match_ends_of`]): the first Seq-id of an info makes its record (`mask_info_key`: a
-/// packed accession's record is its family's), and the records that a run makes one after another
-/// before it frees any lie in the order made (line RG-F3 item WKF-L3: the query Bioseqs of an
-/// archive's first object; those of a later object lie in memory that the one before freed).
+/// Where the records (`CSeq_id_Info`) of the unpacked text Seq-ids of a run's Bioseqs lie in
+/// memory, which orders their handles in NCBI's set of matching handles ([`weak_match_ends_of`]):
+/// the first Seq-id of a handle makes its record, and those that a run makes one after another
+/// before it frees any lie in the order made (line RG-F3 item WKF-L3: the Bioseqs of an archive's
+/// first object; those of a later object lie in memory that the one before freed). A packed
+/// accession, whose record is its family's (`mask_info_key`), has no place here: NCBI BLAST+
+/// 2.17.0 put such records out of the order made in 16 of 702 archives (2026-12-29).
 #[derive(Debug, Default)]
 pub(crate) struct RecordPlaces {
+    /// By the handle (`mask_handle_key`).
     places: FxHashMap<Box<[u8]>, RecordPlace>,
 }
 
 impl RecordPlaces {
     /// The places of the records that a request's Bioseqs make, whose Seq-ids `queries` and
     /// `subjects` give in the order in which NCBI's blast_formatter adds them: its query Bioseqs,
-    /// then its `-subject` Bioseqs. An observation, for which no source line gives the reason: NCBI
-    /// BLAST+ 2.17.0 put the records of the 2nd `-subject` Bioseq after 2 queries, and of the 1st
-    /// after 3, before the queries' records in some allocator settings and after them in others,
-    /// where a query made the record of a `-subject` Seq-id. They can have any place up to theirs
-    /// there.
+    /// then its `-subject` Bioseqs.
     pub(crate) fn of_request<'i, I>(
         queries: impl Iterator<Item = I>,
-        subjects: impl Iterator<Item = I> + Clone,
+        subjects: impl Iterator<Item = I>,
     ) -> Self
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
-        /// The bytes of a query's and of a subject's entry in NCBI's vectors of them.
-        const ENTRIES: [usize; 2] = [8, 32];
         let mut made = Self::default();
-        // The records made once each number of the Bioseqs of a kind were added.
-        let mut after = vec![0];
-        for (nth, ids) in (1..).zip(queries) {
-            made.add(
-                ids,
-                outgrown_list(nth, ENTRIES[0]).map(|added| after[added]),
-            );
-            after.push(made.places.len());
-        }
-        let count = after.len() - 1;
-        let shared = (subjects.clone().flatten()).any(|id| made.of(id).is_some());
-        after.truncate(1);
-        for (nth, ids) in (1..).zip(subjects) {
-            let list = outgrown_list(nth, ENTRIES[1]).map(|added| after[added]);
-            let unsteady = shared && matches!((count, nth), (2, 2) | (3, 1));
-            made.add(ids, if unsteady { Some(0) } else { list });
-            after.push(made.places.len());
-        }
+        made.add(queries, 8);
+        made.add(subjects, 32);
         made
     }
 
-    /// Adds the records that the Seq-ids `ids` of one Bioseq make, each at its place in the order
-    /// made, or where `from` is given at any from that one to its own.
-    fn add<'i>(&mut self, ids: impl IntoIterator<Item = &'i ParsedSeqId>, from: Option<usize>) {
-        for id in ids.into_iter().filter(|id| id.textseq().is_some()) {
-            if let Ok(Some(key)) = mask_info_key(id) {
+    /// Adds the records that the Bioseqs of the Seq-ids `bioseqs` make, which NCBI puts into a
+    /// vector of `entry` bytes each: each record at its place in the order made, or at any from
+    /// that of the list whose memory it may take ([`outgrown_list`]).
+    fn add<'i, I>(&mut self, bioseqs: impl Iterator<Item = I>, entry: usize)
+    where
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
+        // The records made once each number of these Bioseqs were added (0: before any).
+        let mut after = vec![0];
+        for (bioseq, ids) in (1..).zip(bioseqs) {
+            let list = outgrown_list(bioseq, entry).map(|added| after[added]);
+            for id in ids {
+                let unpacked = |text| textseq_pack_prefix(text).is_none();
+                if !id.textseq().is_some_and(unpacked) {
+                    continue;
+                }
                 let nth = self.places.len();
-                let from = from.unwrap_or(nth);
-                (self.places.entry(key.into_boxed_slice())).or_insert(RecordPlace { nth, from });
+                let place = RecordPlace {
+                    nth,
+                    from: list.unwrap_or(nth),
+                };
+                with_handle_key(id, |key| self.places.entry(key.into()).or_insert(place));
             }
+            after.push(self.places.len());
         }
     }
 
-    /// The place of the record of the id `id`, `None` where no Bioseq's add made it.
+    /// The place of the record of the id `id`, `None` where it has none.
     fn of(&self, id: &ParsedSeqId) -> Option<RecordPlace> {
-        self.places
-            .get(mask_info_key(id).ok()??.as_slice())
-            .copied()
+        with_handle_key(id, |key| self.places.get(key).copied())?
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 211-218
 /// Where the Seq-id records that the `nth` Bioseq (from 1) of a request makes may lie in the memory
 /// of a list that NCBI has outgrown, so that their address order is not the order made: the number
-/// of Bioseqs added before that list was made (0: not known), whose records lie before it.
-/// NCBI puts each Bioseq, once added, into a vector (`entry` bytes each), which doubles when it is
-/// full: Bioseq `n / 2 + 1` makes the list of `n` entries, Bioseq `n + 1` outgrows it, and what
-/// Bioseq `n + 2` makes can take its memory. glibc gives a list of 64 bytes to the next block of
-/// that size, as a record is; one of 2048 bytes or more, which its thread cache does not keep, to
-/// all that fits, for a few Bioseqs (each takes 2560 bytes or more), and joins it to free memory
-/// before it; one of 128 KiB or more goes back to the system. A list of 128 to 1024 bytes stays in
-/// glibc's thread cache, and the records after it lie in the order made: so it is in NCBI's official
-/// build by default, not where `GLIBC_TUNABLES` turns that cache off or down. LOSAT does not follow
-/// the allocator: it gives such a record every place from the list's to its own ([`RecordPlace`];
-/// decision D135-1 of line RG-F3).
+/// of Bioseqs added before that list was made (0: not known), whose records lie before it. NCBI
+/// puts each Bioseq, once added, into a vector (`entry` bytes each), which doubles when it is full:
+/// Bioseq `n / 2 + 1` makes the list of `n` entries, Bioseq `n + 1` outgrows it, and what the
+/// Bioseq after that makes can take its memory (also the first Bioseq of the other kind, but the
+/// records of queries and of subjects are never walked together). glibc gives a list of 64 bytes to the next
+/// block of that size, as a record is; one of 2048 bytes or more, which its thread cache does not
+/// keep, to all that fits, for a few Bioseqs (each takes 2560 bytes or more), and joins it to free
+/// memory before it; one of 128 KiB or more goes back to the system. A list of 128 to 1024 bytes
+/// stays in glibc's thread cache, and the records after it lie in the order made: so it is in
+/// NCBI's official build by default, not where `GLIBC_TUNABLES` turns that cache off or down. LOSAT
+/// does not follow the allocator: it gives such a record every place from the list's to its own
+/// ([`RecordPlace`]; decision D135-1 of line RG-F3).
 fn outgrown_list(nth: usize, entry: usize) -> Option<usize> {
     let list = 1 << nth.checked_sub(2)?.checked_ilog2()?;
     let (bytes, after) = (list * entry, nth - 2 - list);
